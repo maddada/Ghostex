@@ -61,6 +61,8 @@ use crate::app::helpers::web_runtime::{
 };
 use crate::app::helpers::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
+use crate::app::render::web_runtime_prompt::web_runtime_details_button_label;
+use crate::app::screenshot_mode::masked_string;
 use crate::*;
 use ghostex_gx_chat_core::PageStep;
 use gpui::{
@@ -186,10 +188,14 @@ pub(crate) enum VisualPageModalCommand {
     MovePlace,
     /// The Keep open pin was turned on or off: the app saves it for every page window after this
     /// one (`chatPageKeepOpen`, `keep_open`).
-    KeepOpen { on: bool },
+    KeepOpen {
+        on: bool,
+    },
     /// The page was zoomed: the app saves the level for every page window after this one
     /// (`chatPageZoomLevel`, `page_zoom_level`).
-    Zoomed { level: f64 },
+    Zoomed {
+        level: f64,
+    },
     /// What its pill shows while it is hidden changed: whether a question is unanswered and how
     /// many are answered (`source.rs`), or the page's own title arrived for a page opened without
     /// one.
@@ -200,8 +206,11 @@ pub(crate) enum VisualPageModalCommand {
     /// The Try again link the window shows while the browser component's download has failed
     /// (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs): a download starts now.
     TryWebRuntimeDownloadAgain,
+    RetryWebRuntime,
     /// Closes the window and opens the page in the reader's browser.
-    OpenInBrowser { url: String },
+    OpenInBrowser {
+        url: String,
+    },
     /// Who sent it was pressed in the bar: the page is put aside and that chat opens where it was
     /// sent (`at`, epoch ms), in a pane of its own with Option or Alt (`beside`).
     OpenSender {
@@ -211,12 +220,19 @@ pub(crate) enum VisualPageModalCommand {
         beside: bool,
     },
     /// Prints the page `surface` shows to a PDF (app/visual_page_pdf.rs), and keeps the window open.
-    ExportPdf { surface: Option<Entity<CefSurface>> },
+    ExportPdf {
+        surface: Option<Entity<CefSurface>>,
+    },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
     /// machine the page came from. `outside`: its menu's Open link in default browser.
-    OpenLink { url: String, outside: bool },
+    OpenLink {
+        url: String,
+        outside: bool,
+    },
     /// Publishing the page's changed file again failed (`source.rs`); the app says why.
-    RefreshFailed { message: String },
+    RefreshFailed {
+        message: String,
+    },
     /// A right-click on the page: the app opens its rows in the shared context menu over this
     /// window, at `position` in its coordinates (CDXC:ContextMenus 2026-11-16).
     ContextMenu {
@@ -226,7 +242,9 @@ pub(crate) enum VisualPageModalCommand {
     },
     /// Close the right-click menu `ContextMenu` opened over this window, if it is still open: a
     /// press in the page or the window's band, Escape, the window losing focus or hiding.
-    DismissContextMenu { window: gpui::AnyWindowHandle },
+    DismissContextMenu {
+        window: gpui::AnyWindowHandle,
+    },
     /// A notice for the app to show: how Import answers went (`more_menu.rs`).
     Notice {
         level: &'static str,
@@ -312,6 +330,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// Turns `slow_open` on after `SLOW_OPEN_AFTER`, then asks for the page again until it arrives.
     _slow_open_timer: Option<Task<()>>,
     error: Option<String>,
+    /// Whether the Details button under a failed web runtime's notice has the exact reason open.
+    runtime_details_shown: bool,
     focus_handle: FocusHandle,
     /// The page's id on the gxserver that serves it, for Refresh.
     page_id: Option<String>,
@@ -531,6 +551,7 @@ impl GpuiVisualPageModalWindow {
             html_ready: false,
             _slow_open_timer: None,
             error: None,
+            runtime_details_shown: false,
             focus_handle,
             page_id,
             remote,
@@ -595,15 +616,12 @@ impl GpuiVisualPageModalWindow {
             self.create_surface(window, cx);
             return;
         }
-        match web_runtime_state() {
-            WebRuntimeState::Failed(message) | WebRuntimeState::Unavailable(message) => {
-                open_timing::finish("webRuntimeFailed");
-                self.error = Some(message);
-            }
-            WebRuntimeState::NotInstalled
-            | WebRuntimeState::Installing(_)
-            | WebRuntimeState::Installed
-            | WebRuntimeState::Running => {}
+        // A failed start is drawn from the runtime's own state (the body's failure notice), so the
+        // page is still created if the runtime starts after a Retry elsewhere.
+        if web_runtime_state().failed() {
+            open_timing::finish("webRuntimeFailed");
+        } else {
+            self.runtime_details_shown = false;
         }
         cx.notify();
     }
@@ -1181,6 +1199,26 @@ impl GpuiVisualPageModalWindow {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key == "tab"
+            && !modifiers.control
+            && !modifiers.platform
+            && !modifiers.alt
+            && self.more_menu.is_none()
+            && self.surface.is_none()
+            && self.error.is_none()
+            && (matches!(web_runtime_state(), WebRuntimeState::Failed { .. })
+                || web_runtime_download_failure().is_some())
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            return;
+        }
         if event.keystroke.key == "escape" {
             window.prevent_default();
             cx.stop_propagation();
@@ -1422,9 +1460,11 @@ impl GpuiVisualPageModalWindow {
         };
         let strip = drawn_edge(beside);
         // The spinner stands beside the round buttons, where its going moves nothing.
-        let spinner =
-            (!self.loaded && self.error.is_none() && web_runtime_download_failure().is_none())
-                .then(|| modal_spinner(glass.icon));
+        let spinner = (!self.loaded
+            && self.error.is_none()
+            && web_runtime_download_failure().is_none()
+            && !web_runtime_state().failed())
+        .then(|| modal_spinner(glass.icon));
         let notice = self.notice.clone().map(|notice| {
             div()
                 .min_w_0()
@@ -1636,6 +1676,22 @@ impl Render for GpuiVisualPageModalWindow {
         );
         let beside = self.beside();
         let edge = page_resize_edge(beside);
+        let runtime_button = |id: &'static str, label: &'static str| {
+            let label = ghostex_i18n::tr(label);
+            div()
+                .id(id)
+                .tab_index(0)
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(hsla(p.foreground))
+                .underline()
+                .hover(|this| this.opacity(0.8))
+                .focus_visible(move |this| this.shadow(ui_focus_ring(p.focus_border)))
+                .child(label)
+        };
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1670,25 +1726,79 @@ impl Render for GpuiVisualPageModalWindow {
                                 ghostex_i18n::tr(web_runtime_download_failure_line(failure)),
                             ))
                             .child(
-                                div()
-                                    .id("visual-page-web-runtime-try-again")
-                                    .cursor_pointer()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(hsla(p.foreground))
-                                    .underline()
-                                    .hover(|this| this.opacity(0.8))
-                                    .child(ghostex_i18n::tr(web_runtime_try_again_label(failure)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                runtime_button(
+                                    "visual-page-web-runtime-try-again",
+                                    web_runtime_try_again_label(failure),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.focus_handle.focus(window, cx);
                                         (this.host)(
                                             VisualPageModalCommand::TryWebRuntimeDownloadAgain,
                                             cx,
                                         )
-                                    })),
+                                    },
+                                )),
                             ),
                     ),
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
-                    None => this.child(opening_message()),
+                    // The runtime failed to start: its plain notice, and the exact reason only
+                    // behind Details (CDXC decision 2026-11-03: raw output only behind Details).
+                    None => match web_runtime_state() {
+                        WebRuntimeState::Unavailable(notice) => this.child(masked_string(notice)),
+                        WebRuntimeState::Failed { reason, details } => {
+                            let shown = self.runtime_details_shown;
+                            this.child(
+                                v_flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .px(px(28.0))
+                                    .text_center()
+                                    .child(masked_string(reason.notice()))
+                                    .when(reason.can_retry(), |this| {
+                                        this.child(
+                                            runtime_button(
+                                                "visual-page-web-runtime-retry",
+                                                "Retry",
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
+                                                    this.focus_handle.focus(window, cx);
+                                                    (this.host)(
+                                                        VisualPageModalCommand::RetryWebRuntime,
+                                                        cx,
+                                                    )
+                                                }),
+                                            ),
+                                        )
+                                    })
+                                    .child(
+                                        runtime_button(
+                                            "visual-page-web-runtime-details",
+                                            web_runtime_details_button_label(shown),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.runtime_details_shown =
+                                                    !this.runtime_details_shown;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                    .when(shown, |this| {
+                                        this.child(
+                                            div()
+                                                .id("visual-page-runtime-error-text")
+                                                .max_h(px(160.0))
+                                                .overflow_y_scroll()
+                                                .text_size(px(12.0))
+                                                .child(masked_string(details.as_ref())),
+                                        )
+                                    }),
+                            )
+                        }
+                        _ => this.child(opening_message()),
+                    },
                 }
             })
             // Under the page's view until the page's HTML is in: the view is see-through until it

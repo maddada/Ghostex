@@ -787,6 +787,10 @@ impl GhostexGpuiApp {
                 self.hide_visual_page_modal(cx);
                 return;
             }
+            VisualPageModalCommand::RetryWebRuntime => {
+                self.retry_web_runtime(cx);
+                return;
+            }
             VisualPageModalCommand::TryWebRuntimeDownloadAgain => {
                 self.try_web_runtime_download_again(cx);
                 return;

@@ -123,9 +123,62 @@ pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
         cef::load_library(Some(&*c_path.as_ptr().cast()))
     };
     if loaded != 1 {
-        anyhow::bail!("CEF framework could not be loaded from {}", path.display());
+        match framework_load_refusal(&c_path) {
+            Some(reason) if reason.contains("(code signature invalid") => {
+                return Err(
+                    crate::cef_component_window::CefRuntimeProblem::signature_invalid(reason)
+                        .into(),
+                );
+            }
+            Some(reason) => anyhow::bail!(
+                "CEF framework could not be loaded from {}: {reason}",
+                path.display()
+            ),
+            None => anyhow::bail!("CEF framework could not be loaded from {}", path.display()),
+        }
     }
     Ok(PlatformCefRuntime { path })
+}
+
+/// Why macOS refuses to load the framework at `path`: the system's own reason (`dlerror`) and
+/// the error number, such as "code signature invalid" for a framework signed in a way this Mac
+/// does not accept.
+///
+/// CEF's loader (`cef_load_library`) answers only 0 or 1 and reads `dlerror` itself, so the reason
+/// is gone by the time it returns; this loads the framework again with the same flags to ask for
+/// it. A load that now succeeds is closed again at once and gives no reason.
+fn framework_load_refusal(path: &CString) -> Option<String> {
+    // SAFETY: path is NUL-terminated and lives through dlopen. Copy the thread-local error
+    // before any other loader call, and balance only the handle acquired by this probe.
+    unsafe {
+        libc::dlerror();
+        *libc::__error() = 0;
+        let handle = libc::dlopen(
+            path.as_ptr(),
+            libc::RTLD_LAZY | libc::RTLD_LOCAL | libc::RTLD_FIRST,
+        );
+        let errno = *libc::__error();
+        if !handle.is_null() {
+            libc::dlclose(handle);
+            return None;
+        }
+        let message = libc::dlerror();
+        let message = (!message.is_null()).then(|| {
+            std::ffi::CStr::from_ptr(message)
+                .to_string_lossy()
+                .into_owned()
+        });
+        let errno = (errno != 0).then(|| {
+            let text = std::io::Error::from_raw_os_error(errno).to_string();
+            let text = text.split(" (os error").next().unwrap_or_default();
+            format!("errno {errno}: {text}")
+        });
+        match (errno, message) {
+            (Some(errno), Some(message)) => Some(format!("{errno}; {message}")),
+            (Some(reason), None) | (None, Some(reason)) => Some(reason),
+            (None, None) => None,
+        }
+    }
 }
 
 impl Drop for PlatformCefRuntime {

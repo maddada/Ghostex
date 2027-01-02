@@ -254,12 +254,9 @@ fn plugin_settings_status(app: &PluginStatusAppState) -> serde_json::Value {
             // The web runtime's row keeps the state it reads (a refused Uninstall does not make it
             // "failed"); a failed install or start shows its message.
             if id == "cef" {
-                if error_message.is_none()
-                    && let crate::app::helpers::web_runtime::WebRuntimeState::Failed(message)
-                    | crate::app::helpers::web_runtime::WebRuntimeState::Unavailable(message) =
-                        crate::app::helpers::web_runtime::web_runtime_state()
-                {
-                    error_message = Some(message);
+                if error_message.is_none() {
+                    error_message =
+                        crate::app::helpers::web_runtime::web_runtime_state().failure_notice();
                 }
             } else if error_message.is_some() {
                 row.status = PluginsModalStatus::Failed;
@@ -353,7 +350,7 @@ fn cef_row(
     }
     let status = match state {
         WebRuntimeState::Installing(phase) => PluginsModalStatus::Installing(phase),
-        WebRuntimeState::Failed(_) => PluginsModalStatus::Failed,
+        WebRuntimeState::Failed { .. } => PluginsModalStatus::Failed,
         WebRuntimeState::Unavailable(_) => PluginsModalStatus::Unavailable,
         WebRuntimeState::Installed | WebRuntimeState::Running => PluginsModalStatus::Installed,
         WebRuntimeState::NotInstalled => PluginsModalStatus::NotInstalled,
