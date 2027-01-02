@@ -12,6 +12,9 @@ use std::{
 use anyhow::{Context, Result};
 use rusqlite::Connection;
 
+mod write_timing;
+use write_timing::WriteTiming;
+
 use super::kept_rows::RowWrites;
 use super::{apply_wal_durability, sort_in_memory};
 
@@ -32,6 +35,7 @@ const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
 struct PooledConnection {
     /// Before `connection`, so a connection is unfollowed before its handle is free for another one.
     row_writes: Arc<RowWrites>,
+    timing: Arc<WriteTiming>,
     connection: Connection,
     work_items_dirty: Arc<AtomicBool>,
     coordinator_threads_dirty: Arc<AtomicBool>,
@@ -69,6 +73,7 @@ pub struct GxserverDatabase {
     global_sidebar_commands_dirty: Arc<AtomicBool>,
     presentation_db_track: Arc<crate::presentation::PresentationDbWriteTrack>,
     row_writes: Arc<RowWrites>,
+    timing: Arc<WriteTiming>,
     path: PathBuf,
 }
 
@@ -102,6 +107,7 @@ impl GxserverDatabase {
 
     fn release_marks(&self) {
         self.row_writes.finish();
+        self.timing.report(&self.path);
         if self.work_items_dirty.swap(false, Ordering::AcqRel) {
             crate::coordinators::note_work_items_write_finished();
         }
@@ -168,6 +174,7 @@ impl Drop for GxserverDatabase {
             global_sidebar_commands_dirty: Arc::clone(&self.global_sidebar_commands_dirty),
             presentation_db_track: Arc::clone(&self.presentation_db_track),
             row_writes: Arc::clone(&self.row_writes),
+            timing: Arc::clone(&self.timing),
             last_used: now,
         };
         let path = std::mem::take(&mut self.path);
@@ -231,6 +238,7 @@ pub(super) fn borrow_gxserver_database(
         global_sidebar_commands_dirty,
         presentation_db_track,
         row_writes,
+        timing,
     ) = match pooled {
         Some(pooled) => (
             pooled.connection,
@@ -244,6 +252,7 @@ pub(super) fn borrow_gxserver_database(
             pooled.global_sidebar_commands_dirty,
             pooled.presentation_db_track,
             pooled.row_writes,
+            pooled.timing,
         ),
         None => {
             let mut connection = open_unpooled_gxserver_database(path, busy_timeout)?;
@@ -261,7 +270,12 @@ pub(super) fn borrow_gxserver_database(
             );
             let row_writes = RowWrites::of(&connection);
             // A write that commits or rolls back ends its thread's turn in the busy queue.
-            connection.commit_hook(Some(|| {
+            let timing = Arc::new(WriteTiming::default());
+            let commit = Arc::clone(&timing);
+            let rollback = Arc::clone(&timing);
+            let update = Arc::clone(&timing);
+            connection.commit_hook(Some(move || {
+                commit.ended();
                 super::fair_busy::release_current_thread();
                 false
             }))?;
@@ -277,6 +291,7 @@ pub(super) fn borrow_gxserver_database(
             let row_writes_for_rollback = Arc::clone(&row_writes);
             connection.rollback_hook(Some(move || {
                 super::fair_busy::release_current_thread();
+                rollback.ended();
                 row_writes_for_rollback.finish();
                 if dirty_for_rollback.swap(false, Ordering::AcqRel) {
                     crate::coordinators::note_work_items_write_finished();
@@ -314,7 +329,10 @@ pub(super) fn borrow_gxserver_database(
             let pres_track_for_update = Arc::clone(&presentation_db_track);
             let row_writes_for_update = Arc::clone(&row_writes);
             connection.update_hook(Some(
-                move |_action: rusqlite::hooks::Action, _db: &str, table: &str, rowid: i64| {
+                move |_action: rusqlite::hooks::Action, db: &str, table: &str, rowid: i64| {
+                    if db == "main" {
+                        update.changed(table);
+                    }
                     row_writes_for_update.note(table, rowid);
                     if !any_dirty_for_update.swap(true, Ordering::AcqRel) {
                         pres_track_for_update.note_any_pooled_write();
@@ -377,6 +395,7 @@ pub(super) fn borrow_gxserver_database(
                 global_sidebar_commands_dirty,
                 presentation_db_track,
                 row_writes,
+                timing,
             )
         }
     };
@@ -397,6 +416,7 @@ pub(super) fn borrow_gxserver_database(
         global_sidebar_commands_dirty,
         presentation_db_track,
         row_writes,
+        timing,
         path: path.to_path_buf(),
     })
 }

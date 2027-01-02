@@ -24,6 +24,11 @@ use crate::protocol::rpc_success;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
 
+mod busy;
+#[cfg(test)]
+mod tests;
+use busy::Failure;
+
 /// The RPC param (and result field) that names one send.
 pub(crate) const SEND_REQUEST_ID_PARAM: &str = "sendRequestId";
 const MAX_SEND_REQUEST_ID_CHARS: usize = 128;
@@ -144,6 +149,23 @@ impl Attempt {
         }
     }
 
+    pub(crate) async fn settle_wait(self, outcome: Outcome) {
+        let result = match outcome {
+            Outcome::Sent(result) => Some(result),
+            Outcome::Refused => None,
+            Outcome::Uncertain => return,
+        };
+        // A permanent error leaves the existing sending row for transcript reconciliation.
+        // Never turn a missing receipt into a request to submit the message again.
+        let _ = self
+            .ledger(move |attempt, db| {
+                attempt
+                    .write(db, result.as_ref())
+                    .map_err(Failure::sql("settle"))
+            })
+            .await;
+    }
+
     /// `None` is a refusal.
     fn write(&self, db: &Connection, result: Option<&Value>) -> rusqlite::Result<usize> {
         db.execute(
@@ -196,7 +218,50 @@ pub(crate) fn begin(
         Err(waiting) => return Ok(Begin::InFlight(waiting)),
     };
     let db = open_gxserver_database(paths).map_err(internal_error)?;
-    prune(&db, key)?;
+    let existing = claim(&db, key, endpoint, needles, None).map_err(|failure| failure.error)?;
+    Ok(existing.unwrap_or(Begin::Send(attempt)))
+}
+
+/// Wait for the ledger separately from the agent. A queued delivery that already checked the
+/// transcript can explicitly reclaim an interrupted attempt.
+pub(crate) async fn begin_wait(
+    paths: &GxserverPaths,
+    key: &SendRequestKey,
+    endpoint: &'static str,
+    needles: &[String],
+    retry_since: Option<i64>,
+) -> Result<Begin, DomainStateError> {
+    let attempt = match reserve_attempt(paths, key) {
+        Ok(a) => a,
+        Err(waiting) => return Ok(Begin::InFlight(waiting)),
+    };
+    attempt
+        .claim_wait(endpoint.into(), needles.to_vec(), retry_since)
+        .await
+}
+
+impl Attempt {
+    async fn claim_wait(
+        self,
+        endpoint: String,
+        needles: Vec<String>,
+        retry_since: Option<i64>,
+    ) -> Result<Begin, DomainStateError> {
+        let (attempt, existing) = self
+            .ledger(move |attempt, db| claim(db, &attempt.key, &endpoint, &needles, retry_since))
+            .await?;
+        Ok(existing.unwrap_or(Begin::Send(attempt)))
+    }
+}
+
+fn claim(
+    db: &Connection,
+    key: &SendRequestKey,
+    endpoint: &str,
+    needles: &[String],
+    retry_since: Option<i64>,
+) -> Result<Option<Begin>, Failure> {
+    prune(db, key)?;
     let row = db
         .query_row(
             r#"
@@ -214,20 +279,25 @@ pub(crate) fn begin(
             },
         )
         .optional()
-        .map_err(sql_error)?;
+        .map_err(Failure::sql("lookup"))?;
     match row {
-        Some((state, response, _, _)) if state == STATE_SENT => Ok(Begin::Sent(
+        Some((state, response, _, _)) if state == STATE_SENT => Ok(Some(Begin::Sent(
             response
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_else(|| json!({})),
-        )),
-        Some((state, _, stored_needles, since_ms)) if state == STATE_SENDING => {
-            Ok(Begin::Interrupted {
+        ))),
+        Some((state, _, stored_needles, since_ms))
+            if state == STATE_SENDING && retry_since != Some(since_ms) =>
+        {
+            Ok(Some(Begin::Interrupted {
                 since_ms,
                 needles: serde_json::from_str(&stored_needles).unwrap_or_default(),
-            })
+            }))
         }
-        _ => start_attempt(&db, attempt, key, endpoint, needles).map(Begin::Send),
+        _ => {
+            start_attempt(db, key, endpoint, needles)?;
+            Ok(None)
+        }
     }
 }
 
@@ -244,16 +314,16 @@ pub(crate) fn begin_again(
         Err(waiting) => return Ok(Begin::InFlight(waiting)),
     };
     let db = open_gxserver_database(paths).map_err(internal_error)?;
-    start_attempt(&db, attempt, key, endpoint, needles).map(Begin::Send)
+    start_attempt(&db, key, endpoint, needles).map_err(|failure| failure.error)?;
+    Ok(Begin::Send(attempt))
 }
 
 fn start_attempt(
     db: &Connection,
-    attempt: Attempt,
     key: &SendRequestKey,
     endpoint: &str,
     needles: &[String],
-) -> Result<Attempt, DomainStateError> {
+) -> Result<(), Failure> {
     let now = now_ms();
     // A handoff can commit after routing but before the id is claimed.
     // Reserve against the same SQLite snapshot as the retirement check.
@@ -279,15 +349,16 @@ fn start_attempt(
             now,
         ],
     )
-    .map_err(sql_error)?;
+    .map_err(Failure::sql("claim"))?;
     if claimed == 0 {
         return Err(DomainStateError {
             code: "targetRetired",
             message: "The coordinator changed. Retry the same request at the verified successor."
                 .into(),
-        });
+        }
+        .into());
     }
-    Ok(attempt)
+    Ok(())
 }
 
 // The guard drops on a ledger hit or error as well as after an actual
@@ -322,26 +393,25 @@ pub(crate) fn in_flight(key: &SendRequestKey) -> bool {
 /// Whether a send with this id already went out or is going out now: a caller retrying an
 /// interrupting send uses it to skip the interrupt the first attempt already made.
 pub(crate) fn was_attempted(paths: &GxserverPaths, key: &SendRequestKey) -> bool {
-    if in_flight_sends()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .contains_key(key)
-    {
+    if in_flight(key) {
         return true;
     }
-    open_gxserver_database(paths).is_ok_and(|db| {
-        db.query_row(
-            r#"
-            SELECT state FROM session_chat_send_requests
-            WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3
-            "#,
-            params![key.project_id, key.session_id, key.send_request_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .is_some_and(|state| state != STATE_REFUSED)
+    // A failed lookup is never proof of a fresh send. Do not repeat the interrupt or
+    // forward an old id to another session while its first receipt cannot be read.
+    let Ok(db) = open_gxserver_database(paths) else {
+        return true;
+    };
+    db.query_row(
+        r#"
+        SELECT state FROM session_chat_send_requests
+        WHERE projectId = ?1 AND sessionId = ?2 AND sendRequestId = ?3
+        "#,
+        params![key.project_id, key.session_id, key.send_request_id],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_or(true, |state| {
+        state.is_some_and(|state| state != STATE_REFUSED)
     })
 }
 
@@ -544,42 +614,10 @@ where
         .and_then(Value::as_str)
         .map(crate::coordinators::delivery_needles)
         .unwrap_or_default();
-    loop {
-        match begin(&state.paths, &key, &endpoint_path, &needles) {
-            Err(error) => return domain_error_response(endpoint_path, request_id, error),
-            Ok(Begin::Send(attempt)) => {
-                let task_state = state.clone();
-                let task_endpoint = endpoint_path.clone();
-                let task_request_id = request_id.clone();
-                let id = send_request_id.clone();
-                // The attempt runs as the request's own caller (who asked, for the checks and the
-                // security log), which a spawned task doesn't inherit.
-                let caller = crate::audit::current_caller();
-                let attempt_task = tokio::spawn(crate::audit::within_caller(caller, async move {
-                    let response = send(task_state, task_endpoint, task_request_id, body).await;
-                    let (response, outcome) = name_send_in_response(response, &id).await;
-                    attempt.settle(outcome);
-                    response
-                }));
-                return match attempt_task.await {
-                    Ok(response) => response,
-                    Err(_) => with_send_request_id(
-                        domain_error_response(
-                            endpoint_path,
-                            request_id,
-                            DomainStateError {
-                                code: "internalError",
-                                message: "The send stopped unexpectedly. Read the chat before sending it again.".to_string(),
-                            },
-                        ),
-                        &send_request_id,
-                    ),
-                };
-            }
-            Ok(Begin::Sent(result)) => {
-                return replay(endpoint_path, request_id, result, &send_request_id)
-            }
-            Ok(Begin::InFlight(mut done)) => {
+    let attempt = loop {
+        match reserve_attempt(&state.paths, &key) {
+            Ok(attempt) => break attempt,
+            Err(mut done) => {
                 if tokio::time::timeout(IN_FLIGHT_WAIT, done.wait_for(|done| *done))
                     .await
                     .is_err()
@@ -597,10 +635,36 @@ where
                     );
                 }
             }
+        }
+    };
+    let task_state = state.clone();
+    let task_endpoint = endpoint_path.clone();
+    let task_request_id = request_id.clone();
+    let id = send_request_id.clone();
+    // Start the detached task before the first database wait. A disconnect while claiming
+    // the id must not strand a 'sending' row without anyone left to dispatch it.
+    let caller = crate::audit::current_caller();
+    let attempt_task = tokio::spawn(crate::audit::within_caller(caller, async move {
+        let begun = attempt
+            .claim_wait(task_endpoint.clone(), needles, None)
+            .await;
+        match begun {
+            Err(error) => with_send_request_id(
+                domain_error_response(task_endpoint, task_request_id, error),
+                &id,
+            ),
+            Ok(Begin::Send(attempt)) => {
+                let response = send(task_state, task_endpoint, task_request_id, body).await;
+                let (response, outcome) = name_send_in_response(response, &id).await;
+                attempt.settle_wait(outcome).await;
+                response
+            }
+            Ok(Begin::Sent(result)) => replay(task_endpoint, task_request_id, result, &id),
+            Ok(Begin::InFlight(_)) => unreachable!(),
             Ok(Begin::Interrupted { since_ms, needles }) => {
                 if interrupted_send_arrived(
-                    &state.paths,
-                    state.metadata.server_id.as_str(),
+                    &task_state.paths,
+                    task_state.metadata.server_id.as_str(),
                     &key,
                     since_ms,
                     &needles,
@@ -608,25 +672,41 @@ where
                 .await
                 {
                     let result = mark_recovered(
-                        &state.paths,
+                        &task_state.paths,
                         &key,
                         &json!({ "queued": true, "recoveredAfterRestart": true }),
                     );
-                    return replay(endpoint_path, request_id, result, &send_request_id);
+                    return replay(task_endpoint, task_request_id, result, &id);
                 }
-                return with_send_request_id(
+                with_send_request_id(
                     domain_error_response(
-                        endpoint_path,
-                        request_id,
+                        task_endpoint,
+                        task_request_id,
                         DomainStateError {
                             code: SEND_OUTCOME_UNKNOWN,
                             message: "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.".to_string(),
                         },
                     ),
-                    &send_request_id,
-                );
+                    &id,
+                )
             }
         }
+    }));
+    match attempt_task.await {
+        Ok(response) => response,
+        Err(_) => with_send_request_id(
+            domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "internalError",
+                    message:
+                        "The send stopped unexpectedly. Read the chat before sending it again."
+                            .to_string(),
+                },
+            ),
+            &send_request_id,
+        ),
     }
 }
 
@@ -736,7 +816,7 @@ fn with_send_request_id(mut response: RoutedResponse, send_request_id: &str) -> 
     response
 }
 
-fn prune(db: &Connection, key: &SendRequestKey) -> Result<(), DomainStateError> {
+fn prune(db: &Connection, key: &SendRequestKey) -> Result<(), Failure> {
     static LAST_PRUNED_MS: AtomicI64 = AtomicI64::new(0);
     let now = now_ms();
     if now - LAST_PRUNED_MS.load(Ordering::Relaxed) >= PRUNE_EVERY_MS {
@@ -745,7 +825,7 @@ fn prune(db: &Connection, key: &SendRequestKey) -> Result<(), DomainStateError> 
             "DELETE FROM session_chat_send_requests WHERE updatedAtMs < ?1",
             params![now - RETENTION_MS],
         )
-        .map_err(sql_error)?;
+        .map_err(Failure::sql("expire"))?;
     }
     db.execute(
         r#"
@@ -759,7 +839,7 @@ fn prune(db: &Connection, key: &SendRequestKey) -> Result<(), DomainStateError> 
         "#,
         params![key.project_id, key.session_id, MAX_ROWS_PER_SESSION],
     )
-    .map_err(sql_error)?;
+    .map_err(Failure::sql("prune"))?;
     Ok(())
 }
 
