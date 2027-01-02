@@ -9,14 +9,7 @@ use ghostex_gx_chat_core::PageStep;
 use gpui::{
     App, Context, Entity, InteractiveElement as _, ParentElement as _, Styled as _, Window, div,
 };
-use std::time::{Duration, Instant};
-
-/// How long a page that has its HTML may take to paint before it is shown all the same.
-const PAINTS_WITHIN: Duration = Duration::from_millis(700);
-
-/// Tells the window that the page has painted (`painted` in page_submit.rs).
-const SAY_PAINTED: &str = "requestAnimationFrame(()=>requestAnimationFrame(()=>{\
-    window.__ghostexPageBridge&&__ghostexPageBridge(JSON.stringify({type:'painted'}));}));";
+use std::time::Instant;
 
 pub(super) struct NextPage {
     page: Entity<GpuiVisualPageModalWindow>,
@@ -88,21 +81,27 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
-    /// The page's HTML is in: it takes the shown page's place with its first picture.
-    pub(super) fn arrive_once_painted(&mut self, cx: &mut Context<Self>) {
-        if !self.is_under() {
+    /// CDXC:SessionChat 2027-01-02 WHY:
+    /// Two animation frames in the document still left four blank frames on Previous. Chromium had run the script while the browser view was still held out of sight. Wait for both placement and the same first paint that releases the view (cef/shell/page_first_paint.rs).
+    pub(super) fn arrive_once_painted(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.is_under() || self.page_pending() {
             return;
         }
-        if let Some(surface) = &self.surface {
-            surface.update(cx, |surface, _| {
-                surface.execute_app_owned_script(SAY_PAINTED)
-            });
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let view = surface.read(cx);
+        if let Some(browser) = view.browser()
+            && (!browser.frames_shown()
+                || (browser.is_windowless() && !view.has_drawn_windowless_frame()))
+        {
+            window.request_animation_frame();
+            return;
         }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PAINTS_WITHIN).await;
-            let _ = this.update(cx, |this, cx| this.arrive(cx));
-        })
-        .detach();
+        // Place the new view above the old one before retiring the old one. A windowless
+        // page instead takes over in GPUI's next draw.
+        surface.update(cx, |surface, _| surface.order_front());
+        self.arrive(cx);
     }
 
     /// Asks the app to show this page now, if it still waits under another.

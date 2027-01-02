@@ -994,7 +994,6 @@ impl GpuiVisualPageModalWindow {
     fn reveal_page(&mut self, cx: &mut Context<Self>) {
         self.slow_open = false;
         self._slow_open_timer = None;
-        self.arrive_once_painted(cx);
         if !view_waits_for_load() {
             return;
         }
@@ -1647,6 +1646,7 @@ impl Render for GpuiVisualPageModalWindow {
             self.broadcast_loaded = broadcast;
             self.reload_page(cx);
         }
+        self.arrive_once_painted(window, cx);
         if !self.beside() && !self.is_under() {
             super::window_name::name_window(window, &self.title, cx);
         }
