@@ -999,6 +999,17 @@ fn run_zsh_script_blocking(
     let mut environment = build_gxserver_zmx_child_environment();
     #[cfg(windows)]
     environment.extend(native_environment);
+    // The updater must either see the new host or wait for a retry. Other commands (including
+    // typing into a live terminal) need no launch lock.
+    #[cfg(windows)]
+    let _launch = if matches!(
+        process.get_args().next().and_then(|arg| arg.to_str()),
+        Some("start" | "start-encoded")
+    ) {
+        ghostex_paths::windows_running_programs::starting_session()?
+    } else {
+        None
+    };
     let mut child = process
         /*
         CDXC:ServerDaemon 2026-07-18:

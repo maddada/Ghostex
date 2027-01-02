@@ -253,6 +253,24 @@ fn main() {
         }
     }
     if invoked_as_cli() {
+        // A terminal may already exist when a long-lived child starts. Once through this gate
+        // the process itself is visible to the updater's snapshot.
+        #[cfg(windows)]
+        {
+            let mut args = std::env::args_os().skip(1);
+            let command = args.next();
+            let persistent = match command.as_deref().and_then(|s| s.to_str()) {
+                Some("acp-host") => true,
+                Some("connectors" | "tools") => args.next().is_some_and(|s| s == "mcp"),
+                _ => false,
+            };
+            if persistent {
+                if let Err(reason) = ghostex_paths::windows_running_programs::starting_session() {
+                    eprintln!("{reason}");
+                    std::process::exit(1);
+                }
+            }
+        }
         std::process::exit(gxserver::ghostex_cli::run());
     }
     let mut args: Vec<String> = std::env::args().skip(1).collect();

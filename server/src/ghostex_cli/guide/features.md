@@ -789,6 +789,7 @@ Unified updater for Ghostex, remote computers' Ghostex, enabled agent CLIs, Clau
 - **Gotchas**:
   - Disabled agents and Hex are never auto-updated or installed by **Update all**.
   - An update of Ghostex leaves running terminals and agents alone. In native Windows that starts with the first update after the version that brought it; a portable copy, or a Ghostex installed on another drive than Windows' user folder, still ends them (chats, projects and settings stay), and the update window and Update from another computer or the phone then say first how many.
+  - If Windows can’t verify that your terminals and agents would stay open, the update pauses. Try the update again. If it keeps pausing, wait for your work to finish, close the running terminals and agents, then try again. If you used Setup, run Setup again.
   - On Linux, system-package agents have no Auto-update switch until switched to the home-folder installer.
 
 ### What's New

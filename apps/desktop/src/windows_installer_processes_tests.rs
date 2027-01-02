@@ -18,10 +18,28 @@ fn program(pid: u32, parent: u32, started: u64, executable: &str) -> Program {
 }
 
 fn planned(programs: &[Program]) -> (Vec<u32>, Vec<u32>) {
-    let plan = plan(programs, ROOT, SSH, OWN);
+    let plan = plan(programs, ROOT, SSH, OWN, false);
     let mut ours: Vec<u32> = plan.started_by_ghostex.into_keys().collect();
     ours.sort();
     (plan.running_from, ours)
+}
+
+#[test]
+fn an_update_spares_a_retained_terminal_and_its_children_even_when_the_app_started_it() {
+    let programs = [
+        program(10, 1, 100, APP),
+        program(
+            11,
+            10,
+            101,
+            r"c:\users\a\appdata\local\ghostexdata\running-programs\1\wmx.exe",
+        ),
+        program(12, 11, 102, SHELL),
+        program(13, 12, 103, SSH),
+    ];
+    let update = plan(&programs, ROOT, SSH, OWN, true);
+    assert_eq!(update.running_from, [10]);
+    assert!(update.started_by_ghostex.is_empty());
 }
 
 #[test]
@@ -174,9 +192,12 @@ mod on_windows {
         assert!(fs::rename(&folder.0, &moved).is_err());
 
         let lines = RefCell::new(Vec::new());
-        stop_programs_using(&folder.0, &folder.0, &|line| {
-            lines.borrow_mut().push(line.to_string())
-        });
+        stop_programs_using(
+            &folder.0,
+            &folder.0,
+            &|line| lines.borrow_mut().push(line.to_string()),
+            false,
+        );
 
         assert_eq!(holder_names(&folder.0), Vec::<String>::new());
         fs::rename(&folder.0, &moved).unwrap();
@@ -198,7 +219,7 @@ mod on_windows {
                 .unwrap(),
         );
 
-        stop_programs_using(&folder.0, &folder.0, &|_| {});
+        stop_programs_using(&folder.0, &folder.0, &|_| {}, false);
 
         assert!(matches!(kept.0.try_wait(), Ok(None)));
         assert_eq!(holder_names(&folder.0), vec!["ping.exe".to_string()]);
@@ -219,7 +240,7 @@ mod on_windows {
                 .unwrap(),
         );
 
-        stop_programs_using(&folder.0, &folder.current(), &|_| {});
+        stop_programs_using(&folder.0, &folder.current(), &|_| {}, false);
 
         assert!(matches!(app.0.try_wait(), Ok(Some(_))));
     }

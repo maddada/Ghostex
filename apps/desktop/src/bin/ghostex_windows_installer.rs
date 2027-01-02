@@ -94,7 +94,6 @@ fn run() -> Result<(), SetupFailure> {
         return run_setup(&extracted_setup, &original_args, false, &log)
             .map_err(|error| error.into_failure(INSTALL_FAILED_TITLE, &install_root, &log));
     }
-    let _tray_paused = pause_tray_helper(&install_root, &log);
     if is_velopack_install(&install_root) {
         log.line(&format!(
             "Updating the install in {} to {INSTALLER_VERSION}",
@@ -108,6 +107,7 @@ fn run() -> Result<(), SetupFailure> {
             &log,
         );
     }
+    let _tray_paused = pause_tray_helper(&install_root, &log);
     log.line(&format!(
         "{} has files but no release install; installing {INSTALLER_VERSION} beside them",
         install_root.display()
@@ -179,6 +179,16 @@ fn update_existing_install(
         body,
         reopen: None,
     };
+    // Update.exe stops what runs from the install folder, but not an ssh tunnel that works in `current`.
+    let app_folder = install_root.join("current");
+    let paused = || {
+        fail("Setup couldn’t verify that your terminals and agents would stay open. Try Setup again later.".to_string())
+    };
+    let session_guard = ghostex_paths::windows_running_programs::prepare_update(&app_folder)
+        .map_err(|error| {
+            log.line(&format!("Update paused: {error}"));
+            paused()
+        })?;
     let packages = install_root.join("packages");
     fs::create_dir_all(&packages).map_err(|error| {
         fail(format!(
@@ -195,13 +205,13 @@ fn update_existing_install(
         ))
     })?;
 
-    // Update.exe stops what runs from the install folder, but not an ssh tunnel that works in `current`.
-    let app_folder = install_root.join("current");
-    // Terminals and agents stay, also when the installed version is from before Update.exe asked for it.
-    for line in ghostex_paths::windows_running_programs::keep_running(install_root) {
-        log.line(&line);
+    let _tray_paused = pause_tray_helper(install_root, log);
+    if !stop_programs_using(install_root, &app_folder, log, session_guard.is_some()) {
+        log.line("Update paused: a session started during Setup");
+        let mut failure = paused();
+        failure.reopen = (!explicitly_silent).then(|| ghostex_command(install_root, original_args));
+        return Err(failure);
     }
-    stop_programs_using(install_root, &app_folder, log);
 
     // CDXC:PlatformSupport 2027-01-01 WHY:
     // Update.exe opens the earlier Ghostex again when it fails, before Setup has looked for what holds the folder, so the error named ghostex-gpui-runtime.exe as holding it although nothing of Ghostex ran before the update (#3518). Setup passes `--norestart` and opens Ghostex itself: at once after an update, and after a failure only once the card naming the programs is closed.
@@ -224,6 +234,7 @@ fn update_existing_install(
         return Err(failure);
     }
 
+    drop(session_guard);
     // Velopack's own install keeps one full package, the one `current` came from; older ones only take space.
     if let Ok(entries) = fs::read_dir(&packages) {
         for entry in entries.flatten() {
@@ -265,7 +276,7 @@ fn install_over_other_files(
     explicitly_silent: bool,
     log: &SetupLog,
 ) -> Result<(), SetupFailure> {
-    stop_programs_using(install_root, install_root, log);
+    stop_programs_using(install_root, install_root, log, false);
     let aside = aside_path(install_root);
     rename_with_retries(install_root, &aside).map_err(|error| {
         log.line(&format!(
@@ -607,13 +618,28 @@ fn remove_dir_all_with_retries(directory: &Path) -> io::Result<()> {
 }
 
 /// Ends the programs that keep Setup from replacing `replaced` (windows_installer_processes.rs).
-fn stop_programs_using(install_root: &Path, replaced: &Path, log: &SetupLog) {
+fn stop_programs_using(
+    install_root: &Path,
+    replaced: &Path,
+    log: &SetupLog,
+    preserve: bool,
+) -> bool {
     #[cfg(target_os = "windows")]
-    windows_installer_processes::stop_programs_using(install_root, replaced, &|line| {
-        log.line(line);
-    });
+    {
+        windows_installer_processes::stop_programs_using(
+            install_root,
+            replaced,
+            &|line| {
+                log.line(line);
+            },
+            preserve,
+        )
+    }
     #[cfg(not(target_os = "windows"))]
-    let _ = (install_root, replaced, log);
+    {
+        let _ = (install_root, replaced, log, preserve);
+        true
+    }
 }
 
 fn requested_install_root(arguments: &[OsString]) -> Result<PathBuf, String> {

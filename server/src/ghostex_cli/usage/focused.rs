@@ -115,7 +115,9 @@ Commands:
   check                 Ask the app to check for an update now and print the status
   install [--wait]      Download and install the update with the app's own updater, then
                         restart Ghostex there; sessions and their agents keep running
-                        (a portable copy in native Windows ends them).
+                        (portable or cross-drive Windows installs still end them).
+                        If Windows can’t verify that sessions would stay open, the
+                        update pauses. Try install again when your work is done.
                         --wait follows it through the restart and prints how it ended
   auto on|off           Keep this computer up to date: install updates on their own while
                         no agent there is working
