@@ -13691,6 +13691,11 @@
   "{limit} ({used}% used)": "{limit} ({used}% 使用済み)",
   "{model}'s week": "{model} の1週間",
   "{used}, on {computer}": "{used}、{computer}",
+  "Compact coordinators and workers above": "コーディネーターとワーカーを圧縮するサイズ",
+  "The size at which Claude coordinators and their worker threads are compacted, while they work and, with Compact idle chats on, while they sit idle. Larger chats use up your limit faster.\n\nWith Never, Ghostex sets no size and Claude decides by itself, in a 1M chat at about 367K. 400K and 500K let a chat grow past that. Applies to Claude sessions started or resumed after you change it.": "Claude のコーディネーターとそのワーカーを圧縮するサイズです。作業中に適用され、「アイドル状態のチャットを圧縮」がオンならアイドル中にも適用されます。チャットが大きいほど、使用量の上限に早く達します。\n\n「しない」では Ghostex はサイズを指定せず、Claude が自分で判断します（1M のチャットでは約 367K）。400K と 500K では、チャットがそれより大きくなることがあります。変更後に開始または再開した Claude セッションに適用されます。",
+  "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly big workers are compacted: Claude's from the size in Compact coordinators and workers above, other agents' from Compact chats above under For every agent.": "ワーカーがしばらく何もしていないとき、コーディネーターが新しいことを送る前に Ghostex が圧縮します。使用量の節約になります。あなた自身のメッセージが待たされることはありません。\n\n圧縮されるのは大きいワーカーだけです。Claude のワーカーは「コーディネーターとワーカーを圧縮するサイズ」、ほかのエージェントのワーカーは「すべてのエージェント共通」にある「チャットを圧縮するサイズ」以上が対象です。",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.": "このサイズ以上のチャットを、すべてのエージェントで長いチャットとみなします。アイドル状態のチャットは圧縮され、Ghostex は再起動や使用量上限のリセット後にセッションを続行する前に圧縮します。エージェントの行でアイドル時の圧縮に独自のサイズを設定でき、そこでの「継承」はこのサイズに従います。",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction.": "このサイズ以上のチャットを、すべてのエージェントで長いチャットとみなします。アイドル状態のチャットは圧縮され、Ghostex は再起動や使用量上限のリセット後にセッションを続行する前に圧縮します。エージェントの行でアイドル時の圧縮に独自のサイズを設定できます。",
   "A hidden chat needs you": "非表示のチャットが対応を待っています",
   "Show every computer": "すべてのコンピューターを表示",
   "{shown} of {all} computers": "{all} 台中 {shown} 台のコンピューター"

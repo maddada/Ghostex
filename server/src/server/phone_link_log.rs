@@ -60,7 +60,7 @@ impl PhoneLinkEnd {
     }
 }
 
-fn stream_name(mode: EventStreamMode) -> &'static str {
+pub(crate) fn stream_name(mode: EventStreamMode) -> &'static str {
     match mode {
         EventStreamMode::Full => "full",
         EventStreamMode::SessionChat => "sessionChat",

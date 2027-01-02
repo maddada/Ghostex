@@ -322,10 +322,9 @@ fn show_command_inner(args: &[String], shipped_page: bool, says_nothing: bool) -
     if keep_local {
         params["keepLocal"] = Value::Bool(true);
     }
-    // A page with one question goes out as a buttons card (server/src/visual_pages/one_question.rs).
-    // Only a `ghostex` that can say so asks for it.
+    // A bare question needs no page address. Older servers ignore this flag and publish the page.
     if !shipped_page {
-        params["oneQuestionCard"] = Value::Bool(true);
+        params["oneQuestionCardOnly"] = Value::Bool(true);
     }
     // A file on another computer is published here, in the chat of the session that runs this.
     let target = match &computer {
@@ -340,20 +339,20 @@ fn show_command_inner(args: &[String], shipped_page: bool, says_nothing: bool) -
     )?;
     let text = |key: &str| result.get(key).and_then(Value::as_str).unwrap_or_default();
     let (id, page_path) = (text("id"), text("path"));
+    let title = Some(text("title"))
+        .filter(|title| !title.is_empty())
+        .unwrap_or(title.as_str());
+    if let Some(card) = result.get("questionCard") {
+        print_question_card(card, id, title, parsed.flags.truthy("json"));
+        return Ok(());
+    }
     if id.is_empty() || page_path.is_empty() {
         return Err(CliError::Other(
             "gxserver did not return the published page's address. Update Ghostex and try again."
                 .to_string(),
         ));
     }
-    let title = Some(text("title"))
-        .filter(|title| !title.is_empty())
-        .unwrap_or(title.as_str());
     let url = format!("{}{page_path}", target.base_url.trim_end_matches('/'));
-    if let Some(card) = result.get("questionCard") {
-        print_question_card(card, id, title, &url, parsed.flags.truthy("json"));
-        return Ok(());
-    }
     // A Windows path read on another computer (`--computer`) splits on either slash.
     let identity = if computer.is_some() {
         crate::visual_pages::with_forward_slashes_if_windows_path(&path)
@@ -467,6 +466,10 @@ fn show_command_inner(args: &[String], shipped_page: bool, says_nothing: bool) -
             Some(tags) if !tags.is_empty() => format!(",\"assignedTags\":{}", json!(tags)),
             _ => String::new(),
         };
+        let stays_page = result
+            .get("staysPage")
+            .map(|why| format!(",\"staysPage\":{why}"))
+            .unwrap_or_default();
         let retired_json = result
             .get("retired")
             .and_then(Value::as_array)
@@ -490,7 +493,7 @@ fn show_command_inner(args: &[String], shipped_page: bool, says_nothing: bool) -
             .map(|numbers| format!(",\"numbers\":{numbers}"))
             .unwrap_or_default();
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{numbers}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}{adrift}{overlap_hints}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{numbers}{stays_page}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}{adrift}{overlap_hints}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -521,7 +524,7 @@ fn show_command_inner(args: &[String], shipped_page: bool, says_nothing: bool) -
             );
         }
         if let Some(why) = result.get("staysPage").and_then(Value::as_str) {
-            eprintln!("It asks one question, which normally goes out as a card with buttons; this one stays a page: {why}.");
+            eprintln!("This stays a Live page because {why}.");
         }
         if let Some(tags) = assigned_tags.as_deref() {
             eprintln!("Auto-assigned question tags: {}.", tags.join(", "));
@@ -614,7 +617,7 @@ fn show_command_inner(args: &[String], shipped_page: bool, says_nothing: bool) -
 
 /// What the agent is told when its page's one question went out as a buttons card. Nothing goes to
 /// stdout but the JSON it asked for: there is no block to paste.
-fn print_question_card(card: &Value, id: &str, title: &str, url: &str, as_json: bool) {
+fn print_question_card(card: &Value, id: &str, title: &str, as_json: bool) {
     let tag = card["tag"].as_str().unwrap_or_default();
     let answers: Vec<&str> = card["answers"]
         .as_array()
@@ -627,22 +630,17 @@ fn print_question_card(card: &Value, id: &str, title: &str, url: &str, as_json: 
     } else {
         "above your chat box and in the Inbox"
     };
-    let link = if card["linked"] == true {
-        " The card links to the page for the rest."
-    } else {
-        ""
-    };
     let note = format!(
-        "This page asks one question, so the user got it as a card with buttons ({tag}: {}) {place}, and no page card.{link} The answer comes to you as a message, as \"{tag}: <choice>\". Don't ask it again and paste no ```visual block. To take it back: ghostex needs-you drop {tag}.",
+        "The user got this question as a card with buttons ({tag}: {}) {place}. The answer comes to you as a message, as \"{tag}: <choice>\". Don't ask it again and paste no ```visual block. To take it back: ghostex needs-you drop {tag}.",
         answers.join(", ")
     );
     if as_json {
         println!(
             "{}",
-            json!({ "ok": true, "id": id, "title": title, "url": url, "block": "", "questionCard": card, "note": note })
+            json!({ "ok": true, "id": id, "title": title, "block": "", "questionCard": card, "note": note })
         );
     } else {
-        eprintln!("{note}\nThe page itself, without the question: {url}");
+        eprintln!("{note}");
     }
 }
 

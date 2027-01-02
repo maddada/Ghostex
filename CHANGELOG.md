@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Coordinators and their workers have a compaction size of their own.** Pick it in **Settings > Agents > Claude Code**, right below Compact chats above: 100K to 500K, or Never. It starts at 300K, up from 250K, and counts while they work and while they sit idle. A size you saved in **Compact chats above** no longer counts for Claude coordinators and their workers, only for your other chats.
 - **One list for every computer.** The older way with a tab for each computer (**Settings > Sidebar > Computers**, "A tab each") is gone, on the computer and on the phone. If you used it, you now see every computer's projects and Spaces in one list. Click a computer's icon on a project to hide or show its chats there.
 - **Windows: what you write in Notepad after Ctrl+G reaches the agent.** The agent took its text back as soon as Notepad opened, so your changes were lost. It now waits until you close Notepad or its tab, and asks you first when your text there isn't saved.
 - **Windows: Ctrl+G brings Notepad to the front** when a terminal uses this computer's own editor. It opened behind Ghostex before.

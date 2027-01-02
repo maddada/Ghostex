@@ -98,9 +98,12 @@ pub(crate) fn handle_publish_visual_page_http(
                 .collect()
         })
         .unwrap_or_default();
-    // `ghostex show` can say that a page's one question went out as a buttons card (one_question.rs).
+    // Older clients expect a page address on every success. A page requested for
+    // another card or a Finished link also needs an address the reader can open.
     let mut stays_page = String::new();
-    if params.get("oneQuestionCard").and_then(Value::as_bool) == Some(true) {
+    let legacy = params.get("oneQuestionCard") == Some(&Value::Bool(true));
+    let card_only = params.get("oneQuestionCardOnly") == Some(&Value::Bool(true));
+    if (legacy || card_only) && text("about").is_none() && text("purpose").is_none() {
         match super::one_question::publish(
             state,
             caller,
@@ -109,35 +112,28 @@ pub(crate) fn handle_publish_visual_page_http(
             session_ref,
             source,
             &replaces,
+            legacy,
         ) {
             Ok(card) => {
-                if let Some(about) = text("about") {
-                    let _ = super::card_pages::note_made(state, caller, about, &card.id, &title);
-                }
-                if let Some(purpose) =
-                    text("purpose").and_then(crate::coordinators::LinkPurpose::parse)
-                {
-                    super::store::note_page_purpose(&state.paths.root_dir, &card.id, purpose);
-                }
                 crate::telemetry::feature_used("live_page", "one_question_card", Some("cli"));
-                crate::library::note_published(&card.id);
+                let mut payload = json!({
+                    "id": &card.id,
+                    "title": title,
+                    "questionCard": {
+                        "tag": card.tag,
+                        "answers": card.answers,
+                        "coordinator": card.coordinator,
+                        "linked": false,
+                    },
+                });
+                if legacy {
+                    crate::library::note_published(&card.id);
+                    payload["path"] = json!(format!("{VISUAL_PAGE_ROUTE_PREFIX}{}", card.id));
+                }
                 return routed_json(
                     Some(endpoint_path),
                     StatusCode::OK,
-                    rpc_success(
-                        request_id,
-                        json!({
-                            "id": &card.id,
-                            "title": title,
-                            "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{}", card.id),
-                            "questionCard": {
-                                "tag": card.tag,
-                                "answers": card.answers,
-                                "coordinator": card.coordinator,
-                                "linked": card.linked,
-                            },
-                        }),
-                    ),
+                    rpc_success(request_id, payload),
                 );
             }
             Err(why) => stays_page = why,

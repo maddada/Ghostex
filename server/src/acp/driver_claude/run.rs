@@ -452,6 +452,13 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     ep.ack(id, true, snap, None);
                 }
                 "abort" => {
+                    if params["pauseHeld"] == true {
+                        state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .unrecorded
+                            .prevent_replay();
+                    }
                     let outcome = stop_claude_turn_or_kill(
                         &mut proc,
                         &state,

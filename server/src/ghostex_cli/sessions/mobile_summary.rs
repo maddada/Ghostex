@@ -51,18 +51,33 @@ pub(super) fn fetch_session_list_result(
         .cloned()
         .unwrap_or_default();
     if write_cache {
-        let mut cache = Map::new();
-        cache.insert(
-            "createdAt".to_string(),
-            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
-        );
-        insert_present(&mut cache, "revision", result.get("revision"));
-        cache.insert("sessions".to_string(), Value::Array(sessions.clone()));
-        selector::write_session_alias_cache(&Value::Object(cache));
+        write_alias_cache(sessions.clone(), result.get("revision"));
     }
     let mut merged = result.as_object().cloned().unwrap_or_default();
     merged.insert("sessions".to_string(), Value::Array(sessions));
     Ok(Value::Object(merged))
+}
+
+fn write_alias_cache(sessions: Vec<Value>, revision: Option<&Value>) {
+    let mut cache = Map::new();
+    cache.insert(
+        "createdAt".to_string(),
+        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+    );
+    insert_present(&mut cache, "revision", revision);
+    cache.insert("sessions".to_string(), Value::Array(sessions));
+    selector::write_session_alias_cache(&Value::Object(cache));
+}
+
+/// Keeps which session each number of this list stands for, as every list the CLI prints does.
+/// Only that: it is all a selector reads back from the file.
+pub(super) fn note_session_aliases(sessions: &[Value], revision: Option<&Value>) {
+    let aliases = sessions
+        .iter()
+        .filter(|session| session.get("alias").is_some())
+        .map(|session| json!({ "alias": session["alias"], "sessionId": session["sessionId"] }))
+        .collect();
+    write_alias_cache(aliases, revision);
 }
 
 /// `settings` is the computer's settings file, which carries the two session-links choices the

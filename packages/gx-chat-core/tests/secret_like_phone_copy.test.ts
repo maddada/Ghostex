@@ -2,9 +2,8 @@
  * The phone's copy of the key rule (`apps/mobile/app/src/chat/rust/secretLike.ts`) against the strings the core's rule
  * is checked against (`fixtures/secret_like.json`, read by `secret_like.rs`'s unit test), so the two copies agree.
  *
- * The phone keeps no tests of its own (#557, the user: "remove all phone tests"), so its copy is checked here. It is
- * loaded with Node's type stripping rather than through Vite, whose TypeScript transform looks up the phone's
- * `tsconfig.json` (`extends: expo/tsconfig.base`) and cannot resolve it from the repository root.
+ * Load the phone code outside Vite. Its TypeScript transform would look up the phone's Expo tsconfig,
+ * which is unavailable when the root suite runs without the mobile dependencies.
  */
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
@@ -67,20 +66,36 @@ test('the phone copy flags what the core flags', async () => {
 });
 
 test('a complete key gets one private offer and cannot enter a phone SSH command', async () => {
-  const load = async (name: string) => {
-    const source = readFileSync(path.join(here, '../../../apps/mobile/app/src/chat/rust', name), 'utf8');
-    // Only call pure functions. Leave native device dependencies out of the Node process.
-    const { transform } = await import('esbuild');
-    const { code: js } = await transform(source.replace(/^import .*;$/gm, ''), { loader: 'ts', format: 'esm' });
-    return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
-  };
-  const { privatePaste } = await load('secretLike.ts');
+  // Bundle only the pure exports and their local helpers. Let esbuild parse even multiline
+  // imports and drop unused device dependencies. A dependency the functions need stays visible.
+  const { build } = await import('esbuild');
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `export { privatePaste } from './secretLike.ts';
+                 export { sessionChatRpcCommand } from './transport.ts';`,
+      resolveDir: path.join(here, '../../../apps/mobile/app/src/chat/rust'),
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    tsconfigRaw: {},
+    plugins: [{
+      name: 'phone-device-dependencies',
+      setup(build) {
+        build.onResolve({ filter: /.*/ }, ({ path, importer }) => {
+          if (importer !== '<stdin>') return { path, external: true, sideEffects: false };
+        });
+      },
+    }],
+  });
+  const { privatePaste, sessionChatRpcCommand } = await import(
+    `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
+  );
   const marker = joined('ghp_{}Invented707{}Marker123456789');
   expect(privatePaste(marker)).toBe(true);
   expect(privatePaste('-----BEGIN PRIVATE ' + 'KEY-----\ndemo\n-----END PRIVATE KEY-----')).toBe(true);
   expect(privatePaste('https://example.org/' + marker)).toBe(false);
   expect(privatePaste('ordinary text')).toBe(false);
-  const { sessionChatRpcCommand } = await load('transport.ts');
   for (const type of ['attach', 'save']) {
     expect(() => sessionChatRpcCommand('answerSecretRequest', { answer: { type, secret: marker } })).toThrow(
       'This request needs a private chat link.'
