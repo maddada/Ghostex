@@ -1,30 +1,24 @@
 {
   "pictures": [
     {
-      "file": "1-open-chats.webp",
-      "title": "See which chats are open",
-      "text": "In Ghostex Flow, a small dot stands left of every chat that is open as a pane."
+      "file": "1-edit-space.webp",
+      "title": "Choose what a Space can use",
+      "text": "Right-click a Space and choose Edit Space to manage its accounts, connectors and browser."
     },
     {
-      "file": "2-queue.webp",
-      "title": "Queue a message you just sent",
-      "text": "While the agent works, the clock beside your message, or Tab, lets it wait until the reply is done."
+      "file": "2-next-message.webp",
+      "title": "See which message goes next",
+      "text": "The next message sits above the chat box, and clicking the queue count opens the full list."
     },
     {
-      "file": "3-reopen-tab.webp",
-      "title": "Reopen a closed browser tab",
-      "text": "Right-click a browser tab for Reopen tab and Duplicate."
-    },
-    {
-      "file": "4-keep-for-later.webp",
-      "title": "Keep a suggestion for later",
-      "text": "The pause button on a suggestion in the Inbox puts it in the chat's queue, where it waits until you send it."
-    },
-    {
-      "file": "5-models.webp",
-      "title": "Several models for a kind of work",
-      "text": "A coordinator starts a thread on the first one with room."
+      "file": "3-chat-id.webp",
+      "title": "Find a chat by ID",
+      "text": "Turn on Show short session IDs in Settings > Sidebar > Power User Flags, then search for the full code."
     }
   ],
-  "summary": []
+  "summary": [
+    "**Share a Live page.** Open Share to create a link, save a file or copy a reference for an agent.",
+    "**Check your account limits.** In Settings > Accounts, click the reset count to see what each reset clears and when it expires.",
+    "**Check sign-ins across computers.** Open Manage on an account to see when each sign-in ends."
+  ]
 }

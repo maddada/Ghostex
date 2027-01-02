@@ -460,14 +460,6 @@ pub(super) fn thread_stuck_since(project_id: &str, session_id: &str) -> Option<i
     quiet_of(QuietOwner::Threads).map(|quiet| quiet.quiet_since)
 }
 
-pub(super) fn any_session_stuck() -> bool {
-    quiet_maps().lock().is_ok_and(|maps| {
-        maps.values()
-            .flat_map(HashMap::values)
-            .any(|quiet| quiet.stuck)
-    })
-}
-
 /// Since when a stuck session has shown no output; `None` while it is not stuck.
 pub fn session_stuck_since(project_id: &str, session_id: &str) -> Option<i64> {
     session_quiet(project_id, session_id)

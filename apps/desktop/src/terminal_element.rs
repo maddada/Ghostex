@@ -409,6 +409,8 @@ pub enum TerminalViewEvent {
     EscapePressed,
     FirstPromptTitleGenerationCancelRequested,
     PromptEditorShortcutRequested,
+    /// Plain Ctrl+G went to the program in the terminal, which may open its editor now. Windows only.
+    PromptEditorKeySent,
     FocusChanged {
         focused: bool,
     },
@@ -1889,6 +1891,18 @@ impl TerminalView {
         */
         if keystroke.key == "escape" && !modifiers.modified() && self.marked_text.is_none() {
             cx.emit(TerminalViewEvent::EscapePressed);
+        }
+        // On Windows and Linux Ghostex's own shortcut is Ctrl+Shift+G, and a terminal keeps Ctrl+G.
+        if cfg!(target_os = "windows")
+            && accepted
+            && !event.is_held
+            && keystroke.key == "g"
+            && modifiers.control
+            && !modifiers.shift
+            && !modifiers.alt
+            && !modifiers.platform
+        {
+            cx.emit(TerminalViewEvent::PromptEditorKeySent);
         }
         if keystroke.key == "tab"
             || (keystroke.key == "enter" && modifiers.shift)

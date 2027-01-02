@@ -1,5 +1,7 @@
 mod prompt;
 mod support;
+#[cfg(windows)]
+mod windows_notepad;
 pub use prompt::prompt_editor_command;
 use prompt::*;
 use support::*;
@@ -206,9 +208,10 @@ fn floating_monaco_editor_command_with_trace(
                 ghostex_editor_unavailable_message(Some(&error.message))
             );
             let editor_command = machine_prompt_editor_command_from_environment();
-            run_editor_inline(
+            run_machine_editor(
                 &machine_editor_args(&editor_command, &resolved_file_path),
                 &cwd,
+                &resolved_file_path,
             )
             .map(|_| None)
         }
@@ -1387,6 +1390,35 @@ fn ghostex_cli_repo_root_from_cli_dir(cli_dir: &Path) -> Option<PathBuf> {
 // ---------------------------------------------------------------------------
 // Inline editor execution.
 // ---------------------------------------------------------------------------
+
+#[cfg(not(windows))]
+fn run_machine_editor(command_args: &[String], cwd: &Path, _file_path: &str) -> CliResult<()> {
+    run_editor_inline(command_args, cwd)
+}
+
+#[cfg(windows)]
+fn run_machine_editor(command_args: &[String], cwd: &Path, file_path: &str) -> CliResult<()> {
+    use windows_notepad::Ended;
+    let failed = |error: std::io::Error| CliError::Other(format!("The editor: {error}"));
+    let status = match windows_notepad::run(command_args, cwd, Path::new(file_path))
+        .map_err(failed)?
+    {
+        Ended::With(status) => status,
+        // A new run, because the app brings forward only what a run started after the key opens.
+        Ended::OpenAgain => Command::new(std::env::current_exe().map_err(failed)?)
+            .args(["prompt-editor", file_path])
+            .current_dir(cwd)
+            .status()
+            .map_err(failed)?,
+        Ended::NotSaved => {
+            return Err(CliError::Other(
+                "Notepad was closed, but what you wrote is not saved in the file. Open the file again to save it.".to_string(),
+            ));
+        }
+    };
+    crate::ghostex_cli::set_exit_code(status.code().unwrap_or(0));
+    Ok(())
+}
 
 fn run_editor_inline(command_args: &[String], cwd: &Path) -> CliResult<()> {
     let Some((program, program_args)) = command_args.split_first() else {

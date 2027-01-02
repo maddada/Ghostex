@@ -3,7 +3,10 @@
 //! logo with the two usage figures), `AccountTitlebarStar`, `CopyCommand`, and Hide emails
 //! (`AccountText`).
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::{SizedButtonVariant, settings_square_button, tooltip_text};
+use super::super::super::fields::{
+    ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, SizedButtonVariant, settings_icon,
+    settings_square_button, tooltip_text,
+};
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, UsageWindow, mask_account_text};
 use gpui::prelude::FluentBuilder as _;
@@ -460,4 +463,65 @@ pub(super) fn text_width(text: &str, size: f32, window: &Window) -> f32 {
             .shape_line(text, px(size), &[run], None)
             .width,
     )
+}
+
+/// A row that opens what stands under it: its words, and a chevron at the right edge. The whole row
+/// is the button.
+pub(super) fn fold_row<V: 'static>(
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    open: bool,
+    title: String,
+    detail: Option<String>,
+    toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let hover = hsla(p.raised_hover);
+    h_flex()
+        .id(id.into())
+        .w_full()
+        .min_h(px(ROW_MIN_HEIGHT))
+        .px(px(ROW_PADDING_X))
+        .py(px(ROW_PADDING_Y))
+        .gap(px(12.0))
+        .items_center()
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .role(gpui::Role::Button)
+        .aria_label(title.clone())
+        .on_bound_press(bind_press(cx, toggle))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .line_height(px(18.9))
+                        .text_color(hsla(p.foreground))
+                        .child(title),
+                )
+                .children(detail.map(|detail| {
+                    div()
+                        .min_w_0()
+                        .text_size(px(13.0))
+                        .line_height(px(18.2))
+                        .text_color(hsla(p.muted))
+                        .child(detail)
+                })),
+        )
+        .child(
+            settings_icon(
+                if open {
+                    "modals/settings/chevron-down.svg"
+                } else {
+                    "modals/settings/chevron-right.svg"
+                },
+                16.0,
+                p.muted,
+            )
+            .flex_shrink_0(),
+        )
+        .into_any_element()
 }

@@ -674,6 +674,20 @@ pub(crate) fn setting_row<V: SettingsPage>(
     control: impl Into<RowControl>,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    setting_row_with_aside(p, id, spec, on_reset, None, control, cx)
+}
+
+/// [`setting_row`] for a wide row that also has a control at the right end of its label line (the
+/// button that adds to the list below).
+pub(crate) fn setting_row_with_aside<V: SettingsPage>(
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    spec: RowSpec,
+    on_reset: Option<PageAction<V>>,
+    aside: Option<AnyElement>,
+    control: impl Into<RowControl>,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let on_reset = on_reset
         .filter(|_| spec.modified)
         .map(|on_reset| bind_press_rc(cx, on_reset));
@@ -689,6 +703,7 @@ pub(crate) fn setting_row<V: SettingsPage>(
         id,
         spec,
         on_reset,
+        aside,
         control.element,
         control.toggle,
         from_primary,
@@ -702,7 +717,7 @@ pub(crate) fn editor_row(
     spec: RowSpec,
     control: AnyElement,
 ) -> AnyElement {
-    setting_row_bound(p, id.into(), spec, None, control, None, None)
+    setting_row_bound(p, id.into(), spec, None, None, control, None, None)
 }
 
 /// For a private editor switch row that toggles from a click anywhere on the row.
@@ -717,6 +732,7 @@ pub(crate) fn editor_switch_row(
         p,
         id.into(),
         spec,
+        None,
         None,
         control.element,
         control.toggle,
@@ -760,11 +776,13 @@ pub(crate) fn control_lane_width(p: &SettingsPalette) -> f32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn setting_row_bound(
     p: &SettingsPalette,
     id: SharedString,
     mut spec: RowSpec,
     on_reset: Option<BoundPress>,
+    aside: Option<AnyElement>,
     control: AnyElement,
     toggle: Option<super::super::super::native_modal_kit::RowToggle>,
     from_primary: Option<super::primary_line::FollowedMarker>,
@@ -792,6 +810,15 @@ fn setting_row_bound(
     } else {
         control
     };
+    let aside = aside.map(|aside| {
+        if spec.coming.is_some() {
+            skeleton(p, aside).into_any_element()
+        } else if read_only {
+            div().opacity(0.4).child(aside).into_any_element()
+        } else {
+            aside
+        }
+    });
     let group: SharedString = format!("settings-row-{id}").into();
     let tooltip = spec.tooltip_text();
     let words = spec.label_in(ghostex_i18n::language());
@@ -997,6 +1024,16 @@ fn setting_row_bound(
             row.hover(move |this| this.bg(hsla(wash)))
         });
     if spec.wide {
+        let text = match aside {
+            Some(aside) => h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(CONTROL_GAP))
+                .child(text)
+                .child(held(div().flex_shrink_0().child(aside)))
+                .into_any_element(),
+            None => text,
+        };
         row.flex_col()
             .items_stretch()
             .gap(px(10.0))
@@ -1302,7 +1339,7 @@ pub(crate) fn settings_list_item(
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, status, icon, title, detail, controls, false)
+    list_item(p, status, icon, LOGO_ROOM, title, detail, controls, false)
 }
 
 /// [`settings_list_item`] whose detail wraps onto as many lines as it needs instead of one
@@ -1314,7 +1351,16 @@ pub(crate) fn settings_list_item_wrapped(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, None, None, title, Some(detail), controls, true)
+    list_item(
+        p,
+        None,
+        None,
+        LOGO_ROOM,
+        title,
+        Some(detail),
+        controls,
+        true,
+    )
 }
 
 /// [`settings_list_item_wrapped`] with a status dot (Settings > Connectors' Executor CLI rows,
@@ -1326,7 +1372,16 @@ pub(crate) fn settings_list_item_wrapped_with_status(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, Some(status), None, title, Some(detail), controls, true)
+    list_item(
+        p,
+        Some(status),
+        None,
+        LOGO_ROOM,
+        title,
+        Some(detail),
+        controls,
+        true,
+    )
 }
 
 /// [`settings_list_item_wrapped`] with a leading icon (Settings > Accounts' Claude Swap and
@@ -1338,7 +1393,42 @@ pub(crate) fn settings_list_item_wrapped_with_icon(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, None, Some(icon), title, Some(detail), controls, true)
+    list_item(
+        p,
+        None,
+        Some(icon),
+        LOGO_ROOM,
+        title,
+        Some(detail),
+        controls,
+        true,
+    )
+}
+
+/// The width a row keeps for its icon, and the gap after it: an account's or a program's logo.
+const LOGO_ROOM: (f32, f32) = (LIST_ITEM_ICON, ROW_GAP);
+/// The same for a small line icon.
+pub(super) const SMALL_ICON_ROOM: (f32, f32) = (24.0, 12.0);
+
+/// [`settings_list_item_wrapped_with_icon`] for a small line icon, which stands where
+/// [`super::settings_open_row`] has its own, so both kinds of rows line up in one card.
+pub(crate) fn settings_small_icon_item(
+    p: &SettingsPalette,
+    icon: AnyElement,
+    title: impl IntoElement + 'static,
+    detail: Option<AnyElement>,
+    controls: Option<AnyElement>,
+) -> AnyElement {
+    list_item(
+        p,
+        None,
+        Some(icon),
+        SMALL_ICON_ROOM,
+        title,
+        detail,
+        controls,
+        true,
+    )
 }
 
 /// A title written in the code is Ghostex's own and asks for its translation here. A `String` or a
@@ -1351,10 +1441,12 @@ fn list_item_title(title: impl IntoElement + 'static) -> AnyElement {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
     icon: Option<AnyElement>,
+    (icon_width, icon_gap): (f32, f32),
     title: impl IntoElement + 'static,
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
@@ -1362,7 +1454,7 @@ fn list_item(
 ) -> AnyElement {
     let title = list_item_title(title);
     let leading = status.map_or(0.0, |_| LIST_ITEM_DOT + ROW_GAP)
-        + icon.as_ref().map_or(0.0, |_| LIST_ITEM_ICON + ROW_GAP);
+        + icon.as_ref().map_or(0.0, |_| icon_width + icon_gap);
     h_flex()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
@@ -1379,7 +1471,7 @@ fn list_item(
                 .flex_1()
                 .flex_basis(px(LIST_ITEM_TEXT_ROOM + leading))
                 .min_w_0()
-                .gap(px(ROW_GAP))
+                .gap(px(if icon.is_some() { icon_gap } else { ROW_GAP }))
                 .items_center()
                 .children(status.map(|status| {
                     div()
@@ -1391,7 +1483,7 @@ fn list_item(
                 .children(icon.map(|icon| {
                     div()
                         .flex_shrink_0()
-                        .size(px(LIST_ITEM_ICON))
+                        .size(px(icon_width))
                         .flex()
                         .items_center()
                         .justify_center()

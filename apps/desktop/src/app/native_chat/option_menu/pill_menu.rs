@@ -102,6 +102,7 @@ impl ChatOptionMenuPanel {
 fn list_scrolls(id: &str) -> bool {
     id == crate::app::native_chat::relayed_approval::APPROVALS_MENU
         || id == crate::app::native_chat::chat_pills::SIDE_CHATS_PILL
+        || id == crate::app::native_chat::queue::QUEUE_MENU
         || matches!(id, "threads" | "tasks" | "subagents")
 }
 
