@@ -4,7 +4,12 @@
 //! CDXC:SessionChat 2027-01-02 DECISION:
 //! Asked whether the old page should stay on screen until the next one is ready, after every row of Chat Resources and every press of Previous or Next left the screen without a page for about half a second to a second, the user said: "do it now fix this". Each page had a window of its own, and the old one closed before the new one had loaded.
 
-use super::*;
+use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
+use ghostex_gx_chat_core::PageStep;
+use gpui::{
+    App, Context, Entity, InteractiveElement as _, ParentElement as _, Styled as _, Window, div,
+};
+use std::time::{Duration, Instant};
 
 /// How long a page that has its HTML may take to paint before it is shown all the same.
 const PAINTS_WITHIN: Duration = Duration::from_millis(700);

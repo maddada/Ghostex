@@ -791,6 +791,7 @@ impl GhostexGpuiApp {
         let url = match command {
             VisualPageModalCommand::TabChanged
             | VisualPageModalCommand::Step { .. }
+            | VisualPageModalCommand::Arrived
             | VisualPageModalCommand::MovePlace
             | VisualPageModalCommand::KeepOpen { .. }
             | VisualPageModalCommand::Zoomed { .. }
