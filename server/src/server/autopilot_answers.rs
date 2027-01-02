@@ -841,10 +841,21 @@ pub(super) fn waiting_card_taken_back(
     session: &Value,
     key: &(String, String),
 ) -> bool {
-    let Ok(stored) = crate::acp::waiting_request::decision_prompt_setting(&key.0, &key.1, session)
-    else {
-        return false;
-    };
+    waiting_card(state, session, key)
+        .ok()
+        .flatten()
+        .is_some_and(|fingerprint| crate::autopilot::card::taken_back(&key.0, &key.1, &fingerprint))
+}
+
+/// BLOCKING. The card that waits in this session, named as `decide_prompt` names it; `Err` when a
+/// Native chat's host doesn't say.
+pub(super) fn waiting_card(
+    state: &super::AppState,
+    session: &Value,
+    key: &(String, String),
+) -> Result<Option<String>, ()> {
+    let stored = crate::acp::waiting_request::decision_prompt_setting(&key.0, &key.1, session)
+        .map_err(|_| ())?;
     let read_only_thread = crate::coordinators::is_read_only_thread(
         session.get("runtimeSettings").and_then(Value::as_object),
     );
@@ -863,14 +874,13 @@ pub(super) fn waiting_card_taken_back(
         .pointer("/runtimeSettings/sessionChatOpenQuestions/count")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    card_fingerprint(
+    Ok(card_fingerprint(
         stored.as_deref(),
         notice.as_ref(),
         plan_notice.as_ref(),
         open_forms,
         session,
-    )
-    .is_some_and(|fingerprint| crate::autopilot::card::taken_back(&key.0, &key.1, &fingerprint))
+    ))
 }
 
 fn fingerprint(text: &str) -> String {

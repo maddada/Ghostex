@@ -24,6 +24,8 @@ const LOOP_REPEATS: usize = 3;
 /// Failures in Autopilot's log for one session within the hour that count.
 const FAILURES: usize = 2;
 const HOUR_MS: i64 = 60 * 60 * 1000;
+/// A background job that runs this long after the session's last words gets a look.
+const LONG_JOB_MS: i64 = 6 * HOUR_MS;
 
 /// What the rules already know about one covered session.
 pub(super) struct Look<'a> {
@@ -42,6 +44,8 @@ pub(super) struct Look<'a> {
     pub carry_on_failed: Option<(i64, bool)>,
     /// When the background job it waits on was last seen running.
     pub job_ran_at: Option<i64>,
+    /// What the supervisor's last look came to.
+    pub watched: Option<&'a crate::autopilot::Watched>,
 }
 
 /// What Autopilot's log says about one session in the last hour.
@@ -55,6 +59,8 @@ pub(super) struct History {
     pub judged_at: Option<i64>,
     /// When it last called it fine or left it for the user, with nothing decided since.
     pub settled_at: Option<i64>,
+    /// When starting its ended chat again failed, which the rules try only once.
+    pub restart_failed_at: Option<i64>,
 }
 
 /// What Autopilot's log says by session: tries and decisions of the last hour, and the supervisor's
@@ -91,6 +97,9 @@ pub(super) fn recent_history(state: &AppState, now: i64) -> HashMap<SessionKey, 
         } else if recent && seen.judged_at.is_none() {
             seen.failures += 1;
             seen.failed_at = seen.failed_at.or(Some(at));
+            if entry.rule == "ended" {
+                seen.restart_failed_at = seen.restart_failed_at.or(Some(at));
+            }
         }
     }
     history
@@ -116,7 +125,9 @@ pub(super) fn look(
                 .filter_map(|message| message.timestamp)
                 .max()
         });
-    // The supervisor already looked at it: again only once something changed since.
+    // The supervisor already looked at it: again only once something changed since, or at the time
+    // it named.
+    let mut waited_for = None;
     if let Some(looked_at) = history.settled_at.max(history.judged_at) {
         // What the rules did or gave up on counts too: a session called fine while its command ran
         // may hang after that without writing a word.
@@ -126,6 +137,7 @@ pub(super) fn look(
             look.parked_at,
             look.capped.map(|(_, at, _)| at),
             history.failed_at.filter(|_| history.failures >= FAILURES),
+            history.restart_failed_at,
         ]
         .into_iter()
         .flatten()
@@ -136,7 +148,11 @@ pub(super) fn look(
             None => history.judged_at.is_none(),
         };
         if !rules_since && !wrote_since {
-            return None;
+            // The record is written right after the decision is logged, never before it.
+            waited_for = look.watched.filter(|watched| {
+                watched.at_ms >= looked_at && watched.look_again_ms.is_some_and(|at| now >= at)
+            });
+            waited_for?;
         }
     }
     let failures = history.failures;
@@ -154,6 +170,13 @@ pub(super) fn look(
     {
         return Some(why(
             &format!("Autopilot reached its hourly limit for {rule} on it."),
+            look.gate,
+            look.session,
+        ));
+    }
+    if history.restart_failed_at.is_some() {
+        return Some(why(
+            "Its chat ended, and starting it again failed.",
             look.gate,
             look.session,
         ));
@@ -229,25 +252,48 @@ pub(super) fn look(
     }
     // "I wait on …" with nothing running, for longer than a check-up after the rules' own reminder
     // was due: that one comes an idle round after its words or its job's end.
-    if !working {
+    if let Some(said_at) = newest_words.filter(|_| !working) {
         let last = words.last().map(|(text, _)| text.as_str());
-        let said_at = newest_words?;
         let waits_since = said_at.max(look.job_ran_at.unwrap_or(said_at));
-        if now - waits_since >= period_ms + crate::coordinators::idle_round_ms()
-            && crate::coordinators::session_idle_reason(look.session, last, false, look.idle_path)
-                == Some(IdleWaitReason::SaidWaiting)
-        {
-            return Some(why(
-                &format!(
-                    "It said it waits on something {} ago, and nothing of it is running.",
-                    minutes(now - said_at)
-                ),
-                look.gate,
-                look.session,
-            ));
+        let quiet = now - waits_since >= period_ms + crate::coordinators::idle_round_ms();
+        // A job that never ends holds the session for good, and no rule ends it.
+        let long = now - said_at >= crate::coordinators::test_scaled(LONG_JOB_MS);
+        if quiet || long {
+            let reason =
+                crate::coordinators::session_idle_reason(look.session, last, false, look.idle_path);
+            if quiet && reason == Some(IdleWaitReason::SaidWaiting) {
+                return Some(why(
+                    &format!(
+                        "It said it waits on something {} ago, and nothing of it is running.",
+                        minutes(now - said_at)
+                    ),
+                    look.gate,
+                    look.session,
+                ));
+            }
+            if long && reason == Some(IdleWaitReason::JobRunning) {
+                return Some(why(
+                    &format!(
+                        "Its background job still runs, {} after its last words.",
+                        minutes(now - said_at)
+                    ),
+                    look.gate,
+                    look.session,
+                ));
+            }
         }
     }
-    None
+    let watched = waited_for?;
+    let (reason, last) = why(
+        &format!(
+            "You said {} ago to look again now, and nothing changed since.",
+            minutes(now - watched.at_ms)
+        ),
+        look.gate,
+        look.session,
+    );
+    let noted = super::autopilot_judge::quoted("You noted then", &watched.note);
+    Some((reason, format!("{noted}\n\n{last}")))
 }
 
 /// The reason with the session's last words as the detail.
