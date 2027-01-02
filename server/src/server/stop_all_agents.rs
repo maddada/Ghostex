@@ -222,7 +222,7 @@ fn targets(state: &AppState) -> Result<(Vec<Target>, Vec<String>), DomainStateEr
     Ok((targets, failed))
 }
 
-async fn current(state: &AppState, target: &Target, wait: bool) -> Option<Value> {
+async fn current(state: &AppState, target: &Target) -> Option<Value> {
     let (state, project, session) = (
         state.clone(),
         target.project.clone(),
@@ -231,17 +231,44 @@ async fn current(state: &AppState, target: &Target, wait: bool) -> Option<Value>
     blocking_section(move || {
         let db = open_gxserver_database(&state.paths).ok()?;
         let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let row = repo.get_session(&project, &session).ok()??;
-        if wait {
-            let name = crate::zmx::provider_zmx_session_name(&row).ok()?;
-            drop(db);
-            crate::zmx::wait_for_pending_teardown(&name);
-            let db = open_gxserver_database(&state.paths).ok()?;
-            return DomainRepository::new(&db, state.metadata.server_id.as_str())
-                .get_session(&project, &session)
-                .ok()?;
+        repo.get_session(&project, &session).ok()?
+    })
+    .await
+}
+
+// A Native host can outlive the daemon's teardown, especially when force
+// ends a frozen host's shell. Do not release the hold while it is exiting.
+async fn stopped_after_teardown(state: &AppState, target: &Target, row: &Value) -> bool {
+    let Ok(name) = crate::zmx::provider_zmx_session_name(row) else {
+        return false;
+    };
+    let (state, project, session) = (
+        state.clone(),
+        target.project.clone(),
+        target.session.clone(),
+    );
+    blocking_section(move || {
+        crate::zmx::wait_for_pending_teardown(&name);
+        let Ok(db) = open_gxserver_database(&state.paths) else {
+            return false;
+        };
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let Ok(Some(row)) = repo.get_session(&project, &session) else {
+                return false;
+            };
+            if row["lifecycleState"] != "sleeping" || !row["providerState"]["killError"].is_null() {
+                return false;
+            }
+            if !crate::zmx::sleeping_row_still_runs(&row) {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        Some(row)
     })
     .await
 }
@@ -308,7 +335,7 @@ async fn interrupt(state: &AppState, target: &Target, row: &Value) -> bool {
 
 async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
     let body = target.body();
-    let Some(initial) = current(state, target, false).await else {
+    let Some(initial) = current(state, target).await else {
         return false;
     };
     if !local_agent(&initial) || !held(&initial) {
@@ -324,7 +351,7 @@ async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while tokio::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            let Some(row) = current(state, target, false).await else {
+            let Some(row) = current(state, target).await else {
                 return false;
             };
             if !working(&row).await {
@@ -332,7 +359,7 @@ async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
             }
         }
     }
-    let Some(row) = current(state, target, false).await else {
+    let Some(row) = current(state, target).await else {
         return false;
     };
     if !local_agent(&row) || !held(&row) {
@@ -352,11 +379,7 @@ async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
     if !slept.response.status().is_success() {
         return false;
     }
-    current(state, target, true).await.is_some_and(|row| {
-        row["lifecycleState"] == "sleeping"
-            && row["providerState"]["killError"].is_null()
-            && !crate::zmx::sleeping_row_still_runs(&row)
-    })
+    stopped_after_teardown(state, target, &row).await
 }
 
 /// CDXC:SessionSleep 2027-01-02 DECISION:
