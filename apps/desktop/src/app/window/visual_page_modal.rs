@@ -62,6 +62,7 @@ use crate::app::helpers::web_runtime::{
 use crate::app::helpers::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
 use crate::app::render::web_runtime_prompt::web_runtime_details_button_label;
+use crate::app::screenshot_mode::masked_string;
 use crate::*;
 use ghostex_gx_chat_core::PageStep;
 use gpui::{
@@ -1198,6 +1199,26 @@ impl GpuiVisualPageModalWindow {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key == "tab"
+            && !modifiers.control
+            && !modifiers.platform
+            && !modifiers.alt
+            && self.more_menu.is_none()
+            && self.surface.is_none()
+            && self.error.is_none()
+            && (matches!(web_runtime_state(), WebRuntimeState::Failed { .. })
+                || web_runtime_download_failure().is_some())
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            return;
+        }
         if event.keystroke.key == "escape" {
             window.prevent_default();
             cx.stop_propagation();
@@ -1655,6 +1676,22 @@ impl Render for GpuiVisualPageModalWindow {
         );
         let beside = self.beside();
         let edge = page_resize_edge(beside);
+        let runtime_button = |id: &'static str, label: &'static str| {
+            let label = ghostex_i18n::tr(label);
+            div()
+                .id(id)
+                .tab_index(0)
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(hsla(p.foreground))
+                .underline()
+                .hover(|this| this.opacity(0.8))
+                .focus_visible(move |this| this.shadow(ui_focus_ring(p.focus_border)))
+                .child(label)
+        };
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1689,30 +1726,26 @@ impl Render for GpuiVisualPageModalWindow {
                                 ghostex_i18n::tr(web_runtime_download_failure_line(failure)),
                             ))
                             .child(
-                                div()
-                                    .id("visual-page-web-runtime-try-again")
-                                    .cursor_pointer()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(hsla(p.foreground))
-                                    .underline()
-                                    .hover(|this| this.opacity(0.8))
-                                    .child(ghostex_i18n::tr(web_runtime_try_again_label(failure)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                runtime_button(
+                                    "visual-page-web-runtime-try-again",
+                                    web_runtime_try_again_label(failure),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.focus_handle.focus(window, cx);
                                         (this.host)(
                                             VisualPageModalCommand::TryWebRuntimeDownloadAgain,
                                             cx,
                                         )
-                                    })),
+                                    },
+                                )),
                             ),
                     ),
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
                     // The runtime failed to start: its plain notice, and the exact reason only
                     // behind Details (CDXC decision 2026-11-03: raw output only behind Details).
                     None => match web_runtime_state() {
-                        WebRuntimeState::Unavailable(notice) => {
-                            this.child(crate::app::screenshot_mode::masked_string(notice))
-                        }
+                        WebRuntimeState::Unavailable(notice) => this.child(masked_string(notice)),
                         WebRuntimeState::Failed { reason, details } => {
                             let shown = self.runtime_details_shown;
                             this.child(
@@ -1721,43 +1754,36 @@ impl Render for GpuiVisualPageModalWindow {
                                     .gap(px(6.0))
                                     .px(px(28.0))
                                     .text_center()
-                                    .child(crate::app::screenshot_mode::masked_string(
-                                        reason.notice(),
-                                    ))
+                                    .child(masked_string(reason.notice()))
                                     .when(reason.can_retry(), |this| {
                                         this.child(
-                                            div()
-                                                .id("visual-page-web-runtime-retry")
-                                                .cursor_pointer()
-                                                .text_color(hsla(p.foreground))
-                                                .underline()
-                                                .hover(|this| this.opacity(0.8))
-                                                .child(ghostex_i18n::tr("Retry"))
-                                                .on_click(cx.listener(|this, _, _, cx| {
+                                            runtime_button(
+                                                "visual-page-web-runtime-retry",
+                                                "Retry",
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
+                                                    this.focus_handle.focus(window, cx);
                                                     (this.host)(
                                                         VisualPageModalCommand::RetryWebRuntime,
                                                         cx,
                                                     )
-                                                })),
+                                                }),
+                                            ),
                                         )
                                     })
                                     .child(
-                                        div()
-                                            .id("visual-page-web-runtime-details")
-                                            .cursor_pointer()
-                                            .text_size(px(12.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(hsla(p.foreground))
-                                            .underline()
-                                            .hover(|this| this.opacity(0.8))
-                                            .child(ghostex_i18n::tr(
-                                                web_runtime_details_button_label(shown),
-                                            ))
-                                            .on_click(cx.listener(|this, _, _, cx| {
+                                        runtime_button(
+                                            "visual-page-web-runtime-details",
+                                            web_runtime_details_button_label(shown),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
                                                 this.runtime_details_shown =
                                                     !this.runtime_details_shown;
                                                 cx.notify();
-                                            })),
+                                            }),
+                                        ),
                                     )
                                     .when(shown, |this| {
                                         this.child(
@@ -1766,9 +1792,7 @@ impl Render for GpuiVisualPageModalWindow {
                                                 .max_h(px(160.0))
                                                 .overflow_y_scroll()
                                                 .text_size(px(12.0))
-                                                .child(crate::app::screenshot_mode::masked_string(
-                                                    details.as_ref(),
-                                                )),
+                                                .child(masked_string(details.as_ref())),
                                         )
                                     }),
                             )
