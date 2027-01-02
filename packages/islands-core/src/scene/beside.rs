@@ -3,6 +3,17 @@
 use super::*;
 use crate::action::Action;
 
+/// Where an automatically shown page opens, for `Scene::auto_show_keeps_chat`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoShowPlace {
+    /// A tab in a pane already in the current lane.
+    Pane(ContentId),
+    /// A new column beside `by`, or the focused island when `None`.
+    NewColumn(Option<ContentId>),
+    /// A known tab in another lane.
+    OtherLane,
+}
+
 impl Scene {
     /// Puts `content` right of `by`, or of the island with the focus when that is not open. With
     /// `go` it gets the focus; without, the view and the focus stay on what they are on. One that is
@@ -88,6 +99,101 @@ impl Scene {
         };
         if let Some(cam) = self.strips.get(&id).and_then(both) {
             self.scroll_to(id, cam);
+        }
+    }
+
+    /// Whether `content` and `by` can both be whole in view together where the strip rests.
+    pub fn fits_with(&self, content: ContentId, by: ContentId) -> bool {
+        let (Some(at), Some(by)) = (self.lanes.place(content), self.lanes.place(by)) else {
+            return false;
+        };
+        let Some(lane) = self
+            .lanes
+            .current()
+            .filter(|lane| lane.id == at.lane && lane.id == by.lane)
+        else {
+            return false;
+        };
+        let (Some(at), Some(by)) = (lane.find(at.tile), lane.find(by.tile)) else {
+            return false;
+        };
+        at.col != by.col
+            && self.strips.get(&lane.id).is_some_and(|strip| {
+                strip
+                    .layout
+                    .cam_for_both(by.col, at.col, strip.cam.target)
+                    .is_some()
+            })
+    }
+
+    /// Whether a new column opened beside `by` (or the focused island when that is not open, as
+    /// `open_beside` does) would leave `content` and the new column whole in view together.
+    pub fn fits_new_beside(&self, content: ContentId, by: Option<ContentId>) -> bool {
+        let Some(lane_id) = self.lanes.current().map(|lane| lane.id) else {
+            return false;
+        };
+        let Some(place) = self
+            .lanes
+            .place(content)
+            .filter(|place| place.lane == lane_id)
+        else {
+            return false;
+        };
+        let Some(lane) = self.lanes.get(lane_id) else {
+            return false;
+        };
+        let Some(chat_col) = lane.find(place.tile).map(|focus| focus.col) else {
+            return false;
+        };
+        let by = by
+            .and_then(|id| self.lanes.place(id))
+            .filter(|place| place.lane == lane_id);
+        let at = (by
+            .and_then(|place| lane.find(place.tile))
+            .map(|focus| focus.col)
+            .unwrap_or(lane.focus.col)
+            + 1)
+        .min(lane.columns.len());
+        let mut probe = lane.clone();
+        let probe_content = Content {
+            id: ContentId(u64::MAX),
+            kind: ContentKind::Page,
+        };
+        probe.columns.insert(
+            at,
+            Column::new(vec![Tile::new(&[probe_content], 0, 1.0)], Width::Auto),
+        );
+        let layout = crate::layout::lane_layout(&probe, self.view.size(), None, None);
+        let chat_col = if at <= chat_col {
+            chat_col + 1
+        } else {
+            chat_col
+        };
+        let cam = self
+            .strips
+            .get(&lane_id)
+            .map(|strip| strip.cam.target)
+            .unwrap_or(0.0);
+        layout.cam_for_both(chat_col, at, cam).is_some()
+    }
+
+    /// Whether an automatic show at `place` leaves the chat with the keys whole in view. The rule,
+    /// in one place:
+    /// - while the user types in `chat`, a page in the current lane comes only when the chat and
+    ///   the pane it joins (or the new column beside it) can both be whole in view together;
+    /// - a known tab in another lane keeps its notice;
+    /// - with no typing chat (`None`) it comes.
+    pub fn auto_show_keeps_chat(&self, chat: Option<ContentId>, place: AutoShowPlace) -> bool {
+        if matches!(place, AutoShowPlace::OtherLane) {
+            return false;
+        }
+        let Some(chat) = chat else {
+            return true;
+        };
+        match place {
+            AutoShowPlace::Pane(dest) => self.fits_with(dest, chat),
+            AutoShowPlace::NewColumn(by) => self.fits_new_beside(chat, by),
+            AutoShowPlace::OtherLane => false,
         }
     }
 
@@ -196,5 +302,153 @@ impl Scene {
             lane.focus = lane.find(place.tile).unwrap_or(at);
         }
         self.relayout(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::{Rect, Size};
+
+    fn chat(id: u64) -> Content {
+        Content {
+            id: ContentId(id),
+            kind: ContentKind::Chat,
+        }
+    }
+
+    fn page(id: u64) -> Content {
+        Content {
+            id: ContentId(id),
+            kind: ContentKind::Page,
+        }
+    }
+
+    fn scene(columns: Vec<Column>, width: f32) -> Scene {
+        let lane = Lane {
+            id: LaneId(1),
+            name: String::new(),
+            ungrouped: false,
+            kept: false,
+            columns,
+            focus: Focus::default(),
+            scroll: 0.0,
+        };
+        let lanes = Lanes::new(vec![lane], Some(LaneId(1)), 1);
+        let mut scene = Scene::new(lanes);
+        scene.set_area(
+            Size { w: width, h: 700.0 },
+            Rect::new(0.0, 0.0, width, 700.0),
+        );
+        scene
+    }
+
+    #[test]
+    fn a_new_page_beside_the_chat_needs_room_for_both() {
+        let narrow = scene(
+            vec![Column::new(
+                vec![Tile::new(&[chat(1)], 0, 1.0)],
+                Width::Auto,
+            )],
+            900.0,
+        );
+        assert!(!narrow.fits_new_beside(ContentId(1), Some(ContentId(1))));
+        let wide = scene(
+            vec![Column::new(
+                vec![Tile::new(&[chat(1)], 0, 1.0)],
+                Width::Auto,
+            )],
+            1400.0,
+        );
+        assert!(wide.fits_new_beside(ContentId(1), Some(ContentId(1))));
+    }
+
+    #[test]
+    fn the_page_near_open_browser_chooses_must_fit_with_the_chat() {
+        let scene = scene(
+            vec![
+                Column::new(vec![Tile::new(&[chat(1)], 0, 1.0)], Width::Auto),
+                Column::new(vec![Tile::new(&[page(2)], 0, 1.0)], Width::Auto),
+                Column::new(vec![Tile::new(&[page(3)], 0, 1.0)], Width::Auto),
+            ],
+            1400.0,
+        );
+        assert!(scene.fits_with(ContentId(2), ContentId(1)));
+        assert!(!scene.fits_with(ContentId(3), ContentId(1)));
+    }
+
+    #[test]
+    fn auto_show_keeps_chat_table() {
+        // (stage width, where the page opens, typing in chat -> comes)
+        #[derive(Clone, Copy, Debug)]
+        enum Opens {
+            BesideChat,
+            NewColumn,
+            KnownFarPane,
+            OtherLane,
+        }
+        let rows = [
+            (900.0, Opens::BesideChat, true, false),
+            (1400.0, Opens::BesideChat, true, true),
+            (900.0, Opens::NewColumn, true, false),
+            (1400.0, Opens::NewColumn, true, true),
+            (1400.0, Opens::KnownFarPane, true, false),
+            (1400.0, Opens::OtherLane, true, false),
+            (900.0, Opens::BesideChat, false, true),
+            (900.0, Opens::NewColumn, false, true),
+            (1400.0, Opens::KnownFarPane, false, true),
+            (1400.0, Opens::OtherLane, false, false),
+        ];
+        for (width, opens, typing, comes) in rows {
+            let (scene, place) = match opens {
+                Opens::BesideChat => (
+                    scene(
+                        vec![
+                            Column::new(vec![Tile::new(&[chat(1)], 0, 1.0)], Width::Auto),
+                            Column::new(vec![Tile::new(&[page(2)], 0, 1.0)], Width::Auto),
+                        ],
+                        width,
+                    ),
+                    AutoShowPlace::Pane(ContentId(2)),
+                ),
+                Opens::NewColumn => (
+                    scene(
+                        vec![Column::new(
+                            vec![Tile::new(&[chat(1)], 0, 1.0)],
+                            Width::Auto,
+                        )],
+                        width,
+                    ),
+                    AutoShowPlace::NewColumn(Some(ContentId(1))),
+                ),
+                Opens::KnownFarPane => (
+                    scene(
+                        vec![
+                            Column::new(vec![Tile::new(&[chat(1)], 0, 1.0)], Width::Auto),
+                            Column::new(vec![Tile::new(&[page(2)], 0, 1.0)], Width::Auto),
+                            Column::new(vec![Tile::new(&[page(3)], 0, 1.0)], Width::Auto),
+                        ],
+                        width,
+                    ),
+                    AutoShowPlace::Pane(ContentId(3)),
+                ),
+                Opens::OtherLane => (
+                    scene(
+                        vec![Column::new(
+                            vec![Tile::new(&[chat(1)], 0, 1.0)],
+                            Width::Auto,
+                        )],
+                        width,
+                    ),
+                    AutoShowPlace::OtherLane,
+                ),
+            };
+            let chat = typing.then_some(ContentId(1));
+            assert_eq!(
+                scene.auto_show_keeps_chat(chat, place),
+                comes,
+                "width={width} opens={opens:?} typing={typing}"
+            );
+        }
     }
 }

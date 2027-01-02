@@ -298,8 +298,9 @@ impl PermissionsTab {
             rows.push(toggle_field_with(
                 p,
                 "permissionsOpenPages",
-                RowSpec::new("Open preview pages in the Browser")
-                    .description("Let agents open and switch Browser pages without asking."),
+                RowSpec::new("Open preview pages in the Browser").description(
+                    "Show requested Browser and Files previews in the current project while you keep typing. Other projects and test pages still get a notice. This is the same switch as in Settings > Browser.",
+                ),
                 values.bool(OPEN_PAGES),
                 None,
                 |page: &mut Self, checked, _, cx| {

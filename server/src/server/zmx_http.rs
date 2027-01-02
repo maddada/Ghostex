@@ -827,6 +827,8 @@ pub(crate) async fn handle_renderer_command_http(
         }
     };
     let mut payload = with_renderer_session_target(payload);
+    // `--show` is never trusted from a caller: removed here for every action, granted only below.
+    let show_requested = crate::switch_requests::take_show_flag(&mut payload);
     // CDXC:RemoteScreen 2026-11-27 WHY: the window starts the stream with the app's own access,
     // so asking for it is the user's alone (the same rule as `may_use_screen` on the screen calls,
     // with the token file counting as the user only outside a Ghostex session), and only while
@@ -983,6 +985,36 @@ pub(crate) async fn handle_renderer_command_http(
             rpc_error("forbidden", message, Some(request_id)),
         );
     }
+    // `--show`: server-authored field for an allowed agent display request (switch_requests.rs).
+    let browser_action = matches!(action.as_str(), "openBrowser" | "openBrowserPane");
+    let caller_session = (browser_action || action == "openPaths")
+        .then(|| crate::switch_requests::caller_agent_session(state, caller))
+        .flatten();
+    let setting_on =
+        caller_session.is_some() && crate::switch_requests::agent_pages_open_without_asking(state);
+    let show_root = (action == "openPaths" && setting_on)
+        .then(|| crate::switch_requests::caller_project_root(state, caller))
+        .flatten();
+    let showable = crate::switch_requests::show_allowed(
+        &action,
+        &payload,
+        caller_session.is_some(),
+        setting_on,
+        show_root.as_deref(),
+    );
+    let show = show_requested && showable;
+    if show && action == "openPaths" {
+        if let Some(relative) =
+            crate::switch_requests::show_file_relative(&payload, show_root.as_deref())
+        {
+            crate::browser_agent_limits::record_agent_show_file_allowed(&relative);
+        }
+    }
+    let agent_show = caller_session
+        .filter(|_| show && state.event_hub.open_apps().len() == 1)
+        .map(|(p, s)| {
+            crate::ids::create_global_session_ref(state.metadata.server_id.as_str(), p, s)
+        });
     // An agent's background browser open shows nothing, so it needs no toast (switch_requests.rs).
     let background_open = crate::switch_requests::pin_agent_background_browser_open(
         state,
@@ -994,6 +1026,13 @@ pub(crate) async fn handle_renderer_command_http(
         !background_open && crate::switch_requests::is_agent_switch_request_action(&action);
     let opens_allowed =
         asks_first && crate::switch_requests::agent_page_opens_allowed(state, &action);
+    // An agent's plain open while the setting is on tells it of `--show` in the answer.
+    let browser_opens_in_default_browser =
+        browser_action && crate::switch_requests::agent_pages_open_in_default_browser(state);
+    let plain_open_hint = caller_session.is_some()
+        && !show_requested
+        && showable
+        && !browser_opens_in_default_browser;
     // The opens no toast asks about go into the security log once the app answered
     // (browser_agent_limits.rs): background ones, and on-screen ones the user's setting allows.
     let logged_open = if background_open {
@@ -1016,28 +1055,36 @@ pub(crate) async fn handle_renderer_command_http(
         if let Some((caller_project_id, caller_session_id)) =
             crate::switch_requests::caller_agent_session(state, caller)
         {
+            let opens_by_itself = agent_show.is_some();
             let switch_request = crate::switch_requests::emit_renderer_command_toast(
                 state,
                 caller_project_id,
                 caller_session_id,
                 &action,
                 payload,
+                show,
+                agent_show,
             );
+            let mut answer = json!({
+                "accepted": true,
+                "action": action,
+                "ok": true,
+                "shown": false,
+                "toastShown": true,
+                "reason": "switchRequestToast",
+                "switchRequestId": switch_request.id,
+            });
+            if opens_by_itself {
+                answer["toastShown"] = json!(false);
+                answer["reason"] = json!("agentShow");
+                answer["note"] = json!("It opens by itself when its project is on screen; otherwise it comes with an Open notice.");
+            } else if plain_open_hint && action == "openPaths" {
+                answer["note"] = json!(crate::switch_requests::FILE_PLAIN_OPEN_SHOW_HINT);
+            }
             return routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
-                rpc_success(
-                    request_id,
-                    json!({
-                        "accepted": true,
-                        "action": action,
-                        "ok": true,
-                        "shown": false,
-                        "toastShown": true,
-                        "reason": "switchRequestToast",
-                        "switchRequestId": switch_request.id,
-                    }),
-                ),
+                rpc_success(request_id, answer),
             );
         }
     }
@@ -1061,7 +1108,7 @@ pub(crate) async fn handle_renderer_command_http(
     } else {
         state
             .event_hub
-            .dispatch_renderer_command(action, payload, timeout_ms)
+            .dispatch_renderer_command(action.clone(), payload, timeout_ms)
             .await
             .map_err(|error| SettingsSaveError {
                 status: StatusCode::SERVICE_UNAVAILABLE,
@@ -1093,16 +1140,34 @@ pub(crate) async fn handle_renderer_command_http(
                     caller_session_id,
                     toast_action,
                     url,
+                    agent_show,
                 );
             }
         }
     }
     match answer {
-        Ok(result) => routed_json(
-            Some(endpoint_path),
-            StatusCode::OK,
-            rpc_success(request_id, result),
-        ),
+        Ok(mut result) => {
+            if browser_action && result.get("ok") != Some(&Value::Bool(false)) {
+                if show && !browser_opens_in_default_browser {
+                    if let Some(object) = result.as_object_mut() {
+                        object.entry("note".to_string()).or_insert_with(|| {
+                            json!(crate::switch_requests::BROWSER_SHOW_GRANTED_NOTE)
+                        });
+                    }
+                } else if plain_open_hint {
+                    if let Some(object) = result.as_object_mut() {
+                        object.entry("note".to_string()).or_insert_with(|| {
+                            json!(crate::switch_requests::BROWSER_PLAIN_OPEN_SHOW_HINT)
+                        });
+                    }
+                }
+            }
+            routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, result),
+            )
+        }
         Err(error) => routed_json(
             Some(endpoint_path),
             error.status,

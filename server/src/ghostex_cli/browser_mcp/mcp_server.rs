@@ -161,13 +161,14 @@ pub(super) fn browser_mcp_tools() -> Value {
         },
         {
             "name": "ghostex_open_page",
-            "description": "Open a page in this agent's own project in the background: a tab the user is not shown, with no switch toast to wait for. Reuses a tab of the same origin unless reuse is exact or none; the other tools drive the page next.",
+            "description": "Open a page in this agent's own project in the background: a tab the user is not shown, with no switch toast to wait for. Use show: true when the user asked you to open or show something: while \"Let agents open and switch pages without asking\" is on in Settings > Browser and the agent's project is the one on screen, the page comes to the front without the notice; otherwise the Show notice stays. Reuses a tab of the same origin unless reuse is exact or none; the other tools drive the page next.",
             "inputSchema": {
                 "type": "object",
                 "required": ["url"],
                 "properties": {
                     "url": { "type": "string" },
                     "reuse": { "type": "string", "enum": ["similar", "exact", "none"] },
+                    "show": { "type": "boolean", "description": "Use when the user asked you to open or show something: bring the page to the front without the notice when the user allowed agents to open pages without asking and the agent's project is on screen." },
                 },
             },
         },

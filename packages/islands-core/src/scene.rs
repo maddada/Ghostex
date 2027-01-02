@@ -16,6 +16,7 @@ mod input;
 mod overview;
 
 pub use back::*;
+pub use beside::AutoShowPlace;
 pub use drag::*;
 pub use follow::*;
 pub use frame::*;

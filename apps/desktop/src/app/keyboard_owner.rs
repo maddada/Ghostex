@@ -38,6 +38,10 @@ impl GhostexGpuiApp {
         target: ShellFocusTarget,
         cx: &mut gpui::Context<Self>,
     ) {
+        // A page or file an agent was asked to show (`--show`) opens without taking the keyboard.
+        if self.agent_show_press {
+            return;
+        }
         self.set_shell_focus(target);
         self.request_keyboard_handoff_for_shell_focus(cx);
     }
@@ -49,11 +53,17 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.agent_show_press {
+            return;
+        }
         self.focus_shell_target(target, cx);
         self.drain_pending_keyboard_handoff(window, cx);
     }
 
     pub(crate) fn request_keyboard_handoff(&mut self, request: PendingKeyboardHandoff) {
+        if self.agent_show_press {
+            return;
+        }
         support_logs::append(
             support_logs::GpuiSupportLog::TerminalFocus,
             "gpui.terminalFocus.keyboardHandoffRequested",

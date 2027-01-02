@@ -213,7 +213,9 @@ impl GhostexGpuiApp {
             }
             Effect::SettingsSyncNote { note } => self.gx_store_show_settings_sync_note(&note, cx),
             Effect::SwitchRequest { machine, request } => {
-                self.show_gpui_switch_request_toast(machine, *request, cx)
+                if !self.auto_press_agent_show(&machine, &request, cx) {
+                    self.show_gpui_switch_request_toast(machine, *request, cx)
+                }
             }
             Effect::ApprovalRequestsChanged {
                 machine,

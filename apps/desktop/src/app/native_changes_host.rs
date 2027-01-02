@@ -261,6 +261,7 @@ impl GhostexGpuiApp {
                     None,
                     Some(shared_settings::SharedChatFileOpenView::Docs),
                     None,
+                    None,
                     window,
                     cx,
                 );

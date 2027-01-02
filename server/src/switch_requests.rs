@@ -7,8 +7,20 @@
 //! `switchRequest` event so desktop, `gpui-web`, and mobile show a clickable toast instead. Voice
 //! (`Principal::Owner` loopback) and the user's own terminal commands (`Principal::LocalAgent`)
 //! keep switching immediately.
+//!
+//! CDXC:SwitchRequests 2026-12-31 DECISION:
+//! User: a page or file he asked an agent to show opens on the right by itself without pressing the
+//! Show or Open notice, while he keeps typing. An agent's `--show` on a browser open, or on one
+//! page/Markdown/image file inside its own project with `ghostex open --show`, presses the notice's
+//! existing button and leaves the notice out only when the setting is on, the caller is an agent
+//! session, the app at the last moment sees the caller's own project is the file's resolved project
+//! and the one on screen, and the destination after every setting is Files or Ghostex's Browser;
+//! otherwise the notice stays. This changes the 2026-12-09 rule's "never switches the user's view"
+//! for the page or file the user asked to show (the agent's other pages stay in the background) and
+//! the 2026-11-26 rule's "paths still asks" for that asked-for file; "My default browser" still
+//! applies to pages.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ghostex_gx_protocol::{SwitchRequest, SWITCH_REQUEST_EVENT_TYPE};
 use serde_json::{json, Map, Value};
@@ -50,7 +62,8 @@ pub(crate) fn is_agent_switch_request_action(action: &str) -> bool {
 /// goes into the security log once the app answered (`record_agent_open` in
 /// browser_agent_limits.rs). The one exception is the user's own choice to send agents' pages to
 /// their default browser with opens allowed (`mark_agent_default_browser_open`), which never
-/// touches Ghostex's view.
+/// touches Ghostex's view. Since 2026-12-31, a page the user asked the agent to show (`--show`)
+/// presses Show and comes to the front when allowed; all other agent pages stay in the background.
 ///
 /// Returns true when `payload` is now an agent session's background open, pinned in place.
 pub(crate) fn pin_agent_background_browser_open(
@@ -90,9 +103,11 @@ pub(crate) fn pin_agent_background_browser_open(
 /// Browser, or the toast's Always), an agent's open needs no toast. Since 2026-12-09 (Q996, see
 /// `pin_agent_background_browser_open`) an agent's page in Ghostex's Browser always opens in the
 /// background, so the setting covers a page sent to the default browser and an extension's view.
-/// Only those opens: switching chats, projects, settings and paths still asks. The setting is the user's alone (`agent_denied_key` in the settings
-/// catalog keeps agents from turning it on). Such an open is still logged, quietly
-/// (`record_agent_open` in browser_agent_limits.rs, #762 follow-up).
+/// Only those opens: switching chats, projects, settings and paths still asks. Since 2026-12-31, an
+/// asked-for page (`--show`) or file may open on screen without the notice; paths still ask otherwise.
+/// The setting is the user's alone (`agent_denied_key` in the settings catalog keeps agents from
+/// turning it on). Such an open is still logged, quietly (`record_agent_open` in
+/// browser_agent_limits.rs, #762 follow-up).
 ///
 /// An extension's view opened in the side panel counts as a page open here too
 /// (CDXC:Extensions 2026-11-26 in extensions/open_view.rs, #772).
@@ -102,12 +117,28 @@ pub(crate) fn agent_page_opens_allowed(state: &AppState, action: &str) -> bool {
         "openBrowser"
             | "openBrowserPane"
             | crate::extensions::open_view::OPEN_EXTENSION_VIEW_ACTION
-    ) && crate::shared_settings_file::read_shared_settings(&state.paths).and_then(|settings| {
+    ) && agent_pages_open_without_asking(state)
+}
+
+/// Whether the user let agents open pages without asking ("Let agents open and switch pages
+/// without asking", Settings > Browser).
+pub(crate) fn agent_pages_open_without_asking(state: &AppState) -> bool {
+    crate::shared_settings_file::read_shared_settings(&state.paths).and_then(|settings| {
         settings
             .get(ghostex_settings_catalog::help::AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING)
             .and_then(Value::as_bool)
     }) == Some(true)
 }
+
+/// The sentence an agent's plain browser open carries while the user lets agents open pages
+/// without asking: it learns of `--show` at the moment it opens something.
+pub(crate) const BROWSER_PLAIN_OPEN_SHOW_HINT: &str = "Opened in the background. If the user asked to see it, run the same command again with --show (without --new or --reuse none): it comes to the front by itself.";
+
+/// The same for a file: a plain open opens nothing yet, the user has an Open notice.
+pub(crate) const FILE_PLAIN_OPEN_SHOW_HINT: &str = "Not open yet: the user has a notice with Open. If they asked to see it, run the same command again with --show.";
+
+/// The answer of a browser open whose `--show` was granted: the app presses the notice itself.
+pub(crate) const BROWSER_SHOW_GRANTED_NOTE: &str = "It comes to the front by itself when its project is on screen; otherwise it waits behind a Show notice.";
 
 /// "Agents open pages in" (`agentPreviewBrowser`) is My default browser: the toast's External
 /// browser switch is on.
@@ -139,6 +170,100 @@ fn mark_agent_default_browser_open(
     {
         payload.insert("defaultBrowser".to_string(), Value::Bool(true));
     }
+}
+
+/// The file kinds an agent may ask to show (`--show`): pages, Markdown and pictures.
+const SHOW_FILE_EXTENSIONS: &[&str] = &[
+    "html", "htm", "svg", "pdf", "md", "markdown", "mdx", "png", "jpg", "jpeg", "gif", "webp",
+    "avif", "bmp", "ico",
+];
+
+/// Whether an agent's `--show` may be pressed by the app: setting on, agent session, and for a
+/// file one existing page/Markdown/image file inside the agent's own folder, not a folder, `edit`,
+/// several or a network path (CDXC:SwitchRequests 2026-12-31); the app decides destination and projects.
+pub(crate) fn show_allowed(
+    action: &str,
+    payload: &Map<String, Value>,
+    caller_is_agent: bool,
+    setting_on: bool,
+    project_root: Option<&Path>,
+) -> bool {
+    caller_is_agent
+        && setting_on
+        && match action {
+            "openBrowser" | "openBrowserPane" => true,
+            "openPaths" => open_paths_show_allowed(payload, project_root),
+            _ => false,
+        }
+}
+
+fn open_paths_show_allowed(payload: &Map<String, Value>, project_root: Option<&Path>) -> bool {
+    if payload
+        .get("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode != "open")
+    {
+        return false;
+    }
+    let [target] = payload
+        .get("targets")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+    else {
+        return false;
+    };
+    let Some(path) = target.get("path").and_then(Value::as_str).map(str::trim) else {
+        return false;
+    };
+    if path.is_empty()
+        || path.contains('\0')
+        || crate::project_docs::is_network_or_device_path(path)
+    {
+        return false;
+    }
+    let (Some(root), Some(file)) = (
+        project_root.and_then(|root| std::fs::canonicalize(root).ok()),
+        std::fs::canonicalize(path).ok(),
+    ) else {
+        return false;
+    };
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|extension| SHOW_FILE_EXTENSIONS.contains(&extension.as_str()))
+        && file.is_file()
+        && file.starts_with(&root)
+}
+
+pub(crate) fn caller_project_root(state: &AppState, caller: &Principal) -> Option<PathBuf> {
+    let (project_id, _) = caller_agent_session(state, caller)?;
+    let db = open_gxserver_database(&state.paths).ok()?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let project = repository.get_project(project_id).ok().flatten()?;
+    str_field(&project, "path").map(PathBuf::from)
+}
+
+/// The path of the one showable file relative to the agent's project, for the security log: never
+/// the private browser link, only what is inside the project already checked by `show_allowed`.
+pub(crate) fn show_file_relative(
+    payload: &Map<String, Value>,
+    project_root: Option<&Path>,
+) -> Option<String> {
+    let [target] = payload.get("targets")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let path = target.get("path")?.as_str()?.trim();
+    let root = std::fs::canonicalize(project_root?).ok()?;
+    let file = std::fs::canonicalize(path).ok()?;
+    let relative = file.strip_prefix(&root).ok()?;
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    (!relative.is_empty()).then_some(relative)
+}
+
+pub(crate) fn take_show_flag(payload: &mut Map<String, Value>) -> bool {
+    payload.remove("show").and_then(|value| value.as_bool()) == Some(true)
 }
 
 /// Returns `Some((project_id, session_id))` when the caller is an agent session whose switch
@@ -210,6 +335,7 @@ pub(crate) fn emit_focus_session_toast(
         external_url: None,
         external_browser: None,
         background_open: None,
+        agent_show: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     broadcast_switch_request(state, &request);
@@ -223,6 +349,8 @@ pub(crate) fn emit_renderer_command_toast(
     caller_session_id: &str,
     action: &str,
     payload: Map<String, Value>,
+    show: bool,
+    agent_show: Option<String>,
 ) -> SwitchRequest {
     let (requester_title, requester_icon) =
         lookup_requester(state, caller_project_id, caller_session_id);
@@ -346,12 +474,15 @@ pub(crate) fn emit_renderer_command_toast(
                 Some(requester) => format!("{requester} wants to open {target_label}"),
                 None => format!("Open {target_label}"),
             };
+            let project_id = show
+                .then(|| caller_project_id.to_string())
+                .or_else(|| str_in_map(&payload, "projectId"));
             (
                 title,
                 subtitle,
                 "Open".to_string(),
                 requester_icon.clone(),
-                str_in_map(&payload, "projectId"),
+                project_id,
                 None,
                 None,
             )
@@ -458,6 +589,7 @@ pub(crate) fn emit_renderer_command_toast(
         external_browser: matches!(action, "openBrowser" | "openBrowserPane")
             .then(|| agent_pages_open_in_default_browser(state)),
         background_open: None,
+        agent_show,
         external_url,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
@@ -481,6 +613,7 @@ pub(crate) fn emit_background_open_toast(
     caller_session_id: &str,
     action: &str,
     url: &str,
+    agent_show: Option<String>,
 ) {
     static RECENT: std::sync::Mutex<
         Option<std::collections::HashMap<(String, String), std::time::Instant>>,
@@ -490,7 +623,7 @@ pub(crate) fn emit_background_open_toast(
         caller_session_id.to_string(),
         host.clone().unwrap_or_default(),
     );
-    {
+    if agent_show.is_none() {
         let mut recent = RECENT
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -532,6 +665,7 @@ pub(crate) fn emit_background_open_toast(
         session_id: None,
         external_browser: None,
         background_open: Some(true),
+        agent_show,
         external_url: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
@@ -575,6 +709,7 @@ pub(crate) fn emit_extension_view_toast(
         session_id: None,
         external_browser: None,
         background_open: None,
+        agent_show: None,
         external_url: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
@@ -719,5 +854,157 @@ fn settings_page_name(tab: &str) -> String {
     match chars.next() {
         Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_payload(path: &str) -> Map<String, Value> {
+        let mut payload = Map::new();
+        payload.insert("mode".to_string(), json!("open"));
+        payload.insert(
+            "targets".to_string(),
+            json!([{ "path": path, "raw": path }]),
+        );
+        payload
+    }
+
+    #[test]
+    fn show_file_relative_names_only_a_file_inside_the_project() {
+        let base = std::env::temp_dir().join(format!("ghostex-show-rel-{}", std::process::id()));
+        let root = base.join("project");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let file = root.join("sub/report.html");
+        std::fs::write(&file, "x").unwrap();
+        let payload = open_payload(&file.to_string_lossy());
+        assert_eq!(
+            show_file_relative(&payload, Some(&root)).as_deref(),
+            Some("sub/report.html")
+        );
+        let outside = base.join("outside.html");
+        std::fs::write(&outside, "x").unwrap();
+        assert_eq!(
+            show_file_relative(&open_payload(&outside.to_string_lossy()), Some(&root)),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn show_needs_the_setting_on_an_agent_session_and_a_display_action() {
+        let mut browser = Map::new();
+        browser.insert("url".to_string(), json!("https://example.com"));
+        assert!(show_allowed("openBrowser", &browser, true, true, None));
+        assert!(show_allowed("openBrowserPane", &browser, true, true, None));
+        // Setting off: everything stays as today.
+        assert!(!show_allowed("openBrowser", &browser, true, false, None));
+        // Not an agent session: the user's own terminal already opens on screen.
+        assert!(!show_allowed("openBrowser", &browser, false, true, None));
+        // Only the two display actions ever press; `show` on any other action is ignored.
+        for action in [
+            "focusSession",
+            "switchProject",
+            "openSettings",
+            "renameCommand",
+            "updateSettingsPatch",
+        ] {
+            assert!(
+                !show_allowed(action, &browser, true, true, None),
+                "{action}"
+            );
+            let mut flagged = browser.clone();
+            flagged.insert("show".to_string(), json!(true));
+            assert!(take_show_flag(&mut flagged));
+            assert_eq!(flagged, browser, "{action}");
+        }
+    }
+
+    #[test]
+    fn a_call_without_show_or_with_the_setting_off_keeps_todays_payload() {
+        let mut without = Map::new();
+        without.insert("url".to_string(), json!("https://example.com"));
+        let mut before = without.clone();
+        assert!(!take_show_flag(&mut without));
+        assert_eq!(without, before);
+
+        // With the setting off, `show` is taken off at the entrance: today's payload exactly.
+        let mut off = before.clone();
+        off.insert("show".to_string(), json!(true));
+        assert!(take_show_flag(&mut off));
+        assert_eq!(off, before);
+        assert!(!show_allowed("openBrowser", &off, true, false, None));
+    }
+
+    #[test]
+    fn show_takes_one_page_markdown_or_image_file_inside_the_agents_project_only() {
+        let base = std::env::temp_dir().join(format!("ghostex-show-small-{}", std::process::id()));
+        let root = base.join("project-a");
+        let other = base.join("project-b");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let file_in = |dir: &Path, name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "x").unwrap();
+            path.to_string_lossy().to_string()
+        };
+        let allows = |payload: &Map<String, Value>, agent: bool, setting: bool| {
+            show_allowed("openPaths", payload, agent, setting, Some(&root))
+        };
+        for name in [
+            "a.html", "b.HTM", "c.svg", "d.pdf", "e.md", "f.png", "g.JPG",
+        ] {
+            let payload = open_payload(&file_in(&root, name));
+            assert!(allows(&payload, true, true), "{name}");
+            assert!(!allows(&payload, true, false), "setting off {name}");
+            assert!(!allows(&payload, false, true), "not an agent {name}");
+        }
+        let text = open_payload(&file_in(&root, "notes.txt"));
+        assert!(!allows(&text, true, true));
+        // `edit` keeps its own path (VS Code), never the show exception.
+        let html = file_in(&root, "edit.html");
+        let mut edit = open_payload(&html);
+        edit.insert("mode".to_string(), json!("edit"));
+        assert!(!allows(&edit, true, true));
+        // A folder is not a file.
+        let folder = root.join("folder.html");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(!allows(
+            &open_payload(&folder.to_string_lossy()),
+            true,
+            true
+        ));
+        // Several targets keep the notice.
+        let one = file_in(&root, "one.html");
+        let two = file_in(&root, "two.html");
+        let mut many = open_payload(&one);
+        many.insert(
+            "targets".to_string(),
+            json!([{ "path": one }, { "path": two }]),
+        );
+        assert!(!allows(&many, true, true));
+        // A missing file is not a file.
+        let missing = root.join("missing.html");
+        assert!(!allows(
+            &open_payload(&missing.to_string_lossy()),
+            true,
+            true
+        ));
+        // Another project's file, even with its project named in the request, keeps the notice.
+        let outside = file_in(&other, "notes.md");
+        let mut named = open_payload(&outside);
+        named.insert("projectId".to_string(), json!("P-other"));
+        assert!(!allows(&named, true, true));
+        // Network and device paths are refused by their text, before touching the file.
+        for path in [
+            r"\\host\share\report.html",
+            "//host/share/report.html",
+            r"\\?\C:\report.html",
+            r"\\.\pipe\report.html",
+        ] {
+            assert!(!allows(&open_payload(path), true, true), "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
