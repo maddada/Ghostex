@@ -168,6 +168,8 @@ pub(crate) fn move_queue_to_restored(
     to: (&str, &str),
 ) -> Result<(), DomainStateError> {
     with_write_tx(db, |db| {
+        // A command that is still being ended for the closed chat has its message to come.
+        crate::kept_commands::follow_restored(db, from, to)?;
         let waiting: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM session_chat_queued_prompts

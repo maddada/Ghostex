@@ -36,6 +36,20 @@ pub(crate) fn start_identity(pid: u32) -> Option<String> {
     }
 }
 
+/// Whether the process with this start identity was started since the computer last started.
+#[cfg(unix)]
+pub(crate) fn is_of_this_boot(identity: &str) -> bool {
+    let Some(boot) = crate::computer_startup::boot_mark::current() else {
+        return false;
+    };
+    if let (Some(boot), Some((of, _))) = (&boot.boot_id, identity.split_once(':')) {
+        return boot == of;
+    }
+    boot.booted_at
+        .zip(identity.split('.').next().and_then(|at| at.parse().ok()))
+        .is_some_and(|(booted, started): (i64, i64)| started >= booted)
+}
+
 /// This process's own start identity, read once.
 pub(crate) fn own_start_identity() -> Option<String> {
     static OWN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();

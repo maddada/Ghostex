@@ -708,6 +708,87 @@ pub(super) fn stop_background_tasks(
     Ok(outcome)
 }
 
+/// A normal exit leaves independent services alone. A Stop or deadline also ends
+/// children the runner took in, even if they left its session.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+pub(crate) enum KeptEnd<'a> {
+    Finished,
+    Stopped,
+    Lost { pid: u32, birth: &'a str },
+}
+
+/// Take a fresh reading of a kept command. A PID from the listing is only a candidate:
+/// check session membership again after obtaining the start time used for every signal.
+#[cfg(unix)]
+fn command_targets(ending: KeptEnd<'_>, ghostex: &GhostexProcesses) -> Vec<Target> {
+    let leader = match ending {
+        KeptEnd::Lost { pid, .. } => pid,
+        KeptEnd::Finished | KeptEnd::Stopped => std::process::id(),
+    };
+    let id = i64::from(leader);
+    let include_children = matches!(ending, KeptEnd::Stopped);
+    let in_session = |pid: i64| {
+        // SAFETY: getsid only asks the kernel for this process's session.
+        i32::try_from(pid).is_ok_and(|pid| pid > 1 && i64::from(unsafe { libc::getsid(pid) }) == id)
+    };
+    let mut candidates: HashSet<i64> = crate::zmx::all_process_ids()
+        .into_iter()
+        .filter(|pid| in_session(*pid))
+        .collect();
+    if include_children {
+        // A child may have started a separate session. Frozen follows its descendants.
+        let tree = ProcessTree::read(&[id]);
+        candidates.extend(tree.children.get(&id).into_iter().flatten().copied());
+    }
+    let targets = candidates
+        .into_iter()
+        .filter_map(|pid| {
+            let info = facts(pid)?;
+            if !(in_session(pid) || include_children && info.parent == id) {
+                return None;
+            }
+            (ghostex.standing(pid, &command_now(pid)?) == Standing::Ordinary).then_some(Target {
+                pid,
+                start: info.start,
+                holder: pid,
+            })
+        })
+        .collect();
+    // Once the runner has gone its session remains its own while any member survives.
+    // A new process with its PID means that session has gone too.
+    if let KeptEnd::Lost { birth, .. } = ending {
+        if crate::platform::process_start::start_identity(leader)
+            .is_some_and(|current| current != birth)
+        {
+            return Vec::new();
+        }
+    }
+    targets
+}
+
+/// Ends the command and what it spawned, including children a TERM handler leaves behind.
+#[cfg(unix)]
+pub(crate) fn end_kept_processes(ending: KeptEnd<'_>, grace: Duration) {
+    let ghostex = GhostexProcesses::new();
+    let seeds = command_targets(ending, &ghostex);
+    if seeds.is_empty() {
+        return;
+    }
+    let mut frozen = Frozen::default();
+    frozen.freeze(seeds, &ghostex);
+    frozen.signal_all(libc::SIGTERM, &ghostex);
+    frozen.resume_all();
+    let mut left = frozen.wait_until_gone(grace);
+    left.extend(command_targets(ending, &ghostex));
+    if !left.is_empty() {
+        let mut remaining = Frozen::default();
+        remaining.freeze(left, &ghostex);
+        remaining.signal_all(libc::SIGKILL, &ghostex);
+        remaining.wait_until_gone(KILL_GRACE);
+    }
+}
+
 /// The asked commands when the session's agent is not running: none of them can be stopped, and
 /// each one has ended unless a process still writes to its file.
 #[cfg(unix)]

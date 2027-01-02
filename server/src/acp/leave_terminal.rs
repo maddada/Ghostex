@@ -310,7 +310,7 @@ async fn ready(state: &AppState, chat: &Chat, seen: &mut Seen) -> bool {
         return resumes;
     }
     if used_recently(&chat.session)
-        || crate::coordinators::task_wait::detail(project_id, session_id).is_some()
+        || crate::coordinators::task_wait::holds_awake(project_id, session_id)
         || crate::session_self_heal::daemon_lost(project_id, session_id)
         || crate::network_status::session_offline(&chat.session)
         || channel::check_session_safe_to_switch_now(state, project_id, session_id, &chat.session)

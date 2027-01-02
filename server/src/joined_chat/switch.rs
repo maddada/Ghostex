@@ -767,12 +767,25 @@ pub(crate) async fn work_a_move_ends(state: &Arc<AppState>, session: &Value) -> 
     if is_working(session).await {
         return Some(STILL_WORKING.to_string());
     }
+    // What Ghostex keeps running for it (kept_commands/), also while it sleeps.
+    let mut jobs: Vec<String> = match (
+        read_session_text(session, "projectId"),
+        read_session_text(session, "sessionId"),
+    ) {
+        (Some(project_id), Some(session_id)) => {
+            crate::kept_commands::tasks_of(&project_id, &session_id)
+                .iter()
+                .filter_map(|task| task["title"].as_str().map(str::to_string))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
     if crate::presentation::effective_lifecycle_state(session) != "running" {
-        return None;
+        return jobs_still_running(&jobs);
     }
     let (worker, session) = (state.clone(), session.clone());
     tokio::task::spawn_blocking(move || {
-        let jobs: Vec<String> =
+        jobs.extend(
             match crate::session_chat_composer::session_chat_composer_agent_id(&session).as_deref()
             {
                 Some("claude" | "openclaude") => {
@@ -788,8 +801,8 @@ pub(crate) async fn work_a_move_ends(state: &Arc<AppState>, session: &Value) -> 
                 _ => Vec::new(),
             }
             .into_iter()
-            .map(|job| job.title.split_whitespace().collect::<Vec<_>>().join(" "))
-            .collect();
+            .map(|job| job.title.split_whitespace().collect::<Vec<_>>().join(" ")),
+        );
         jobs_still_running(&jobs).or_else(|| {
             // Work that has no name to give: a background subagent, another agent's job.
             crate::session_details::session_has_running_background_work(
@@ -841,21 +854,25 @@ pub(crate) async fn stop_for_move(
     may_stop: bool,
 ) -> Result<(), DomainStateError> {
     if !may_stop {
-        return match work_a_move_ends(state, session).await {
-            Some(message) => Err(DomainStateError {
+        if let Some(message) = work_a_move_ends(state, session).await {
+            return Err(DomainStateError {
                 code: AGENT_WORKING,
                 message,
-            }),
-            None => Ok(()),
-        };
-    }
-    if is_working(session).await {
+            });
+        }
+    } else if is_working(session).await {
         if let (Some(project_id), Some(session_id)) = (
             read_session_text(session, "projectId"),
             read_session_text(session, "sessionId"),
         ) {
             stop_turn(state, &project_id, &session_id).await;
         }
+    }
+    if let (Some(project_id), Some(session_id)) = (
+        read_session_text(session, "projectId"),
+        read_session_text(session, "sessionId"),
+    ) {
+        crate::kept_commands::stop_for_move(state, &project_id, &session_id, may_stop).await?;
     }
     Ok(())
 }

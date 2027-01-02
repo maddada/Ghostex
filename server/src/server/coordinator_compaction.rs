@@ -721,7 +721,7 @@ impl CoordinatorCompactionTracker {
                     if offline
                         || command.is_none()
                         || in_flight.contains(key)
-                        || coordinators::task_wait::active(&session)
+                        || coordinators::task_wait::holds_awake(&key.0, &key.1)
                         || crate::presentation::session_background_work_detected_at(&session)
                             .is_some()
                         || retry_waiting

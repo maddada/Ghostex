@@ -20,6 +20,8 @@ pub(crate) mod launch_context;
 pub mod linux_desktop_env;
 pub(crate) mod live_path;
 pub(crate) mod opened_path;
+#[cfg(unix)]
+pub(crate) mod orphans;
 pub(crate) mod owner_only;
 pub mod process;
 #[cfg(windows)]

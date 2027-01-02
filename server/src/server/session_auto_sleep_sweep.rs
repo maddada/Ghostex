@@ -100,7 +100,7 @@ async fn run_sweep(
         if index > 0 {
             tokio::time::sleep(SLEEP_PACING).await;
         }
-        if crate::coordinators::task_wait::detail(&project_id, &session_id).is_some() {
+        if crate::coordinators::task_wait::holds_awake(&project_id, &session_id) {
             continue;
         }
         let reader = state.clone();

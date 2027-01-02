@@ -135,6 +135,10 @@ pub fn run() -> i32 {
     if argv.first().map(String::as_str) == Some(crate::acp::SHARE_COMMAND) {
         return crate::acp::run_share_command(&argv[1..]);
     }
+    // What looks after a command an agent left running (kept_commands/runner.rs).
+    if argv.first().map(String::as_str) == Some(crate::kept_commands::RUNNER_COMMAND) {
+        return crate::kept_commands::run_runner(&argv[1..]);
+    }
     adopt_caller_session_from_process_tree(&argv);
     if let Some(warning) = crate::paths::migrate_legacy_storage() {
         eprintln!("{warning}");

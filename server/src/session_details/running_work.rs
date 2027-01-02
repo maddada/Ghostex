@@ -67,7 +67,7 @@ pub(crate) fn session_has_running_background_work(
         }),
         Some("codex") => super::codex::scan_rollout(&transcript)
             .map_or(true, |facts| facts.has_running_background()),
-        Some("pi" | "omp") => pi_has_running_job(&transcript),
+        Some("pi" | "omp") => pi_running_job_count(&transcript).is_some_and(|count| count > 0),
         _ => false,
     };
     background
@@ -202,14 +202,12 @@ fn has_open_tool_call(messages: &[SessionChatMessage]) -> bool {
     open.iter().any(|id| !answered.contains(id)) || calls_without_id > results_without_id
 }
 
-/// Whether a Pi or OMP session has a background job running: a tool result whose
+/// How many Pi or OMP background jobs are running: a tool result whose
 /// `details.async.state` is `running` names the job, and the `async-result` message that delivers
 /// it ends it. A process start does not end them, so a crashed agent's jobs are released by the
 /// sweep's 4-hour cap.
-fn pi_has_running_job(transcript: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(transcript) else {
-        return false;
-    };
+pub(super) fn pi_running_job_count(transcript: &Path) -> Option<usize> {
+    let file = std::fs::File::open(transcript).ok()?;
     let mut running: HashSet<String> = HashSet::new();
     for line in BufReader::new(file).split(b'\n').map_while(Result::ok) {
         let text = String::from_utf8_lossy(&line);
@@ -241,7 +239,7 @@ fn pi_has_running_job(transcript: &Path) -> bool {
             }
         }
     }
-    !running.is_empty()
+    Some(running.len())
 }
 
 #[cfg(test)]

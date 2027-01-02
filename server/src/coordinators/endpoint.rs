@@ -1726,7 +1726,10 @@ pub fn thread_view(
                 view["waitingFor"] = json!(prompt.summary);
             }
         }
-        if matches!(state, ThreadState::Working | ThreadState::Finished) {
+        if matches!(
+            state,
+            ThreadState::Working | ThreadState::Finished | ThreadState::Sleeping
+        ) {
             if let Some(wait) = super::task_wait::detail(&thread.project_id, &thread.session_id) {
                 view["taskWait"] = json!(wait);
                 return Ok(view);

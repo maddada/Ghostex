@@ -122,6 +122,7 @@ pub mod ids;
 mod inbox_deliveries;
 pub(crate) mod inbox_list;
 pub(crate) mod joined_chat;
+pub mod kept_commands;
 /// The language files gxserver downloads for the app (CDXC:Languages 2026-12-03).
 pub(crate) mod languages;
 pub(crate) mod library;

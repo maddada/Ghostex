@@ -512,6 +512,9 @@ pub(crate) fn kill_all_tracked_zmx_sessions(state: &AppState) -> ZmxStopAllCount
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return counts;
     };
+    // Nor a command left running with `ghostex wait --wake-me`: each runner ends its own, and its
+    // chat gets the message at the next start.
+    crate::kept_commands::stop_everything(&db);
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let Ok(sessions) = repository.list_sessions(None) else {
         return counts;

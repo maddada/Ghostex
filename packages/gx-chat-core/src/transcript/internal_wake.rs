@@ -107,6 +107,7 @@ const NOTICES: &[&[&str]] = &[
         "Ghostex: your background job looks finished",
         "read its result and carry on.",
     ],
+    WAIT_RESULT,
     &[
         "Ghostex: your last turn stopped before your task was done",
         "or say you're finished.",
@@ -191,6 +192,14 @@ const NOTICES: &[&[&str]] = &[
 /// What a chat that got its project goes on with there, one line that the rest of the user's request
 /// ends (`server/src/no_project/after_turn.rs`).
 pub const GO_ON_IN_PROJECT: &str = "Ghostex: this chat is in the project now, and its folder is your working folder. Go on with what the user asked for: ";
+
+/// How a command ended that the agent left running with `ghostex wait --wake-me`, with the end of
+/// its output inside (`server/src/kept_commands/message.rs`).
+pub(crate) const WAIT_RESULT: &[&str] = &[
+    "Ghostex: \"",
+    "\", the command you left running with `ghostex wait --wake-me`, ",
+    "\nCarry on with your task from here.",
+];
 
 const ERROR_RETRY: &[&str] = &[
     "Ghostex sent this automatically after a temporary error. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
