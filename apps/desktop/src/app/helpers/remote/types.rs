@@ -122,7 +122,7 @@ pub(crate) struct GpuiRemoteMachineConfig {
     pub(crate) reuse_ssh_connection: bool,
     pub(crate) wsl_distribution: Option<String>,
     pub(crate) disabled: bool,
-    /// The connect's shared SSH login (`GpuiRemoteSshConnectionShare`); set only on the copy one connect runs with.
+    /// The connect's shared SSH login (`GpuiRemoteSshConnectionShare`), or the login made for one terminal (terminal_sign_in.rs); set only on the copy that connect or terminal runs with.
     pub(crate) ssh_control_path: Option<String>,
     /// The user asked to reinstall the Ghostex-installed gxserver there (Settings > Devices > the
     /// machine's Reinstall): the connect replaces that package even when its build matches.
@@ -220,6 +220,9 @@ pub(crate) struct GpuiRemoteAttachTerminalPlan {
     pub(crate) agent_icon: Option<&'static str>,
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub(crate) askpass: Option<GpuiRemoteAskpassScript>,
+    /// The sign-in `terminal_command` waits for. It ends with a plan that no pane gets, and is left
+    /// to the one that does (`HandOver::leave_to_the_terminal`).
+    pub(crate) sign_in: Option<ghostex_paths::spare_sign_in::HandOver>,
     pub(crate) terminal_command: String,
     pub(crate) title: String,
 }

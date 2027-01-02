@@ -578,6 +578,9 @@ impl GhostexGpuiApp {
                 },
                 payload,
             );
+        if let Some(sign_in) = plan.sign_in {
+            sign_in.leave_to_the_terminal();
+        }
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         if let Some(askpass) = plan.askpass {
             self.remote_attach_askpass_scripts

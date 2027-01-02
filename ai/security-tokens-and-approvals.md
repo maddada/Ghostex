@@ -635,6 +635,15 @@ test key in `GHOSTEX_COMPONENT_SIGNING_PUBLIC_KEY`) to test against a local copy
   an approval-gated owner session for `ghostex web`, and a token the box gives home at boot that
   agents on the box can't read. The desktop (local and over SSH), the phone and `ghostex attach`
   don't use `/api/terminal`.
+- The desktop keeps one ssh sign-in per connected computer ready for the next terminal there (user:
+  "Keep one ready", 31 Dec 2026; the limits are in `packages/paths/src/spare_sign_in.rs`). Its
+  socket is a file only the user's account can open, and whoever opens it is signed in on that
+  computer without a key or a password. That is the same-user limit again: a program running as the
+  user can already use the key or the ssh agent. Where every sign-in is confirmed by hand (a key
+  that is touched, an agent that asks), a waiting one would get around that, so none is kept. None is
+  kept either for a computer behind a jump host or a proxy program (`ProxyJump`, `ProxyCommand`):
+  what the sign-in on the way asks for isn't looked at. Nor while the ssh agent has a key: one that
+  was added with `ssh-add -c` looks like every other.
 
 Retired after 11.1.2 (user: "let's please stop limiting agents from talking to other projects this
 is dumb", and "please let agents manage other sessions like before"): the `reachOtherProject`

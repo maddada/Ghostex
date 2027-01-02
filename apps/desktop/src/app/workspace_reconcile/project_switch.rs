@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use gpui::Window;
 
 use crate::app::consts::*;
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::app::view_strip_order::ViewStripEntry;
@@ -308,6 +309,12 @@ impl GhostexGpuiApp {
     ) -> bool {
         if self.agents_workspace_project_id == new_project_id {
             return false;
+        }
+        if let Some(project) = new_project_id
+            .as_deref()
+            .and_then(gpui_remote_project_reference_from_project_id)
+        {
+            gpui_want_remote_terminal_sign_in(&project.remote_machine_id);
         }
         self.source_code_server_runtime
             .pending_remote_prompt_editor_request = None;

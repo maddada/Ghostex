@@ -132,6 +132,8 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     /// The way back for the machine's agents to reach this computer (helpers/remote/reverse_tunnel.rs),
     /// opened after connecting (remote_conn/connected_computers.rs).
     pub(crate) reverse_tunnel: Option<crate::app::helpers::GpuiRemoteReverseTunnel>,
+    /// The sign-in that waits for the next terminal there (helpers/remote/terminal_sign_in.rs).
+    pub(crate) spare: Option<ghostex_paths::spare_sign_in::SpareSignIn>,
     /// Nothing comes through the tunnel at the moment (remote_conn/beside.rs).
     pub(crate) silent: bool,
     /// The addresses of the tunnels this one replaced, leading here (helpers/remote/kept_port.rs).
@@ -158,6 +160,7 @@ impl GpuiRemoteGxserverConnection {
             cancel.store(true, Ordering::SeqCst);
         }
         crate::app::helpers::gpui_remote_drop_kept_connections(self.local_port);
+        self.spare = None;
         self.kept_ports = None;
         if let Some(mut child) = self.child.take() {
             gpui_forget_remote_tunnel(child.id());

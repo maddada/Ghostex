@@ -108,6 +108,7 @@ pub(crate) fn gpui_prepare_cloud_box_attach_terminal_plan(
         agent_icon: gpui_workspace_attach_agent_icon(attach),
         #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
         askpass: None,
+        sign_in: None,
         terminal_command: cloud_box_attach_command(
             &ghostex,
             box_id,

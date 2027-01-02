@@ -17,6 +17,7 @@ use std::{
 
 use ghostex_paths::lasting_program::{LastingChild, Stream};
 
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::*;
 use crate::*;
 
@@ -104,6 +105,15 @@ impl GpuiRemoteStartedTunnel {
         capabilities: GpuiRemoteGxserverCapabilities,
     ) -> GpuiRemoteGxserverConnection {
         gpui_remote_gxserver_keep_port(machine_id, self.local_port);
+        // Without an ssh of its own the tunnel goes through a connection of the user's, and so do
+        // the terminals.
+        let own_ssh = self
+            .tunnel
+            .as_ref()
+            .is_some_and(|tunnel| tunnel.child.is_some());
+        let spare = own_ssh
+            .then(|| gpui_remote_spare_sign_in(machine_id, self.local_port, &self.execution_target))
+            .flatten();
         let (child, forward) = self
             .tunnel
             .take()
@@ -126,6 +136,7 @@ impl GpuiRemoteStartedTunnel {
             reverse_tunnel: None,
             silent: false,
             kept_ports: None,
+            spare,
             port_guard: self.port_guard.take(),
         }
     }

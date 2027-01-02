@@ -4,6 +4,7 @@ use crate::app::helpers::remote::easy_connect_forward::*;
 use crate::app::helpers::remote::install::*;
 #[cfg(target_os = "linux")]
 use crate::app::helpers::remote::linux_credentials::*;
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 #[cfg(windows)]
@@ -419,6 +420,7 @@ impl GhostexGpuiApp {
                             password.as_str(),
                         );
                         drop(password);
+                        gpui_note_remote_password_changed();
                         result
                     }
                 })

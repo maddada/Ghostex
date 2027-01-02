@@ -64,24 +64,19 @@ impl GpuiRemoteSshConnectionShare {
             // this app cannot complete (`gpui_remote_ssh_reuse_connection_refusal` checked one is up).
             return Ok(Self::unshared());
         }
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-            ^ u128::from(std::process::id());
-        let Some(control_path) = gpui_remote_ssh_control_path_for_connect(
-            ghostex_state_root().as_path(),
-            config.remote_machine_id.as_str(),
-            unique,
-        ) else {
+        let (folder, _) = gpui_remote_ssh_control_folder();
+        let Some(control_path) = gpui_remote_ssh_new_control_path(&folder, config) else {
             return Ok(Self::unshared());
         };
-        let Some(directory) = control_path.parent() else {
-            return Ok(Self::unshared());
-        };
-        if !gpui_remote_ssh_prepare_control_directory(directory) {
-            return Ok(Self::unshared());
-        }
+        Self::open_at(config, control_path)
+    }
+
+    /// `open`, at a socket the caller already knows.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn open_at(
+        config: &GpuiRemoteMachineConfig,
+        control_path: PathBuf,
+    ) -> Result<Self, GpuiRemoteProcessResult> {
         let (Ok(target_arguments), Ok(askpass)) = (
             gpui_remote_ssh_target_arguments(config),
             gpui_remote_ssh_askpass_script(config, GpuiAskpassServe::Handshake),
@@ -146,6 +141,26 @@ impl GpuiRemoteSshConnectionShare {
         self.control_path.is_some()
     }
 
+    /// The login itself, for whoever has a use for it after the connect; it ends with that. `None`
+    /// also when another account could get at its socket.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn into_private_master(mut self) -> Option<ghostex_paths::spare_sign_in::Master> {
+        let socket = self.control_path.as_deref()?;
+        if gpui_remote_ssh_control_socket_problem(socket, unsafe { libc::geteuid() }).is_some() {
+            return None;
+        }
+        let socket = self.control_path.take()?;
+        Some(ghostex_paths::spare_sign_in::Master::new(
+            &gpui_remote_ssh_executable(),
+            socket,
+        ))
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn into_private_master(self) -> Option<ghostex_paths::spare_sign_in::Master> {
+        None
+    }
+
     /// The connect's config with its commands pointed at this login.
     pub(crate) fn share_into(
         &self,
@@ -206,7 +221,7 @@ fn gpui_remote_ssh_wait_for_master_login(child: &mut Child) -> Option<i32> {
             Ok(Some(status)) => {
                 return Some(status.code().or_else(|| status.signal()).unwrap_or(1));
             }
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -224,20 +239,65 @@ fn gpui_remote_ssh_prepare_control_directory(directory: &Path) -> bool {
         && fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).is_ok()
 }
 
+/// Where the sockets of the logins go, and whether really nobody but this account gets there: a
+/// Linux that gives every account a group of its own often lets that group write to `~/.local`.
+/// The system's own folder for such things takes its place then.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn gpui_remote_ssh_control_folder() -> (PathBuf, bool) {
+    let uid = unsafe { libc::geteuid() };
+    let is_private = |folder: &Path| {
+        gpui_remote_ssh_prepare_control_directory(folder)
+            && gpui_remote_ssh_control_folder_problem(&folder.join("socket"), uid).is_none()
+    };
+    let usual = ghostex_state_root().join("remote-ssh");
+    if is_private(&usual) {
+        return (usual, true);
+    }
+    let of_the_system = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|folder| cfg!(target_os = "linux") && folder.is_absolute() && folder.is_dir())
+        .map(|folder| folder.join("ghostex-ssh"));
+    match of_the_system.filter(|folder| is_private(folder)) {
+        Some(folder) => (folder, true),
+        None => (usual, false),
+    }
+}
+
+/// A socket nothing uses yet in `folder`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn gpui_remote_ssh_new_control_path(
+    folder: &Path,
+    config: &GpuiRemoteMachineConfig,
+) -> Option<PathBuf> {
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if made == 0 {
+        // Much longer than any of them is needed before something uses it.
+        ghostex_paths::spare_sign_in::clear_leftovers(folder, Duration::from_secs(600));
+    }
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        ^ u128::from(std::process::id())
+        ^ (u128::from(made) << 80);
+    let control_path =
+        gpui_remote_ssh_control_path_for_connect(folder, &config.remote_machine_id, unique)?;
+    gpui_remote_ssh_prepare_control_directory(folder).then_some(control_path)
+}
+
 /// A unique socket per connect, so two connects to one machine never race for the same master.
 /// `None` when ssh could not bind or parse the path, which leaves the connect unshared.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn gpui_remote_ssh_control_path_for_connect(
-    state_root: &Path,
+    folder: &Path,
     remote_machine_id: &str,
     unique: u128,
 ) -> Option<PathBuf> {
     let mut hasher = DefaultHasher::new();
     remote_machine_id.hash(&mut hasher);
     unique.hash(&mut hasher);
-    let path = state_root
-        .join("remote-ssh")
-        .join(format!("{:016x}", hasher.finish()));
+    let path = folder.join(format!("{:016x}", hasher.finish()));
     let text = path.to_str()?;
     (text.len() <= GPUI_REMOTE_SSH_CONTROL_PATH_MAX_BYTES
         && !text
@@ -274,7 +334,8 @@ pub(crate) fn gpui_remote_ssh_shared_connection_master_arguments(
     arguments
 }
 
-/// The options that send one command over the connect's shared login; empty outside a connect.
+/// The options that send one command over the connect's shared login, or a terminal's ssh over the
+/// login that was made for it; empty for everything else.
 pub(crate) fn gpui_remote_ssh_shared_connection_arguments(
     config: &GpuiRemoteMachineConfig,
 ) -> Vec<String> {
@@ -294,7 +355,7 @@ pub(crate) fn gpui_remote_ssh_shared_connection_arguments(
 /// (and nothing is run or read) unless the machine reuses an existing connection.
 ///
 /// CDXC:RemoteMachines 2026-11-08 DECISION:
-/// User, on merging GitHub #498: "make sure doesnt affect regular usage if disabled, make sure secure". With the setting off (the default) every ssh command, tunnel and connect is byte for byte what it was before #498 (`a_machine_without_the_setting_runs_ssh_as_before` below). With it on, Ghostex never makes a login of its own and only talks to a master the user opened: `ControlMaster=no` (never create, persist or exit a master), the verified `ControlPath` (a socket of the user's, in a folder no other user can change, so another local account cannot plant a master Ghostex would send its token and commands through), and `ProxyCommand=false`, which ssh runs only when it could not use the master, so a command whose master went away fails at once instead of falling back to a fresh login (measured with OpenSSH 10.3: without it ssh logs in again). Offered on macOS and Linux only: Windows OpenSSH cannot multiplex.
+/// User, on merging GitHub #498: "make sure doesnt affect regular usage if disabled, make sure secure". With the setting off (the default) every ssh command, tunnel and connect is byte for byte what it was before #498 (`a_machine_without_the_setting_runs_ssh_as_before` below); since the user's "Keep one ready" of 2026-12-31 the first ssh of a terminal may go through a login this app made for it (packages/paths/src/spare_sign_in.rs), and signs in as before when there is none. With it on, Ghostex never makes a login of its own and only talks to a master the user opened: `ControlMaster=no` (never create, persist or exit a master), the verified `ControlPath` (a socket of the user's, in a folder no other user can change, so another local account cannot plant a master Ghostex would send its token and commands through), and `ProxyCommand=false`, which ssh runs only when it could not use the master, so a command whose master went away fails at once instead of falling back to a fresh login (measured with OpenSSH 10.3: without it ssh logs in again). Offered on macOS and Linux only: Windows OpenSSH cannot multiplex.
 pub(crate) fn gpui_remote_ssh_reuse_connection_arguments(
     config: &GpuiRemoteMachineConfig,
 ) -> Result<Vec<String>, String> {
@@ -437,6 +498,19 @@ fn gpui_remote_ssh_control_socket_problem(
     if socket.mode() & 0o077 != 0 {
         return unsafe_because(format!("Other accounts can open {shown}."));
     }
+    gpui_remote_ssh_control_folder_problem(path, uid)
+}
+
+/// The part of `gpui_remote_ssh_control_socket_problem` about the folder of the socket at `path`,
+/// which doesn't have to be there yet.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn gpui_remote_ssh_control_folder_problem(
+    path: &Path,
+    uid: u32,
+) -> Option<GpuiRemoteControlSocketProblem> {
+    use std::os::unix::fs::MetadataExt as _;
+    let unsafe_because = |reason: String| Some(GpuiRemoteControlSocketProblem::Unsafe(reason));
+    let shown = gpui_path_string(path);
     let Some(folder) = path
         .parent()
         .and_then(|folder| fs::canonicalize(folder).ok())
@@ -693,17 +767,18 @@ mod tests {
 
     #[test]
     fn control_path_is_unique_per_connect_and_fits_a_socket() {
-        let root = Path::new("/Users/someone/.local/state/ghostex");
+        let root = Path::new("/Users/someone/.local/state/ghostex/remote-ssh");
         let first = gpui_remote_ssh_control_path_for_connect(root, "remote-a", 1).unwrap();
         let second = gpui_remote_ssh_control_path_for_connect(root, "remote-a", 2).unwrap();
         assert_ne!(first, second);
-        assert_eq!(first.parent(), Some(root.join("remote-ssh").as_path()));
+        assert_eq!(first.parent(), Some(root));
         assert!(first.to_str().unwrap().len() <= GPUI_REMOTE_SSH_CONTROL_PATH_MAX_BYTES);
     }
 
     #[test]
     fn control_path_is_refused_when_ssh_could_not_use_it() {
-        let long_root = PathBuf::from(format!("/Users/{}/.local/state/ghostex", "x".repeat(60)));
+        let long_root = PathBuf::from(format!("/Users/{}/.local/state/ghostex", "x".repeat(60)))
+            .join("remote-ssh");
         assert_eq!(
             gpui_remote_ssh_control_path_for_connect(long_root.as_path(), "remote-a", 1),
             None

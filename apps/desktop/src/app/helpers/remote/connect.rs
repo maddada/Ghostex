@@ -27,6 +27,7 @@ use crate::app::helpers::remote::install::*;
 use crate::app::helpers::remote::machine_urls::*;
 use crate::app::helpers::remote::ssh_connection_share::*;
 use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::terminal_sign_in::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::windows::*;
@@ -309,11 +310,15 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
         signed_in.code_server_component_platform,
         started,
     );
-    gpui_remote_connect_result(
+    let result = gpui_remote_connect_result(
         connection,
         signed_in.this_computer,
         signed_in.local_instance_seen,
-    )
+    );
+    if matches!(result.state, GpuiRemoteGxserverConnectState::Connected) {
+        signed_in.made_with.becomes_the_spare(signed_in.ssh_share);
+    }
+    result
 }
 
 /// What a computer's sign-in found out: everything a tunnel to its gxserver needs.
@@ -324,6 +329,9 @@ pub(crate) struct GpuiRemoteSignedIn {
     code_server_component_platform: Option<String>,
     this_computer: bool,
     local_instance_seen: Option<GpuiRemoteGxserverInstance>,
+    /// The login its commands ran over, which closes with this.
+    ssh_share: GpuiRemoteSshConnectionShare,
+    made_with: GpuiRemoteConnectSignIn,
 }
 
 /// Signs in to the computer, starts its gxserver when it doesn't run, installs or updates the
@@ -335,7 +343,9 @@ fn gpui_remote_sign_in(
     install_approved: bool,
     progress_tx: Option<mpsc::UnboundedSender<GpuiRemoteGxserverConnectProgress>>,
 ) -> Result<GpuiRemoteSignedIn, GpuiRemoteGxserverConnectResult> {
-    // Every command below rides this one login; it closes when the connect returns.
+    // Every command below rides this one login. After a connect that worked it waits for the next
+    // terminal there (terminal_sign_in.rs); otherwise it closes when the connect returns.
+    let made_with = GpuiRemoteConnectSignIn::begins(&config);
     let ssh_share = match GpuiRemoteSshConnectionShare::open(&config) {
         Ok(ssh_share) => ssh_share,
         Err(login_result) => {
@@ -836,6 +846,8 @@ fn gpui_remote_sign_in(
         code_server_component_platform,
         this_computer,
         local_instance_seen,
+        ssh_share,
+        made_with,
     })
 }
 

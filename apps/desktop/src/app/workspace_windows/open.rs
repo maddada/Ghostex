@@ -530,6 +530,16 @@ pub(crate) fn open_workspace_window(
                     crate::shared_settings::invalidate_shared_sidebar_settings_cache();
                     app.gx_store_sync_remote_clients(true, cx);
                     app.gx_store_poll_menu_host(true, cx);
+                    // The computer whose project is on screen is where a terminal is opened next.
+                    if let Some(project) = app
+                        .agents_workspace_project_id
+                        .as_deref()
+                        .and_then(crate::app::helpers::gpui_remote_project_reference_from_project_id)
+                    {
+                        crate::app::helpers::remote::terminal_sign_in::gpui_want_remote_terminal_sign_in(
+                            &project.remote_machine_id,
+                        );
+                    }
                 }
                 if !window.is_window_active() {
                     app.voice_agent_window_deactivated(cx);

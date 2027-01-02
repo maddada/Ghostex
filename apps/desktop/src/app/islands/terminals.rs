@@ -28,6 +28,7 @@ use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::cloud_box_attach::*;
 use crate::app::helpers::remote::ssh_process::*;
+use crate::app::helpers::remote::terminal_sign_in::GpuiRemoteTerminalSignIn;
 use crate::app::helpers::remote::types::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::focus_and_keyboard::*;
@@ -92,6 +93,8 @@ struct Way {
     first_input: Option<String>,
     zmx_name: Option<String>,
     askpass: Option<GpuiRemoteAskpassScript>,
+    /// The sign-in its `command` waits for.
+    sign_in: Option<ghostex_paths::spare_sign_in::HandOver>,
 }
 
 impl From<GpuiLocalWorkspaceAttachTerminalPlan> for Way {
@@ -105,6 +108,7 @@ impl From<GpuiLocalWorkspaceAttachTerminalPlan> for Way {
             first_input: plan.startup_text.filter(|_| made_now),
             zmx_name: plan.zmx_name,
             askpass: None,
+            sign_in: None,
         }
     }
 }
@@ -118,6 +122,7 @@ impl From<GpuiRemoteAttachTerminalPlan> for Way {
             first_input: None,
             zmx_name: None,
             askpass: plan.askpass,
+            sign_in: plan.sign_in,
         }
     }
 }
@@ -768,9 +773,12 @@ impl GhostexGpuiApp {
         };
         Some(executor.spawn(async move {
             let config = config.ok_or_else(|| "its connection details are missing".to_string())?;
-            gpui_prepare_remote_attach_terminal_plan(&config, &target, &reference, wake, true)
-                .map(Way::from)
-                .map_err(GpuiGxserverRpcError::from)
+            let sign_in = GpuiRemoteTerminalSignIn::Ready;
+            gpui_prepare_remote_attach_terminal_plan(
+                &config, &target, &reference, wake, true, sign_in,
+            )
+            .map(Way::from)
+            .map_err(GpuiGxserverRpcError::from)
         }))
     }
 
@@ -797,6 +805,9 @@ impl GhostexGpuiApp {
                     wait_after_command: false,
                     grid: None,
                 });
+                if let Some(sign_in) = way.sign_in {
+                    sign_in.leave_to_the_terminal();
+                }
             }
             Err(error) => {
                 log::warn!(
