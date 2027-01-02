@@ -297,9 +297,9 @@ impl PageFrame {
         self.in_middle = true;
     }
 
-    /// Until a picture of the element's own size comes, one for a slightly smaller element goes on at
-    /// its right and lower edge with the colors it has there: with an island that goes to another
-    /// width, a page's pictures come a step or two late, and a dark strip ran along its edge.
+    /// Keep the page centred until Chromium catches up with a moving Flow pane. Aligning an older
+    /// picture to the left made a centred column jump after the pane stopped. Extend the outermost
+    /// pixels into any exposed margins so there are no dark strips and the type stays the same size.
     pub(crate) fn follow_width(&mut self) {
         self.follows_width = true;
     }
@@ -897,18 +897,33 @@ struct Stretch {
     picture: (Pixels, Pixels),
 }
 
-/// A picture `long` at its own size from `start` in an element with `room`, and what is left of the
-/// room behind it: the picture's last row of `pixels`, widened until half of it fills that.
-fn stretches(start: Pixels, long: Pixels, room: Pixels, pixels: u32) -> Vec<Stretch> {
+/// Place the picture at its original scale. Each exposed margin samples only the outer half
+/// pixel of the picture on that side.
+fn stretches(
+    start: Pixels,
+    long: Pixels,
+    room: Pixels,
+    pixels: u32,
+    centred: bool,
+) -> Vec<Stretch> {
+    let difference = room - long;
+    let before = if centred { difference / 2.0 } else { px(0.0) };
     let mut stretches = vec![Stretch {
-        shows: (start, long.min(room)),
-        picture: (start, long),
+        shows: (start + before.max(px(0.0)), long.min(room)),
+        picture: (start + before, long),
     }];
-    let left = room - long;
-    if left > px(0.0) {
-        let widened = left * (2.0 * pixels as f32);
+    let widen = |margin: Pixels| margin * (2.0 * pixels as f32);
+    if before > px(0.0) {
         stretches.push(Stretch {
-            shows: (start + long, left),
+            shows: (start, before),
+            picture: (start, widen(before)),
+        });
+    }
+    let after = difference - before;
+    if after > px(0.0) {
+        let widened = widen(after);
+        stretches.push(Stretch {
+            shows: (start + room - after, after),
             picture: (start + room - widened, widened),
         });
     }
@@ -940,13 +955,13 @@ fn paint_picture(
     } else if !state.matched {
         return;
     }
-    let late = state.follows_width && !state.in_middle;
+    let late = state.follows_width;
     let draws = if close {
         vec![(bounds, bounds, corner_radii)]
     } else if late {
         let (at, room) = (bounds.origin, bounds.size);
-        let across = stretches(at.x, frame_size.width, room.width, width);
-        let down = stretches(at.y, frame_size.height, room.height, height);
+        let across = stretches(at.x, frame_size.width, room.width, width, true);
+        let down = stretches(at.y, frame_size.height, room.height, height, false);
         let part =
             |x: (Pixels, Pixels), y: (Pixels, Pixels)| Bounds::new(point(x.0, y.0), size(x.1, y.1));
         down.iter()

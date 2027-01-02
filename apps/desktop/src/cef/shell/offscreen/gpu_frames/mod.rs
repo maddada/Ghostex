@@ -25,6 +25,8 @@ mod d3d11;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+mod page_in_picture;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use super::{FrameSlot, GpuPageFrame, set_accelerated_paint_hook};
@@ -39,6 +41,8 @@ use d3d11 as platform;
 use linux as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use page_in_picture::PageInPicture;
 
 /// `GHOSTEX_CEF_GPU_FRAMES=0` (or `off`/`false`/`no`) keeps every windowless page on CPU frames.
 fn turned_off_by_environment() -> bool {
@@ -185,56 +189,6 @@ fn start_first_frame_watchdog() {
                 }
             });
     });
-}
-
-/// Where the page is in a view's picture, in pixels.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-#[derive(Clone, Copy)]
-struct PageInPicture {
-    /// The rectangle of the picture the page fills; the rest is black.
-    origin: (f32, f32),
-    size: (f32, f32),
-    /// The page's own size.
-    page: (u32, u32),
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-impl PageInPicture {
-    /// CDXC:Browser 2026-12-28 WHY:
-    /// While a page changes its size, Chromium hands over pictures still as large as the page was, with the page at its new size squeezed or widened into them between black bars. Drawn as they came, the text of a Live page changed its size for single frames while its window grew. Each is drawn so that the page in it has its own size again.
-    fn of(info: &AcceleratedPaintInfo) -> Option<Self> {
-        let (content, page) = (&info.extra.content_rect, &info.extra.source_size);
-        (info.extra.has_source_size != 0
-            && content.width > 0
-            && content.height > 0
-            && page.width > 0
-            && page.height > 0
-            && (content.width, content.height) != (page.width, page.height))
-            .then_some(Self {
-                origin: (content.x as f32, content.y as f32),
-                size: (content.width as f32, content.height as f32),
-                page: (page.width as u32, page.height as u32),
-            })
-    }
-
-    /// Where a picture of `picture` pixels goes for the page in it to fill `bounds`.
-    fn picture_bounds(
-        &self,
-        bounds: gpui::Bounds<gpui::Pixels>,
-        picture: (u32, u32),
-    ) -> gpui::Bounds<gpui::Pixels> {
-        let (x, y) = (
-            bounds.size.width / self.size.0,
-            bounds.size.height / self.size.1,
-        );
-        gpui::Bounds::new(
-            gpui::point(
-                bounds.origin.x - x * self.origin.0,
-                bounds.origin.y - y * self.origin.1,
-            ),
-            gpui::size(x * picture.0 as f32, y * picture.1 as f32),
-        )
-    }
 }
 
 /// The page's textures, kept from frame to frame (a new frame is copied into the same texture on
