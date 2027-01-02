@@ -124,24 +124,56 @@ impl FileStamp {
 struct Entry {
     key: ServedKey,
     body: Bytes,
+    /// Lazily cached gzip-encoded form of `body`: `None` = not computed yet,
+    /// `Some(Some(gz))` = compressed bytes, `Some(None)` = below threshold / not smaller.
+    gzip: Option<Option<Bytes>>,
+}
+
+fn entry_bytes(entry: &Entry) -> usize {
+    entry.body.len()
+        + entry
+            .gzip
+            .as_ref()
+            .and_then(Option::as_ref)
+            .map_or(0, Bytes::len)
+}
+
+fn trim_cache(cache: &mut VecDeque<Entry>) {
+    let mut bytes: usize = cache.iter().map(entry_bytes).sum();
+    while cache.len() > CACHE_MAX_ENTRIES || bytes > CACHE_MAX_BYTES {
+        let Some(oldest) = cache.pop_front() else {
+            break;
+        };
+        bytes -= entry_bytes(&oldest);
+    }
 }
 
 /// The pages last served, most recently used last.
 static CACHE: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
 
-/// The bytes last served for `key`, if they are still kept.
-pub(super) fn cached(key: &ServedKey) -> Option<Bytes> {
+/// The raw bytes and optional cached gzip bytes last served for `key`, if they are still kept.
+pub(super) fn cached(key: &ServedKey) -> Option<(Bytes, Option<Option<Bytes>>)> {
     let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
     let at = cache.iter().position(|entry| entry.key == *key)?;
     let entry = cache.remove(at)?;
     let body = entry.body.clone();
+    let gzip = entry.gzip.clone();
     cache.push_back(entry);
-    Some(body)
+    Some((body, gzip))
 }
 
-/// Keeps `body` for `key`, in place of what was kept for an older version of the same page and
-/// the least recently used pages past the cache's size.
-pub(super) fn keep(key: ServedKey, body: Bytes) {
+/// Records the lazily computed gzip bytes for an already-cached `key`.
+pub(super) fn keep_gzip(key: &ServedKey, gzip: Option<Bytes>) {
+    let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(entry) = cache.iter_mut().find(|entry| entry.key == *key) {
+        entry.gzip = Some(gzip);
+        trim_cache(&mut cache);
+    }
+}
+
+/// Keeps `body` (and optional precomputed `gzip`) for `key`, in place of what was kept for an
+/// older version of the same page and the least recently used pages past the cache's size.
+pub(super) fn keep(key: ServedKey, body: Bytes, gzip: Option<Option<Bytes>>) {
     if body.len() > CACHE_MAX_ENTRY_BYTES {
         return;
     }
@@ -155,12 +187,6 @@ pub(super) fn keep(key: ServedKey, body: Bytes) {
             && entry.key.pictures == key.pictures
             && entry.key.policy == key.policy)
     });
-    cache.push_back(Entry { key, body });
-    let mut bytes: usize = cache.iter().map(|entry| entry.body.len()).sum();
-    while cache.len() > CACHE_MAX_ENTRIES || bytes > CACHE_MAX_BYTES {
-        let Some(oldest) = cache.pop_front() else {
-            break;
-        };
-        bytes -= oldest.body.len();
-    }
+    cache.push_back(Entry { key, body, gzip });
+    trim_cache(&mut cache);
 }

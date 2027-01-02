@@ -1,0 +1,1805 @@
+//! A message sent while a phone changes networks: its connection to the session's computer is lost
+//! under it and the next one is there a few seconds later. It waits that long and goes on the new
+//! connection under the same id, and only when none comes in time is it held for the computer
+//! (`session/computer.rs`, `may_try`), or stays in the chat as "Not sent" when nothing can hold it.
+//! One that arrived although its answer was lost says so (`composer/arrived.rs`).
+
+use ghostex_gx_chat_core::session::computer::SessionComputer;
+use ghostex_gx_chat_core::{
+    ChatContext, ChatCore, ChatRpcMethod, Effect, Event, RpcOutcome, StorageKey, TranscriptItem,
+    UserAction,
+};
+use serde_json::{json, Value};
+
+/// How long the phone lets a message try when no other computer can hold it, and when one can.
+const ALONE_MS: f64 = 75_000.0;
+const WITH_HOLDER_MS: f64 = 15_000.0;
+
+/// The phone's half: it performs what the core asks and leaves the computer's answers to the test.
+struct Phone {
+    core: ChatCore,
+    now_ms: f64,
+    turn: u128,
+    computer: SessionComputer,
+    /// The calls still waiting for an answer.
+    out: Vec<(u64, ChatRpcMethod, Value)>,
+    /// Every such call ever made.
+    calls: Vec<(ChatRpcMethod, Value)>,
+    boxed: Vec<String>,
+    /// The other actions the host was asked for, and the toasts.
+    asked: Vec<(String, Value)>,
+    toasts: Vec<String>,
+    /// What another computer says it holds.
+    held: Vec<Value>,
+    /// That computer can't be reached itself.
+    holder_away: bool,
+    /// The device's record of messages that are not delivered yet.
+    record: Option<(StorageKey, String)>,
+}
+
+impl Phone {
+    fn new(send_wait_ms: Option<f64>) -> Self {
+        let mut core = ChatCore::new();
+        core.state_mut().session.agent = Some("claude".into());
+        core.state_mut().core.controller_started = true;
+        let mut phone = Self {
+            core,
+            now_ms: 1_798_700_400_000.0,
+            turn: 0,
+            computer: SessionComputer {
+                name: "Windows PC".into(),
+                remote: true,
+                send_wait_ms,
+                ..Default::default()
+            },
+            out: Vec::new(),
+            calls: Vec::new(),
+            boxed: Vec::new(),
+            asked: Vec::new(),
+            toasts: Vec::new(),
+            held: Vec::new(),
+            holder_away: false,
+            record: None,
+        };
+        phone.tell();
+        phone
+    }
+
+    fn context(&mut self) -> ChatContext {
+        self.turn += 1;
+        ChatContext {
+            now_ms: self.now_ms,
+            ..Default::default()
+        }
+        .with_random_ids([0x1000 + self.turn, 0x2000 + self.turn])
+    }
+
+    fn drive(&mut self, event: Event) {
+        let mut events = vec![event];
+        for _ in 0..60 {
+            if events.is_empty() {
+                return;
+            }
+            let mut next = Vec::new();
+            for event in std::mem::take(&mut events) {
+                let context = self.context();
+                for effect in self.core.handle(event, context) {
+                    match effect {
+                        Effect::WriteStorage { key, value, .. } => {
+                            if value
+                                .as_ref()
+                                .is_some_and(|value| value.contains("untilMs"))
+                            {
+                                self.record = value.map(|value| (key.clone(), value));
+                            } else if matches!(&self.record, Some((kept, _)) if *kept == key) {
+                                self.record = None;
+                            }
+                            next.push(Event::StorageWritten { key, error: None });
+                        }
+                        Effect::FlushStorage { store } => next.push(Event::StorageWritten {
+                            key: StorageKey {
+                                store,
+                                suffix: String::new(),
+                            },
+                            error: None,
+                        }),
+                        Effect::SendRpc {
+                            request_id,
+                            method,
+                            params,
+                        } if matches!(
+                            method,
+                            ChatRpcMethod::SetSessionChatDraft
+                                | ChatRpcMethod::SendSessionChatMessage
+                                | ChatRpcMethod::QueueSessionChatPrompt
+                                | ChatRpcMethod::HoldSessionChatSend
+                                | ChatRpcMethod::HoldSessionChatAnswer
+                                | ChatRpcMethod::CancelHeldSessionChatSend
+                                | ChatRpcMethod::StartSideChat
+                        ) =>
+                        {
+                            self.calls.push((method.clone(), (*params).clone()));
+                            self.out.push((request_id, method, *params));
+                        }
+                        Effect::SendRpc {
+                            request_id,
+                            method: ChatRpcMethod::ListHeldSessionChatSends,
+                            ..
+                        } => next.push(Event::RpcSettled {
+                            request_id,
+                            outcome: Box::new(if self.holder_away {
+                                RpcOutcome::Err {
+                                    code: Some("unreachable".into()),
+                                    message: "none".into(),
+                                    endpoint: None,
+                                }
+                            } else {
+                                RpcOutcome::Ok {
+                                    result: json!({ "sends": self.held }),
+                                }
+                            }),
+                        }),
+                        Effect::SendRpc { request_id, .. } => next.push(Event::RpcSettled {
+                            request_id,
+                            outcome: Box::new(RpcOutcome::Ok { result: json!({}) }),
+                        }),
+                        Effect::HostAction { action, params } if action == "submissionFailed" => {
+                            self.boxed
+                                .push(params["text"].as_str().unwrap_or("").to_string());
+                        }
+                        Effect::HostAction { action, params } => self.asked.push((action, *params)),
+                        Effect::Toast { message, .. } => self.toasts.push(message),
+                        _ => {}
+                    }
+                }
+            }
+            events = next;
+        }
+        panic!("the core never settled");
+    }
+
+    fn tell(&mut self) {
+        let computer = self.computer.clone();
+        self.drive(Event::ComputerChanged(Some(computer)));
+    }
+
+    fn offline(&mut self, offline: bool) {
+        self.computer.offline = offline;
+        self.tell();
+    }
+
+    /// The computer gave a sign: its connection is there again, whether or not anybody noticed it was gone.
+    fn answers(&mut self) {
+        self.computer.answered_at_ms = Some(self.now_ms);
+        self.tell();
+    }
+
+    fn send(&mut self, text: &str, id: &str) {
+        let action: UserAction = serde_json::from_value(json!({ "type": "send", "text": text,
+            "sendRequestId": id, "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } }))
+        .expect("the action parses");
+        self.drive(Event::Action(Box::new(action)));
+    }
+
+    /// Stash: into the queue, paused from the first moment.
+    fn stash(&mut self, text: &str, id: &str) {
+        self.core.state_mut().session.queue_paused = true;
+        *self.core.state_mut().session.queue_prompts = Some(Vec::new());
+        let action: UserAction = serde_json::from_value(json!({ "type": "queue", "paused": true,
+            "text": text, "sendRequestId": id,
+            "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } }))
+        .expect("the action parses");
+        self.drive(Event::Action(Box::new(action)));
+    }
+
+    /// The oldest call still out, which has to be `method`, gets its answer.
+    fn answer(&mut self, method: ChatRpcMethod, outcome: RpcOutcome) {
+        assert!(
+            !self.out.is_empty(),
+            "no call is out for {method:?}, made: {:?}",
+            self.calls
+        );
+        let (request_id, asked, _) = self.out.remove(0);
+        assert_eq!(asked, method);
+        self.drive(Event::RpcSettled {
+            request_id,
+            outcome: Box::new(outcome),
+        });
+    }
+
+    fn ok(&mut self, method: ChatRpcMethod) {
+        self.answer(method, RpcOutcome::Ok { result: json!({}) });
+    }
+
+    fn lost(&mut self, method: ChatRpcMethod) {
+        self.refused(method, "unreachable");
+    }
+
+    fn refused(&mut self, method: ChatRpcMethod, code: &str) {
+        self.answer(
+            method,
+            RpcOutcome::Err {
+                code: Some(code.to_string()),
+                message: "none".to_string(),
+                endpoint: None,
+            },
+        );
+    }
+
+    fn wait(&mut self, ms: f64) {
+        self.now_ms += ms;
+        self.drive(Event::Tick);
+    }
+
+    /// The `sendRequestId`s the calls of `method` went under, in order.
+    fn ids(&self, method: ChatRpcMethod) -> Vec<&str> {
+        self.calls
+            .iter()
+            .filter(|(called, _)| *called == method)
+            .map(|(_, params)| params["sendRequestId"].as_str().unwrap_or(""))
+            .collect()
+    }
+
+    fn called(&self, method: ChatRpcMethod) -> usize {
+        self.ids(method).len()
+    }
+
+    /// The messages the chat shows, in order: their words and what stands under them.
+    fn rows(&mut self) -> Vec<(String, Value)> {
+        let context = self.context();
+        ghostex_gx_chat_core::transcript::rows::rows(self.core.state(), &context)
+            .into_iter()
+            .filter_map(|item| match item {
+                TranscriptItem::Message { message } => {
+                    let message = serde_json::to_value(&message).unwrap();
+                    let shown = message.to_string();
+                    // Stop draws a line of its own.
+                    if shown.contains("Interrupted the agent") {
+                        return None;
+                    }
+                    let text = WORDS
+                        .iter()
+                        .find(|word| shown.contains(*word))
+                        .unwrap_or_else(|| panic!("a message of the test: {shown}"));
+                    Some((text.to_string(), message["startupDelivery"].clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the only message's row says while it waits.
+    fn says(&mut self) -> String {
+        self.rows()[0].1.to_string()
+    }
+
+    /// The messages that say "Not sent", in order.
+    fn not_sent(&mut self) -> Vec<String> {
+        self.rows()
+            .into_iter()
+            .filter(|(_, under)| {
+                under["state"] == "failed"
+                    && under["promptId"]
+                        .as_str()
+                        .unwrap_or("")
+                        .starts_with("unsent:")
+            })
+            .map(|(text, _)| text)
+            .collect()
+    }
+
+    /// The row's Retry, Edit (`editUnsent`) or Remove (`removeQueue`).
+    fn press(&mut self, kind: &str, text: &str) {
+        let rows = self.rows();
+        let (_, under) = rows
+            .iter()
+            .find(|(shown, _)| shown == text)
+            .expect("the message has its row");
+        let action: UserAction =
+            serde_json::from_value(json!({ "type": kind, "promptId": under["promptId"] }))
+                .expect("the action parses");
+        self.drive(Event::Action(Box::new(action)));
+    }
+
+    /// Sent without a connection, and none came in time.
+    fn give_up(&mut self, text: &str, id: &str) {
+        self.send(text, id);
+        self.ok(Save);
+        self.offline(true);
+        self.wait(ALONE_MS);
+        assert_eq!(self.ids(Hold).last(), Some(&id));
+        self.out.retain(|(_, method, _)| *method == Hold);
+        self.refused(Hold, "noHoldComputer");
+    }
+
+    fn says_of_it(&mut self, answer: Value) {
+        self.answer(Ask, RpcOutcome::Ok { result: answer });
+    }
+}
+
+/// Every message of these tests, longer ones first.
+const WORDS: [&str; 6] = [
+    "message 0",
+    "message 1",
+    "message 2",
+    "hello",
+    "second",
+    "third",
+];
+
+use ChatRpcMethod::{
+    CancelHeldSessionChatSend as Unhold, HoldSessionChatAnswer as Ask, HoldSessionChatSend as Hold,
+    QueueSessionChatPrompt as Queue, SendSessionChatMessage as Send, SetSessionChatDraft as Save,
+};
+
+#[test]
+fn a_message_whose_save_was_lost_goes_on_the_new_connection() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.lost(Save);
+    assert!(phone.boxed.is_empty());
+    assert_eq!(phone.called(Hold), 0);
+    assert!(phone.says().contains("Connecting to Windows PC."));
+    phone.wait(2_000.0);
+    phone.ok(Save);
+    phone.ok(Send);
+    assert_eq!(phone.ids(Send), ["id-1"]);
+    assert_eq!(phone.called(Hold), 0);
+    assert!(phone.boxed.is_empty());
+}
+
+#[test]
+fn a_message_that_may_have_arrived_goes_again_only_under_its_id() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    // Typed or not: only the answer was lost. gxserver answers the id it already delivered.
+    phone.lost(Send);
+    phone.wait(2_000.0);
+    phone.lost(Send);
+    phone.wait(2_000.0);
+    phone.ok(Send);
+    assert_eq!(phone.ids(Send), ["id-1", "id-1", "id-1"]);
+    assert_eq!(phone.called(Hold), 0);
+    assert!(phone.boxed.is_empty());
+    phone.wait(ALONE_MS);
+    assert!(phone.out.is_empty(), "nothing is left to send");
+}
+
+#[test]
+fn a_computer_that_turns_offline_under_a_message_leaves_it_waiting_and_its_return_sends_it() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.wait(8_000.0);
+    phone.offline(true);
+    assert_eq!(phone.called(Hold), 0, "its call is still out");
+    phone.lost(Send);
+    assert_eq!(phone.called(Send), 1);
+    phone.offline(false);
+    assert_eq!(phone.ids(Send), ["id-1", "id-1"], "not after its timer");
+    phone.ok(Send);
+    assert!(phone.boxed.is_empty());
+}
+
+#[test]
+fn a_message_sent_just_after_the_connection_was_lost_waits_too() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.offline(true);
+    phone.wait(3_000.0);
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.ok(Send);
+    assert_eq!(phone.called(Hold), 0);
+    assert!(phone.boxed.is_empty());
+}
+
+#[test]
+fn without_a_connection_in_time_the_message_says_not_sent_and_its_retry_keeps_the_id() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.offline(true);
+    phone.wait(ALONE_MS - 1_000.0);
+    assert_eq!(phone.called(Hold), 0);
+    // Its call never came back at all.
+    phone.wait(1_000.0);
+    assert_eq!(phone.ids(Hold), ["id-1"]);
+    phone.out.remove(0);
+    phone.refused(Hold, "noHoldComputer");
+    assert!(phone.boxed.is_empty());
+    assert_eq!(phone.not_sent(), ["hello"]);
+    assert!(phone
+        .says()
+        .contains("Not sent. Windows PC can’t be reached."));
+    // Still away: Retry has the phone connect and gives the message its whole time again.
+    phone.press("retryQueue", "hello");
+    assert_eq!(phone.asked.last().unwrap().0, "reconnectComputer");
+    assert_eq!(phone.ids(Send), ["id-1", "id-1"]);
+    phone.lost(Send);
+    phone.wait(5_000.0);
+    phone.offline(false);
+    phone.out.retain(|(_, method, _)| *method == Send);
+    phone.ok(Send);
+    assert!(phone.ids(Send).iter().all(|id| *id == "id-1"));
+    assert_eq!(phone.called(Hold), 1);
+    assert!(phone.not_sent().is_empty());
+}
+
+#[test]
+fn two_messages_without_a_connection_are_two_rows_and_a_retry_keeps_their_order() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.wait(400.0);
+    phone.send("second", "id-2");
+    phone.offline(true);
+    phone.wait(ALONE_MS);
+    assert_eq!(phone.ids(Hold), ["id-1", "id-2"]);
+    phone.out.retain(|(_, method, _)| *method == Hold);
+    // Whichever is answered first.
+    phone.out.reverse();
+    phone.refused(Hold, "noHoldComputer");
+    phone.refused(Hold, "noHoldComputer");
+    assert_eq!(phone.not_sent(), ["hello", "second"]);
+    assert!(phone.boxed.is_empty());
+    phone.offline(false);
+    phone.out.clear();
+    phone.press("retryQueue", "second");
+    phone.ok(Send);
+    phone.ok(Send);
+    assert_eq!(phone.ids(Send), ["id-1", "id-1", "id-2"]);
+    assert!(phone.not_sent().is_empty());
+}
+
+#[test]
+fn a_message_that_did_arrive_is_a_sent_one_again_once_its_computer_is_back() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    assert_eq!(phone.called(Ask), 0, "nobody can be asked yet");
+    phone.offline(false);
+    assert_eq!(phone.ids(Ask), ["id-1"]);
+    phone.says_of_it(json!({ "sent": true, "waiting": false }));
+    let rows = phone.rows();
+    assert_eq!(rows.len(), 1, "it stays in the chat");
+    assert!(
+        rows[0].1.is_null(),
+        "and nothing stands under it: {}",
+        rows[0].1
+    );
+    assert!(phone.toasts.is_empty());
+    phone.wait(60_000.0);
+    assert_eq!(phone.called(Send), 1);
+    assert_eq!(phone.called(Ask), 1);
+}
+
+#[test]
+fn a_message_that_did_not_arrive_stays_not_sent_and_is_asked_about_once_more() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    // Being typed right now, as far as the computer knows, then not.
+    phone.says_of_it(json!({ "sent": false, "waiting": true }));
+    phone.wait(1_000.0);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.wait(60_000.0);
+    assert_eq!(phone.called(Ask), 2);
+    // The first copy can come late over the connection before.
+    phone.wait(60_000.0);
+    assert_eq!(phone.called(Ask), 3);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.wait(3_600_000.0);
+    assert_eq!(phone.called(Ask), 3);
+    assert_eq!(phone.not_sent(), ["hello"]);
+    // Edit asks anew: nobody asked for an hour.
+    phone.press("editUnsent", "hello");
+    assert_eq!(phone.called(Ask), 4);
+    assert!(phone.boxed.is_empty());
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    assert_eq!(phone.boxed, ["hello"]);
+    assert!(phone.toasts.is_empty());
+}
+
+#[test]
+fn a_message_that_came_late_over_the_connection_before_is_a_sent_one_too() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.press("removeQueue", "hello");
+    phone.says_of_it(json!({ "sent": true, "waiting": false }));
+    assert_eq!(
+        phone.toasts,
+        ["Too late: Windows PC already has this message."]
+    );
+    assert_eq!(phone.rows().len(), 1);
+    assert!(phone.not_sent().is_empty());
+}
+
+#[test]
+fn a_computer_that_cannot_tell_says_so_when_the_message_is_taken_back() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.says_of_it(json!({ "sent": false, "waiting": false, "unknown": true }));
+    assert_eq!(phone.not_sent(), ["hello"]);
+    phone.press("editUnsent", "hello");
+    phone.says_of_it(json!({ "sent": false, "waiting": false, "unknown": true }));
+    assert_eq!(phone.boxed, ["hello"]);
+    assert_eq!(phone.toasts, ["The agent may already have this message."]);
+}
+
+#[test]
+fn the_row_names_the_computer_whatever_it_is_called() {
+    for name in ["Windows PC", "native-mac", "build_server--2"] {
+        let mut phone = Phone::new(Some(ALONE_MS));
+        phone.computer.name = name.to_string();
+        phone.give_up("hello", "id-1");
+        let says = phone.says();
+        assert!(
+            says.contains(&format!("Not sent. {name} can’t be reached.")),
+            "{says}"
+        );
+        phone.offline(false);
+        phone.press("editUnsent", "hello");
+        let says = phone.says();
+        assert!(
+            says.contains(&format!("Checking whether {name} already has it…")),
+            "{says}"
+        );
+    }
+}
+
+#[test]
+fn edit_and_remove_say_so_when_the_message_arrived_after_all() {
+    for kind in ["editUnsent", "removeQueue"] {
+        let mut phone = Phone::new(Some(ALONE_MS));
+        phone.give_up("hello", "id-1");
+        phone.offline(false);
+        phone.press(kind, "hello");
+        let says = phone.says();
+        assert!(
+            says.contains("Checking whether Windows PC already has it"),
+            "{kind}: {says}, box {:?}, out {:?}",
+            phone.boxed,
+            phone.out
+        );
+        assert!(phone.boxed.is_empty(), "not before the answer");
+        phone.says_of_it(json!({ "sent": true, "waiting": false }));
+        assert!(phone.boxed.is_empty());
+        assert_eq!(
+            phone.toasts,
+            ["Too late: Windows PC already has this message."]
+        );
+        assert_eq!(phone.rows().len(), 1);
+        assert!(phone.not_sent().is_empty());
+    }
+}
+
+#[test]
+fn edit_without_a_connection_goes_ahead_and_the_same_words_stay_the_same_message() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.press("editUnsent", "hello");
+    assert_eq!(phone.boxed, ["hello"]);
+    assert!(phone.toasts[0].contains("The agent may already have this message"));
+    phone.offline(false);
+    // A computer with an older Ghostex can't take it back.
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.send("hello", "id-2");
+    phone.ok(Save);
+    phone.ok(Send);
+    assert_eq!(phone.ids(Send), ["id-1", "id-1"]);
+}
+
+#[test]
+fn a_wish_does_not_wait_long_for_a_computer_that_does_not_answer() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.press("removeQueue", "hello");
+    phone.wait(3_000.0);
+    assert!(phone.rows().is_empty());
+    assert_eq!(phone.toasts.len(), 1);
+    // Its answer finds nothing to change.
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    assert!(phone.rows().is_empty() && phone.boxed.is_empty());
+}
+
+#[test]
+fn a_late_answer_to_the_first_call_takes_the_message_off_hold_or_clears_its_row() {
+    for row in [true, false] {
+        let mut phone = Phone::new(Some(ALONE_MS));
+        phone.send("hello", "id-1");
+        phone.ok(Save);
+        phone.offline(true);
+        phone.wait(ALONE_MS);
+        let first = phone.out.remove(0);
+        assert_eq!(first.1, Send);
+        if row {
+            phone.refused(Hold, "noHoldComputer");
+            assert_eq!(phone.not_sent(), ["hello"]);
+        } else {
+            let held =
+                json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+            phone.answer(
+                Hold,
+                RpcOutcome::Ok {
+                    result: json!({ "held": held }),
+                },
+            );
+        }
+        phone.out.insert(0, first);
+        phone.ok(Send);
+        assert!(phone.not_sent().is_empty());
+        assert_eq!(phone.called(Unhold), usize::from(!row));
+        assert!(phone.boxed.is_empty());
+    }
+}
+
+#[test]
+fn stop_ends_a_message_that_waits_for_its_connection() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.offline(true);
+    let stop: UserAction = serde_json::from_value(json!({ "type": "interrupt" })).unwrap();
+    phone.drive(Event::Action(Box::new(stop)));
+    let (_, given_up) = phone
+        .asked
+        .iter()
+        .find(|(action, _)| action == "giveUpSend")
+        .expect("the phone is told");
+    assert_eq!(given_up["sendRequestId"], "id-1");
+    // Which ends its call.
+    phone.lost(Send);
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.offline(false);
+    phone.wait(ALONE_MS);
+    assert_eq!(phone.called(Send), 1);
+    assert_eq!(phone.called(Hold), 0);
+}
+
+#[test]
+fn stop_with_several_waiting_keeps_the_one_that_may_have_arrived_apart() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.send("second", "id-2");
+    phone.send("third", "id-3");
+    phone.offline(true);
+    let stop: UserAction = serde_json::from_value(json!({ "type": "interrupt" })).unwrap();
+    phone.drive(Event::Action(Box::new(stop)));
+    phone.lost(Send);
+    // Those that never left are the chat box's again, as one text.
+    assert_eq!(phone.boxed, ["second\nthird"]);
+    assert_eq!(phone.not_sent(), ["hello"]);
+    assert!(phone.says().contains("Not sent. You stopped it."));
+    phone.offline(false);
+    assert_eq!(phone.ids(Ask), ["id-1"]);
+    phone.says_of_it(json!({ "sent": true, "waiting": false }));
+    assert!(phone.not_sent().is_empty());
+    phone.wait(ALONE_MS);
+    assert_eq!(phone.called(Send), 1);
+    assert_eq!(phone.called(Hold), 0);
+}
+
+#[test]
+fn a_new_message_goes_past_one_that_says_not_sent() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.send("second", "id-2");
+    phone.ok(Save);
+    phone.ok(Send);
+    assert_eq!(phone.ids(Send), ["id-1", "id-2"]);
+    assert_eq!(phone.not_sent(), ["hello"], "nobody pressed its Retry");
+}
+
+#[test]
+fn the_time_in_the_background_does_not_count() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.offline(true);
+    // Locked for ten minutes: the first thing that happens is the overdue timer.
+    phone.wait(600_000.0);
+    assert_eq!(phone.called(Hold), 0);
+    // Locked again just before the time is over, and the chat says that it is back.
+    phone.wait(ALONE_MS - 2_000.0);
+    phone.drive(Event::Visibility { shown: false });
+    phone.drive(Event::Visibility { shown: true });
+    phone.wait(3_000.0);
+    assert_eq!(phone.called(Hold), 0);
+    phone.wait(ALONE_MS - 3_000.0);
+    assert_eq!(phone.called(Hold), 1);
+}
+
+#[test]
+fn a_new_message_lines_up_behind_those_another_computer_holds() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.out.remove(0);
+    let held = json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.held = vec![held.clone()];
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    phone.offline(false);
+    phone.send("second", "id-2");
+    assert_eq!(phone.ids(Hold), ["id-1", "id-2"]);
+    assert_eq!(phone.called(Send), 1);
+    // The holder itself is out of reach now: the message goes past what it still has.
+    phone.refused(Hold, "noHoldComputer");
+    phone.ok(Send);
+    assert_eq!(phone.ids(Send), ["id-1", "id-2"]);
+    assert!(phone.not_sent().is_empty());
+}
+
+#[test]
+fn a_message_is_not_lost_when_the_app_closes_before_it_is_held() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.offline(true);
+    phone.wait(ALONE_MS);
+    assert_eq!(phone.called(Hold), 1);
+    let (key, record) = phone.record.clone().expect("the device keeps it");
+    let mut again = Phone::new(Some(ALONE_MS));
+    again.offline(true);
+    let load = |key: &StorageKey, record: &str| Event::StorageLoaded {
+        key: key.clone(),
+        value: Some(record.to_string()),
+    };
+    again.drive(load(&key, &record));
+    assert_eq!(again.not_sent(), ["hello"]);
+    // Another computer did take it before the app closed: its row is the one that counts.
+    again.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    again.offline(false);
+    assert!(again.not_sent().is_empty());
+    assert_eq!(again.rows().len(), 1);
+}
+
+#[test]
+fn messages_sent_while_the_network_comes_and_goes_arrive_once_and_in_order() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    // What gxserver typed. It delivers one `sendRequestId` once, however often it is asked.
+    let mut typed: Vec<String> = Vec::new();
+    let mut lost_after_typing = false;
+    // Gone for 5 s and back for 5 s, three times; the phone replaces its connection as it returns,
+    // which cuts off what was out.
+    for second in 0..30 {
+        let up = (second / 5) % 2 == 1;
+        if second % 5 == 0 {
+            phone.offline(!up);
+        }
+        if second < 3 {
+            phone.send(&format!("message {second}"), &format!("id-{second}"));
+        }
+        while let Some((_, method, params)) = phone.out.first().cloned() {
+            let id = params["sendRequestId"].as_str().unwrap_or("").to_string();
+            let arrives = method == Send && (up || second % 5 == 4);
+            if arrives && !typed.contains(&id) {
+                typed.push(id);
+                // The first message arrived and only its answer was lost.
+                if !lost_after_typing {
+                    lost_after_typing = true;
+                    phone.lost(Send);
+                    continue;
+                }
+            }
+            if up {
+                phone.ok(method);
+            } else if second % 5 == 4 {
+                phone.lost(method);
+            } else {
+                break;
+            }
+        }
+        phone.wait(1_000.0);
+    }
+    assert!(lost_after_typing);
+    assert_eq!(typed, ["id-0", "id-1", "id-2"]);
+    assert_eq!(phone.called(Hold), 0);
+    assert!(phone.boxed.is_empty());
+    assert!(phone.out.is_empty(), "nothing is left to send");
+}
+
+#[test]
+fn a_slow_answer_does_not_use_up_the_time_for_a_connection_lost_later() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.wait(ALONE_MS + 25_000.0);
+    phone.offline(true);
+    phone.lost(Send);
+    assert_eq!(phone.called(Hold), 0);
+    phone.wait(ALONE_MS - 1_000.0);
+    assert_eq!(phone.called(Hold), 0);
+    phone.wait(1_000.0);
+    assert_eq!(phone.ids(Hold), ["id-1"]);
+}
+
+#[test]
+fn a_message_waiting_to_go_again_says_not_sent_when_the_time_is_over() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.offline(true);
+    let mut waited = 0.0;
+    while phone.called(Hold) == 0 {
+        assert!(waited <= ALONE_MS, "it still tries after {waited} ms");
+        if phone
+            .out
+            .first()
+            .is_some_and(|(_, method, _)| *method == Save)
+        {
+            phone.lost(Save);
+        }
+        phone.wait(1_000.0);
+        waited += 1_000.0;
+    }
+    assert!(waited >= ALONE_MS, "given up after only {waited} ms");
+    phone.out.retain(|(_, method, _)| *method == Hold);
+    phone.refused(Hold, "noHoldComputer");
+    assert_eq!(phone.not_sent(), ["hello"]);
+    assert_eq!(phone.called(Send), 0);
+    // It never left, so nobody is asked about it.
+    phone.offline(false);
+    assert_eq!(phone.called(Ask), 0);
+}
+
+#[test]
+fn a_computer_away_for_longer_gets_nothing_sent() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.offline(true);
+    phone.wait(ALONE_MS);
+    phone.send("hello", "id-1");
+    assert_eq!(phone.called(Save), 0);
+    assert_eq!(phone.ids(Hold), ["id-1"]);
+}
+
+#[test]
+fn another_computer_that_can_hold_the_message_gets_it_after_its_shorter_time() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.wait(13_000.0);
+    phone.offline(true);
+    assert_eq!(phone.called(Hold), 0);
+    // Its time counts from the moment the connection was lost.
+    phone.wait(WITH_HOLDER_MS - 1_000.0);
+    assert_eq!(phone.called(Hold), 0);
+    phone.wait(1_000.0);
+    // Under its id, so gxserver there types a copy that did arrive no second time.
+    assert_eq!(phone.ids(Hold), ["id-1"]);
+    assert!(phone.boxed.is_empty());
+}
+
+#[test]
+fn a_host_that_holds_messages_itself_holds_them_at_once_as_before() {
+    let mut desktop = Phone::new(None);
+    desktop.send("hello", "id-1");
+    desktop.lost(Save);
+    assert_eq!(desktop.ids(Hold), ["id-1"]);
+    let mut desktop = Phone::new(None);
+    desktop.send("hello", "id-1");
+    desktop.ok(Save);
+    desktop.offline(true);
+    assert_eq!(desktop.ids(Hold), ["id-1"]);
+}
+
+/// Two rows go again and Stop is pressed. The first call is answered, so `stop_head` never runs:
+/// `start_next` gives the second one back as plain text, although its first call had left as well.
+#[test]
+fn stop_after_a_retry_of_two_keeps_the_id_of_the_one_that_may_have_arrived() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.out.clear();
+    phone.give_up("second", "id-2");
+    phone.offline(false);
+    phone.out.clear();
+    phone.press("retryQueue", "second");
+    let stop: UserAction = serde_json::from_value(json!({ "type": "interrupt" })).unwrap();
+    phone.drive(Event::Action(Box::new(stop)));
+    phone.ok(Send);
+    if phone.boxed.is_empty() {
+        assert_eq!(phone.not_sent(), ["second"]);
+    } else {
+        // In the box again: the same words have to go under the first id.
+        phone.send("second", "id-9");
+        phone.ok(Save);
+        assert_eq!(phone.ids(Send).last(), Some(&"id-2"));
+    }
+}
+
+/// The computer of yours that holds messages took this one, but its answer was lost. The row says
+/// "Not sent", Remove takes it away, and hours later the other computer delivers it.
+#[test]
+fn a_removed_message_is_taken_off_the_computer_whose_answer_was_lost() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    assert_eq!(phone.ids(Hold), ["id-1"]);
+    phone.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    phone.lost(Hold);
+    phone.wait(6_000.0);
+    phone.press("removeQueue", "hello");
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+}
+
+/// The same when Remove or Edit comes before the list, and when the held row itself was cancelled.
+#[test]
+fn a_message_taken_back_before_the_list_shows_it_comes_off_hold_when_it_does() {
+    let held =
+        || vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    let away = || {
+        let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+        phone.offline(true);
+        phone.wait(WITH_HOLDER_MS);
+        phone.send("hello", "id-1");
+        assert_eq!(phone.ids(Hold), ["id-1"]);
+        phone
+    };
+    for kind in ["removeQueue", "editUnsent"] {
+        let mut phone = away();
+        phone.lost(Hold);
+        // Not in the list yet when it is taken back.
+        phone.press(kind, "hello");
+        assert_eq!(phone.called(Unhold), 0);
+        phone.held = held();
+        phone.wait(6_000.0);
+        assert_eq!(phone.called(Unhold), 1, "{kind}");
+        assert!(phone.rows().is_empty(), "{kind}: it is not drawn again");
+    }
+    let mut phone = away();
+    phone.press("removeQueue", "hello");
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.held = held();
+    phone.lost(Hold);
+    assert_eq!(phone.called(Unhold), 1);
+    // Sent again unchanged meanwhile, it is wanted, and stays on hold.
+    let mut phone = away();
+    phone.press("removeQueue", "hello");
+    phone.send("hello", "id-2");
+    assert_eq!(phone.ids(Hold), ["id-1", "id-1"]);
+    phone.held = held();
+    phone.lost(Hold);
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 0);
+}
+
+/// A computer that holds nothing is asked for its list only a few times.
+#[test]
+fn an_unanswered_hold_is_looked_for_until_the_list_was_read_three_times() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.lost(Hold);
+    for _ in 0..4 {
+        phone.wait(6_000.0);
+    }
+    phone.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    phone.wait(60_000.0);
+    assert_eq!(phone.not_sent(), ["hello"]);
+    // The hold itself may have come late, so it is looked for once more, two minutes later.
+    phone.wait(61_000.0);
+    assert!(phone.not_sent().is_empty());
+}
+
+/// Remove found the copy on the other computer, but the call that takes it off hold got no answer:
+/// it is still held there, so it has to be taken off again.
+#[test]
+fn a_copy_whose_cancel_got_no_answer_is_taken_off_hold_again() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.lost(Hold);
+    phone.press("removeQueue", "hello");
+    phone.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+    phone.lost(Unhold);
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 2);
+    phone.held.clear();
+    phone.ok(Unhold);
+    phone.wait(60_000.0);
+    assert_eq!(phone.called(Unhold), 2);
+    assert!(phone.rows().is_empty());
+}
+
+/// The app closed right after Enter, and Ghostex on the computer was restarted while it typed the
+/// message (an update does both): it can't tell, and the words must not go under a second id.
+#[test]
+fn a_message_of_an_earlier_run_nobody_can_tell_about_keeps_its_id() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    let (key, record) = phone.record.clone().expect("the device keeps it");
+    let mut again = Phone::new(Some(ALONE_MS));
+    again.drive(Event::StorageLoaded {
+        key,
+        value: Some(record),
+    });
+    again.wait(1_000.0);
+    assert_eq!(again.ids(Ask), ["id-1"]);
+    again.says_of_it(json!({ "sent": false, "waiting": false, "unknown": true }));
+    assert_eq!(again.toasts, ["The agent may already have this message."]);
+    // The words are in the chat box again. Sent unchanged, they are the same message.
+    again.send("hello", "id-9");
+    again.ok(Save);
+    assert_eq!(again.ids(Send), ["id-1"]);
+}
+
+/// The delivery that ran when the message was taken back failed, so it is on hold again.
+#[test]
+fn a_message_taken_back_while_it_was_being_delivered_comes_off_hold_afterwards() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    let held = json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.held = vec![held.clone()];
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    phone.press("removeQueue", "hello");
+    assert_eq!(phone.called(Unhold), 1);
+    // No second cancel, and no row, while the first one is out.
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+    assert!(phone.rows().is_empty());
+    phone.refused(Unhold, "heldSendInProgress");
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 2);
+    assert!(phone.rows().is_empty());
+}
+
+/// The computer came back while the hold had no answer: the message goes by itself, is drawn once,
+/// and the copy another computer may have kept comes off hold.
+#[test]
+fn a_message_that_goes_itself_after_an_unanswered_hold_is_drawn_and_kept_once() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    assert_eq!(phone.ids(Hold), ["id-1"]);
+    phone.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    let hold = phone.out.remove(0);
+    phone.offline(false);
+    phone.out.insert(0, hold);
+    phone.lost(Hold);
+    phone.wait(6_000.0);
+    assert_eq!(phone.rows().len(), 1);
+    assert_eq!(phone.called(Unhold), 0);
+    phone.out.retain(|(_, method, _)| *method != Unhold);
+    while phone.out.iter().any(|(_, method, _)| *method == Save) {
+        phone.ok(Save);
+    }
+    phone.ok(Send);
+    assert_eq!(phone.ids(Send), ["id-1"]);
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+    assert_eq!(phone.rows().len(), 1);
+}
+
+/// The computer is typing the message when Remove asks, and then nothing answers any more.
+#[test]
+fn a_question_that_gets_no_answer_after_a_first_one_ends_too() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.press("editUnsent", "hello");
+    phone.wait(2_000.0);
+    phone.says_of_it(json!({ "sent": false, "waiting": true }));
+    phone.wait(1_000.0);
+    assert!(phone.boxed.is_empty());
+    // The core has itself woken in time: until then nothing else happens in this chat.
+    let wake = phone.core.next_wake_ms().expect("a timer");
+    assert!(wake <= 2_000, "{wake}");
+    phone.wait(wake as f64);
+    assert_eq!(phone.boxed, ["hello"]);
+}
+
+/// A message that came back unsent is taken off the other computer, which answers with its words.
+/// When that answer is lost, the words are in no list, no row and no box any more.
+#[test]
+fn a_returned_message_is_not_lost_with_the_answer_to_its_cancel() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.held = vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1,
+        "sendRequestId": "id-1", "returned": "Not sent: the session is closed" })];
+    phone.offline(false);
+    assert_eq!(phone.called(Unhold), 1);
+    // It did come off there; only the answer is gone.
+    phone.held.clear();
+    phone.lost(Unhold);
+    phone.wait(6_000.0);
+    assert_eq!(phone.boxed, ["hello"]);
+}
+
+/// The computer that holds messages is away, the chat's own computer is there: nothing in the chat
+/// may say that the chat's computer can't be reached.
+#[test]
+fn a_holder_that_is_away_is_not_the_chats_computer() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.holder_away = true;
+    phone.lost(Hold);
+    phone.offline(false);
+    phone.press("removeQueue", "hello");
+    for _ in 0..6 {
+        phone.wait(6_000.0);
+    }
+    let error = ghostex_gx_chat_core::session::unreachable_grace::visible_operation_error(
+        phone.core.state(),
+        phone.now_ms,
+    );
+    assert_eq!(error, None);
+}
+
+/// The same message is still on the other computer: it comes off there, and its words stand in the
+/// chat box once, under the first id.
+#[test]
+fn a_returned_message_whose_cancel_never_arrived_is_taken_off_later() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.held = vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1,
+        "sendRequestId": "id-1", "returned": "Not sent: the session is closed" })];
+    phone.offline(false);
+    phone.lost(Unhold);
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 2);
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    phone.held.clear();
+    phone.wait(200_000.0);
+    assert_eq!(phone.called(Unhold), 2);
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.send("hello", "id-2");
+    phone.ok(Save);
+    assert_eq!(phone.ids(Send), ["id-1"]);
+}
+
+/// Another device of the user took the words first: here they stay out of the chat box.
+#[test]
+fn a_returned_message_another_device_took_is_not_given_back_here() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.held = vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1,
+        "sendRequestId": "id-1", "returned": "Not sent: the session is closed" })];
+    phone.offline(false);
+    phone.held.clear();
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": false }),
+        },
+    );
+    phone.wait(6_000.0);
+    assert!(phone.boxed.is_empty());
+}
+
+/// Cancelled and sent again before the first hold answered: the copy that hold made is not needed
+/// once the message is there.
+#[test]
+fn a_hold_that_answers_after_the_message_was_sent_again_comes_off_once_it_is_there() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    phone.offline(false);
+    phone.send("hello", "id-2");
+    let held = json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.held = vec![held.clone()];
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    phone.ok(Save);
+    phone.ok(Send);
+    assert_eq!(phone.ids(Send), ["id-1"]);
+    assert_eq!(phone.called(Unhold), 0);
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+}
+
+/// What is counted before the chat says that its computer can't be reached: its own silence, and
+/// not that of the computer which holds messages.
+#[test]
+fn only_the_chats_own_computer_counts_as_away() {
+    let run = |phone: &Phone| {
+        phone
+            .core
+            .state()
+            .core
+            .unreachable_run
+            .map(|run| run.failures)
+    };
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.holder_away = true;
+    phone.lost(Hold);
+    assert_eq!(run(&phone), None, "its hold");
+    phone.wait(6_000.0);
+    assert_eq!(run(&phone), None, "its list");
+
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.lost(Ask);
+    assert_eq!(run(&phone), Some(1), "the chat's own computer");
+
+    // On a phone, a computer that holds messages and does answer ends that run as little.
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.send("hello", "id-1");
+    phone.lost(Save);
+    let before = run(&phone);
+    assert_eq!(before, Some(1), "its own call");
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held = json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.out.retain(|(_, method, _)| *method == Hold);
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    assert_eq!(run(&phone), before, "the holder's yes");
+}
+
+/// The hold of a cancelled message got no answer while the message was on its way again, and then
+/// it is removed once more: the copy that hold may have made is still looked for.
+#[test]
+fn a_message_removed_twice_comes_off_the_computer_that_never_answered() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    phone.send("hello", "id-2");
+    assert_eq!(phone.ids(Hold), ["id-1", "id-1"]);
+    phone.lost(Hold);
+    phone.refused(Hold, "noHoldComputer");
+    assert_eq!(phone.not_sent(), ["hello"]);
+    phone.press("removeQueue", "hello");
+    phone.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+}
+
+/// The parameters of the last question about a message.
+fn asked_last(phone: &Phone) -> &Value {
+    let mut calls = phone.calls.iter().rev();
+    &calls
+        .find(|(method, _)| *method == Ask)
+        .expect("a question")
+        .1
+}
+
+fn never_comes() -> Value {
+    json!({ "sent": false, "waiting": false, "takenBack": true })
+}
+
+/// The computer refuses the first id from then on, so the edited words go as a new message, also
+/// when they are the same ones.
+#[test]
+fn an_edited_message_goes_under_a_new_id_once_the_computer_refuses_the_first() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    assert!(
+        asked_last(&phone).get("takeBack").is_none(),
+        "nobody pressed anything"
+    );
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.press("editUnsent", "hello");
+    assert_eq!(asked_last(&phone)["takeBack"], true);
+    phone.says_of_it(never_comes());
+    assert_eq!(phone.boxed, ["hello"]);
+    assert!(phone.toasts.is_empty());
+    phone.send("hello", "id-2");
+    phone.ok(Save);
+    assert_eq!(phone.ids(Send).last(), Some(&"id-2"));
+}
+
+/// Pressed while the ordinary question was out: that one took nothing back.
+#[test]
+fn a_question_from_before_the_press_does_not_count_as_taking_back() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.press("removeQueue", "hello");
+    assert_eq!(phone.called(Ask), 1);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    assert_eq!(phone.not_sent(), ["hello"], "not yet");
+    assert_eq!(phone.called(Ask), 2);
+    assert_eq!(asked_last(&phone)["takeBack"], true);
+    phone.says_of_it(never_comes());
+    assert!(phone.not_sent().is_empty());
+    phone.wait(600_000.0);
+    assert_eq!(phone.called(Ask), 2);
+}
+
+/// Removed without a connection: the computer hears it once it is back, and until it answered.
+#[test]
+fn a_message_removed_while_its_computer_was_away_is_taken_back_once_it_is_there() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    assert!(phone.not_sent().is_empty());
+    assert_eq!(phone.called(Ask), 0);
+    phone.offline(false);
+    assert_eq!(phone.called(Ask), 1);
+    assert_eq!(asked_last(&phone)["takeBack"], true);
+    phone.lost(Ask);
+    phone.wait(15_000.0);
+    phone.says_of_it(json!({ "sent": false, "waiting": true }));
+    phone.wait(1_000.0);
+    assert_eq!(phone.called(Ask), 3);
+    phone.says_of_it(never_comes());
+    phone.wait(600_000.0);
+    assert_eq!(phone.called(Ask), 3);
+    assert!(phone.rows().is_empty());
+}
+
+/// Edited without a connection and sent again before the computer heard of it: now it is wanted.
+#[test]
+fn a_message_sent_again_is_not_taken_back_behind_its_back() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.press("editUnsent", "hello");
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.send("hello", "id-2");
+    phone.refused(Hold, "noHoldComputer");
+    assert_eq!(phone.not_sent(), ["hello"]);
+    phone.offline(false);
+    assert_eq!(phone.ids(Ask), ["id-1"]);
+    assert!(asked_last(&phone).get("takeBack").is_none());
+}
+
+/// The computer took the message back and its answer got lost: the same words, sent again, are
+/// refused under the first id and go under another one without anybody pressing anything.
+#[test]
+fn a_message_refused_because_it_was_taken_back_goes_again_as_a_new_one() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.offline(false);
+    phone.says_of_it(json!({ "sent": false, "waiting": false }));
+    phone.press("editUnsent", "hello");
+    phone.lost(Ask);
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.send("hello", "id-2");
+    phone.ok(Save);
+    phone.refused(Send, "sendTakenBack");
+    let ids = phone.ids(Send);
+    assert_eq!(ids[..2], ["id-1", "id-1"]);
+    assert_eq!(ids.len(), 3);
+    assert!(!ids[2].is_empty() && ids[2] != "id-1", "{ids:?}");
+    phone.ok(Send);
+    assert_eq!(phone.boxed, ["hello"], "nothing came back");
+    assert!(phone.not_sent().is_empty());
+    assert_eq!(phone.rows().len(), 1);
+}
+
+/// Another computer still had a copy of a removed message, which the chat's computer refused: its
+/// words don't come back into the chat box.
+#[test]
+fn a_removed_message_that_comes_back_refused_stays_removed() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    phone.held = vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1,
+        "sendRequestId": "id-1", "returned": "Not sent: You took this message back." })];
+    phone.lost(Hold);
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    phone.held.clear();
+    phone.wait(6_000.0);
+    assert_eq!(phone.boxed, ["hello"], "only from the press");
+}
+
+/// Cancelled while its hold had no answer, then sent again unchanged and held: this time it is
+/// wanted, so the first wish must not take it off hold.
+#[test]
+fn a_message_held_again_after_it_was_cancelled_stays_on_hold() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    phone.lost(Hold);
+    phone.send("hello", "id-2");
+    assert_eq!(phone.ids(Hold), ["id-1", "id-1"]);
+    let held = json!({ "id": "held-9", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.held = vec![held.clone()];
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    for _ in 0..3 {
+        phone.wait(6_000.0);
+    }
+    assert_eq!(phone.called(Unhold), 0);
+    assert_eq!(phone.rows().len(), 1);
+}
+
+/// The message went as a new one because its first id was taken back. A copy another computer still
+/// has under the first id is refused and comes back: its words must not stand in the chat box beside
+/// the message that was sent.
+#[test]
+fn a_copy_under_the_first_id_does_not_come_back_after_the_message_went_as_a_new_one() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    let hold = phone.out.remove(0);
+    phone.offline(false);
+    phone.out.insert(0, hold);
+    // The other computer took it, but its answer is lost, so the message goes by itself.
+    phone.lost(Hold);
+    while phone.out.iter().any(|(_, method, _)| *method == Save) {
+        phone.ok(Save);
+    }
+    phone.refused(Send, "sendTakenBack");
+    phone.ok(Send);
+    phone.held = vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1,
+        "sendRequestId": "id-1", "returned": "Not sent: You took this message back." })];
+    phone.wait(6_000.0);
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    assert!(phone.boxed.is_empty());
+}
+
+/// On hold, cancelled, and sent again unchanged. The other computer keeps one copy for both, so a
+/// cancel whose answer is lost must not be repeated: it would take the wanted message away.
+#[test]
+fn a_cancel_that_got_lost_does_not_take_the_same_message_away_once_it_is_held_again() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held = json!({ "id": "held-9", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let yes = RpcOutcome::Ok {
+        result: json!({ "held": held }),
+    };
+    phone.send("hello", "id-1");
+    phone.answer(Hold, yes.clone());
+    phone.press("removeQueue", "hello");
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.send("hello", "id-2");
+    assert_eq!(phone.ids(Hold), ["id-1", "id-1"]);
+    // The hold is answered first, and a list is read while the cancel is still out.
+    phone.out.reverse();
+    phone.answer(Hold, yes);
+    phone.held = vec![held];
+    phone.wait(6_000.0);
+    assert_eq!(phone.rows().len(), 1);
+    phone.lost(Unhold);
+    for _ in 0..3 {
+        phone.wait(6_000.0);
+    }
+    assert_eq!(phone.called(Unhold), 1);
+    assert_eq!(phone.rows().len(), 1);
+}
+
+/// Edited while its computer was away, and the same words sent again, which another computer holds
+/// now: its first id is wanted, so nobody asks the computer to refuse it.
+#[test]
+fn a_message_on_hold_again_is_not_taken_back_once_its_computer_is_there() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    phone.press("editUnsent", "hello");
+    phone.send("hello", "id-2");
+    let held = json!({ "id": "held-9", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.held = vec![held.clone()];
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    phone.wait(6_000.0);
+    phone.offline(false);
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Ask), 0);
+    assert_eq!(phone.rows().len(), 1);
+}
+
+/// Cancelled and sent again at once, and the hold overtakes the cancel: the other computer names its
+/// old copy for the hold, then the cancel takes that copy away. The words must be somewhere.
+#[test]
+fn a_hold_that_overtakes_the_cancel_does_not_lose_the_message() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held = json!({ "id": "held-9", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let yes = RpcOutcome::Ok {
+        result: json!({ "held": held }),
+    };
+    phone.send("hello", "id-1");
+    phone.answer(Hold, yes.clone());
+    phone.press("removeQueue", "hello");
+    phone.send("hello", "id-2");
+    phone.out.reverse();
+    phone.answer(Hold, yes);
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    // The other computer has nothing any more.
+    phone.held.clear();
+    phone.wait(6_000.0);
+    let held_again = phone.called(Hold) == 3 && phone.rows().len() == 1;
+    let back_in_the_box = phone.boxed.len() == 2;
+    assert!(held_again || back_in_the_box, "the message is nowhere");
+}
+
+/// The other way round: the cancel is answered first, and the hold still names the copy it took
+/// off. The message goes on hold once more.
+#[test]
+fn a_hold_answered_with_a_copy_that_was_cancelled_is_made_again() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held =
+        |id: &str| json!({ "id": id, "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let yes = |id: &str| RpcOutcome::Ok {
+        result: json!({ "held": held(id) }),
+    };
+    phone.send("hello", "id-1");
+    phone.answer(Hold, yes("held-9"));
+    phone.press("removeQueue", "hello");
+    phone.send("hello", "id-2");
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    phone.answer(Hold, yes("held-9"));
+    assert_eq!(phone.ids(Hold), ["id-1", "id-1", "id-1"]);
+    phone.answer(Hold, yes("held-10"));
+    phone.held = vec![held("held-10")];
+    for _ in 0..3 {
+        phone.wait(6_000.0);
+    }
+    assert_eq!(phone.rows().len(), 1);
+    assert_eq!(phone.called(Hold), 3);
+    assert_eq!(phone.boxed, ["hello"], "only from the press");
+}
+
+/// A list the other computer read before the cancel, and that comes after it.
+#[test]
+fn a_cancelled_message_does_not_show_again_from_an_older_list() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held = json!({ "id": "held-9", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.held = vec![held.clone()];
+    phone.send("hello", "id-1");
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    phone.wait(6_000.0);
+    assert_eq!(phone.rows().len(), 1);
+    phone.press("removeQueue", "hello");
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    phone.wait(6_000.0);
+    assert!(phone.rows().is_empty());
+    assert_eq!(phone.called(Unhold), 1);
+}
+
+/// "It stays here until you press Retry, and is paused there then": also after the app was closed.
+#[test]
+fn a_stashed_message_that_was_not_sent_stays_paused_after_the_app_was_closed() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.stash("hello", "id-1");
+    phone.offline(true);
+    phone.lost(Save);
+    phone.wait(ALONE_MS);
+    assert_eq!(phone.not_sent(), ["hello"]);
+    assert!(phone.says().contains("is paused there then"));
+    let (key, record) = phone.record.clone().expect("the device keeps it");
+    let mut again = Phone::new(Some(ALONE_MS));
+    again.drive(Event::StorageLoaded {
+        key,
+        value: Some(record),
+    });
+    assert_eq!(again.not_sent(), ["hello"]);
+    again.press("retryQueue", "hello");
+    let (method, params) = again.calls.last().expect("it goes again");
+    assert_eq!(*method, Queue);
+    assert_eq!(params["paused"], true, "{params}");
+}
+
+/// Ghostex on the computer was restarted while it stored the message and can't tell what became of
+/// it, so a Retry goes under a new id: still paused.
+#[test]
+fn a_stashed_message_nobody_can_tell_about_stays_paused_on_retry() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.stash("hello", "id-1");
+    phone.ok(Save);
+    phone.refused(Queue, "sendOutcomeUnknown");
+    assert_eq!(phone.not_sent(), ["hello"]);
+    phone.press("retryQueue", "hello");
+    let (method, params) = phone.calls.last().expect("it goes again");
+    assert_eq!(*method, Queue);
+    assert_ne!(params["sendRequestId"], "id-1");
+    assert_eq!(params["paused"], true, "{params}");
+}
+
+/// The list still shows the computer as there when the connection is gone: the chat never counts it
+/// as offline, and the message waits for its own next try, 15 s apart by now.
+#[test]
+fn a_waiting_message_goes_as_soon_as_the_computer_answers() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.lost(Send);
+    for step in [
+        2_000.0, 2_000.0, 2_000.0, 2_000.0, 2_000.0, 4_000.0, 8_000.0,
+    ] {
+        phone.wait(step);
+        phone.lost(Send);
+    }
+    let tried = phone.called(Send);
+    phone.wait(1_000.0);
+    assert_eq!(phone.called(Send), tried, "it waits for its next try");
+    phone.answers();
+    assert_eq!(phone.called(Send), tried + 1, "it goes at once");
+    // No second copy while that call is out.
+    phone.wait(100.0);
+    phone.answers();
+    assert_eq!(phone.called(Send), tried + 1);
+    phone.ok(Send);
+    phone.wait(20_000.0);
+    phone.answers();
+    assert_eq!(phone.called(Send), tried + 1, "it arrived");
+    assert!(phone.ids(Send).iter().all(|id| *id == "id-1"));
+}
+
+/// Its call was still out over the old connection when the new one was there, and broke off after.
+#[test]
+fn a_call_that_breaks_off_after_the_computer_answered_goes_again_at_once() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.wait(3_000.0);
+    phone.answers();
+    assert_eq!(phone.called(Send), 1, "its call is still out");
+    phone.wait(100.0);
+    phone.lost(Send);
+    phone.wait(0.0);
+    assert_eq!(phone.ids(Send), ["id-1", "id-1"]);
+    // One sign is good for one try: after that the usual steps.
+    phone.lost(Send);
+    phone.wait(1_900.0);
+    assert_eq!(phone.called(Send), 2);
+    phone.wait(100.0);
+    assert_eq!(phone.called(Send), 3);
+}
+
+/// The sign came during the message before, which arrived: the next one has none of its own.
+#[test]
+fn a_message_keeps_its_steps_when_the_computer_answered_during_the_one_before() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.answers();
+    // Pictures only: its calls are not timed like those of a message with words.
+    let pictures: UserAction = serde_json::from_value(json!({ "type": "send", "text": "",
+        "imagePaths": ["/tmp/p.png"], "sendRequestId": "id-2",
+        "draftVersion": { "draftId": "draft-id-2", "revision": 1 } }))
+    .expect("the action parses");
+    phone.drive(Event::Action(Box::new(pictures)));
+    phone.ok(Send);
+    assert_eq!(phone.called(Save), 2);
+    phone.lost(Save);
+    phone.wait(1_900.0);
+    assert_eq!(phone.called(Save), 2, "it waits for its own next try");
+    phone.wait(100.0);
+    assert_eq!(phone.called(Save), 3);
+}
+
+/// The connection was there for a moment and is gone again: the short steps begin anew.
+#[test]
+fn a_try_that_fails_after_the_computer_answered_is_soon_followed_by_the_next() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.lost(Send);
+    for step in [2_000.0, 2_000.0, 2_000.0, 2_000.0, 2_000.0, 4_000.0] {
+        phone.wait(step);
+        phone.lost(Send);
+    }
+    phone.answers();
+    phone.lost(Send);
+    let tried = phone.called(Send);
+    phone.wait(2_000.0);
+    assert_eq!(phone.called(Send), tried + 1);
+}
+
+/// A sign lets nothing go that waits for the person: "Not sent" stays until Retry.
+#[test]
+fn a_message_that_was_not_sent_stays_when_the_computer_answers() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    let tried = phone.called(Send);
+    phone.answers();
+    phone.wait(1_000.0);
+    assert_eq!(phone.called(Send), tried);
+    assert_eq!(phone.not_sent(), ["hello"]);
+}
+
+/// The desktop holds messages on its own Ghostex and tries by its own steps, as before.
+#[test]
+fn a_host_that_holds_messages_itself_is_not_hurried() {
+    let mut phone = Phone::new(None);
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.refused(Send, "serverStarting");
+    let tried = phone.called(Send);
+    phone.answers();
+    assert_eq!(phone.called(Send), tried);
+    phone.wait(2_000.0);
+    assert_eq!(phone.called(Send), tried + 1);
+}

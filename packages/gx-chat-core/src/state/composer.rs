@@ -27,6 +27,8 @@ pub struct ComposerState {
     pub text: String,
     /// The last submission whose call failed, for [`FailedSend`].
     pub failed_send: Option<FailedSend>,
+    /// The messages that may have arrived although no answer came (`composer/arrived.rs`).
+    pub arrivals: crate::composer::arrived::Arrivals,
     /// The caret, in UTF-16 code units, which is what a JavaScript string index is.
     pub caret: usize,
     /// The draft revision the next save carries, `None` before the boot read answers.
@@ -205,6 +207,13 @@ pub struct UnsentSend {
     /// `None` when gxserver could not say what became of that attempt.
     pub send_request_id: Option<String>,
     pub interrupt: bool,
+    /// The session's computer could not be reached and nothing could hold it, so nothing is wrong
+    /// with the message itself: a Retry takes the earlier ones along.
+    pub away: bool,
+    /// A call with it left and never answered, so the agent may have it (`composer/arrived.rs`).
+    pub uncertain: bool,
+    /// Stashed or paused: a Retry queues it paused.
+    pub paused: bool,
 }
 
 /// The `/`, `$` and `@` popup's own state.
@@ -306,6 +315,13 @@ pub struct Submission {
     pub retry: Option<SendRetry>,
     /// The delivery call has been out for a while: its row says it is still sending.
     pub slow: bool,
+    /// Since when the session's computer owes this message an answer, epoch milliseconds, on a
+    /// host that keeps sending to it for a while (`session/computer.rs`, `may_try`).
+    pub unanswered_since: Option<i64>,
+    /// A delivery call left and was not answered: the agent may have it.
+    pub tried: bool,
+    /// It was refused a place behind the messages another computer holds, so it goes past them.
+    pub past_held: bool,
     /// A Retry of a message that was not sent: it has no draft of its own, so finishing it tells
     /// the host nothing about the chat box.
     pub resend: bool,
