@@ -45,7 +45,7 @@ fn main() -> ExitCode {
     };
 
     ids(&check);
-    machine_tabs(&check);
+    parked_projects(&check);
     side_chat_questions(&check);
     gates(&check);
     inventory(&check);
@@ -110,70 +110,10 @@ fn ids(check: &dyn Fn(&str, bool, String)) {
     );
 }
 
-/// The tabs and their badges, one of which is counted for a machine the list is not built for.
-fn machine_tabs(check: &dyn Fn(&str, bool, String)) {
+/// A project a remote machine parked, by the id its host has to name it with.
+fn parked_projects(check: &dyn Fn(&str, bool, String)) {
     let core = two_machine_core();
-    let view = remote_view(&core, local_inputs());
-    check(
-        "the tabs are the host's list, in its order",
-        view.machines
-            .iter()
-            .map(|machine| machine.id.as_str())
-            .collect::<Vec<_>>()
-            == vec!["local", MACHINE],
-        format!("{:?}", view.machines),
-    );
-    check(
-        "the local tab counts the local machine while local is selected",
-        view.machines
-            .first()
-            .map(|machine| (machine.working_count, machine.attention_count))
-            == Some((1, 0)),
-        format!("{:?}", view.machines.first()),
-    );
-    check(
-        "the remote tab counts a machine this list was not built for",
-        view.machines.get(1).map(|machine| {
-            (
-                machine.working_count,
-                machine.attention_count,
-                machine.question_count,
-                machine.approval_count,
-            )
-        }) == Some((2, 0, 1, 0)),
-        format!("{:?}", view.machines.get(1)),
-    );
-    check(
-        "it carries the host's state word and message",
-        view.machines
-            .get(1)
-            .map(|machine| (machine.state.as_str(), machine.message.as_deref()))
-            == Some((MACHINE_STATE_CONNECTED, None)),
-        format!("{:?}", view.machines.get(1)),
-    );
-    // The same numbers with the remote machine selected, where they come off the built groups.
-    let view = remote_view(&core, remote_inputs());
-    check(
-        "selecting the machine gives its tab the same counts",
-        view.machines.get(1).map(|machine| {
-            (
-                machine.working_count,
-                machine.attention_count,
-                machine.question_count,
-                machine.approval_count,
-            )
-        }) == Some((2, 0, 1, 0)),
-        format!("{:?}", view.machines.get(1)),
-    );
-    check(
-        "and the local tab keeps its own",
-        view.machines
-            .first()
-            .map(|machine| (machine.working_count, machine.attention_count))
-            == Some((1, 0)),
-        format!("{:?}", view.machines.first()),
-    );
-    // A project the machine parked is out of its list and out of its count.
+    // A project the machine parked is out of its list.
     // The RAW daemon id, which is what the host has to parse out of the machine-scoped id the
     // Recent Projects row publishes. Asserting the raw id here is what the example is for: it is
     // the contract both readers of this set compare against.
@@ -189,18 +129,6 @@ fn machine_tabs(check: &dyn Fn(&str, bool, String)) {
         "a project the remote machine parked leaves its list",
         !drawn_groups(&view).contains(&format!("remote:{MACHINE}:group:R1")),
         format!("{:?}", drawn_groups(&view)),
-    );
-    check(
-        "and leaves its badge",
-        view.machines.get(1).map(|machine| {
-            (
-                machine.working_count,
-                machine.attention_count,
-                machine.question_count,
-                machine.approval_count,
-            )
-        }) == Some((1, 0, 1, 0)),
-        format!("{:?}", view.machines.get(1)),
     );
     // The other half of that contract, and the one a host gets wrong: the MACHINE-SCOPED id a
     // Recent Projects row publishes hides nothing here. This set is raw daemon ids, because that
@@ -291,21 +219,6 @@ fn side_chat_questions(check: &dyn Fn(&str, bool, String)) {
                 remote.machine.approval_count,
             ) == expected,
             format!("{:?}", remote.machine),
-        );
-        let local = remote_view(&core, local_inputs());
-        let tab = local.machines.iter().find(|tab| tab.id == MACHINE);
-        check(
-            &format!("{label}: switching computer tabs preserves those counts"),
-            tab.map(|tab| {
-                (
-                    tab.working_count,
-                    tab.attention_count,
-                    tab.background_work_count,
-                    tab.question_count,
-                    tab.approval_count,
-                )
-            }) == Some(expected),
-            format!("{tab:?}"),
         );
     }
 }

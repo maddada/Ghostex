@@ -1,0 +1,401 @@
+//! Whether an agent's accounts have room for a new thread, and when they have it again: the one
+//! rule behind `ghostex coordinator status`'s Usage room and `start-thread --work` (in the command
+//! line's `ghostex_cli/coordinator/usage_room.rs`, which has the user's decisions on LOW, OUT and
+//! "usable") and "No room" in Settings > Agents > Coordinators > Thread models.
+//! It reads rows of the `/api/agentAccounts` `roster`.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use serde_json::{json, Map, Value};
+
+/// An account at this share of its 7d window (or any window longer than 5h, such as a usage-only
+/// account's month) or more is close to out: days of work are gone when it fills.
+pub const LONG_PERCENT: f64 = 80.0;
+
+/// An account at this share of its 5h window or more is close to out, unless that window resets
+/// within `SHORT_RESET_HOURS`: one long thread turn can take it from here to its limit.
+pub const SHORT_PERCENT: f64 = 95.0;
+
+/// A 5h window that resets sooner than this is waited out by Ghostex, not a LOW.
+const SHORT_RESET_HOURS: i64 = 1;
+
+pub fn parse_time(text: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// The roster provider an agent id runs on: a built-in id, or a custom launcher named after its
+/// family (`custom-claude-70-…`).
+pub fn provider_of(agent_id: &str) -> Option<&'static str> {
+    let id = agent_id.strip_prefix("custom-").unwrap_or(agent_id);
+    [
+        ("claude", "claude"),
+        ("codex", "codex"),
+        ("antigravity", "antigravity"),
+        ("agy", "antigravity"),
+        ("cursor", "cursor"),
+        ("copilot", "copilot"),
+        ("grok", "grok"),
+    ]
+    .into_iter()
+    .find(|(family, _)| id == *family || id.starts_with(&format!("{family}-")))
+    .map(|(_, provider)| provider)
+}
+
+/// The roster's accounts that count: saved ones and the ones that only show usage, without those
+/// the user turned off.
+pub fn counted_rows(roster: &Value) -> Vec<&Value> {
+    roster["accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["registered"] == true)
+        .chain(roster["usageAccounts"].as_array().into_iter().flatten())
+        .filter(|row| row["userDisabled"] != true)
+        .collect()
+}
+
+/// An account's windows for all its usage, without those of single models and its spending.
+pub fn account_windows(row: &Value) -> Vec<&Value> {
+    row["usage"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|window| window["model"].is_null() && window["id"] != "spend")
+        .collect()
+}
+
+/// When a window resets, `None` when it doesn't say or that is past.
+fn resets_at(window: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    window["resetsAt"]
+        .as_str()
+        .and_then(parse_time)
+        .filter(|at| *at > now)
+}
+
+/// One account's room.
+pub struct AccountRoom {
+    pub ready: bool,
+    /// Ghostex's automatic switching may pick it (ready or not).
+    pub automatic: bool,
+    /// Both: a thread may run on it without asking the user.
+    pub usable: bool,
+    pub signed_out: bool,
+    /// The fullest account-wide window's percent, `None` with no reading.
+    pub used: Option<f64>,
+    /// The fullest window that is not the 5h one (7d, a month), `None` with none.
+    long: Option<f64>,
+    /// The 5h window's percent and when it resets, `None` with no 5h window.
+    short: Option<(f64, Option<DateTime<Utc>>)>,
+    /// The limits single models have of their own (Fable's week), by model name, each with when
+    /// it resets.
+    models: BTreeMap<String, (f64, Option<DateTime<Utc>>)>,
+    /// When the last window that keeps new threads off it (full, or low as in [`Self::low`])
+    /// resets; `None` without one, or when one doesn't say.
+    room_at: Option<DateTime<Utc>>,
+}
+
+impl AccountRoom {
+    pub fn of(row: &Value, now: DateTime<Utc>) -> Self {
+        let usage_only = row["usageOnly"] == true;
+        let windows = account_windows(row);
+        let used = windows
+            .iter()
+            .filter_map(|window| window["usedPercent"].as_f64())
+            .reduce(f64::max);
+        let long = windows
+            .iter()
+            .filter(|window| window["label"] != "5h")
+            .filter_map(|window| window["usedPercent"].as_f64())
+            .reduce(f64::max);
+        let short = windows
+            .iter()
+            .filter(|window| window["label"] == "5h")
+            .filter_map(|window| {
+                Some((
+                    window["usedPercent"].as_f64()?,
+                    window["resetsAt"].as_str().and_then(parse_time),
+                ))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        let room_at = windows
+            .iter()
+            .filter(|window| {
+                let least = if window["label"] == "5h" {
+                    SHORT_PERCENT
+                } else {
+                    LONG_PERCENT
+                };
+                window["usedPercent"].as_f64().unwrap_or(0.0) >= least
+            })
+            .map(|window| resets_at(window, now))
+            .collect::<Option<Vec<_>>>()
+            .and_then(|resets| resets.into_iter().max());
+        // An older gxserver's roster has no `autoSwitchable`: `eligible` is the same setting.
+        let automatic = usage_only
+            || row
+                .get("autoSwitchable")
+                .and_then(Value::as_bool)
+                .unwrap_or(row["eligible"] == true);
+        let ready = if usage_only {
+            // A failed read keeps its last numbers (`usageStale`); they still say how much is left.
+            let read =
+                row["status"] == "ready" || (row["status"] == "unavailable" && used.is_some());
+            read && used.is_none_or(|used| used < 100.0)
+        } else {
+            row["state"] == "ready" && row["userDisabled"] != true
+        };
+        Self {
+            ready,
+            automatic,
+            usable: ready && automatic,
+            signed_out: if usage_only {
+                row["status"] == "loginRequired"
+            } else {
+                row["state"] == "needsSignIn" || row["loginExpired"] == true
+            },
+            used,
+            long,
+            short,
+            models: row["usage"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|window| window["id"] != "spend")
+                .filter_map(|window| {
+                    Some((
+                        window["model"].as_str()?.trim().to_string(),
+                        (window["usedPercent"].as_f64()?, resets_at(window, now)),
+                    ))
+                })
+                .filter(|(model, _)| !model.is_empty())
+                .collect(),
+            room_at,
+        }
+    }
+
+    /// Close to out: its long window is at `LONG_PERCENT`, or its 5h window at `SHORT_PERCENT`
+    /// with an hour or more before it resets (no reset time counts as more than an hour).
+    fn low(&self, now: DateTime<Utc>) -> bool {
+        self.long.is_some_and(|used| used >= LONG_PERCENT)
+            || self.short.is_some_and(|(used, resets)| {
+                used >= SHORT_PERCENT
+                    && resets
+                        .is_none_or(|at| at - now >= chrono::Duration::hours(SHORT_RESET_HOURS))
+            })
+    }
+}
+
+/// What the accounts of one agent come to: `flag` (`out`, `low`, `lastAccount` or null), the same
+/// for models with a limit of their own (`modelFlags`), when there is room again (`roomAt`,
+/// `modelRoomAt`) and whether only signing in helps (`signedOut`).
+pub fn agent_room(accounts: &[&AccountRoom], now: DateTime<Utc>) -> Value {
+    let usable: Vec<&AccountRoom> = accounts.iter().copied().filter(|a| a.usable).collect();
+    // The accounts a thread could ever run on without asking: one usable account left of
+    // several of those is a warning; manual-only and turned-off ones never were in the pool.
+    let pool: Vec<&AccountRoom> = accounts.iter().copied().filter(|a| a.automatic).collect();
+    let all_read = usable.iter().all(|account| account.used.is_some());
+    let flag = if accounts.is_empty() {
+        None
+    } else if usable.is_empty() {
+        Some("out")
+    } else if all_read && usable.iter().all(|a| a.low(now)) {
+        Some("low")
+    } else if usable.len() == 1 && pool.len() > 1 {
+        Some("lastAccount")
+    } else {
+        None
+    };
+    // A model whose own limit is low or full on every account a thread may use.
+    let mut model_flags = Map::new();
+    let mut model_room_at = Map::new();
+    for model in usable.first().into_iter().flat_map(|a| a.models.keys()) {
+        let least = usable
+            .iter()
+            .map(|account| account.models.get(model).map_or(0.0, |(used, _)| *used))
+            .fold(f64::INFINITY, f64::min);
+        let flag = if least >= 100.0 {
+            "out"
+        } else if least >= LONG_PERCENT {
+            "low"
+        } else {
+            continue;
+        };
+        model_flags.insert(model.clone(), json!(flag));
+        let at = usable
+            .iter()
+            .filter_map(|account| account.models.get(model)?.1)
+            .min();
+        if let Some(at) = at {
+            model_room_at.insert(model.clone(), json!(at.to_rfc3339()));
+        }
+    }
+    let room_at = pool
+        .iter()
+        .filter(|account| !account.signed_out)
+        .filter_map(|account| account.room_at)
+        .min();
+    json!({
+        "flag": flag,
+        "modelFlags": model_flags,
+        "roomAt": room_at.map(|at| at.to_rfc3339()),
+        "modelRoomAt": model_room_at,
+        "signedOut": !pool.is_empty() && pool.iter().all(|account| account.signed_out),
+    })
+}
+
+/// Why nothing new should start on `model` now (`low` or `out`) by its agent's [`agent_room`],
+/// with `{ until, signedOut }`. `own` counts the model's own limit as well (Fable's), which the
+/// next model of a list gets around.
+pub fn model_room(room: &Value, provider: &str, model: &str, own: bool) -> Option<(String, Value)> {
+    let model = model.to_lowercase();
+    // Antigravity's own flag is Gemini's; its Claude and GPT models share the "Claude/GPT" limit
+    // (accounts/usage_only `window_counts`).
+    let shared =
+        provider == "antigravity" && ["claude", "gpt"].iter().any(|name| model.contains(name));
+    room["flag"]
+        .as_str()
+        .filter(|flag| !shared && matches!(*flag, "low" | "out"))
+        .map(|flag| {
+            let why = json!({ "until": room["roomAt"], "signedOut": room["signedOut"] == true });
+            (flag.to_string(), why)
+        })
+        .or_else(|| {
+            room["modelFlags"]
+                .as_object()
+                .filter(|_| own || shared)?
+                .iter()
+                .find(|(name, _)| {
+                    let name = name.to_lowercase();
+                    let mut parts = name.split('/').map(str::trim);
+                    parts.any(|part| !part.is_empty() && model.contains(part))
+                })
+                .and_then(|(name, flag)| {
+                    let why = json!({ "until": room["modelRoomAt"][name], "signedOut": false });
+                    Some((flag.as_str()?.to_string(), why))
+                })
+        })
+}
+
+/// The models of the shared setup that new threads skip now, for Settings > Coordinators' Thread
+/// models: `[{ agent, model, until, signedOut }]`. The same rule as `start-thread --work`, so a
+/// row never says "No room" for a model that would get the thread.
+pub(crate) fn models_without_room(setup: &Value, roster: &Value, now: DateTime<Utc>) -> Vec<Value> {
+    let rows = counted_rows(roster);
+    let mut found: Vec<Value> = Vec::new();
+    for key in ["large", "hard", "simple"] {
+        let picks = std::iter::once(&setup["work"][key])
+            .chain(setup["then"][key].as_array().into_iter().flatten());
+        for pick in picks {
+            let same = |row: &Value| row["agent"] == pick["agent"] && row["model"] == pick["model"];
+            let Some(provider) = pick["agent"].as_str().and_then(provider_of) else {
+                continue;
+            };
+            if found.iter().any(same) {
+                continue;
+            }
+            let accounts: Vec<AccountRoom> = rows
+                .iter()
+                .filter(|row| row["provider"] == provider)
+                .map(|row| AccountRoom::of(row, now))
+                .collect();
+            let room = agent_room(&accounts.iter().collect::<Vec<_>>(), now);
+            let model = pick["model"].as_str().unwrap_or_default();
+            if let Some((_, mut row)) = model_room(&room, provider, model, true) {
+                row["agent"] = pick["agent"].clone();
+                row["model"] = pick["model"].clone();
+                found.push(row);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(provider: &str, windows: Value, more: Value) -> Value {
+        let mut row = json!({
+            "provider": provider, "registered": true, "autoSwitchable": true, "state": "ready",
+            "usage": windows,
+        });
+        for (key, value) in more.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        row
+    }
+
+    #[test]
+    fn a_model_has_no_room_until_an_account_of_its_agent_has_room_again() {
+        let now = parse_time("2027-01-01T12:00:00Z").unwrap();
+        let window = |label: &str, used: f64, resets: &str| json!({ "label": label, "usedPercent": used, "resetsAt": resets });
+        let (soon, later, week) = (
+            "2027-01-01T15:00:00+00:00",
+            "2027-01-01T20:00:00+00:00",
+            "2027-01-05T08:00:00+00:00",
+        );
+        let pick = |agent: &str, model: &str| json!({ "agent": agent, "model": model });
+        let setup = json!({
+            "work": {
+                "large": pick("claude", "opus"),
+                "hard": pick("codex", "gpt-6.2-sol"),
+                "simple": pick("claude", "opus"),
+            },
+            "then": { "large": [pick("claude", "claude-fable-5-2")], "simple": [pick("grok", "grok-5")] },
+        });
+        let none =
+            |accounts: Value| models_without_room(&setup, &json!({ "accounts": accounts }), now);
+
+        // Fable's own week is full, Claude's other models have room.
+        let mut fable = window("7d", 100.0, week);
+        fable["model"] = json!("Fable");
+        assert_eq!(
+            none(json!([account(
+                "claude",
+                json!([window("5h", 20.0, soon), fable]),
+                json!({})
+            )])),
+            [
+                json!({ "agent": "claude", "model": "claude-fable-5-2", "until": week, "signedOut": false })
+            ]
+        );
+
+        // Every Claude account is low or full: room comes with the first one that frees, which
+        // for the second is its week, not its 5h window. Codex is only signed out.
+        let found = none(json!([
+            account(
+                "claude",
+                json!([window("5h", 97.0, later), window("7d", 30.0, week)]),
+                json!({})
+            ),
+            account(
+                "claude",
+                json!([window("5h", 100.0, soon), window("7d", 90.0, week)]),
+                json!({})
+            ),
+            account("codex", json!([]), json!({ "state": "needsSignIn" })),
+        ]));
+        assert_eq!(
+            found,
+            [
+                json!({ "agent": "claude", "model": "opus", "until": later, "signedOut": false }),
+                json!({ "agent": "claude", "model": "claude-fable-5-2", "until": later, "signedOut": false }),
+                json!({ "agent": "codex", "model": "gpt-6.2-sol", "until": null, "signedOut": true }),
+            ]
+        );
+
+        // Another account with room, and a 5h window that resets within the hour.
+        assert!(none(json!([
+            account("claude", json!([window("5h", 100.0, soon)]), json!({})),
+            account(
+                "claude",
+                json!([window("5h", 96.0, "2027-01-01T12:40:00+00:00")]),
+                json!({})
+            ),
+        ]))
+        .is_empty());
+    }
+}

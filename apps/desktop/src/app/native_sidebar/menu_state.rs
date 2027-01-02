@@ -137,8 +137,6 @@ pub(crate) const SIDEBAR_MENU_TWO_LINE_ROW_HEIGHT: f32 = 44.0;
 /// A row the menu points out with a note of up to two lines under its label (`callout`, the
 /// feedback bar's dismissal: native_sidebar/feedback_bar.rs).
 pub(crate) const SIDEBAR_MENU_CALLOUT_ROW_HEIGHT: f32 = 64.0;
-/// A menu's main action, drawn filled (`primary`, a computer tile's card: native_sidebar/machines.rs).
-pub(crate) const SIDEBAR_MENU_PRIMARY_ROW_HEIGHT: f32 = 40.0;
 pub(crate) const SIDEBAR_MENU_HEADING_HEIGHT: f32 = 24.0;
 pub(crate) const SIDEBAR_MENU_SEPARATOR_HEIGHT: f32 = 13.0;
 /// Under the rows below the scrolling ones (`foot`), before the zoom.
@@ -612,15 +610,13 @@ impl SidebarMenuPanel {
             SIDEBAR_MENU_HEADING_HEIGHT
         } else if item["callout"] == true {
             SIDEBAR_MENU_CALLOUT_ROW_HEIGHT
-        } else if item["primary"] == true {
-            SIDEBAR_MENU_PRIMARY_ROW_HEIGHT
         } else if (self.search.is_some() || item["twoLineRow"] == true)
             && item["detail"]
                 .as_str()
                 .is_some_and(|detail| !detail.is_empty())
         {
             // `twoLineRow`: a menu that is not searchable asks for the two-line height per row
-            // (the folded computers button's, native_sidebar/machines.rs); the rest keep theirs.
+            // (the Inbox's, native_inbox/menus.rs); the rest keep theirs.
             SIDEBAR_MENU_TWO_LINE_ROW_HEIGHT
         } else {
             SIDEBAR_MENU_ROW_HEIGHT
@@ -1053,10 +1049,6 @@ impl SidebarMenuPanel {
         let hover_pin = row_has_hover_pin(item);
 
         let mut label = text(&item["label"], if heading { 11.0 } else { 13.0 });
-        if item["primary"] == true {
-            // Semibold runs wider.
-            label *= 1.06;
-        }
         if item["tag"].is_string() {
             // The chip's 5px of padding, its border and the 4px before it.
             label += 16.0 + text(&item["tag"], 11.0);

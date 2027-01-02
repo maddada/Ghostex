@@ -286,50 +286,50 @@ impl GhostexGpuiApp {
         command: &Value,
         cx: &mut Context<Self>,
     ) {
-        use crate::app::visual_page_modal_lifecycle::ResolvedVisualPageUrl;
         let page = &command["page"];
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         let action = text(&command["action"]);
         match action.as_str() {
             "shareLink" => {
+                let resolved = self.resolve_machine_visual_page_url(
+                    machine.remote_id().unwrap_or_default(),
+                    command["projectId"].as_str().unwrap_or_default(),
+                    page["url"].as_str().unwrap_or_default(),
+                );
+                let Some(url) = self.reachable_page_url(resolved, cx) else {
+                    return;
+                };
                 let title = Some(text(&page["title"])).filter(|title| !title.trim().is_empty());
+                // Catch up has the page on screen.
+                let printing = cx.weak_entity();
+                let print = (command["onScreen"] == true).then(|| {
+                    std::rc::Rc::new(move |cx: &mut gpui::App| {
+                        let _ = printing.update(cx, |this, cx| {
+                            let inbox = this.islands_inbox().or(this.inbox_takeover.as_ref());
+                            let surface =
+                                inbox.and_then(|inbox| inbox.read(cx).live_page_on_screen());
+                            this.export_page_as_pdf(surface, cx);
+                        });
+                    }) as std::rc::Rc<dyn Fn(&mut gpui::App)>
+                });
                 crate::app::window::share_link_popover::open_share_link_popover(
-                    crate::app::window::share_link_popover::ShareLinkTarget::Page {
-                        page_id: text(&page["id"]),
-                        title: title.unwrap_or_else(|| "Live page".to_string()),
-                    },
+                    crate::app::window::share_link_popover::ShareLinkTarget::Page(
+                        crate::app::window::share_link_popover::SharedPage {
+                            page_id: text(&page["id"]),
+                            title: title.unwrap_or_else(|| "Live page".to_string()),
+                            url,
+                            print,
+                            import: None,
+                        },
+                    ),
                     remote,
                     self.main_window_handle,
                     cx,
                 );
             }
-            "importAnswers" => self.import_answers_to_page(remote, cx),
             "openInBrowser" => {
                 let url = page["url"].as_str().unwrap_or_default();
                 self.open_link_outside(url, machine.remote_id(), cx);
-            }
-            action @ ("exportPage" | "sendToClaude") => {
-                let url = match self.resolve_machine_visual_page_url(
-                    machine.remote_id().unwrap_or_default(),
-                    command["projectId"].as_str().unwrap_or_default(),
-                    page["url"].as_str().unwrap_or_default(),
-                ) {
-                    ResolvedVisualPageUrl::Ready { url, .. }
-                    | ResolvedVisualPageUrl::MachineLoopback { url, .. } => url,
-                    ResolvedVisualPageUrl::Disconnected { machine_name } => {
-                        self.dispatch_gpui_app_modal_toast(
-                            "warning",
-                            "This page is on another computer",
-                            &format!("Connect {machine_name} and try again."),
-                            cx,
-                        );
-                        return;
-                    }
-                };
-                match action {
-                    "sendToClaude" => self.send_visual_page_to_claude(url, cx),
-                    _ => self.export_visual_page_to_file(url, cx),
-                }
             }
             _ => {}
         }
@@ -351,7 +351,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Import answers from a row of a page's menu.
+    /// Import answers from the Share window of a page that isn't open on its own.
     #[cfg(not(ghostex_web))]
     pub(crate) fn import_answers_to_page(
         &mut self,

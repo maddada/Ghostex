@@ -7,20 +7,25 @@
 //! See CDXC:Coordinators 2026-12-08 DECISION in server/src/server/coordinator_work_menu.rs.
 //!
 //! CDXC:Coordinators 2027-01-01 DECISION:
-//! User (GitHub discussion #3600, picked "Below each other"): several models for a kind of work stand below each other in its row, with "then" between them, a grip to drag and Add model. With one model the row looks as it did, and Add another model at the bottom of its picker is the only new thing; with more, Remove stands there too. The order is the order they are used in (server/src/coordinators/setup_lineup.rs).
+//! User, of the row with several models: "i dont like the ui here for one that has multiple models please make this look better", then picked "Title on top, models across the full width" (Q4261) and "Grey, with No room" (Q4262). Every kind of work has Add model at the right of its title and its models below it as the lines of one full-width list, also with a single model; the grip and the x show when a line is pointed at, and a model with no room is grey and says until when. Supersedes the look picked for GitHub discussion #3600 the same day (buttons below each other with "then" between them, a single model as a button beside its title, Add another model in the picker). Kept from it: the models stand below each other, in the order they are used in (server/src/coordinators/setup_lineup.rs).
 
 use super::super::super::fields::model_picker::{
-    ModelPickerConfig, ModelPickerEvent, ModelPickerField, PickerAction,
+    ModelPickerConfig, ModelPickerEvent, ModelPickerField, PickerAction, PickerLine,
 };
 use super::super::super::fields::reorder::{
-    move_index, reorder_handle, reorder_order, reorder_row,
+    move_index, reorder_handle, reorder_is_dragging, reorder_order, reorder_row,
 };
-use super::super::super::fields::row::{RowSpec, setting_row};
-use super::super::super::fields::{ButtonVariant, icon, settings_button, settings_icon};
+use super::super::super::fields::row::{RowSpec, setting_row_with_aside};
+use super::super::super::fields::{
+    ButtonSize, ButtonVariant, icon, settings_button_sized, settings_icon,
+};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsStore;
 use super::{CoordinatorsTab, KINDS, agent_name, text};
+use crate::app::helpers::clock;
 use crate::app::window::native_modal_kit::{MODAL_RADIUS_CONTROL, hsla};
+use chrono::{DateTime, Local};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, div, px,
@@ -32,11 +37,8 @@ const ENDPOINT: &str = "/api/coordinatorWorkMenu";
 
 /// How many models a kind of work can name (server/src/coordinators/setup_lineup.rs).
 const MODELS_MAX: usize = 6;
-const ADD: PickerAction = PickerAction {
-    id: "add",
-    label: "Add another model",
-    icon: icon::PLUS,
-};
+/// Where a line's grip stands, in the row's own side padding, so the list keeps the title's edges.
+const GRIP_WIDTH: f32 = 20.0;
 const REMOVE: PickerAction = PickerAction {
     id: "remove",
     label: "Remove",
@@ -86,12 +88,13 @@ fn work_picker(
             match event {
                 ModelPickerEvent::Picked(answer) => {
                     if answer["page"].is_object() {
-                        page.view = Some(answer["page"].clone());
+                        page.take_view(answer["page"].clone());
                         page.error = None;
+                        // Whether the new one has room.
+                        page.reload(cx);
                     }
                 }
                 ModelPickerEvent::Failed(error) => page.error = Some(error.clone()),
-                ModelPickerEvent::Action("add") => page.add_model = Some(index),
                 ModelPickerEvent::Action(_) => {
                     page.set(
                         json!({ "work": { "kind": kind, "at": at, "remove": true } }),
@@ -130,8 +133,36 @@ pub(super) fn models_of(setup: &Value, key: &str) -> Vec<Value> {
     models
 }
 
+/// What a line says of a model that new threads skip now: `noRoom` of the page's answer
+/// (server/src/ghostex_cli/coordinator/work_pick.rs `models_without_room`), `None` with room.
+fn no_room(view: &Value, pick: &Value) -> Option<SharedString> {
+    let row = view["noRoom"]
+        .as_array()?
+        .iter()
+        .find(|row| row["agent"] == pick["agent"] && row["model"] == pick["model"])?;
+    if row["signedOut"] == true {
+        return Some(ghostex_i18n::tr("Signed out").to_string().into());
+    }
+    let Ok(until) = DateTime::parse_from_rfc3339(text(row, "until")) else {
+        return Some(ghostex_i18n::tr("No room").to_string().into());
+    };
+    let (until, now) = (until.with_timezone(&Local), Local::now());
+    if until <= now {
+        // An answer from before its usage was reset.
+        return None;
+    }
+    let days = (until.date_naive() - now.date_naive()).num_days();
+    let pattern = match days {
+        0 => "{time}",
+        1..=6 => "%a, {time}",
+        _ => "%b %-d, {time}",
+    };
+    let time = clock::moment(&until, pattern);
+    Some(ghostex_i18n::tr_args("No room until {time}", &[("time", &time)]).into())
+}
+
 impl CoordinatorsTab {
-    /// Opens the picker that adds a model to a row, once "Add another model" was pressed.
+    /// Opens the picker that adds a model to a row, once "Add model" was pressed.
     pub(super) fn open_added_picker(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let Some(index) = self.add_model.take() else {
             return;
@@ -162,14 +193,15 @@ impl CoordinatorsTab {
         );
     }
 
-    /// The picker at place `at` of a row, showing `pick`, or asking for one that is added.
-    fn work_model_button(
+    /// The picker at place `at` of a row as a line of its list, showing `pick`, or asking for one
+    /// that is added.
+    fn work_model_line(
         &mut self,
         p: &SettingsPalette,
         index: usize,
         at: usize,
         pick: Option<&Value>,
-        actions: Vec<PickerAction>,
+        mut line: PickerLine,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let icon = pick.and_then(|pick| {
@@ -184,17 +216,25 @@ impl CoordinatorsTab {
             || ghostex_i18n::tr("Choose a model").to_string(),
             pick_label,
         );
+        line.no_room = pick
+            .zip(self.view.as_ref())
+            .and_then(|(pick, view)| no_room(view, pick));
         let kind = KINDS[index].1;
         let field = self.work_pickers[index][at].clone();
         field.update(cx, |field, _| {
             field.sync(p, label, icon, json!({ "kind": kind, "at": at }), false);
-            field.set_actions(actions);
+            field.set_actions(if line.removes {
+                vec![REMOVE]
+            } else {
+                Vec::new()
+            });
+            field.set_line(line);
         });
         field.into_any_element()
     }
 
-    /// One Thread models row: its title, and its models below each other, each a button that opens
-    /// its picker.
+    /// One Thread models row: its title with Add model, and its models below as the lines of one
+    /// list, each a button that opens its picker.
     pub(super) fn work_pick_row(
         &mut self,
         p: &SettingsPalette,
@@ -213,100 +253,113 @@ impl CoordinatorsTab {
         let takes_lists = self
             .view
             .as_ref()
-            .is_some_and(|view| view["setup"]["then"].is_object());
-        let mut actions = Vec::new();
-        if count < MODELS_MAX && takes_lists {
-            actions.push(ADD);
-        }
-        if several {
-            actions.push(REMOVE);
-        }
-        let control = if !several && !adds {
-            self.work_model_button(p, index, 0, models.first(), actions, cx)
-        } else {
-            let list = format!("coordinator-work-{kind}-models");
-            let then = |slot: usize| {
-                div()
-                    .w(px(36.0))
-                    .flex_shrink_0()
-                    .text_size(px(12.0))
-                    .text_color(hsla(p.muted))
-                    .text_right()
-                    .children((slot > 0).then(|| ghostex_i18n::tr("then")))
-            };
-            let mut stack = v_flex().gap(px(6.0)).items_end();
-            for (slot, at) in reorder_order(self, &list, count, cx)
-                .into_iter()
-                .enumerate()
-            {
-                let Some(pick) = models.get(at) else {
-                    continue;
-                };
-                let button = self.work_model_button(p, index, at, Some(pick), actions.clone(), cx);
-                let hover = p.raised_hover;
-                let grip = div()
-                    .size(px(24.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(MODAL_RADIUS_CONTROL))
-                    .cursor_grab()
-                    .hover(move |this| this.bg(hsla(hover)))
-                    .child(settings_icon(icon::GRIP_VERTICAL, 14.0, p.muted));
-                let row = h_flex()
-                    .gap(px(6.0))
-                    .items_center()
-                    .justify_end()
-                    .child(then(slot))
-                    .child(if several {
-                        reorder_handle(p, &list, at, pick_label(pick), grip.into_any_element())
-                    } else {
-                        div().size(px(24.0)).flex_shrink_0().into_any_element()
-                    })
-                    .child(button);
-                stack = stack.child(reorder_row(
-                    self,
-                    &list,
-                    at,
-                    slot,
-                    row.into_any_element(),
-                    move |page: &mut Self, from, to, _window, cx| {
-                        page.move_model(index, from, to, cx);
-                    },
-                    cx,
-                ));
+            .is_none_or(|view| view["setup"]["then"].is_object());
+        let add = (count < MODELS_MAX && takes_lists).then(|| {
+            settings_button_sized(
+                p,
+                SharedString::from(format!("coordinator-work-{kind}-add")),
+                "Add model",
+                Some(icon::PLUS),
+                ButtonVariant::Ghost,
+                ButtonSize::Sm,
+                adds,
+                None,
+                move |page: &mut Self, window, cx| {
+                    page.add_model = Some(index);
+                    page.open_added_picker(window, cx);
+                    cx.notify();
+                },
+                cx,
+            )
+        });
+
+        let list = format!("coordinator-work-{kind}-models");
+        let lines = count + usize::from(adds);
+        let order = reorder_order(self, &list, count, cx);
+        let places = order.into_iter().map(Some).chain(adds.then_some(None));
+        // A list with grips reaches into the row's side padding, where they stand.
+        let mut stack = v_flex()
+            .flex_1()
+            .min_w_0()
+            .when(several, |stack| stack.ml(px(-GRIP_WIDTH)));
+        for (slot, at) in places.enumerate() {
+            let pick = at.map(|at| models.get(at));
+            if pick == Some(None) {
+                continue;
             }
-            if adds {
-                let button = self.work_model_button(p, index, count, None, Vec::new(), cx);
+            let pick = pick.flatten();
+            let at = at.unwrap_or(count);
+            let lifted = reorder_is_dragging(self, &list, at);
+            let (first, last) = (slot == 0 || lifted, slot + 1 == lines || lifted);
+            let group = SharedString::from(format!("{list}-line-{at}"));
+            let line = PickerLine {
+                group: group.clone(),
+                no_room: None,
+                removes: several && pick.is_some(),
+                first,
+                last,
+            };
+            let button = self.work_model_line(p, index, at, pick, line, cx);
+            let body = div()
+                .flex_1()
+                .min_w_0()
+                .border_x_1()
+                .border_b_1()
+                .when(first, |body| {
+                    body.border_t_1().rounded_t(px(MODAL_RADIUS_CONTROL))
+                })
+                .when(last, |body| body.rounded_b(px(MODAL_RADIUS_CONTROL)))
+                .border_color(hsla(p.hairline))
+                // Over the others while it is dragged, so they don't show through.
+                .when(lifted, |body| body.bg(hsla(p.popup_background)).shadow_lg())
+                .child(button);
+            let Some(pick) = pick.filter(|_| several) else {
                 stack = stack.child(
                     h_flex()
-                        .gap(px(6.0))
-                        .items_center()
-                        .justify_end()
-                        .child(then(1))
-                        .child(div().size(px(24.0)).flex_shrink_0())
-                        .child(button),
+                        .w_full()
+                        .when(several, |line| line.pl(px(GRIP_WIDTH)))
+                        .child(body),
                 );
-            } else if count < MODELS_MAX {
-                stack = stack.child(settings_button(
+                continue;
+            };
+            let hover = p.raised_hover;
+            let grip = div()
+                .w(px(GRIP_WIDTH))
+                .h(px(24.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .cursor_grab()
+                .opacity(if lifted { 1.0 } else { 0.0 })
+                .group_hover(group.clone(), |this| this.opacity(1.0))
+                .hover(move |this| this.bg(hsla(hover)))
+                .child(settings_icon(icon::GRIP_VERTICAL, 14.0, p.muted));
+            let row = h_flex()
+                .group(group)
+                .w_full()
+                .items_center()
+                .child(reorder_handle(
                     p,
-                    SharedString::from(format!("coordinator-work-{kind}-add")),
-                    "Add model",
-                    Some(icon::PLUS),
-                    ButtonVariant::Ghost,
-                    false,
-                    None,
-                    move |page: &mut Self, window, cx| {
-                        page.add_model = Some(index);
-                        page.open_added_picker(window, cx);
-                        cx.notify();
-                    },
-                    cx,
-                ));
-            }
-            stack.into_any_element()
-        };
-        setting_row(
+                    &list,
+                    at,
+                    pick_label(pick),
+                    grip.into_any_element(),
+                ))
+                .child(body);
+            stack = stack.child(reorder_row(
+                self,
+                &list,
+                at,
+                slot,
+                row.into_any_element(),
+                move |page: &mut Self, from, to, _window, cx| {
+                    page.move_model(index, from, to, cx);
+                },
+                cx,
+            ));
+        }
+        setting_row_with_aside(
             p,
             // Another computer's rows carry another id, so this computer's "From <main>" line
             // (fields/primary_line.rs) stays off them.
@@ -315,9 +368,10 @@ impl CoordinatorsTab {
             } else {
                 format!("coordinatorWork-{kind}")
             }),
-            spec,
+            spec.wide(),
             None,
-            control,
+            add,
+            stack.into_any_element(),
             cx,
         )
     }

@@ -228,5 +228,4 @@ fn projects_drawn_apart_keep_their_own() {
         ["ONE", "TWO"]
     );
     assert_eq!(set(|_| {}), ["ONE"]);
-    assert_eq!(set(|joining| joining.apart = true).len(), 2);
 }

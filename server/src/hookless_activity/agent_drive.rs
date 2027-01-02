@@ -240,16 +240,14 @@ mod tests {
             [&session_id],
         )
         .expect("running");
-        let activity = || {
+        let stored = || {
             let db = crate::storage::open_gxserver_database(&paths).expect("db");
             crate::domain::DomainRepository::new(&db, &state.metadata.server_id)
                 .get_session(&project_id, &session_id)
                 .expect("read")
                 .expect("session")
-                .pointer("/runtimeSettings/agentActivity/activity")
-                .and_then(Value::as_str)
-                .map(str::to_string)
         };
+        let activity = || stored()["runtimeSettings"]["agentActivity"]["activity"].clone();
         let sessions = || {
             let db = crate::storage::open_gxserver_database(&paths).expect("db");
             crate::domain::DomainRepository::new(&db, &state.metadata.server_id)
@@ -269,13 +267,67 @@ mod tests {
         };
         // A rollout this new is read from its start: the turn and its tool call are news.
         pass().await.expect("pass");
-        assert_eq!(activity().as_deref(), Some("working"));
+        assert_eq!(activity(), "working");
         let mut grown = std::fs::read_to_string(&rollout).expect("read");
         grown.push_str("{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call_output\",\"call_id\":\"c1\"}}\n");
         grown.push_str("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\"}}\n");
         std::fs::write(&rollout, grown).expect("grow");
         pass().await.expect("pass");
-        assert_eq!(activity().as_deref(), Some("attention"));
+        assert_eq!(activity(), "attention");
+
+        let save_recovery = |status: &str, attempt: u64| {
+            let db = crate::storage::open_gxserver_database(&paths).expect("db");
+            let repo = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
+            crate::accounts::recovery::save(
+                &state,
+                &repo,
+                &stored(),
+                json!({
+                    "status": status,
+                    "trigger": "streamError",
+                    "attempt": attempt,
+                    "claim": "automatic-retry",
+                }),
+            )
+            .expect("recovery");
+        };
+        let failure_time =
+            || stored()["runtimeSettings"]["accountRecovery"]["failureNotifiedAt"].clone();
+        save_recovery("waiting", 5);
+        let failure = failure_time();
+        assert!(failure.is_string());
+        let db = crate::storage::open_gxserver_database(&paths).expect("db");
+        crate::notification_feed::store::mark_all_notifications_read(&db)
+            .expect("read first failure");
+        save_recovery("resumed", 6);
+        crate::accounts::api_errors::note_continuation(
+            &project_id,
+            &session_id,
+            "automatic-retry",
+            "Continue the work.",
+        );
+        let mut grown = std::fs::read_to_string(&rollout).expect("read");
+        grown.push_str("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n");
+        std::fs::write(&rollout, &grown).expect("start retry");
+        pass().await.expect("pass");
+        assert_eq!(activity(), "working");
+        assert_eq!(failure_time(), failure);
+        grown.push_str("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"error\":{\"message\":\"Service unavailable\"}}}\n");
+        std::fs::write(&rollout, &grown).expect("fail retry");
+        pass().await.expect("pass");
+        assert_eq!(activity(), "attention");
+        assert_eq!(failure_time(), failure);
+        save_recovery("waiting", 6);
+        assert_eq!(failure_time(), failure);
+        let feed =
+            crate::notification_feed::store::read_notification_feed_state(&db).expect("feed");
+        let failures = feed["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|row| row["sessionId"] == session_id.as_str() && row["kind"] == "failed")
+            .count();
+        assert_eq!(failures, 1);
     }
 
     /// An OpenCode session whose plugin is missing: OpenCode's own run events drive it.

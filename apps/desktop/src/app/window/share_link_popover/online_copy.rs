@@ -1,36 +1,24 @@
-//! "Keep a copy online" in the Share link popover: the switch for a new link, and how the copy of a
-//! link that is there is doing (server/src/sharing/online/mod.rs, with the user's decision).
+//! GitHub in the Share window: the account a page would go to, and how the copy of a link that is
+//! there is doing (server/src/sharing/online/mod.rs, with the user's decision).
 
 use std::time::Duration;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div, px,
-};
+use gpui::Context;
 use serde_json::{Value, json};
 
-use super::super::native_modal_kit::*;
 use super::{ShareLinkPopoverWindow, ShareLinkTarget, update_active_shares_from_state};
 use crate::app::gx_store::gx_rpc;
 
 /// How often an open popover looks whether the copy is online yet.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 
-/// CDXC:Sharing 2026-12-29 DECISION:
-/// User, on the switch's seven lines: "bit too long text here please shorten it and split to 2 paragraphs if still long", then on naming the repository there: "bad example please improve the explanation say we'll create a public repo for you for these live pages and they'll be server from there (so this isn't intended for private content basically)".
-const STOPPING: &str =
+/// Under the link of a page on GitHub.
+pub(super) const STOPPING: &str =
     "Stopping takes up to ten minutes, and people who had the link may still open the old copy.";
 
-/// Over the link of a page that has a copy online.
-pub(super) fn note(online: &Value) -> SharedString {
-    let answers = if online["answersViaRelay"] == true {
-        "Answers arrive in this chat, through our relay in case it is offline."
-    } else {
-        "Answers arrive in this chat when this computer is on and their page is open."
-    };
-    format!("Anyone with the link can view this Live page, also while this computer is off. {answers}\n\n{STOPPING}").into()
-}
+/// CDXC:Sharing 2026-12-29 DECISION:
+/// User, of what the window says about GitHub: "bad example please improve the explanation say we'll create a public repo for you for these live pages and they'll be server from there (so this isn't intended for private content basically)". Said with the first link there; the place's own line names the repository from then on (view.rs `Place::fact`).
+const FIRST: &str = "Ghostex makes that repository with this first link. The address is public, so don't use this for private content.";
 
 /// What the popover knows of the GitHub account a copy would go to.
 #[derive(Clone, Default)]
@@ -44,33 +32,21 @@ pub(super) enum OnlineAccount {
 }
 
 impl OnlineAccount {
-    fn available(&self) -> bool {
-        matches!(self, Self::Known(account) if account["available"] == true)
+    /// Why no page can go there, once that is known.
+    pub(super) fn missing(&self) -> Option<String> {
+        match self {
+            Self::Known(account) if account["available"] != true => Some(
+                account["reason"]
+                    .as_str()
+                    .unwrap_or("Needs GitHub.")
+                    .to_string(),
+            ),
+            _ => None,
+        }
     }
 
-    fn text(&self) -> String {
-        match self {
-            Self::Asking => "Checking your GitHub sign-in…".to_string(),
-            Self::Unsupported => String::new(),
-            Self::Known(account) if account["available"] != true => account["reason"]
-                .as_str()
-                .unwrap_or("Needs GitHub.")
-                .to_string(),
-            Self::Known(account) => {
-                let page = if account["first"] == true {
-                    "Opens while this computer is off. We'll create a public GitHub repository for your Live pages and serve them from there, so don't use this for private content."
-                } else {
-                    "Opens while this computer is off. It is served from the public GitHub repository for your Live pages, so don't use this for private content."
-                };
-                if account["answersViaRelay"] == true {
-                    format!(
-                        "{page}\n\nAnswers come back through our relay in case this computer is offline."
-                    )
-                } else {
-                    page.to_string()
-                }
-            }
-        }
+    pub(super) fn first_link(&self) -> Option<&'static str> {
+        matches!(self, Self::Known(account) if account["first"] == true).then_some(FIRST)
     }
 }
 
@@ -92,55 +68,6 @@ impl ShareLinkPopoverWindow {
             });
         })
         .detach();
-    }
-
-    /// Whether the new link is to have a copy online.
-    pub(super) fn keeps_online(&self) -> bool {
-        self.online_on && self.online_account.available()
-    }
-
-    /// The switch, over Require passcode; none for a port or an older gxserver.
-    pub(super) fn online_row(
-        &self,
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !matches!(self.target, ShareLinkTarget::Page { .. })
-            || matches!(self.online_account, OnlineAccount::Unsupported)
-        {
-            return None;
-        }
-        let (on, off) = (
-            self.keeps_online(),
-            self.busy || !self.online_account.available(),
-        );
-        Some(
-            modal_panel_row(
-                p,
-                "Keep a copy online",
-                Some(self.online_account.text()),
-                modal_switch(p, on, off),
-                false,
-            )
-            .id("share-popover-online-row")
-            .switch_row_press(
-                p.raised_hover,
-                off,
-                RowToggle {
-                    press: bind_press(cx, |this: &mut Self, _window, cx| {
-                        this.online_on = !this.online_on;
-                        this.fit.refit();
-                        cx.notify();
-                    }),
-                    switch: Some(RowSwitchA11y {
-                        label: SharedString::from("Keep a copy online"),
-                        checked: on,
-                        accessibility_id: Some(SharedString::from("share-popover-online")),
-                    }),
-                },
-            )
-            .into_any_element(),
-        )
     }
 
     /// Looks again while the copy of the link on screen is still going online.
@@ -196,30 +123,20 @@ pub(super) fn copy_note(online: &Value) -> Option<(String, bool)> {
 }
 
 /// Said over a new link while the copy of an ended one is still being taken off GitHub.
-pub(super) fn leaving_note(p: &ModalPalette, leaving: &Value) -> Option<AnyElement> {
+pub(super) fn leaving_note(leaving: &Value) -> Option<(String, bool)> {
     if leaving["count"].as_u64().unwrap_or_default() == 0 {
         return None;
     }
-    let problem = leaving["problem"].as_str();
-    let text = match problem {
-        Some(problem) => format!(
-            "The copy you stopped is still online. Ghostex keeps trying to take it off. {problem}"
+    Some(match leaving["problem"].as_str() {
+        Some(problem) => (
+            format!(
+                "The copy you stopped is still online. Ghostex keeps trying to take it off. {problem}"
+            ),
+            true,
         ),
-        None => "The copy you stopped is going offline. That can take ten minutes.".to_string(),
-    };
-    let amber = if p.light {
-        gpui::rgb(0xb45309)
-    } else {
-        gpui::rgb(0xfbbf24)
-    };
-    Some(
-        div()
-            .w_full()
-            .text_size(px(12.0))
-            .line_height(px(17.0))
-            .text_color(hsla(p.muted))
-            .when(problem.is_some(), |this| this.text_color(amber))
-            .child(crate::app::screenshot_mode::masked_string(text))
-            .into_any_element(),
-    )
+        None => (
+            "The copy you stopped is going offline. That can take ten minutes.".to_string(),
+            false,
+        ),
+    })
 }

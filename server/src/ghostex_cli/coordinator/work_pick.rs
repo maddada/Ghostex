@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use super::command::flag_text;
 use super::{setup, usage_room};
+use crate::coordinators::agent_room::{model_room, provider_of};
 use crate::ghostex_cli::{
     agents,
     args::{Flags, ParsedArgs},
@@ -45,32 +46,12 @@ fn kind(work: &str) -> CliResult<(&'static str, &'static str)> {
 /// Why nothing new should start on `pick` now (`low` or `out`), when its agent's accounts are read.
 /// `own` counts the model's own limit as well (Fable's), which the next model of a list gets around.
 fn room_flag(room: &Value, pick: &Value, own: bool) -> Option<String> {
-    let provider = usage_room::provider_of(agents::text(pick, "agent"))?;
+    let provider = provider_of(agents::text(pick, "agent"))?;
     let row = room["agents"]
         .as_array()?
         .iter()
         .find(|row| row["agent"] == provider)?;
-    let model = agents::text(pick, "model").to_lowercase();
-    // Antigravity's own flag is Gemini's; its Claude and GPT models share the "Claude/GPT" limit
-    // (accounts/usage_only `window_counts`).
-    let shared =
-        provider == "antigravity" && ["claude", "gpt"].iter().any(|name| model.contains(name));
-    row["flag"]
-        .as_str()
-        .filter(|flag| !shared && matches!(*flag, "low" | "out"))
-        .or_else(|| {
-            row["modelFlags"]
-                .as_object()
-                .filter(|_| own || shared)?
-                .iter()
-                .find(|(name, _)| {
-                    let name = name.to_lowercase();
-                    let mut parts = name.split('/').map(str::trim);
-                    parts.any(|part| !part.is_empty() && model.contains(part))
-                })
-                .and_then(|(_, flag)| flag.as_str())
-        })
-        .map(str::to_string)
+    Some(model_room(row, provider, agents::text(pick, "model"), own)?.0)
 }
 
 fn state_words(flag: &str) -> &'static str {

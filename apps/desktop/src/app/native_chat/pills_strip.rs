@@ -834,6 +834,7 @@ impl NativeChatView {
             || !self.minimized_pages.is_empty()
             || self.control_panel_target().is_some()
             || self.boost_pill_shown()
+            || self.queue_pill_shown()
             || self.native_switch_chip_shown()
             || self.coordinator_v2_chip_shown()
             || self.way_back.is_some()
@@ -967,14 +968,16 @@ impl NativeChatView {
         } else {
             (Vec::new(), None, None, Vec::new(), Vec::new())
         };
-        // History (sent_history.rs) first, the leftmost pill that always shows, then a coordinator's
+        // The queue's button (queue.rs) first, right over the line with the next message, then
+        // History (sent_history.rs), then a coordinator's
         // Low effort warning (chat_pills.rs `coordinator_quality_pill`). The ↓ is never in
         // the strip: it floats over the transcript right above the dock or the box (scroll_bottom.rs
         // `render_jump_down`), so it coming and going moves no pill.
         let scrolling: Vec<(StripItem, AnyElement)> = shown
             .then(|| {
-                self.sent_history_pill(p, cx)
+                self.queue_pill(p, cx)
                     .into_iter()
+                    .chain(self.sent_history_pill(p, cx))
                     .chain(self.coordinator_quality_pill(p, cx))
             })
             .into_iter()
