@@ -62,15 +62,15 @@ pub(super) fn status(
     // Seen or approved somewhere else: nothing is left to press but Next.
     let pass = json!({ "type": "inboxCatchUp", "op": "pass", "key": id, "how": "read" });
     let (read, read_label, later, later_label) = match stand {
-        Stand::Elsewhere => (pass.clone(), "Next", pass, "Later"),
-        // Approve stands above the bar (`answers`): the bar only goes on (seats.rs).
-        Stand::Open if for_review => (own("later"), "Next", own("later"), "Later"),
-        Stand::TakenBack if for_review => (pass.clone(), "Next", pass, "Later"),
+        Stand::Elsewhere => (pass.clone(), "Next", pass, "Skip"),
+        // Seen stands above the bar (`answers`): the bar only goes on (seats.rs).
+        Stand::Open if for_review => (own("later"), "Next", own("later"), "Skip"),
+        Stand::TakenBack if for_review => (pass.clone(), "Next", pass, "Skip"),
         Stand::Done { restore, label, .. } if restore.is_object() => {
             (restore.clone(), *label, own("back"), "Back")
         }
         Stand::Done { .. } => (own("back"), "Back", own("back"), "Back"),
-        _ => (own("read"), "Seen", own("later"), "Later"),
+        _ => (own("read"), "Seen", own("later"), "Skip"),
     };
     let review = &row["review"];
     let thread = (run.statuses.iter())
@@ -128,7 +128,7 @@ pub(super) fn status(
         },
         "laterLabel": later_label,
         "openLabel": "Pop out",
-        "hint": if matches!(stand, Stand::Done { .. }) { "" } else if for_review { "Swipe to go on. It stays in your Inbox." } else { "Swipe right for Seen, left for later" },
+        "hint": if matches!(stand, Stand::Done { .. }) { "" } else if for_review { "Swipe to go on. It stays in your Inbox." } else { "Swipe right for Seen, left to skip" },
         // Its agent retired or replaced it while it was open here (#1549), or it was seen
         // somewhere else.
         "gone": stand.notice(state, id),
@@ -151,7 +151,7 @@ pub(super) fn ask(
     let next = |how: &str| json!({ "label": "Next", "command": { "type": "inboxCatchUp", "op": "pass", "key": key, "how": how } });
     let (later, restore) = match stand {
         Stand::Open => (
-            json!({ "label": "Later", "command": { "type": "inboxCatchUp", "op": "askLater", "key": key } }),
+            json!({ "label": "Skip", "command": { "type": "inboxCatchUp", "op": "askLater", "key": key } }),
             Value::Null,
         ),
         Stand::TakenBack => (next("dismissed"), Value::Null),
@@ -200,7 +200,7 @@ pub(super) fn ask(
         // Its answers, numbered, for the list right above the bar; `null` for one that is
         // answered in its own content (a page, a form, a pick of several).
         "answers": if gone { Value::Null } else { answers.list },
-        // The box of a suggestion's Comment + queue, which stands after Queue it.
+        // The box of a suggestion's Comment + queue, which stands before Queue it (`suggestion_queue::in_card_order`).
         "comment": if gone { Value::Null } else { row["comment"].clone() },
         // What a thread asks to be allowed, as its card in the chat says it; its answers are
         // `answers`.
@@ -220,7 +220,7 @@ pub(super) fn ask(
         "snooze": if gone { Value::Null } else { settling(key, "snoozed", super::super::row_snooze::choices(row)) },
         "dismiss": if row["dismiss"].is_object() && !gone {
             json!({
-                "label": row["dismissLabel"].as_str().filter(|label| !label.is_empty()).unwrap_or("Dismiss"),
+                "label": row["dismissLabel"].as_str().filter(|label| !label.is_empty()).unwrap_or("Discard"),
                 "command": { "type": "inboxCatchUp", "op": "settle", "key": key, "how": "dismissed", "command": row["dismiss"] },
             })
         } else {

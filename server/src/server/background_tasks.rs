@@ -537,6 +537,7 @@ pub(crate) fn spawn_session_lifecycle_sweep_task(
                 {
                     log_session_lifecycle_sweep_failure(&pass_state, &error.message);
                 }
+                crate::visual_pages::return_forgotten_change_requests(&pass_state);
                 /*
                 CDXC:Drafts 2026-10-23 WHY:
                 Draft recovery pruning (closed and deleted sessions, 20 checkpoints per draft;
@@ -633,14 +634,20 @@ produces no event traffic at all.
 pub(crate) fn spawn_session_git_status_refresh_task(
     state: &Arc<AppState>,
 ) -> tokio::task::JoinHandle<()> {
-    // Run external forge/Linear passes on their own sibling loop so slow `gh`/`glab`/Linear API
-    // probes never stall local sidebar git status or bot dots across all projects.
+    // Work mode reads the branch Git just published. Session links then reuse work mode's
+    // caches. If either is slow, keep one more pass pending without making Git or bots wait.
+    let (git_done, mut git_passes) = tokio::sync::mpsc::channel::<()>(1);
     let forge_state = state.clone();
     let mut forge_shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         loop {
+            tokio::select! {
+                biased;
+                _ = forge_shutdown.recv() => break,
+                pass = git_passes.recv() => if pass.is_none() { break },
+            }
             let pass_state = forge_state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            let pass_result = tokio::task::spawn_blocking(move || {
                 if let Err(error) = super::work_mode_sync::run_work_mode_refresh_once(&pass_state) {
                     super::work_mode_sync::log_work_mode_refresh_failure(
                         &pass_state,
@@ -657,6 +664,12 @@ pub(crate) fn spawn_session_git_status_refresh_task(
                 }
             })
             .await;
+            if pass_result.is_err() {
+                super::work_mode_sync::log_work_mode_refresh_failure(
+                    &forge_state,
+                    "refresh task join failed",
+                );
+            }
             tokio::select! {
                 _ = forge_shutdown.recv() => break,
                 _ = tokio::time::sleep(SESSION_GIT_STATUS_REFRESH_INTERVAL) => {}
@@ -669,6 +682,7 @@ pub(crate) fn spawn_session_git_status_refresh_task(
     tokio::spawn(async move {
         loop {
             let pass_state = refresh_state.clone();
+            let git_done = git_done.clone();
             let pass_result = tokio::task::spawn_blocking(move || {
                 /*
                 CDXC:StateSync 2026-07-29:
@@ -685,6 +699,7 @@ pub(crate) fn spawn_session_git_status_refresh_task(
                 {
                     log_session_git_status_refresh_failure(&pass_state, &error.message);
                 }
+                let _ = git_done.try_send(());
                 // Bot gateway dots and today's run counts: small file reads per bot and no spawn,
                 // so they ride here too.
                 if let Err(error) = super::bot_sync::run_bot_refresh_once(&pass_state) {
@@ -884,9 +899,13 @@ pub(crate) fn run_session_git_status_refresh_once(
 
     // The cwd set is already limited to what may be probed, so the gate is open for it.
     let changed: HashSet<String> =
-        session_git_status::refresh_session_git_status_cache_with_targets(&targets, true)
-            .into_iter()
-            .collect();
+        session_git_status::refresh_session_git_status_cache_with_targets(
+            &targets,
+            true,
+            sidebar_v2_selected,
+        )
+        .into_iter()
+        .collect();
     if changed.is_empty() {
         return Ok(());
     }

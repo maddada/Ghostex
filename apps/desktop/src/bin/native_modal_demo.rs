@@ -103,6 +103,10 @@ mod chief_row_demo;
 mod chief_row_view;
 #[path = "native_modal_demo/close_buttons.rs"]
 mod close_buttons_demo;
+#[path = "native_modal_demo/connect_app.rs"]
+mod connect_app_demo;
+#[path = "../app/window/connect_app_modal.rs"]
+mod connect_app_modal;
 #[path = "native_modal_demo/connect_device.rs"]
 mod connect_device_demo;
 #[path = "../app/window/connect_device_modal.rs"]
@@ -131,14 +135,24 @@ mod delayed_send_modal;
 mod delete_worktree_demo;
 #[path = "../app/window/delete_worktree_modal.rs"]
 mod delete_worktree_modal;
+#[path = "native_modal_demo/downgrade.rs"]
+mod downgrade_demo;
+#[path = "../app/window/downgrade_modal/mod.rs"]
+mod downgrade_modal;
 #[path = "../app/window/easy_fallback.rs"]
 mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
 mod extension_menu_demo;
+#[path = "native_modal_demo/feedback_parts.rs"]
+mod feedback_modal;
 #[path = "native_modal_demo/flow_hello.rs"]
 mod flow_hello_demo;
 #[path = "../app/window/flow_hello_modal/mod.rs"]
 mod flow_hello_modal;
+/// A GBot's face, which project_tile.rs draws for its project.
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/gbot_face.rs"]
+mod gbot_face;
 #[path = "native_modal_demo/gbot_settings.rs"]
 mod gbot_settings_demo;
 #[path = "../app/window/gbot_settings_modal/mod.rs"]
@@ -292,6 +306,8 @@ mod update_available_demo;
 // The top bar's Updates button and list: `app` holds the stand-ins its rows file reads.
 #[path = "native_modal_demo/updates_menu_app.rs"]
 mod app;
+#[path = "../app/window/release_notice.rs"]
+mod release_notice;
 /// The Resources pop-up, drawn from the app's own titlebar_panels/resources.rs.
 #[path = "native_modal_demo/resources_popup.rs"]
 mod resources_popup_demo;
@@ -302,6 +318,12 @@ mod updates_menu_demo;
 /// An account usage pop-up, drawn from the app's own account_usage files.
 #[path = "native_modal_demo/usage_popup.rs"]
 mod usage_popup_demo;
+#[path = "../whats_new/news.rs"]
+mod whats_new;
+#[path = "native_modal_demo/whats_new.rs"]
+mod whats_new_demo;
+#[path = "../app/window/whats_new_modal.rs"]
+mod whats_new_modal;
 /// The pop-up's "Updated 45s ago" reads ISO times through notification_feed/mod.rs.
 pub(crate) use usage_popup_demo::notification_feed;
 pub(crate) use usage_popup_demo::prelude::*;
@@ -1008,6 +1030,8 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "go-back" => go_back_demo::open(&demo, cx),
         "crash-report" => crash_report_demo::open(&demo, cx),
         "update-available" => update_available_demo::open(&demo, cx),
+        "whats-new" => whats_new_demo::open(&demo, cx),
+        "downgrade" => downgrade_demo::open(&demo, cx),
         "notice-modal" => notice_modal_demo::open(&demo, cx),
         "remote-screen-bar" => remote_screen_bar_demo::open(&demo, cx),
         "updates-menu" => updates_menu_demo::open(&demo, cx),
@@ -1021,6 +1045,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "jobs-popover" => jobs_popover_demo::open(&demo, cx),
         "start-menu" => start_menu_demo::open(&demo, cx),
         "start-menu-click" => start_menu_click_demo::open(&demo, cx),
+        "connect-app" => connect_app_demo::open(&demo, cx),
         "connect-device" | "remote-setup" => connect_device_demo::open(&demo, cx),
         "delayed-send" => delayed_send_demo::open(&demo, cx),
         "space-editor" => space_editor_demo::open(&demo, cx),

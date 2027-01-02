@@ -88,7 +88,7 @@ impl GpuiOnboardingWindow {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(256.0))
+                            .min_w(px(256.0))
                             .child(modal_segmented_control(
                                 &p,
                                 "onboarding-agents-in-terminal",

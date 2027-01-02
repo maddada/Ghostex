@@ -24,12 +24,36 @@ use crate::prelude::*;
 use crate::shared_settings;
 use crate::windows_terminal_backend;
 
+const PROMPT_EDITOR_BACKEND_KEY: &str = "promptEditorBackend";
+
+/// CDXC:PromptEditor 2026-12-29 WHY:
+/// The settings file holds only what was saved. A new install has nothing there, Settings shows the
+/// default (Ghostex's editor) as picked, and Ctrl+G still opened vi until someone saved the setting.
 pub(crate) fn gpui_prompt_editor_backend_setting_is_monaco() -> bool {
-    shared_settings::shared_sidebar_settings_snapshot()
-        .object()
-        .get("promptEditorBackend")
-        .and_then(serde_json::Value::as_str)
-        == Some("monaco")
+    prompt_editor_backend_is_monaco(
+        shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get(PROMPT_EDITOR_BACKEND_KEY),
+    )
+}
+
+/// The saved pick, else the default of the settings catalog.
+fn prompt_editor_backend_is_monaco(saved: Option<&serde_json::Value>) -> bool {
+    saved.and_then(serde_json::Value::as_str).or_else(|| {
+        ghostex_settings_catalog::default_value(PROMPT_EDITOR_BACKEND_KEY)
+            .and_then(|default| default.as_str())
+    }) == Some("monaco")
+}
+
+/// Whether a missing editor is worth a warning: Ghostex's editor is picked, and this app comes with
+/// it or the user saved that pick. The Linux packages have no editor, so there the default alone
+/// is no reason to tell someone to reinstall Ghostex.
+pub(crate) fn gpui_prompt_editor_is_expected() -> bool {
+    gpui_prompt_editor_backend_setting_is_monaco()
+        && (cfg!(not(target_os = "linux"))
+            || shared_settings::shared_sidebar_settings_snapshot()
+                .object()
+                .contains_key(PROMPT_EDITOR_BACKEND_KEY))
 }
 
 pub(crate) fn gpui_current_zmx_prompt_editor_attach_mode_is_monaco() -> bool {
@@ -491,5 +515,18 @@ pub(crate) fn gpui_shutdown_idle_ghostex_editor_daemon() {
             "v": GHOSTEX_EDITOR_PROTOCOL_VERSION,
             "type": "shutdown",
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_editor_backend_is_monaco;
+    use serde_json::json;
+
+    #[test]
+    fn the_prompt_editor_is_the_default_until_something_else_is_saved() {
+        assert!(prompt_editor_backend_is_monaco(None));
+        assert!(prompt_editor_backend_is_monaco(Some(&json!("monaco"))));
+        assert!(!prompt_editor_backend_is_monaco(Some(&json!("inherit"))));
     }
 }

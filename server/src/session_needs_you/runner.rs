@@ -255,7 +255,8 @@ fn resolve_target(
     })
 }
 
-/// Handles `/api/coordinatorBoard` with `op: "runCommand"` or `op: "stopCommand"`.
+/// Handles `/api/coordinatorBoard` with `op: "runCommand"`, `"stopCommand"` or `"connectOpened"` (a
+/// connect card's page was opened).
 pub(crate) fn handle_board_command_op(
     state: &AppState,
     caller: &Principal,
@@ -280,6 +281,19 @@ pub(crate) fn handle_board_command_op(
         return Err(DomainStateError::bad_request(
             "projectId, sessionId, and item are required.",
         ));
+    }
+
+    if op == "connectOpened" {
+        let target = resolve_target(
+            db,
+            repository,
+            &project_id,
+            &session_id,
+            &item_ref,
+            &ask_tag,
+        )?;
+        super::connect_watch::opened(state, target.command());
+        return Ok(json!({ "ok": true }));
     }
 
     if op == "stopCommand" {
@@ -418,6 +432,7 @@ fn build_ghostex_command(args: &[String]) -> Result<tokio::process::Command, Str
         "GHOSTEX_SESSION_ID",
         "GHOSTEX_PROJECT_ID",
         "GHOSTEX_SESSION_TOKEN",
+        "GHOSTEX_SESSION_TOKEN_FILE",
         "GHOSTEX_ACTOR_TOKEN",
         "GHOSTEX_AGENT_ID",
         "CLAUDECODE",
@@ -472,10 +487,10 @@ async fn run_command_task(
 
     let (chunk_tx, mut chunk_rx) = mpsc::unbounded_channel::<String>();
     if let Some(stdout) = child.stdout.take() {
-        spawn_pipe_reader(stdout, chunk_tx.clone());
+        read_child_pipe(stdout, &chunk_tx);
     }
     if let Some(stderr) = child.stderr.take() {
-        spawn_pipe_reader(stderr, chunk_tx.clone());
+        read_child_pipe(stderr, &chunk_tx);
     }
     drop(chunk_tx);
 
@@ -546,6 +561,18 @@ async fn run_command_task(
             None => "Command ended before finishing.".to_string(),
         });
         finish_run_failed(&state, &run_key, run_id, code, error);
+    }
+}
+
+fn read_child_pipe<P: crate::platform::child_output::ChildPipe>(
+    pipe: P,
+    chunk_tx: &mpsc::UnboundedSender<String>,
+) {
+    match crate::platform::child_output::without_thread(pipe) {
+        Ok(pipe) => spawn_pipe_reader(pipe, chunk_tx.clone()),
+        Err(error) => {
+            let _ = chunk_tx.send(format!("Could not read the command's output: {error}\n"));
+        }
     }
 }
 

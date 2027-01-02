@@ -193,6 +193,7 @@ impl GpuiSettingsModalWindow {
         // where it was moved to just before for the next Settings window.
         cx.on_release(|shell: &mut Self, cx| {
             shell.save_open_forms(cx);
+            shell.store.update(cx, |store, _| store.window_gone());
             if shell.frame_save.take().is_some() {
                 frame::SETTINGS_WINDOW.save();
             }
@@ -587,7 +588,9 @@ impl GpuiSettingsModalWindow {
                                 div()
                                     .id("settings-search-clear")
                                     .role(gpui::Role::Button)
-                                    .aria_label("Clear search")
+                                    .aria_label(crate::app::window::native_modal_kit::tr_text(
+                                        "Clear search",
+                                    ))
                                     .absolute()
                                     .right(px(8.0))
                                     .top(px(3.0))

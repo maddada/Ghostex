@@ -148,6 +148,7 @@ pub fn submit(
             slow: false,
             resend: false,
             unsend: None,
+            start_paused: false,
         },
     )
 }

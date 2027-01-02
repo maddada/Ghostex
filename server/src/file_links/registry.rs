@@ -135,11 +135,14 @@ pub(crate) fn folder_link_path(root: &Path, relative: &str) -> Result<String, St
 }
 
 /// A one-file link for a browser link (`project_docs/browser_link.rs`), which checks the kind
-/// itself; [`file_link_path`] keeps its own list for the phone's media and PDFs.
+/// itself and passes the file's real path; [`file_link_path`] keeps its own list for the phone's media and PDFs.
 pub(crate) fn browser_file_link_path(file: &Path) -> Result<String, String> {
-    let file = std::fs::canonicalize(file)
+    let checked = file;
+    let file = std::fs::canonicalize(checked)
         .ok()
         .filter(|file| file.is_file())
+        // The real file the caller checked, not another one that is there by now.
+        .filter(|file| ghostex_paths::chat_link::plain_windows_path(file.clone()) == checked)
         .ok_or_else(|| "The file does not exist on this computer.".to_string())?;
     if super::protected::is_protected(&file) {
         return Err("Files in this folder can't be opened from here.".to_string());

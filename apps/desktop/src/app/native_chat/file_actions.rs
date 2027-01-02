@@ -42,17 +42,22 @@ pub(super) fn image_file_path(image: &Value) -> Option<String> {
 /// Whether the links of another computer hand out the file a chat there names `path`. Inside
 /// `folder`, the project's or the session's, that is every file, as Files' Download has it, and a
 /// relative path is taken to be there; outside it only the kinds a link serves
-/// (`ONE_FILE_EXTENSIONS` in server/src/file_links/registry.rs, `BROWSER_EXTENSIONS` in
-/// server/src/project_docs/browser_link.rs).
+/// (`ONE_FILE_EXTENSIONS` in server/src/file_links/registry.rs, `BROWSER_EXTENSIONS` and
+/// `downloads_only` in server/src/project_docs/browser_link.rs).
 pub(crate) fn chat_file_can_download(path: &str, folder: &str) -> bool {
     use ghostex_gx_chat_core::composer::reference_pills::{
         ReferenceKind, opens_in_browser, reference_kind,
     };
+    use ghostex_gx_chat_core::transcript::media_files::document_or_archive_noun;
     if path.is_empty() || reference_kind("", path) == ReferenceKind::Folder {
         return false;
     }
     let lowered = path.to_ascii_lowercase();
-    if opens_in_browser(path) || lowered.ends_with(".mov") || lowered.ends_with(".excalidraw") {
+    if opens_in_browser(path)
+        || lowered.ends_with(".mov")
+        || lowered.ends_with(".excalidraw")
+        || document_or_archive_noun(path).is_some()
+    {
         return true;
     }
     let path = path.replace('\\', "/");
@@ -165,6 +170,29 @@ impl NativeChatView {
         })
     }
 
+    /// The words of Download in a picture's preview, asked while they show.
+    pub(super) fn picture_download_label(
+        &self,
+        image: &Value,
+    ) -> impl Fn() -> &'static str + 'static {
+        let file = image_file_path(image).filter(|path| self.file_downloadable(path));
+        let (machine, project) = (
+            self.config.machine_id.clone(),
+            self.config.project_id.clone(),
+        );
+        move || match &file {
+            Some(path) => download_label(&machine, &project, path),
+            None => ghostex_i18n::tr("Download"),
+        }
+    }
+
+    /// Whether a picture's file is on its way now, so that its Download cancels.
+    pub(super) fn picture_downloading(&self, image: &Value) -> bool {
+        image_file_path(image).is_some_and(|path| {
+            is_downloading(&self.config.machine_id, &self.config.project_id, &path)
+        })
+    }
+
     /// Download on a picture (its tile, its preview).
     pub(super) fn download_picture(&mut self, image: &Value, cx: &mut Context<Self>) {
         match image_file_path(image).filter(|path| self.file_downloadable(path)) {
@@ -217,7 +245,7 @@ impl NativeChatView {
 
     /// Makes a menu's file rows fit where the file is: Copy Path names another computer, Download
     /// comes after it, and the folder row goes when [`Self::file_locate_available`] says it cannot
-    /// work.
+    /// work. A Slack link's menu gets Open in Slack (slack_links.rs).
     pub(super) fn keep_available_file_rows(&self, rows: &mut Vec<Value>) {
         if let Some(at) = rows
             .iter()
@@ -245,6 +273,8 @@ impl NativeChatView {
         if !self.file_locate_available() {
             rows.retain(|row| row["command"]["action"] != "locateFile");
         }
+        #[cfg(not(ghostex_web))]
+        crate::app::slack_links::add_to_chat_menu(rows);
         // Ghostex web has no Browser of its own: Open in External Browser opens a tab of the
         // browser it runs in, so the Embedded row would only repeat it.
         if cfg!(ghostex_web) {
@@ -311,13 +341,20 @@ impl NativeChatView {
 }
 
 fn download_label(machine_id: &str, project_id: &str, path: &str) -> &'static str {
-    #[cfg(not(ghostex_web))]
-    if crate::app::native_docs::download::is_downloading_chat_file(machine_id, project_id, path) {
-        return ghostex_i18n::tr("Cancel Download");
+    if is_downloading(machine_id, project_id, path) {
+        ghostex_i18n::tr("Cancel Download")
+    } else {
+        ghostex_i18n::tr("Download")
     }
-    #[cfg(ghostex_web)]
-    let _ = (machine_id, project_id, path);
-    ghostex_i18n::tr("Download")
+}
+
+#[cfg(not(ghostex_web))]
+use crate::app::native_docs::download::is_downloading_chat_file as is_downloading;
+
+/// The web version has no file downloads.
+#[cfg(ghostex_web)]
+fn is_downloading(_machine_id: &str, _project_id: &str, _path: &str) -> bool {
+    false
 }
 
 /// What a picture saved from its bytes is called, with the ending its bytes call for.
@@ -328,7 +365,16 @@ fn picture_file_name(image: &Value, format: gpui::ImageFormat) -> String {
         if name.is_empty() { "image" } else { name }.to_string()
     });
     let name = named.rsplit(['/', '\\']).next().unwrap_or(&named);
-    if std::path::Path::new(name).extension().is_some() {
+    // Any other dot is part of the name: "Screenshot 10.30".
+    const PICTURES: &[&str] = &[
+        "png", "jpg", "jpeg", "jfif", "gif", "webp", "svg", "bmp", "tif", "tiff", "ico", "avif",
+        "heic", "heif", "pbm", "pgm", "ppm", "pnm",
+    ];
+    let ending = std::path::Path::new(name).extension();
+    let ending = ending
+        .and_then(|ending| ending.to_str())
+        .unwrap_or_default();
+    if PICTURES.contains(&ending.to_ascii_lowercase().as_str()) {
         return name.to_string();
     }
     let ending = format.mime_type().rsplit('/').next().unwrap_or("png");
@@ -354,5 +400,29 @@ impl FileMenuExt for gpui::Stateful<gpui::Div> {
             ),
             None => self,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chat_file_can_download;
+
+    #[test]
+    fn documents_and_archives_outside_the_project_have_a_download() {
+        for path in [
+            "/srv/out/Trip kit.zip",
+            "~/Contract.docx",
+            "C:\\out\\Setup.exe",
+        ] {
+            assert!(chat_file_can_download(path, "/srv/project"), "{path}");
+        }
+        assert!(!chat_file_can_download(
+            "/srv/out/scene.blend",
+            "/srv/project"
+        ));
+        assert!(chat_file_can_download(
+            "/srv/project/scene.blend",
+            "/srv/project"
+        ));
     }
 }

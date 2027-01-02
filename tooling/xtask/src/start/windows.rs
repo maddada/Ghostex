@@ -469,12 +469,12 @@ pub fn runs_in_services_session() -> Res<bool> {
 }
 
 /// A run-once task that runs a script in the signed-in user's desktop session; it is deleted when dropped.
-struct DesktopTask {
+pub(crate) struct DesktopTask {
     name: String,
 }
 
 impl DesktopTask {
-    fn run(name: String, script: &Path) -> Res<Self> {
+    pub(crate) fn run(name: String, script: &Path) -> Res<Self> {
         // /IT runs the task only in the user's interactive session, with their desktop token; /SC ONCE never fires on its own because the task is run once with /Run and deleted after.
         let created = output(
             Command::new("schtasks.exe")
@@ -508,7 +508,7 @@ impl Drop for DesktopTask {
 }
 
 /// Prints whatever was appended to `path` since `offset`.
-fn relay_new_output(path: &Path, offset: &mut u64) {
+pub(crate) fn relay_new_output(path: &Path, offset: &mut u64) {
     use std::io::{Read, Seek, SeekFrom, Write};
     let Ok(mut file) = fs::File::open(path) else {
         return;
@@ -547,7 +547,13 @@ impl Start {
         let log_path = handoff_dir.join("install.log");
         let exit_code_path = handoff_dir.join("exit-code");
         let script_path = handoff_dir.join("install.cmd");
-        let mut arguments = vec!["start".to_string(), "--install-only".to_string()];
+        let mut arguments = vec![
+            "start".to_string(),
+            match &self.opts.staged_app {
+                Some(kept) => format!("\"--install-only={}\"", kept.display()),
+                None => "--install-only".to_string(),
+            },
+        ];
         if self.log.verbose {
             arguments.push("--verbose".into());
         }

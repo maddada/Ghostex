@@ -171,6 +171,8 @@ pub(super) fn to_cli_session(
         "backgroundWorkDetectedAt",
         &[p("backgroundWorkDetectedAt")],
     );
+    // The quiet dot of a coordinator with news (server/src/coordinators/unseen_news.rs).
+    insert_js(&mut map, "unseenNewsAt", &[p("unseenNewsAt")]);
     // The red waiting-for-approval dot (CDXC:SessionStatus 2026-10-27 in server/src/session_approval.rs); absent when false.
     insert_js(&mut map, "awaitingApproval", &[p("awaitingApproval")]);
     // What it waits on is snoozed: its dots stay quiet (server/src/session_snoozed_waits.rs).
@@ -267,6 +269,8 @@ pub(super) fn to_cli_session(
         "coordinatorSessionId",
         &[p("coordinatorSessionId")],
     );
+    // That coordinator only stands in for the worker's own, closed one (coordinators/left_workers.rs).
+    insert_js(&mut map, "coordinatorStandsIn", &[p("coordinatorStandsIn")]);
     insert_js(
         &mut map,
         "coordinatorThreadState",

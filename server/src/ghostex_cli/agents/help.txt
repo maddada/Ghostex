@@ -26,9 +26,10 @@ USAGE
   ghostex agents held [<session-ref>]
   ghostex agents unhold <session-ref> (<request-id>... | --all)
   ghostex agents close <session-ref>
-  ghostex agents switch-account <session-ref> --account <number|email>
+  ghostex agents switch-account <session-ref> (--account <number|email> | --computer-login)
                                [--force] [--user-named] [--json]
-  --user-named permits a manual-only account only when the user named it.
+  --computer-login moves a Claude or Codex chat onto this computer's own CLI login (for example after its saved account was removed).
+  --user-named permits a manual-only account or --computer-login from an agent only when the user asked for it.
   ghostex agents reload <session-ref> [--json]
   ghostex agents wait-reply <session-ref> [--contains <text>] [--timeout <seconds>]
                           [--after <message-id> | now] [--json]
@@ -160,6 +161,8 @@ SENDER BLOCK
   body. Queued messages retain the original sender block. A body that starts
   with / or ! keeps the block first instead, so the recipient never runs your
   first line as a slash or shell command; agents send has no way to send one.
+  A body that is only /compact or /clear is refused: use ghostex
+  compact-command <ref> or ghostex clear-command <ref>.
   Run from an agent session, send-session-chat-message, queue-session-chat-prompt
   and send-message to another session attach the same block, so a message
   between agents never reads as the user's own words.

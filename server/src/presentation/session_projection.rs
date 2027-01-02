@@ -125,6 +125,10 @@ pub(crate) fn project_presentation_project_with_mounts(
     if crate::no_project::is_no_project_project(project) {
         output.insert("isNoProject".to_string(), Value::Bool(true));
     }
+    // A folder only an agent's worker made a project (agents/worker_folders.rs). Present only when true.
+    if crate::agents::worker_folders::is_worker_folder(project) {
+        output.insert("addedByAgent".to_string(), Value::Bool(true));
+    }
     insert_optional_value(&mut output, "path", project.get("path").cloned());
     // The extra folders beside the main folder (domain/project_folders.rs); absent when none, so
     // older clients see nothing new.
@@ -279,6 +283,30 @@ pub(crate) fn unanswered_asks(session: &Value) -> (usize, usize) {
     (questions, crate::session_needs_you::open_count(session))
 }
 
+/// Unanswered questions on a presentation row other than open Needs you to-dos (open question
+/// forms/pages, Codex async questions, and a coordinator's open work-item asks).
+///
+/// CDXC:SessionSleep 2026-12-29 DECISION:
+/// User (Q3568, "Yes, both, and its pink dot stays", GitHub #3244 point 5): an open to-do alone no
+/// longer holds a chat back from automatic idle compaction or from Native idle release, and its
+/// pink dot stays before and after the stop, across restarts, on the phone and on other computers.
+/// `pendingQuestionCount` keeps the full total so every client and phone from 11.2.1 on draws the
+/// pink dot unchanged, while `pendingNeedsYouCount` names the to-do part so both idle gates
+/// subtract it and still hold on approvals, question cards, unanswered pages/forms, coordinator
+/// asks, queued messages, running work and background commands. Manual `compact-command` keeps
+/// refusing (CDXC:Security 2026-11-20 in session_clear_http.rs).
+pub(crate) fn non_todo_pending_question_count(row: &Value) -> u64 {
+    let total = row
+        .get("pendingQuestionCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let todos = row
+        .get("pendingNeedsYouCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    total.saturating_sub(todos)
+}
+
 pub(crate) fn project_presentation_session(
     project: &Value,
     group_id: &str,
@@ -319,8 +347,20 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         // A GBot's chat: its bot and who opened it (server/src/gbots/presentation.rs).
         crate::gbots::insert_gbots_session_presentation(session, &mut output);
     }
-    // Only a running session publishes them; `attention.kind` reads them in every lifecycle state.
+    // Only a running session publishes open questions; a released Native chat keeps its open
+    // Needs you to-dos so its pink dot stays across idle stops, restarts, the phone and other
+    // computers (CDXC:SessionSleep 2026-12-29 DECISION). `attention.kind` reads both in every
+    // lifecycle state.
     let (questions, needs_you) = unanswered_asks(session);
+    let published_questions = match lifecycle_state.as_str() {
+        "running" => questions,
+        _ => 0,
+    };
+    let published_needs_you = match lifecycle_state.as_str() {
+        "running" => needs_you,
+        "sleeping" if crate::acp::session_is_non_cli(session) => needs_you,
+        _ => 0,
+    };
     // What only the user may allow (owner_asks/), whether or not the agent runs: work stopped on it.
     let owner_asks = if allow_local_lookups {
         crate::owner_asks::count_in(&(
@@ -330,14 +370,17 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     } else {
         0
     };
+    // What only the user may allow is `awaitingApproval` below, not a question too.
     output.insert(
         "pendingQuestionCount".to_string(),
-        Value::from(match lifecycle_state.as_str() {
-            // What only the user may allow is `awaitingApproval` below, not a question too.
-            "running" => questions + needs_you,
-            _ => 0,
-        }),
+        Value::from(published_questions + published_needs_you),
     );
+    if published_needs_you > 0 {
+        output.insert(
+            "pendingNeedsYouCount".to_string(),
+            Value::from(published_needs_you),
+        );
+    }
     // Present only while true, like a daemon that predates it (CDXC:SessionStatus 2026-10-27 in
     // server/src/session_approval.rs).
     // What only the user may allow asks for permission too, such as a step Autopilot held.
@@ -752,6 +795,11 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     );
     insert_optional_string(
         &mut output,
+        "unseenNewsAt",
+        crate::coordinators::unseen_news_at(session),
+    );
+    insert_optional_string(
+        &mut output,
         "modelSelectionFailure",
         crate::session_chat_model_selection_alert::session_model_selection_failure(session),
     );
@@ -801,6 +849,9 @@ pub(crate) fn session_effective_working_started_at(
     session: &Value,
     generated_at: &str,
 ) -> Option<String> {
+    if effective_lifecycle_state(session) != "running" {
+        return None;
+    }
     let generated_at_ms = parse_iso_ms(generated_at).unwrap_or_else(now_ms);
     effective_working_started_at(session_agent_activity(session), generated_at_ms).or_else(|| {
         (presentation_activity(session, generated_at) == "working")
@@ -876,6 +927,9 @@ pub(crate) fn select_presentation_sessions(sessions: Vec<Value>) -> Vec<Value> {
     let mut active = Vec::new();
     let mut pinned_stopped = Vec::new();
     for session in sessions {
+        if crate::session_delete::is_deleted_session(&session) {
+            continue;
+        }
         if is_active(&session) {
             active.push(session);
         } else if should_include_presentation_session(&session) {

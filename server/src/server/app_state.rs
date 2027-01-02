@@ -71,6 +71,8 @@ pub(crate) struct AppState {
     pub(crate) client_presence: Arc<crate::client_presence::ClientPresence>,
     /// Keeps the phones' Live Activities current through the push relay (server/src/live_activity/).
     pub(crate) live_activity: Arc<crate::live_activity::LiveActivityRuntime>,
+    /// What each coordinator was when its row was last sent (left_workers_refresh.rs).
+    pub(crate) coordinator_places: super::left_workers_refresh::CoordinatorPlaces,
     pub(crate) remote_pairing_runtime: RemotePairingRuntime,
     pub(crate) repository_clone_jobs: RepositoryCloneJobManager,
     pub(crate) session_chat_followers: Arc<Mutex<HashMap<String, SessionChatFollowerEntry>>>,
@@ -83,6 +85,8 @@ pub(crate) struct AppState {
     pub(crate) settings_patch_queue: crate::settings_sync::AppPatchQueue,
     /// Built-in tunnel sharing for Live pages and localhost ports (`crate::sharing`).
     pub(crate) share_manager: Arc<crate::sharing::ShareManager>,
+    /// The apps outside Ghostex that may use it, and their door (`crate::outside_apps`).
+    pub(crate) outside_apps: Arc<crate::outside_apps::Service>,
     pub(crate) shutdown_tx: broadcast::Sender<()>,
     pub(crate) stale_activity_timers: Arc<Mutex<HashMap<String, tokio::task::JoinHandle<()>>>>,
     pub(crate) tailcat_runtime: TailcatRuntime,
@@ -115,6 +119,9 @@ pub(crate) struct SessionChatFollowerEntry {
     pub(crate) fingerprint: String,
     pub(crate) limit: usize,
     pub(crate) task: Option<tokio::task::JoinHandle<()>>,
+    /// One-shot snapshot task for a subscribed non-running (sleeping/stopped) session; kept apart
+    /// from `task` so live-follower wedge/reconcile logic never treats a sleeping chat as running.
+    pub(crate) snapshot_task: Option<tokio::task::JoinHandle<()>>,
     pub(crate) stream: Arc<crate::session_chat::SessionChatStream>,
     pub(crate) resnapshot: Arc<tokio::sync::Notify>,
     /*
@@ -134,6 +141,15 @@ impl SessionChatFollowerEntry {
     /// Subscribed, or still lingering after its last subscriber left.
     pub(crate) fn wanted(&self) -> bool {
         self.subscribers > 0 || crate::session_chat::now_epoch_ms() < self.linger_until_ms
+    }
+
+    pub(crate) fn abort_tasks(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.snapshot_task.take() {
+            task.abort();
+        }
     }
 }
 

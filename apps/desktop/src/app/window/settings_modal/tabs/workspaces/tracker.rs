@@ -20,14 +20,31 @@ const TRACKER_TIMEOUT: Duration = Duration::from_secs(30);
 /// What Settings knows about one workspace's tracker.
 #[derive(Clone, Default)]
 pub(crate) struct TrackerState {
-    loading: bool,
+    pub(super) loading: bool,
     /// The last `/api/readWorkTracker` answer.
     answer: Option<Value>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     saving: bool,
 }
 
 impl TrackerState {
+    /// Its rows stand in for the ones still to come; `scope_missing` is the second one.
+    pub(super) fn likely(scope_missing: bool) -> Self {
+        let access = if scope_missing { "missingScope" } else { "ok" };
+        Self {
+            answer: Some(json!({
+                "tracker": "github",
+                "trackers": ["linear", "github", "jira"],
+                "githubProjects": { "access": access },
+            })),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn answered(&self) -> bool {
+        self.answer.is_some()
+    }
+
     pub(super) fn to_keep(&self) -> Self {
         Self {
             answer: self.answer.clone(),
@@ -40,15 +57,14 @@ impl TrackerState {
     }
 }
 
-impl WorkspacesTab {
-    fn ensure_tracker_loaded(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
-        let state = self.trackers.entry(workspace_id.to_string()).or_default();
-        if state.loading || state.answer.is_some() || state.error.is_some() {
-            return;
-        }
-        self.load_tracker(workspace_id.to_string(), cx);
-    }
+/// Whether the GitHub Projects row stands under the tracker's.
+pub(super) fn scope_missing(answer: &Value) -> bool {
+    answer["tracker"] == "github"
+        && (answer.pointer("/githubProjects/access")).and_then(Value::as_str)
+            == Some("missingScope")
+}
 
+impl WorkspacesTab {
     pub(super) fn load_tracker(&mut self, workspace_id: String, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             return;
@@ -123,40 +139,36 @@ impl WorkspacesTab {
         workspace_id: &str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.ensure_tracker_loaded(workspace_id, cx);
-        let (answer, error, saving) = {
+        let (answer, saving) = {
             let state = self.trackers.entry(workspace_id.to_string()).or_default();
-            (state.answer.clone(), state.error.clone(), state.saving)
+            (state.answer.clone(), state.saving)
         };
         let row_id = format!("workspace-tracker-{workspace_id}");
+        // Until then its skeletons stand here (coming.rs).
         let Some(answer) = answer else {
-            let note = error.unwrap_or_else(|| "Reading…".to_string());
-            return vec![setting_row(
-                p,
-                row_id,
-                RowSpec::new("Primary tracker").description(note),
-                None,
-                div().into_any_element(),
-                cx,
-            )];
+            return Vec::new();
         };
         let tracker = answer["tracker"].as_str().unwrap_or("linear").to_string();
         let team = answer["team"].as_bool() == Some(true);
         let can_edit = answer["canEdit"].as_bool() != Some(false);
         let source = answer["source"].as_str().unwrap_or_default();
-        let mut description = String::from(
+        let mut description = String::from(ghostex_i18n::tr(
             "Pick one. Create ticket, the Issues view, Link to and the cards use it, and so does the Slack flow for a team.",
-        );
-        if team && !can_edit {
-            description.push_str(" Only the team's owners can change it.");
+        ));
+        let who_picked = if team && !can_edit {
+            "Only the team's owners can change it."
         } else if team {
-            description.push_str(" It is set for the whole team.");
+            "It is set for the whole team."
+        } else if source == "default" && tracker == "linear" {
+            "Not picked yet, so Linear (a Linear key is set)."
         } else if source == "default" {
-            description.push_str(if tracker == "linear" {
-                " Not picked yet, so Linear (a Linear key is set)."
-            } else {
-                " Not picked yet, so GitHub (no Linear key is set)."
-            });
+            "Not picked yet, so GitHub (no Linear key is set)."
+        } else {
+            ""
+        };
+        if !who_picked.is_empty() {
+            description.push(' ');
+            description.push_str(ghostex_i18n::tr(who_picked));
         }
         // An older gxserver sends no `trackers`: Linear and GitHub.
         let offered: Vec<String> = answer["trackers"]
@@ -215,12 +227,7 @@ impl WorkspacesTab {
             control,
             cx,
         )];
-        if tracker == "github"
-            && answer
-                .pointer("/githubProjects/access")
-                .and_then(Value::as_str)
-                == Some("missingScope")
-        {
+        if scope_missing(&answer) {
             let command = answer
                 .pointer("/githubProjects/command")
                 .and_then(Value::as_str)
@@ -232,8 +239,9 @@ impl WorkspacesTab {
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
                 .map(str::to_string);
-            let description = format!(
-                "To show GitHub Projects, run `{command}` in a terminal, then reopen this page."
+            let description = ghostex_i18n::tr_args(
+                "To show GitHub Projects, run `{command}` in a terminal, then reopen this page.",
+                &[("command", &command)],
             );
             rows.push(setting_row(
                 p,
@@ -246,11 +254,11 @@ impl WorkspacesTab {
                     .gap(px(12.0))
                     .items_center()
                     .justify_end()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(static_note(p, format!("Run {command}"), false)),
-                    )
+                    .child(div().min_w_0().child(static_note(
+                        p,
+                        ghostex_i18n::tr_args("Run {command}", &[("command", &command)]),
+                        false,
+                    )))
                     .child(settings_button(
                         p,
                         SharedString::from(format!(

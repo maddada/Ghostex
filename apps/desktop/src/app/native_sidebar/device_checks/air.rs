@@ -1,7 +1,7 @@
 //! The Computers page of Gx Air's settings: the same list as Gx Max's Devices page, without the graph and
 //! the switches.
 
-use super::super::super::window::native_modal_kit::{PressExt as _, bind_press, tr_text};
+use super::super::super::window::native_modal_kit::{PressExt as _, bind_press};
 use super::super::super::window::settings_modal::air::{PillKind, air_intro, air_pill};
 use super::super::super::window::settings_modal::palette::SettingsPalette;
 use super::*;
@@ -9,7 +9,7 @@ use super::*;
 impl GhostexGpuiApp {
     pub(super) fn air_computers(
         &mut self,
-        waits: bool,
+        waits: Waits,
         dialogs: Vec<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -31,10 +31,7 @@ impl GhostexGpuiApp {
                 &p,
                 "Your projects can run on any of your computers. You see the same chats on all of them.",
             ))
-            .when(waits, |page| {
-                page.child(muted(tr_text("Looking for your computers…")))
-            })
-            .children((!waits).then(|| self.computer_list(checks, cx)))
+            .child(self.computer_list(checks, waits, cx))
             .child(h_flex().child(air_pill(
                 &p,
                 "air-add-computer",

@@ -98,6 +98,51 @@ pub(crate) fn handle_publish_visual_page_http(
                 .collect()
         })
         .unwrap_or_default();
+    // `ghostex show` can say that a page's one question went out as a buttons card (one_question.rs).
+    let mut stays_page = String::new();
+    if params.get("oneQuestionCard").and_then(Value::as_bool) == Some(true) {
+        match super::one_question::publish(
+            state,
+            caller,
+            &title,
+            html,
+            session_ref,
+            source,
+            &replaces,
+        ) {
+            Ok(card) => {
+                if let Some(about) = text("about") {
+                    let _ = super::card_pages::note_made(state, caller, about, &card.id, &title);
+                }
+                if let Some(purpose) =
+                    text("purpose").and_then(crate::coordinators::LinkPurpose::parse)
+                {
+                    super::store::note_page_purpose(&state.paths.root_dir, &card.id, purpose);
+                }
+                crate::telemetry::feature_used("live_page", "one_question_card", Some("cli"));
+                crate::library::note_published(&card.id);
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(
+                        request_id,
+                        json!({
+                            "id": &card.id,
+                            "title": title,
+                            "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{}", card.id),
+                            "questionCard": {
+                                "tag": card.tag,
+                                "answers": card.answers,
+                                "coordinator": card.coordinator,
+                                "linked": card.linked,
+                            },
+                        }),
+                    ),
+                );
+            }
+            Err(why) => stays_page = why,
+        }
+    }
     let outcome = match publish_page_detailed(
         state,
         Some(caller),
@@ -125,6 +170,9 @@ pub(crate) fn handle_publish_visual_page_http(
         }
     };
     let id = outcome.id;
+    // `ghostex show --about <page>#<card>`: the page a card asked for (card_pages.rs).
+    let about =
+        text("about").map(|about| super::card_pages::note_made(state, caller, about, &id, &title));
     // `ghostex show --purpose <word>`: what the page is for, read by a Finished card linking it
     // (coordinators/link_purpose.rs). An unknown word is refused by the CLI and ignored here.
     if let Some(purpose) = text("purpose").and_then(crate::coordinators::LinkPurpose::parse) {
@@ -158,11 +206,15 @@ pub(crate) fn handle_publish_visual_page_http(
         crate::achievements::note(state, "show-me");
     }
     super::picture_maker::published(&state.paths, &id);
+    crate::library::note_published(&id);
     let mut payload = json!({
         "id": &id,
         "title": title,
         "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{id}"),
     });
+    if !stays_page.is_empty() {
+        payload["staysPage"] = json!(stays_page);
+    }
     if outcome.forwarded_to_coordinator {
         payload["forwardedToCoordinator"] = json!(true);
         if let Some(coord_ref) = outcome.coordinator_ref {
@@ -191,6 +243,11 @@ pub(crate) fn handle_publish_visual_page_http(
         {
             payload["numbers"] = numbers;
         }
+    }
+    match about {
+        Some(Ok(())) => payload["aboutCard"] = json!(true),
+        Some(Err(why)) => payload["aboutProblem"] = json!(why),
+        None => {}
     }
     if !outcome.retired.is_empty() {
         payload["retired"] = Value::Array(outcome.retired);
@@ -417,6 +474,14 @@ fn publish_page_detailed(
             (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
             _ => None,
         });
+    if raw_publisher
+        .as_ref()
+        .is_some_and(|(project_id, _)| crate::autopilot::is_supervisor_project_id(project_id))
+    {
+        return Err(PublishError::Refused(
+            crate::autopilot::NOBODY_READS_THIS_CHAT.to_string(),
+        ));
+    }
     // Coordinators v2 and Leads: when an unresolved local worker thread or linked lead worker
     // publishes a validated page via `ghostex show`, publish it directly onto its parent
     // coordinator's Inbox or lead's chat (`sessionRef = target_ref`) with `fromThread` and
@@ -1332,7 +1397,7 @@ pub(crate) fn published_page_summary(
     }
 }
 
-fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
+pub(super) fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
     let (Some(left), Some(right)) = (source, other) else {
         return false;
     };

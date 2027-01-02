@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
         let parent = self.gx_air_projects_parent();
         let subject = Subject::New {
             parent: parent.folder.clone(),
-            projects: self.gx_air.sidebar.list.all().count(),
+            projects: self.gx_air.sidebar.list.projects().count(),
         };
         let host = self.native_app_modal_host(cx, move |app, command, cx| match command {
             NameAndFaceCommand::Done(made) => app.gx_air_make_project(&parent, made, cx),
@@ -188,6 +188,7 @@ impl GhostexGpuiApp {
             move |app, result, cx| match result {
                 Ok(added) => {
                     done(app, Ok(()), cx);
+                    app.gx_air_unfold_space(space_id.as_deref(), cx);
                     let project_id = added["project"]["projectId"].as_str();
                     if let (Some(project_id), Some(icon)) = (project_id, icon) {
                         let params = json!({ "projectId": project_id, "icon": icon });

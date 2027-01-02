@@ -1,7 +1,7 @@
 use std::{ffi::OsStr, path::Path, process::Command, time::Duration};
 
 use chrono::Utc;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde_json::{json, Map, Value};
 
 use crate::{
@@ -15,19 +15,70 @@ use crate::{
 
 use super::*;
 
+pub(super) enum DueRun {
+    Launch,
+    Overlap,
+}
+
+/// The run and the schedule advance must survive a restart together. Check the
+/// original deadline under the same writer reservation as the active-run check:
+/// an edit, pause, deletion or manual run may have overtaken the worker.
+pub(super) fn queue_scheduled_run(
+    runtime: &AutomationRuntime,
+    repository: &DomainRepository<'_>,
+    db: &Connection,
+    due: &AutomationDefinitionRecord,
+    action: DueRun,
+) -> Result<(), DomainStateError> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(sql_error)?;
+    let Some(fresh) = read_automation_by_id(db, &due.id)? else {
+        return Ok(());
+    };
+    if !fresh.enabled
+        || fresh.next_run_at != due.next_run_at
+        || fresh.updated_at != due.updated_at
+        || fresh.owner_bot_id.is_some()
+        || fresh.precheck.is_some()
+    {
+        return Ok(());
+    }
+    update_automation_next_run_at(db, &fresh.project_id, &fresh.id)?;
+    if matches!(action, DueRun::Overlap) {
+        upsert_run(db, &skipped_run_record(db, &fresh)?)?;
+        return tx.commit().map_err(sql_error);
+    }
+    record_and_launch(runtime, repository, db, &fresh, tx).map(|_| ())
+}
+
 pub(super) fn queue_automation_run(
     runtime: &AutomationRuntime,
     repository: &DomainRepository<'_>,
     db: &Connection,
     automation: &AutomationDefinitionRecord,
 ) -> Result<AutomationRunRecord, DomainStateError> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(sql_error)?;
+    record_and_launch(runtime, repository, db, automation, tx)
+}
+
+fn record_and_launch(
+    runtime: &AutomationRuntime,
+    repository: &DomainRepository<'_>,
+    db: &Connection,
+    automation: &AutomationDefinitionRecord,
+    tx: Transaction<'_>,
+) -> Result<AutomationRunRecord, DomainStateError> {
     if has_active_run(db, &automation.id)? {
         let skipped = skipped_run_record(db, automation)?;
         upsert_run(db, &skipped)?;
+        tx.commit().map_err(sql_error)?;
         return Ok(skipped);
     }
     let mut run = create_run_record(automation, "queued", None);
+    // Claim before publication. Recovery must not fail a queued run while its
+    // worktree is being prepared, or take over before the first prompt is sent.
+    let watch = RunWatch::claim(&run.id).ok_or_else(|| internal_error("Run already claimed"))?;
     upsert_run(db, &run)?;
+    tx.commit().map_err(sql_error)?;
     match launch_automation(runtime, repository, db, automation, &run) {
         Ok(launch) => {
             run.session_id = Some(launch.session_id.clone());
@@ -37,7 +88,7 @@ pub(super) fn queue_automation_run(
             upsert_run(db, &run)?;
             runtime.spawn_run_watcher(
                 automation.project_id.clone(),
-                run.id.clone(),
+                watch,
                 launch.session_project_id,
                 launch.session_id,
                 launch.pending_prompt,

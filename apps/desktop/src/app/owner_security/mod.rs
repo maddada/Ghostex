@@ -30,6 +30,7 @@ mod places;
 pub(crate) mod plain;
 pub(crate) mod re_added;
 pub(crate) mod server_link_back;
+mod skip_everywhere;
 pub(crate) mod ui;
 
 use std::{
@@ -242,6 +243,8 @@ fn is_door_call(path: &str, params: &Value) -> bool {
             params.get("action").and_then(Value::as_str) == Some("runLimit")
                 && params.get("raise") == Some(&Value::Bool(true))
         }
+        // Its other calls carry it too: one of them may give an app more.
+        "/api/outsideApps" => params.get("op").and_then(Value::as_str) != Some("read"),
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
@@ -310,6 +313,21 @@ fn is_page_click(path: &str, params: &Value) -> bool {
         // Settings > Projects: Enable leads for this project, which gxserver takes from the owner
         // session alone (server/src/agents/lead_links/project_switch.rs).
         "/api/projectLeads" => params.get("op").and_then(Value::as_str) == Some("set"),
+        // Connecting an app outside Ghostex (server/src/outside_apps/http.rs). Reading and closing
+        // work without the owner session.
+        "/api/outsideApps" => matches!(
+            params.get("op").and_then(Value::as_str),
+            Some(
+                "switchOn"
+                    | "newAddress"
+                    | "openWindow"
+                    | "closeWindow"
+                    | "pick"
+                    | "look"
+                    | "decide"
+                    | "letVisitor"
+            )
+        ),
         _ => false,
     }
 }
@@ -446,10 +464,11 @@ CDXC:Security 2026-11-17 FIX:
 Live, 17 Nov: m7-arch's app asked m7-arch to let it show m7-arch's own pairing code ("candle cobalt river pony"); the request lapsed unanswered after ten minutes, and the app then refused the code until it restarted, saying "Restart Ghostex to ask again". The coordinator: "If a request lapsed, the user needs an obvious way to ask again." A lapse (not a Deny) no longer ends the asking for good: the app still doesn't ask again on its own (no new card on every reconnect), but the user's own click that needs it (opening the pairing code, an Approve) asks once more, one new request that then waits a day (`OWNER_KEY_REQUEST_TTL_MS` in server/src/server/security_http.rs).
 */
 /// The user's own click on `transport` after this app's ask there lapsed unanswered: ask once
-/// more there (one new request; while it waits, later clicks read it instead).
+/// more there (one new request; while it waits, later clicks read it instead). Also when only that
+/// click finds out that it lapsed.
 pub(crate) fn ask_again_after_lapse(transport: &Transport) {
     with_session(&transport.key(), |session| {
-        if matches!(transport, Transport::Local) && session.waiting_approval.is_some() {
+        if session.waiting_approval.is_some() {
             session.retry_waiting = true;
             session.last_attempt = None;
         }
@@ -1205,6 +1224,18 @@ fn approve_with_shared_owner_key(
 /// own Settings > Permissions switch asks for it (it is this computer's key; second review, finding
 /// 6): one prompt at a time (`PROMPT_OPEN`), naming the computer and the SSH host.
 fn presence_for_unlock(transport: &Transport) -> Result<(), String> {
+    presence_when_asked_for(|| {
+        // macOS shows it as "Ghostex is trying to <reason>." (CDXC:Security 2026-11-17 at
+        // `machine_and_host`).
+        let title = offered_unlock_title(transport);
+        title.trim_end_matches('?').replacen("Let", "let", 1)
+    })
+}
+
+/// Touch ID, Windows Hello or the password before a yes of the user's in one of this app's own
+/// windows, when this computer's Settings > Permissions switch asks for it. BLOCKING until it is
+/// answered; one prompt at a time.
+pub(crate) fn presence_when_asked_for(reason: impl FnOnce() -> String) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     if !plain::this_computer_requires_presence() {
         return Ok(());
@@ -1215,11 +1246,7 @@ fn presence_for_unlock(transport: &Transport) -> Result<(), String> {
     {
         return Err("Another approval prompt is open. Finish it, then approve again.".to_string());
     }
-    // macOS shows it as "Ghostex is trying to <reason>." (CDXC:Security 2026-11-17 at
-    // `machine_and_host`).
-    let title = offered_unlock_title(transport);
-    let reason = title.trim_end_matches('?').replacen("Let", "let", 1);
-    let confirmed = ghostex_owner_keys::confirm_presence(&reason);
+    let confirmed = ghostex_owner_keys::confirm_presence(&reason());
     PROMPT_OPEN.store(false, Ordering::Release);
     confirmed.map(|_| ()).map_err(|error| error.to_string())
 }
@@ -1899,12 +1926,8 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
                 session.waiting_approval = Some(request.id.clone())
             });
         }
-        let mut ssh_params = params.clone();
-        if let Some(obj) = ssh_params.as_object_mut() {
-            obj.remove("managerProof");
-            obj.remove("askOwner");
-        }
-        if let Ok(enrolled) = handover::enroll_manager_over_ssh(&target.machine_id, &ssh_params) {
+        let params = params_over_ssh(&params);
+        if let Ok(enrolled) = handover::enroll_manager_over_ssh(&target.machine_id, &params) {
             with_session(&key, |session| session.waiting_approval = None);
             return Ok(enrolled);
         }
@@ -1936,6 +1959,17 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
     }
     Err(text(&envelope, "message")
         .unwrap_or_else(|| format!("gxserver request failed with HTTP {status}.")))
+}
+
+/// What the try over SSH sends: the same key, and never a question. A click's question was put by the
+/// call before it, which knows its id, so the answer to it counts.
+fn params_over_ssh(params: &Value) -> Value {
+    let mut params = params.clone();
+    if let Some(fields) = params.as_object_mut() {
+        fields.remove("managerProof");
+        fields.insert("askOwner".to_string(), json!(false));
+    }
+    params
 }
 
 /// The computer this app means on `transport`, as its messages name it: its saved name and the
@@ -2157,6 +2191,8 @@ pub(crate) enum OwnAsk {
     Waiting(String),
     /// Approved, and this app is signed in there now, or refused: the next call finds out which.
     Answered,
+    /// It is over without an answer. Only a click asks again.
+    Unanswered,
 }
 
 /// Whether this app has its owner session on `target`'s computer now.
@@ -2174,31 +2210,50 @@ pub(crate) fn own_ask_words(target: &GpuiRemoteGxserverRequestTarget) -> Option<
     })
 }
 
-/// This app's ask on `target`'s computer, `None` when none waits. Never makes one.
+/// This app's ask on `target`'s computer, `None` when none waits. Never makes one, and says when going
+/// on would.
 pub(crate) fn own_ask(target: &GpuiRemoteGxserverRequestTarget) -> Option<OwnAsk> {
     let transport = Transport::Remote(target.clone());
     let key = transport.key();
     let (id, words) = with_session(&key, |session| {
         (session.waiting_approval.clone(), session.key_words.clone())
     });
-    match request_state(&transport, &id?) {
-        RequestState::Pending(_) | RequestState::Unknown => words.map(OwnAsk::Waiting),
-        _ => {
-            with_session(&key, |session| {
-                clear_quiet_refusal(session);
-                session.last_attempt = None;
-            });
-            // The Approve itself opens the session too ([`note_owner_key_approved`]): a call made
-            // while that runs would go without it and be refused.
-            for _ in 0..100 {
-                ensure_owner_session(&transport, true);
-                if !with_session(&key, |session| session.opening) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            Some(OwnAsk::Answered)
+    let state = request_state(&transport, &id?);
+    if matches!(state, RequestState::Pending(_) | RequestState::Unknown) {
+        return words.map(OwnAsk::Waiting);
+    }
+    with_session(&key, |session| {
+        clear_quiet_refusal(session);
+        session.last_attempt = None;
+    });
+    // The Approve itself opens the session too ([`note_owner_key_approved`]): a call made
+    // while that runs would go without it and be refused.
+    for _ in 0..100 {
+        ensure_owner_session(&transport, false);
+        if !with_session(&key, |session| session.opening) {
+            break;
         }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (signed_in, unread) = with_session(&key, |session| {
+        (session.token.is_some(), session.waiting_approval.is_some())
+    });
+    match state {
+        _ if signed_in => Some(OwnAsk::Answered),
+        // It couldn't be read to the end; the next look does.
+        RequestState::Lapsed if unread => words.map(OwnAsk::Waiting),
+        RequestState::Lapsed => Some(OwnAsk::Unanswered),
+        // Its question is gone there, which says nothing of an Approve.
+        RequestState::Gone => {
+            let opened = in_security_flow(|| open_owner_session(&transport, false));
+            let not_let_in = opened.is_err_and(|error| error == NOT_OWNER_YET_ERROR);
+            Some(if not_let_in {
+                OwnAsk::Unanswered
+            } else {
+                OwnAsk::Answered
+            })
+        }
+        _ => Some(OwnAsk::Answered),
     }
 }
 
@@ -2654,5 +2709,69 @@ mod door_call_tests {
         let leads = |op| json!({ "op": op, "projectId": "P1", "on": true });
         assert!(is_door_call("/api/projectLeads", &leads("set")));
         assert!(!is_door_call("/api/projectLeads", &leads("list")));
+    }
+}
+
+#[cfg(test)]
+mod own_ask_tests {
+    use super::*;
+    use crate::{GpuiRemoteExecutionTarget, app::model::GpuiRemoteGxserverCapabilities};
+
+    /// A computer nobody answers on.
+    fn away(machine_id: &str) -> Transport {
+        Transport::Remote(GpuiRemoteGxserverRequestTarget {
+            capabilities: GpuiRemoteGxserverCapabilities::default(),
+            code_server_component_platform: None,
+            execution_target: GpuiRemoteExecutionTarget::PosixHost,
+            local_port: 9,
+            token: String::new(),
+            machine_id: machine_id.to_string(),
+        })
+    }
+
+    #[test]
+    fn the_try_over_ssh_never_puts_a_question() {
+        let key = json!({ "publicKey": "k" });
+        for asks in [
+            json!({ "key": key, "scope": "door", "managerProof": {} }),
+            json!({ "key": key, "scope": "door", "askOwner": false }),
+        ] {
+            let sent = params_over_ssh(&asks);
+            assert_eq!(
+                sent,
+                json!({ "key": key, "scope": "door", "askOwner": false })
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_click_asks_again_after_a_question_nobody_answered() {
+        let there = away("remote-asked-again");
+        let session = |run: fn(&mut OwnerSession)| with_session(&there.key(), run);
+        // It lapsed and nothing here read that yet: the first click asks again already.
+        session(|session| session.waiting_approval = Some("A1".into()));
+        ask_again_after_lapse(&there);
+        with_session(&there.key(), |session| {
+            assert!(session.retry_waiting && session.last_attempt.is_none());
+        });
+        // It was read as lapsed before the click.
+        session(|session| {
+            *session = OwnerSession {
+                gave_up: true,
+                lapsed: true,
+                ..Default::default()
+            }
+        });
+        ask_again_after_lapse(&there);
+        with_session(&there.key(), |session| assert!(!session.gave_up));
+        // A no stays a no, whatever is pressed.
+        session(|session| {
+            *session = OwnerSession {
+                gave_up: true,
+                ..Default::default()
+            }
+        });
+        ask_again_after_lapse(&there);
+        with_session(&there.key(), |session| assert!(session.gave_up));
     }
 }

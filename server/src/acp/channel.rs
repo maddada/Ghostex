@@ -41,29 +41,44 @@ pub(crate) fn log(level: LogLevel, event: &str, details: Value) {
     };
 }
 
+/// The host channel secret itself, in the environment of a session an older gxserver started.
 pub(crate) const ACP_CHANNEL_SECRET_ENV: &str = "GHOSTEX_ACP_CHANNEL_SECRET";
+/// Names the one-shot file a starting `ghostex acp-host` takes the secret from.
+pub(crate) const ACP_CHANNEL_SECRET_FILE_ENV: &str = "GHOSTEX_ACP_CHANNEL_SECRET_FILE";
 
-/// Derive the per-session ACP host channel secret from gxserver's persistent auth token.
-/// Exported to the `zmx` PTY shell that launches `ghostex acp-host` and removed from the child
-/// ACP agent subprocess env so the agent cannot poll or ack its own `/api/agentChatChannel` using
-/// its inherited `GHOSTEX_SESSION_TOKEN`. Deterministic across `gxserver` reloads.
-pub(crate) fn channel_secret_for_session(
-    auth_token: &str,
-    project_id: &str,
-    session_id: &str,
-) -> Option<String> {
+/// The ACP host channel secret of the session that holds `session_token`, made from it and
+/// gxserver's own auth token. The host takes it from a one-shot file and keeps it from its agent,
+/// so the agent cannot poll or ack its own `/api/agentChatChannel` with the session token it
+/// shares.
+///
+/// CDXC:Security 2026-12-29 WHY:
+/// It was made from the auth token and the session's ids, none of which ever change, so a secret that got out stayed good for as long as the session existed, however often that was started again. Made from the session's token it is renewed with it: when the terminal really starts again with nothing of it running (security/session_tokens.rs). It stays the same across gxserver restarts, which a host outlives, and nothing more has to be stored.
+pub(crate) fn channel_secret_for_token(auth_token: &str, session_token: &str) -> Option<String> {
+    channel_secret(b"ghostex-acp-channel-v2\0", auth_token, &[session_token])
+}
+
+/// The secret of a host that an older gxserver started.
+fn older_channel_secret(auth_token: &str, project_id: &str, session_id: &str) -> Option<String> {
+    channel_secret(
+        b"ghostex-acp-channel-v1\0",
+        auth_token,
+        &[project_id, session_id],
+    )
+}
+
+fn channel_secret(version: &[u8], auth_token: &str, parts: &[&str]) -> Option<String> {
     let key = auth_token.trim();
-    if key.is_empty() || project_id.is_empty() || session_id.is_empty() {
+    if key.is_empty() || parts.iter().any(|part| part.is_empty()) {
         return None;
     }
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
-    hasher.update(b"ghostex-acp-channel-v1\0");
+    hasher.update(version);
     hasher.update(key.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(project_id.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(session_id.as_bytes());
+    for part in parts {
+        hasher.update(b"\0");
+        hasher.update(part.as_bytes());
+    }
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
@@ -73,9 +88,12 @@ pub(crate) fn channel_secret_for_session(
     Some(format!("gxacp_{hex}"))
 }
 
-/// Constant-time verification of the ACP host channel secret for `(project_id, session_id)`.
+/// Constant-time verification of the ACP host channel secret for `(project_id, session_id)`. The
+/// older secret counts only until the session gets its first token from this gxserver or a newer
+/// one; until then the host that holds it may still be running.
 pub(crate) fn verify_channel_secret(
     auth_token: &str,
+    session_tokens: &crate::security::SessionTokens,
     project_id: &str,
     session_id: &str,
     provided: Option<&str>,
@@ -84,10 +102,18 @@ pub(crate) fn verify_channel_secret(
     let Some(provided) = provided.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
     };
-    let Some(expected) = channel_secret_for_session(auth_token, project_id, session_id) else {
+    let Some(held) = session_tokens.held(project_id, session_id) else {
         return false;
     };
-    expected.len() == provided.len() && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+    let is = |expected: Option<String>| {
+        expected.is_some_and(|expected| {
+            expected.len() == provided.len()
+                && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+        })
+    };
+    is(channel_secret_for_token(auth_token, &held.token))
+        || (!held.channel_secret_from_token
+            && is(older_channel_secret(auth_token, project_id, session_id)))
 }
 
 const ACP_SECRETS_DIR_NAME: &str = "acp-secrets";
@@ -96,16 +122,20 @@ const ACCOUNT_SWITCH_DIR_NAME: &str = "account-switch";
 /// Atomically create a private (`0600` on Unix, under a `0700` directory inside `paths.auth_dir`,
 /// which is already in `gxserver_private_paths()`) one-shot file holding the session's ACP host
 /// channel secret, with a random UUID filename so concurrent switches never collide and no TOCTOU
-/// world-readable window ever exists. `ghostex acp-host --channel-secret-file` reads and unlinks
-/// it immediately on startup, and `sweep_stale_channel_secret_files` clears any crash leftovers at
-/// daemon startup.
+/// world-readable window ever exists. `ghostex acp-host` reads and unlinks it immediately on startup
+/// (named by `--channel-secret-file` when it is typed into a running shell, by
+/// [`ACP_CHANNEL_SECRET_FILE_ENV`] when its terminal starts), and `sweep_stale_channel_secret_files`
+/// clears any crash leftovers at daemon startup. `None` for a session without a token of its own:
+/// its host speaks with the token file, which needs no secret.
 pub(crate) fn write_one_shot_channel_secret_file(
     auth_dir: &std::path::Path,
     auth_token: &str,
+    session_token: Option<&str>,
     project_id: &str,
     session_id: &str,
 ) -> Result<Option<std::path::PathBuf>, std::io::Error> {
-    let Some(secret) = channel_secret_for_session(auth_token, project_id, session_id) else {
+    let Some(secret) = session_token.and_then(|token| channel_secret_for_token(auth_token, token))
+    else {
         return Ok(None);
     };
     let dir = auth_dir.join(ACP_SECRETS_DIR_NAME);
@@ -134,6 +164,51 @@ pub(crate) fn write_one_shot_channel_secret_file(
     Ok(Some(path))
 }
 
+/// Removes the files an earlier start of this session wrote and no host read. Only once nothing of
+/// the session runs: its token has been renewed then, so what is in them opens nothing any more.
+fn remove_unread_channel_secret_files(
+    auth_dir: &std::path::Path,
+    project_id: &str,
+    session_id: &str,
+) {
+    let ours = format!("{project_id}-{session_id}-");
+    let files = std::fs::read_dir(auth_dir.join(ACP_SECRETS_DIR_NAME));
+    for entry in files.into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&ours) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The one-shot secret file for the host of a session whose terminal starts now, once
+/// `security::session_token_file_for_launch` gave the session its token.
+pub(crate) fn secret_file_for_launch(
+    auth_token_file: &str,
+    project_id: &str,
+    session_id: &str,
+    nothing_runs: bool,
+) -> Option<std::path::PathBuf> {
+    let token = crate::security::token_of_session(project_id, session_id)?;
+    let auth_token_file = std::path::Path::new(auth_token_file);
+    let auth_dir = auth_token_file.parent()?;
+    if nothing_runs {
+        remove_unread_channel_secret_files(auth_dir, project_id, session_id);
+    }
+    let written = std::fs::read_to_string(auth_token_file).and_then(|auth_token| {
+        write_one_shot_channel_secret_file(
+            auth_dir,
+            &auth_token,
+            Some(&token),
+            project_id,
+            session_id,
+        )
+    });
+    written.unwrap_or_else(|error| {
+        eprintln!("[gxserver] a Native host starts without its channel secret: {error}");
+        None
+    })
+}
+
 /// Read a one-shot channel secret file and unlink it immediately before any child process spawns.
 pub(crate) fn read_and_remove_channel_secret_file(path: &std::path::Path) -> Option<String> {
     let content = std::fs::read_to_string(path).ok();
@@ -143,20 +218,31 @@ pub(crate) fn read_and_remove_channel_secret_file(path: &std::path::Path) -> Opt
         .filter(|s| !s.is_empty())
 }
 
+/// How long a starting terminal has to reach its host before a gxserver restart takes the host's
+/// secret file away: the shell runs the user's own startup files first.
+const UNREAD_SECRET_FILE_KEPT: Duration = Duration::from_secs(60 * 60);
+
 /// Remove any leftover one-shot secret files or account-switch scripts after a crash or restart.
 pub(crate) fn sweep_stale_channel_secret_files(paths: &crate::paths::GxserverPaths) {
     let dirs = [
-        paths.auth_dir.join(ACP_SECRETS_DIR_NAME),
-        paths.root_dir.join(ACP_SECRETS_DIR_NAME),
-        paths.root_dir.join(ACCOUNT_SWITCH_DIR_NAME),
+        (
+            paths.auth_dir.join(ACP_SECRETS_DIR_NAME),
+            UNREAD_SECRET_FILE_KEPT,
+        ),
+        (paths.root_dir.join(ACP_SECRETS_DIR_NAME), Duration::ZERO),
+        (paths.root_dir.join(ACCOUNT_SWITCH_DIR_NAME), Duration::ZERO),
     ];
-    for dir in dirs {
+    for (dir, kept) in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() {
+            let young = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|made| made.elapsed().is_ok_and(|age| age < kept));
+            if path.is_file() && !young {
                 let _ = std::fs::remove_file(path);
             }
         }
@@ -1013,6 +1099,10 @@ pub(crate) async fn persist_approval_level(
                 super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY.to_string(),
                 json!(true),
             );
+            // The later pick counts, also over an earlier "Restart in Full permissions".
+            if level == super::AcpApprovalLevel::Ask {
+                runtime_settings.remove(crate::session_chat_mode_restart::START_IN_BYPASS_KEY);
+            }
         } else {
             runtime_settings.remove(super::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY);
         }
@@ -1032,6 +1122,49 @@ pub(crate) async fn persist_approval_level(
     })??;
     invalidate_channel_state(project_id, session_id);
     Ok(())
+}
+
+/// [`super::approval::follow_again`] on the saved chat, when it runs in Terminal.
+pub(crate) async fn let_terminal_follow_again(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let pid = project_id.to_string();
+    let sid = session_id.to_string();
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite gxserver state error: {error}"),
+        })?;
+        let repository = DomainRepository::new(&db, server_id.as_str());
+        let Some(session) = repository.get_session(&pid, &sid)? else {
+            return Ok(());
+        };
+        if super::session_is_acp(&session) {
+            return Ok(());
+        }
+        let settings = |key: &str| session.get(key).and_then(Value::as_object);
+        let mut runtime_settings = settings("runtimeSettings").cloned().unwrap_or_default();
+        if !super::approval::follow_again(&mut runtime_settings, settings("launchSettings")) {
+            return Ok(());
+        }
+        let mut update = Map::new();
+        update.insert("projectId".to_string(), json!(pid));
+        update.insert("sessionId".to_string(), json!(sid));
+        update.insert(
+            "runtimeSettings".to_string(),
+            Value::Object(runtime_settings),
+        );
+        repository.update_session(&update).map(|_| ())
+    })
+    .await
+    .map_err(|error| DomainStateError {
+        code: "internalError",
+        message: format!("Could not save the chat's approval level: {error}"),
+    })?
 }
 
 /// Read the session's current ACP approval level (live channel first, then persisted SQLite value,
@@ -1075,24 +1208,29 @@ pub(crate) async fn current_approval_level(
     .unwrap_or_default()
 }
 
-/// Refuse any non-owner attempt to raise an ACP session's approval level.
+/// What a caller that may not raise a session's approval level hears.
+pub(crate) const RAISE_REFUSED: &str =
+    "Only your own devices can raise a session's approval level.";
+
+/// Refuse a raise of an ACP session's approval level with `raise_refusal`, which is `None` for a
+/// caller that may (`connected_computers::user_acted::raise_refusal`).
 pub(crate) async fn check_approval_level_change_allowed(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     target: super::AcpApprovalLevel,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<(), DomainStateError> {
-    if is_user_device {
+    let Some(refusal) = raise_refusal else {
         return Ok(());
-    }
+    };
     let current = current_approval_level(state, project_id, session_id).await;
     if super::AcpApprovalLevel::may_transition_without_owner(current, target) {
         return Ok(());
     }
     Err(DomainStateError {
         code: "forbidden",
-        message: "Only your own devices can raise a session's approval level.".to_string(),
+        message: refusal.to_string(),
     })
 }
 
@@ -1465,7 +1603,55 @@ pub(crate) async fn set_approval_level(
     })?;
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
-    set_approval_level_locked(state, project_id, session_id, level, is_user_device).await
+    crate::stop_asking::level_was_picked(project_id, session_id);
+    let raise_refusal = (!is_user_device).then_some(RAISE_REFUSED);
+    set_approval_level_locked(state, project_id, session_id, level, raise_refusal).await
+}
+
+/// Turns on Skip permissions for one chat after the user allowed one request on its card
+/// (server/src/stop_asking/). Other requests that already wait keep their cards. The caller has
+/// checked that the user's own device asked. `None` when `still_wanted` says no once the chat's
+/// turn to change its level came: the user picked a level meanwhile. `follows`: the computer went
+/// to Skip permissions and this chat only follows it, so no level is saved as the chat's own pick.
+pub(crate) async fn skip_permissions_from_card<Wanted: std::future::Future<Output = bool>>(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    follows: bool,
+    still_wanted: impl Fn() -> Wanted,
+) -> Option<Result<Value, DomainStateError>> {
+    let lock = approval_lock(project_id, session_id);
+    let _guard = lock.lock().await;
+    if !still_wanted().await {
+        return None;
+    }
+    // Before the host learns the level: from then on its cards could be answered for the user.
+    if let Err(error) = crate::stop_asking::mark_before_raise(state, project_id, session_id).await {
+        return Some(Err(DomainStateError {
+            code: "internalError",
+            message: format!("The requests that wait could not be kept for you: {error}"),
+        }));
+    }
+    let level = super::AcpApprovalLevel::FullAccess;
+    let raised = FROM_ONE_CARD
+        .scope(
+            FromCard { follows },
+            set_approval_level_locked(state, project_id, session_id, level, None),
+        )
+        .await;
+    crate::stop_asking::settle_after_raise(state, project_id, session_id);
+    Some(raised)
+}
+
+/// What [`skip_permissions_from_card`] says about the change it makes.
+#[derive(Clone, Copy)]
+struct FromCard {
+    follows: bool,
+}
+
+tokio::task_local! {
+    /// Set while [`skip_permissions_from_card`] changes a level. A spawned task doesn't see it.
+    static FROM_ONE_CARD: FromCard;
 }
 
 async fn set_approval_level_locked(
@@ -1473,9 +1659,9 @@ async fn set_approval_level_locked(
     project_id: &str,
     session_id: &str,
     level: super::AcpApprovalLevel,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<Value, DomainStateError> {
-    check_approval_level_change_allowed(state, project_id, session_id, level, is_user_device)
+    check_approval_level_change_allowed(state, project_id, session_id, level, raise_refusal)
         .await?;
 
     let (previous_level, previous_picked) = {
@@ -1505,14 +1691,24 @@ async fn set_approval_level_locked(
     };
 
     // Persist BEFORE pushing to `acp-host` so channel open/reconnect can never read a stale level.
-    persist_approval_level(state, project_id, session_id, level, true).await?;
+    // Only the user's own pick fixes a level for the chat. Anyone else's is what it runs on now,
+    // except Ask, and leaves a mark the user's pick set. A chat that follows the computer keeps no
+    // pick of its own (`saved_level_counts`).
+    let follows = FROM_ONE_CARD.try_with(|card| card.follows).unwrap_or(false);
+    let picked = !follows
+        && (raise_refusal.is_none() || level == super::AcpApprovalLevel::Ask || previous_picked);
+    persist_approval_level(state, project_id, session_id, level, picked).await?;
 
     if live(project_id, session_id, "mode").is_some() {
         match request(
             project_id,
             session_id,
             "mode",
-            json!({ "mode": level.as_str() }),
+            // From one request's card, the others that wait keep theirs.
+            json!({
+                "mode": level.as_str(),
+                "keepWaiting": FROM_ONE_CARD.try_with(|_| ()).is_ok(),
+            }),
             // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host/` so slow `session/set_mode`
             // answers are not prematurely dropped as `NoAnswer`.
             Duration::from_secs(35),
@@ -1591,13 +1787,14 @@ pub(crate) async fn cycle_mode(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> Result<Value, DomainStateError> {
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
+    crate::stop_asking::level_was_picked(project_id, session_id);
     let current = current_approval_level(state, project_id, session_id).await;
     let next = current.next_in_cycle();
-    set_approval_level_locked(state, project_id, session_id, next, is_user_device).await
+    set_approval_level_locked(state, project_id, session_id, next, raise_refusal).await
 }
 
 /// Probe whether the session's `zmx`/`wmx` provider is confirmed missing on disk.
@@ -1618,6 +1815,25 @@ fn zmx_session_confirmed_missing(session: &Value) -> bool {
     )
     .map(|result| result.exit_code == 1)
     .unwrap_or(false)
+}
+
+/// [`super::approval::chat_names_ask`] by what is saved right now, for a switch that already holds
+/// the session's lock: a level picked while it waited counts. An unreadable row counts as naming it.
+async fn chat_names_ask_now(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    let paths = state.paths.clone();
+    let server_id = state.metadata.server_id.clone();
+    let (project_id, session_id) = (project_id.to_string(), session_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&paths).ok()?;
+        DomainRepository::new(&db, server_id.as_str())
+            .get_session(&project_id, &session_id)
+            .ok()
+            .flatten()
+    })
+    .await
+    .ok()
+    .flatten()
+    .is_none_or(|session| super::approval::chat_names_ask(&session))
 }
 
 /// Switch a running ACP session in-place into its interactive CLI terminal inside the same `zmx` PTY.
@@ -1706,11 +1922,12 @@ pub(crate) async fn switch_to_cli(
     )
     .is_some()
     {
+        let chat_asks = chat_names_ask_now(state, project_id, session_id).await;
         let reply = request(
             project_id,
             session_id,
             "switch_to_cli",
-            json!({ "interrupt": interrupt }),
+            json!({ "interrupt": interrupt, "chatAsks": chat_asks }),
             Duration::from_secs(15),
         )
         .await
@@ -2122,15 +2339,23 @@ impl SwitchWait {
 /// cannot run inside Ghostex's local `acp-host` wrapper (`resume_plan.rs` bypasses `acp-host` for
 /// these, so flipping `nonCliMode` would leave them unusable).
 fn session_ineligible_reason(session: &Value) -> Option<&'static str> {
+    elsewhere_reason(session).or_else(|| {
+        (session
+            .pointer("/runtimeSettings/externalSession")
+            .and_then(Value::as_bool)
+            == Some(true))
+        .then_some("Native mode is not available for externally attached chats.")
+    })
+}
+
+/// Whether `session`'s agent runs in a box or in Claude's cloud, not in its terminal here.
+pub(crate) fn runs_elsewhere(session: &Value) -> bool {
+    elsewhere_reason(session).is_some()
+}
+
+fn elsewhere_reason(session: &Value) -> Option<&'static str> {
     if crate::agentbox::is_agentbox_session(session) {
         return Some("Native mode is not available for chats running in a box.");
-    }
-    if session
-        .pointer("/runtimeSettings/externalSession")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        return Some("Native mode is not available for externally attached chats.");
     }
     if session
         .pointer("/runtimeSettings/claudeCloud")
@@ -3253,4 +3478,30 @@ pub(crate) async fn execute_switch_to_acp(
         "restarted": was_running,
         "family": family,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_start_removes_only_its_own_sessions_unread_secret_files() {
+        let auth_dir = tempfile::tempdir().unwrap();
+        let write = |session| {
+            write_one_shot_channel_secret_file(
+                auth_dir.path(),
+                "main",
+                Some("gxs_a"),
+                "P1",
+                session,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let unread = [write("G1"), write("G1")];
+        let other = write("G10");
+        remove_unread_channel_secret_files(auth_dir.path(), "P1", "G1");
+        assert!(unread.iter().all(|file| !file.exists()));
+        assert!(other.exists());
+    }
 }

@@ -213,6 +213,10 @@ impl NativeChatView {
                 "Sending…",
                 p,
             )];
+        } else if let Some(stop) =
+            self.stop_asking_button(&card["approvalWhy"], &format!("{place}:{key}"), p, cx)
+        {
+            footer_start.insert(0, stop);
         }
         footer_start.extend(autopilot);
         let trailing = card["dismiss"]
@@ -351,6 +355,7 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
+        body.extend(self.approval_why(&card["approvalWhy"], &format!("{place}:{key}"), p, cx));
         if let Some(line) = card["autoBlockAt"]
             .as_str()
             .and_then(|at| super::tone_card::auto_block_line(at, p))
@@ -572,11 +577,11 @@ impl NativeChatView {
         self.tone_icon_button(
             gpui::SharedString::from(format!("dismiss-card:{id}")),
             "titlebar/x.svg",
-            "Dismiss",
+            "Discard",
             p,
         )
         .tooltip(|window, cx| {
-            crate::app::screenshot_mode::tooltip("Dismiss without answering").build(window, cx)
+            crate::app::screenshot_mode::tooltip("Discard without answering").build(window, cx)
         })
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
@@ -844,6 +849,13 @@ impl NativeChatView {
         };
         height += wrapped(text(&card["reason"], "text"));
         height += wrapped(text(card, "error"));
+        // Which level asked, or the open notice with its two buttons (approval_why.rs).
+        let why = &card["approvalWhy"];
+        if why["notice"].is_object() {
+            height += wrapped(text(&why["notice"], "text")) + 20.0 + 20.0 + 38.0;
+        } else {
+            height += wrapped(text(why, "text"));
+        }
         // Autopilot's line takes the footer's row with the buttons; long words wrap beside them.
         if !text(&card["autopilot"], "text").is_empty() {
             height += (text(&card["autopilot"], "text").chars().count() as f32 / 40.0)

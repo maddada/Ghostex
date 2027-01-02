@@ -84,6 +84,25 @@ pub(super) fn before_start(
     }
 }
 
+/// Whether [`before_start`] would do anything to this chat.
+pub(super) fn must_move(
+    repository: &DomainRepository<'_>,
+    project: &Value,
+    session: &Value,
+) -> bool {
+    if is_held(session) {
+        return true;
+    }
+    let Some(provider) = launch::provider(project, session) else {
+        return false;
+    };
+    let Some(pool) = space_pool::of_session(repository.db, session, provider) else {
+        return false;
+    };
+    !launch::session_uses_own_login(provider, session)
+        && store::read(repository.db).map_or(true, |registry| must_leave(&registry, session, &pool))
+}
+
 /// Whether `session` has to start on one of its Space's accounts: it is on none of them and no
 /// person put it where it is. An account set to Manual (rigid) keeps its chats.
 fn must_leave(registry: &Registry, session: &Value, pool: &Pool) -> bool {
@@ -126,16 +145,23 @@ fn move_to(
     account: &SavedAccount,
     command: String,
 ) -> Result<Value, DomainStateError> {
+    let registry = store::read(repository.db)?;
+    super::apart::refuse_move(repository.db, &registry, &session, Some(&account.id)).map_err(
+        |error| DomainStateError {
+            code: launch::ACCOUNT_UNAVAILABLE,
+            message: error.message,
+        },
+    )?;
     forget(&session);
     if !drafts::needs_fresh_launch(&session) {
         if account.provider == Provider::Claude {
             let home = launch::home()?;
-            super::conversation_link::bring_claude_conversation(&home, &session, account).map_err(
-                |error| DomainStateError {
+            let own = super::apart::own_files(&registry)?;
+            super::conversation_link::bring_claude_conversation(&home, &own, &session, account)
+                .map_err(|error| DomainStateError {
                     code: launch::ACCOUNT_UNAVAILABLE,
                     message: error.message,
-                },
-            )?;
+                })?;
         }
         return wake_account::move_conversation(repository, session, account, command);
     }

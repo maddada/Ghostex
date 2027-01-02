@@ -32,6 +32,7 @@ pub fn thread_rules_text(goal: &str, instructions: &str, owns_ticket: bool) -> S
             work_items: true,
             inbox_and_pages: true,
             owns_ticket,
+            tells: owns_ticket,
         },
         "",
     )
@@ -91,18 +92,57 @@ fn current_rules(
         .map(|record| thread_rules_text(&record.goal, &record.instructions, owns_ticket)))
 }
 
-/// Records the rules a just-linked thread starts with.
+/// Records the rules a just-linked thread starts with. `briefed`: it was started with a brief that
+/// holds them; a chat taken over as it runs has not read how to tell its coordinator something yet,
+/// and gets that with the coordinator's next message.
 pub fn record_thread_rules(
     db: &Connection,
     thread: &SessionKey,
     coordinator: &SessionKey,
+    briefed: bool,
 ) -> Result<(), DomainStateError> {
-    let Some(rules) = current_rules(db, coordinator)? else {
+    let Some(mut rules) = current_rules(db, coordinator)? else {
         return Ok(());
     };
+    if !briefed {
+        rules = without_tell_rule(&rules);
+    }
     let mut records = read_all(db)?;
     records[format!("{}:{}", thread.0, thread.1).as_str()] = json!(rules);
     write_all(db, records)
+}
+
+fn without_tell_rule(rules: &str) -> String {
+    rules
+        .lines()
+        .filter(|line| !line.contains(super::TELL_COMMAND))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether the rules thread `thread` was last given hold `words`, such as a command: a worker is only
+/// held to what it was told, so one started before a rule came keeps working by the older ones.
+pub fn thread_was_told(db: &Connection, thread: &SessionKey, words: &str) -> bool {
+    read_all(db).is_ok_and(|records| {
+        records[format!("{}:{}", thread.0, thread.1).as_str()]
+            .as_str()
+            .is_some_and(|rules| rules.contains(words))
+    })
+}
+
+/// Every thread `thread_was_told` says yes to, from one read.
+pub fn threads_told(db: &Connection, words: &str) -> HashSet<SessionKey> {
+    read_all(db)
+        .ok()
+        .and_then(|records| records.as_object().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, rules)| rules.as_str().is_some_and(|rules| rules.contains(words)))
+        .filter_map(|(key, _)| {
+            let (project, session) = key.rsplit_once(':')?;
+            Some((project.to_string(), session.to_string()))
+        })
+        .collect()
 }
 
 /// The lines of `new` that `old` did not have, and the lines `old` had that `new` dropped.
@@ -131,7 +171,7 @@ fn changed_lines(old: &str, new: &str) -> (Vec<String>, Vec<String>) {
 
 /// The note the coordinator's next message to thread `thread` carries when its rules changed
 /// since it last got them, and records the new ones; `None` when nothing changed. A thread linked
-/// before the record existed gets today's rules recorded and no note.
+/// before the record existed hears only how to tell its coordinator something.
 pub fn thread_rules_note(
     db: &Connection,
     thread: &SessionKey,
@@ -149,11 +189,9 @@ pub fn thread_rules_note(
     if before.as_deref() == Some(rules.as_str()) {
         return Ok(None);
     }
-    records[key.as_str()] = json!(rules);
+    records[key.as_str()] = json!(&rules);
     write_all(db, records)?;
-    let Some(before) = before else {
-        return Ok(None);
-    };
+    let before = before.unwrap_or_else(|| without_tell_rule(&rules));
     let (added, removed) = changed_lines(&before, &rules);
     if added.is_empty() && removed.is_empty() {
         return Ok(None);

@@ -53,7 +53,7 @@ impl GhostexGpuiApp {
         let Some(reference) =
             gpui_remote_attach_session_reference_from_project_id(message.project_id.as_str())
         else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Ghostex couldn't identify the remote terminal.",
@@ -69,11 +69,12 @@ impl GhostexGpuiApp {
         let Some(target) = self.gpui_remote_gxserver_chat_target(&reference.remote_machine_id)
         else {
             if message.action == GpuiSidebarNativeProjectPathAction::OpenRemoteSessionTerminal
-                && self.open_remote_chat_while_away(&reference, &message, cx)
+                && (self.open_remote_chat_while_away(&reference, &message, cx)
+                    || self.keep_open_until_connected(&reference, &message, cx))
             {
                 return;
             }
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Reconnect that computer from the sidebar, then try again.",
@@ -92,7 +93,7 @@ impl GhostexGpuiApp {
             settings_snapshot.object(),
             reference.remote_machine_id.as_str(),
         ) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -194,7 +195,7 @@ impl GhostexGpuiApp {
         let Some(reference) =
             gpui_remote_project_reference_from_project_id(message.project_id.as_str())
         else {
-            self.dispatch_gpui_workspace_action_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Ghostex couldn't identify the remote project.",
@@ -214,7 +215,7 @@ impl GhostexGpuiApp {
                 self.gx_store_native_start_failed(start, &String::new().into(), cx);
                 return;
             }
-            self.dispatch_gpui_workspace_action_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Reconnect the remote machine before using that project.",
@@ -243,7 +244,7 @@ impl GhostexGpuiApp {
                             );
                             gpui_copy_path_to_clipboard(path, computer.as_deref(), cx);
                         }
-                        Err(message) => this.dispatch_gpui_workspace_action_toast(
+                        Err(message) => this.dispatch_gpui_sidebar_toast(
                             "warning",
                             "Remote path unavailable",
                             message.as_str(),
@@ -259,7 +260,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote terminal unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -325,7 +326,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote IDE open unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -348,7 +349,7 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(message) = result {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Remote IDE open unavailable",
                                 message.as_str(),
@@ -371,7 +372,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote open unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -401,7 +402,7 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(message) = result {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Remote open unavailable",
                                 message.as_str(),
@@ -425,7 +426,7 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(message) = result {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Remote pull request unavailable",
                                 message.as_str(),
@@ -438,7 +439,7 @@ impl GhostexGpuiApp {
             }
             GpuiSidebarNativeProjectPathAction::OpenRemoteSidebarGitChangedFileInIde => {
                 let Some(file_path) = message.file_path else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote file open unavailable",
                         "Choose a changed file from the current remote Git review.",
@@ -451,7 +452,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote file open unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -473,7 +474,7 @@ impl GhostexGpuiApp {
                         .await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(message) = result {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Remote file open unavailable",
                                 message.as_str(),
@@ -500,7 +501,7 @@ impl GhostexGpuiApp {
                     settings_snapshot.object(),
                     reference.remote_machine_id.as_str(),
                 ) else {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote browser unavailable",
                         "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -533,7 +534,7 @@ impl GhostexGpuiApp {
                                 cx,
                             );
                         }
-                        Err(message) => this.dispatch_gpui_workspace_action_toast(
+                        Err(message) => this.dispatch_gpui_sidebar_toast(
                             "warning",
                             "Remote ports unavailable",
                             message.as_str(),

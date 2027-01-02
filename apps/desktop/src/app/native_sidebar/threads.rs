@@ -191,7 +191,11 @@ const THREAD_APART_ICON: &str = "titlebar/corner-down-right.svg";
 /// `thread_drawn_apart`): its title, empty when that coordinator is not listed. `None` on a
 /// nested thread (its tree line says it) and on every other row.
 pub(crate) fn thread_apart_coordinator(session: &NativeSidebarSession) -> Option<&str> {
-    if !is_coordinator_thread(session) || thread_depth(session) > 0.0 {
+    // A GBot's chat Ghostex AI opened says so with the flower and its tooltip (icons.rs).
+    if !is_coordinator_thread(session)
+        || thread_depth(session) > 0.0
+        || super::gbots_rows::opened_by_ghostex_ai(session)
+    {
         return None;
     }
     session.details.get("threadOf").and_then(Value::as_str)
@@ -742,7 +746,7 @@ impl crate::GhostexGpuiApp {
             cx,
         );
         let _ = self.react_to_native_sidebar_session_click(session_id, cx);
-        self.reveal_floating_sessions(cx);
+        self.reveal_opened_session(session_id, cx);
     }
 }
 

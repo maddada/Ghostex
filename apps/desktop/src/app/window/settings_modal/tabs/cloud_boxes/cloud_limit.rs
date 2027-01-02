@@ -4,6 +4,7 @@
 //! (`is_door_call` in app/owner_security/mod.rs).
 use super::super::super::fields::{
     ButtonVariant, Spent, settings_button, settings_list_item_wrapped, spent_of_limit,
+    spent_until_read,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -11,7 +12,6 @@ use super::CloudBoxesTab;
 use super::cloud_spend::{CAP_KEY, usd, whole};
 use super::notices::DAY_REACHED;
 use super::rows::{in_room_of, only_shown, plain_title, row_info};
-use crate::app::window::hsla;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, Styled as _, Window, div, px,
@@ -73,7 +73,7 @@ pub(super) fn cost_row(
     id: &str,
     title: &'static str,
     info: &'static str,
-    line: String,
+    line: AnyElement,
     before: Option<String>,
     controls: AnyElement,
 ) -> AnyElement {
@@ -321,20 +321,33 @@ impl CloudBoxesTab {
                 cx,
             ));
             controls = only_shown(controls, off);
-        } else if self.cloud.limit_error.is_none() {
-            controls = controls.child(
-                div()
-                    .text_size(px(13.0))
-                    .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr("Reading…")),
-            );
+        } else if self.to_come("runLimit", cx) {
+            let input = self.limit_input(LimitBox::Day, "", window, cx);
+            controls = controls.child(spent_until_read(
+                p,
+                Spent {
+                    amount: (!crate::app::screenshot_mode::screenshot_mode_on()).then(|| usd(0.0)),
+                    part: Some(0.0),
+                    warn: false,
+                    limit: &input,
+                    no_limit: self.no_month_limit(cx),
+                    for_now: None,
+                    per: ghostex_i18n::tr("a day").to_string().into(),
+                },
+                false,
+                window,
+                cx,
+            ));
         }
         let reached = self.cloud.limit.as_ref().is_some_and(DailyLimit::reached);
         let mut before = (reached && self.came_late(DAY_REACHED)).then(|| {
             let reached = ghostex_i18n::tr("Today's limit is reached").to_string();
             std::mem::replace(&mut line, reached)
         });
-        if let Some(error) = &self.cloud.limit_error {
+        // Without a limit to show, the line under the page's title says it.
+        if let Some(error) =
+            (self.cloud.limit_error.as_ref()).filter(|_| self.cloud.limit.is_some())
+        {
             let failed = ghostex_i18n::tr_args(
                 "Ghostex could not read today's costs: {error}",
                 &[("error", error)],
@@ -349,7 +362,7 @@ impl CloudBoxesTab {
             "today",
             "Today",
             "What the boxes agents run commands on and the chat boxes agents start may cost together in a day. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
-            line,
+            line.into_any_element(),
             before,
             controls.into_any_element(),
         )

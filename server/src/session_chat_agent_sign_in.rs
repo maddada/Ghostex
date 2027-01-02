@@ -196,7 +196,8 @@ fn sign_in_agent_in(
         // A Native chat in Antigravity's private profile signs in on its own Settings row.
         "antigravity" if private_profile(session) => return None,
         "antigravity" => return Some("antigravity"),
-        "grok" => return Some("grok"),
+        // Signed in from its own card unless the chat runs on an account of Settings > Accounts.
+        "grok" => crate::accounts::model::Provider::Grok,
         "claude" => crate::accounts::model::Provider::Claude,
         "codex" => crate::accounts::model::Provider::Codex,
         _ => return None,
@@ -218,6 +219,7 @@ fn sign_in_agent_in(
     Some(match provider {
         crate::accounts::model::Provider::Claude => "claude",
         crate::accounts::model::Provider::Codex => "codex",
+        crate::accounts::model::Provider::Grok => "grok",
     })
 }
 
@@ -622,6 +624,14 @@ fn word_card(
             ("didntFinish", None)
         }
     };
+    // CDXC:AgentProviders 2027-01-01 DECISION: every sign-in says which account it is for (session_chat_sign_in_words.rs). This one is the computer's own login, which has no saved account to name and keeps whichever account the browser picks, so the card says that.
+    if matches!(state, "signedOut" | "waiting") {
+        if let Some(detail) = notice.detail.as_mut() {
+            detail.push_str(&format!(
+                " The account you pick is the one {label} uses on {computer}."
+            ));
+        }
+    }
     // `agentId`, `takesCode` and `signInId` are newer than the 11.2.1 phones, which read none of
     // them: the code box shows only where the chat core knows them (gx-chat-core
     // questions/sign_in.rs), and only for the sign-in `signInId` names.
@@ -685,6 +695,48 @@ pub(crate) fn frame_without_link(
     let mut value = (*event).clone();
     if let Some(frame) = value.as_object_mut() {
         drop_link(frame);
+    }
+    value.into()
+}
+
+/// Takes the owner's account and computer off a sign-in card, for a Collab guest: only the owner
+/// can sign in, and the card's words, its raw lines and `signIn` name both.
+pub(crate) fn hide_account_from_guest(result: &mut Map<String, Value>) {
+    let Some(notice) = result
+        .get_mut("terminalNotice")
+        .and_then(Value::as_object_mut)
+        .filter(|notice| notice.get("kind") == Some(&json!(SESSION_CHAT_NOTICE_LOGIN_EXPIRED)))
+    else {
+        return;
+    };
+    notice.insert("title".to_string(), json!("The agent is signed out"));
+    notice.insert(
+        "detail".to_string(),
+        json!("The owner of this chat has to sign in again."),
+    );
+    for field in ["details", "errorLines", "screenTail", "signIn"] {
+        notice.remove(field);
+    }
+    // Which saved account a button signs in: no guest can press it.
+    for action in notice
+        .get_mut("actions")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        action.remove("accountId");
+    }
+}
+
+/// [`hide_account_from_guest`] for a chat frame on a guest's event socket.
+pub(crate) fn frame_for_guest(event: crate::events::EventPayload) -> crate::events::EventPayload {
+    if event["terminalNotice"]["kind"] != SESSION_CHAT_NOTICE_LOGIN_EXPIRED {
+        return event;
+    }
+    let mut value = (*event).clone();
+    if let Some(frame) = value.as_object_mut() {
+        hide_account_from_guest(frame);
     }
     value.into()
 }
@@ -1338,4 +1390,52 @@ async fn finish(
         ),
         &[],
     );
+}
+
+#[cfg(test)]
+mod guest_tests {
+    use super::*;
+
+    fn frame(kind: &str) -> Value {
+        json!({
+            "projectId": "P1",
+            "terminalNotice": {
+                "kind": kind,
+                "title": "Work is signed out",
+                "detail": "Claude Code's login for account 3 (work@example.com) on studio expired.",
+                "details": "work@example.com: login expired",
+                "errorLines": "work@example.com",
+                "screenTail": "work@example.com",
+                "signIn": { "agent": "Claude Code", "computerName": "studio" },
+                "actions": [{ "id": "reconnect", "accountId": "claude:hash-of-work" }],
+                "detectedAt": "2027-01-01T00:00:00.000Z",
+            },
+        })
+    }
+
+    #[test]
+    fn a_guest_reads_no_account_and_no_computer_on_a_sign_in_card() {
+        let event = frame(SESSION_CHAT_NOTICE_LOGIN_EXPIRED);
+        let mut read = event.as_object().cloned().unwrap();
+        hide_account_from_guest(&mut read);
+        let sent = frame_for_guest(event.into());
+        for seen in [&Value::Object(read), &*sent] {
+            let text = seen.to_string();
+            for secret in ["Work", "@", "account 3", "studio", "hash-of-work"] {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+            assert_eq!(seen["terminalNotice"]["title"], "The agent is signed out");
+            assert_eq!(
+                seen["terminalNotice"]["detail"],
+                "The owner of this chat has to sign in again."
+            );
+            assert_eq!(seen["projectId"], "P1");
+        }
+    }
+
+    #[test]
+    fn other_cards_reach_a_guest_unchanged() {
+        let event = frame("usageLimit");
+        assert_eq!(*frame_for_guest(event.clone().into()), event);
+    }
 }

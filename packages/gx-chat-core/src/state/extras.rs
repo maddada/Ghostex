@@ -141,6 +141,8 @@ pub struct PanelsState {
     pub inbox_review: crate::extras::inbox_review::ReviewState,
     /// What this chat did to the Inbox's Pings header (`extras::inbox_pings`).
     pub inbox_pings: crate::extras::inbox_pings::PingsState,
+    /// The Inbox's search is open (`extras::inbox_search`).
+    pub inbox_search: bool,
     /// The Inbox's Catch up run, while open (`extras::inbox_catch_up`).
     pub inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     /// Work asks snoozed or unsnoozed here, by card key: shown at once before gxserver's
@@ -286,6 +288,8 @@ pub struct PanelsState {
     pub command_runs: std::collections::BTreeMap<String, serde_json::Value>,
     /// In-flight `runCommand` / `stopCommand` RPCs by request id: `(row_key, is_stop)`.
     pub command_run_requests: std::collections::BTreeMap<u64, (String, bool)>,
+    /// Connect card steps whose page was just opened, by request id (`extras::connect_card`).
+    pub connect_presses: std::collections::BTreeMap<u64, crate::extras::connect_card::Press>,
 }
 
 impl Default for PanelsState {
@@ -317,6 +321,7 @@ impl Default for PanelsState {
             inbox_statuses: Default::default(),
             inbox_review: Default::default(),
             inbox_pings: Default::default(),
+            inbox_search: false,
             inbox_catch_up: Default::default(),
             work_snoozed: Default::default(),
             work_dock_hidden: None,
@@ -367,6 +372,7 @@ impl Default for PanelsState {
             collab_typing_request: None,
             command_runs: Default::default(),
             command_run_requests: Default::default(),
+            connect_presses: Default::default(),
         }
     }
 }

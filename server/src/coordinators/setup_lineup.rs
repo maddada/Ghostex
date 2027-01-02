@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 
 use super::{SETUP_NOTE_PREFIX, SETUP_VERSION};
 
+/// When usage runs low, before the user picks: one of `LOW_USAGE_CHOICES` (settings.rs).
+pub(crate) const LOW_USAGE_AT_FIRST: &str = "switch";
+
 /// The three kinds of work: key, title, what it covers, and the effort the fallback agent matches
 /// it with.
 pub(crate) const KINDS: [(&str, &str, &str, &str); 3] = [
@@ -424,7 +427,16 @@ pub(crate) fn nearest_effort(model: &Model, wanted: &str) -> Option<(String, Str
 
 #[derive(Clone, Debug)]
 pub(crate) struct Setup {
+    /// The first model of each kind of work.
     pub(crate) work: [Pick; 3],
+    /// The models each kind of work goes on with once the ones before have no room, in order.
+    ///
+    /// CDXC:Coordinators 2027-01-01 DECISION:
+    /// User (GitHub discussion #3600, Q4056 to Q4060): a kind of work can name several models, below each other in its row, used in order: the first with room gets the thread, and it is the first again once that has room. "keep in mind we should prefer switching to another account within the same provider before switching to the next provider": a model has room while any account of its agent has. Kept beside `work`, so an older Ghostex or phone goes on with the first model.
+    pub(crate) then: [Vec<Pick>; 3],
+    /// A thread whose model runs out while it works goes on with the next one of its list by
+    /// itself (accounts/next_model.rs); on unless the user turned it off.
+    pub(crate) carry_on: bool,
     /// "stay", "switch", "share", "ask" or "own".
     pub(crate) low: String,
     pub(crate) other: Option<Agent>,
@@ -437,7 +449,27 @@ pub(crate) struct Setup {
     pub(crate) rules: crate::free_computers::rules::ComputerRules,
 }
 
+/// How many models one kind of work can name.
+pub(crate) const MODELS_MAX: usize = 6;
+
 impl Setup {
+    /// The models of a kind of work (its index in [`KINDS`]), in the order they are used.
+    pub(crate) fn models(&self, index: usize) -> Vec<Pick> {
+        std::iter::once(&self.work[index])
+            .chain(&self.then[index])
+            .cloned()
+            .collect()
+    }
+
+    /// Saves `models` as a kind's list; an empty one changes nothing.
+    pub(crate) fn set_models(&mut self, index: usize, models: Vec<Pick>) {
+        let mut models = models.into_iter();
+        if let Some(first) = models.next() {
+            self.work[index] = first;
+            self.then[index] = models.collect();
+        }
+    }
+
     pub(crate) fn main_label(&self) -> String {
         short_name(&self.work[0].agent_label)
     }
@@ -450,6 +482,12 @@ impl Setup {
                 "hard": self.work[1].to_json(),
                 "simple": self.work[2].to_json(),
             },
+            "then": {
+                "large": picks_json(&self.then[0]),
+                "hard": picks_json(&self.then[1]),
+                "simple": picks_json(&self.then[2]),
+            },
+            "carryOn": self.carry_on,
             "lowUsage": {
                 "choice": self.low,
                 "otherAgent": self.other.as_ref().map(|agent| agent.id.clone()),
@@ -467,6 +505,10 @@ impl Setup {
         self.rules.write(&mut value);
         value
     }
+}
+
+fn picks_json(picks: &[Pick]) -> Vec<Value> {
+    picks.iter().map(Pick::to_json).collect()
 }
 
 pub(crate) fn short_name(name: &str) -> String {
@@ -573,7 +615,9 @@ pub(crate) fn playbook_setup(agents: &[Agent], own: &Own) -> Setup {
     let other_work = other.as_ref().map(matched_work).unwrap_or_default();
     let mut setup = Setup {
         work,
-        low: "switch".to_string(),
+        then: Default::default(),
+        carry_on: true,
+        low: LOW_USAGE_AT_FIRST.to_string(),
         other,
         other_work,
         rule: String::new(),
@@ -619,44 +663,56 @@ pub(crate) fn setup_from_json_as_saved(value: &Value, agents: &[Agent], base: &S
     setup_from_json_with(value, agents, base, false)
 }
 
+/// A saved pick on this computer's lineup; one whose agent, model or effort isn't offered here
+/// stays as it was saved.
+fn on_lineup(agents: &[Agent], pick: Pick, follow: bool) -> Pick {
+    let Some(agent) = find_agent(agents, &pick.agent) else {
+        return pick;
+    };
+    let pick = if follow {
+        follow_newest(agent, pick)
+    } else {
+        pick
+    };
+    // Keep an explicit unavailable pick visible. A launch must not silently
+    // trade a saved model or effort for a nearby one after a catalog refresh.
+    let model = if pick.model.is_empty() {
+        agent.main_model()
+    } else {
+        agent.model(&pick.model)
+    };
+    let effective = Pick::of(
+        agent,
+        model,
+        Some(&pick.effort)
+            .filter(|e| !e.is_empty())
+            .map(String::as_str),
+    );
+    if (!pick.model.is_empty() && model.is_none())
+        || (!pick.effort.is_empty() && !effective.effort.eq_ignore_ascii_case(&pick.effort))
+    {
+        pick
+    } else {
+        effective
+    }
+}
+
 fn setup_from_json_with(value: &Value, agents: &[Agent], base: &Setup, follow: bool) -> Setup {
     let mut setup = base.clone();
     for (index, (key, _, _, _)) in KINDS.iter().enumerate() {
         if let Some(pick) = Pick::from_json(&value["work"][key]) {
-            setup.work[index] = match find_agent(agents, &pick.agent) {
-                Some(agent) => {
-                    let pick = if follow {
-                        follow_newest(agent, pick)
-                    } else {
-                        pick
-                    };
-                    // Keep an explicit unavailable pick visible. A launch must not silently
-                    // trade a saved model or effort for a nearby one after a catalog refresh.
-                    let model = if pick.model.is_empty() {
-                        agent.main_model()
-                    } else {
-                        agent.model(&pick.model)
-                    };
-                    let effective = Pick::of(
-                        agent,
-                        model,
-                        Some(&pick.effort)
-                            .filter(|e| !e.is_empty())
-                            .map(String::as_str),
-                    );
-                    if (!pick.model.is_empty() && model.is_none())
-                        || (!pick.effort.is_empty()
-                            && !effective.effort.eq_ignore_ascii_case(&pick.effort))
-                    {
-                        pick
-                    } else {
-                        effective
-                    }
-                }
-                None => pick,
-            };
+            setup.work[index] = on_lineup(agents, pick, follow);
+        }
+        if let Some(then) = value["then"][key].as_array() {
+            setup.then[index] = then
+                .iter()
+                .filter_map(Pick::from_json)
+                .take(MODELS_MAX - 1)
+                .map(|pick| on_lineup(agents, pick, follow))
+                .collect();
         }
     }
+    setup.carry_on = value["carryOn"].as_bool().unwrap_or(base.carry_on);
     let low = &value["lowUsage"];
     if let Some(choice) = low["choice"].as_str() {
         setup.low = choice.to_string();

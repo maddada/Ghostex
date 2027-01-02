@@ -177,6 +177,7 @@ impl GhostexGpuiApp {
             "url": page.url(),
             "title": page.title(),
             "place": if beside { "popup" } else { "beside" },
+            "step": page.step(),
         });
         if let Some(owner) = page.owner_chat() {
             message["ownerMachineId"] = owner.machine_id.clone().into();

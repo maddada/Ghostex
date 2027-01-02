@@ -207,6 +207,9 @@ impl Role {
                 create.insert(key.to_string(), json!(true));
             }
         }
+        if let Some(models) = session.pointer("/runtimeSettings/threadModels") {
+            create.insert(coordinators::THREAD_MODELS_KEY.to_string(), models.clone());
+        }
         // A coordinator from before roles came from the guide carried its own on its launch line.
         if self.coordinator {
             if let Some(runtime) = create
@@ -478,6 +481,7 @@ fn thread_brief(
             work_items: custom.work_items,
             inbox_and_pages: custom.inbox_and_pages,
             owns_ticket: coordinators::is_coordinator_v2(db, &key),
+            tells: coordinators::is_coordinator_v2(db, &key),
         },
         &thread.task,
     ))

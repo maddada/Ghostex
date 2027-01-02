@@ -677,6 +677,65 @@ fn publish(state: &AppState, project_id: &str, session_id: &str) {
     )();
 }
 
+/// Clears the session's send-failure card, red dot and notification when any of `prompt_ids`
+/// matches the active failure record, or when the active failure record came from a queued prompt
+/// (non-empty `prompt_id`) and no `failed` row remains in the session's queue.
+///
+/// Leaves direct-send failures with an empty `prompt_id` untouched when an unrelated queue row is
+/// removed or retried.
+pub(crate) fn clear_send_failure_for_prompt(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) {
+    let prompt_ids = [prompt_id.to_string()];
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        clear_send_failure_for_prompts_with_db(state, &db, project_id, session_id, &prompt_ids);
+    }
+}
+
+/// Same as [`clear_send_failure_for_prompt`], batched for multiple prompt IDs on a caller's DB
+/// connection.
+pub(crate) fn clear_send_failure_for_prompts_with_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_ids: &[String],
+) {
+    if prompt_ids.is_empty() {
+        return;
+    }
+    let active_prompt_id = registry()
+        .lock()
+        .ok()
+        .and_then(|registry| {
+            registry
+                .cards
+                .get(&card_key(project_id, session_id))
+                .map(|failure| failure.prompt_id.clone())
+        })
+        .or_else(|| {
+            DomainRepository::new(db, state.metadata.server_id.as_str())
+                .get_session(project_id, session_id)
+                .ok()
+                .flatten()
+                .and_then(|session| session_send_failure(&session))
+                .map(|failure| failure.prompt_id)
+        });
+    let Some(active_prompt_id) = active_prompt_id else {
+        return;
+    };
+    if active_prompt_id.is_empty() {
+        return;
+    }
+    let matches = prompt_ids.iter().any(|id| id == &active_prompt_id);
+    if matches || !crate::session_chat_queue::has_failed_prompts_in(db, project_id, session_id) {
+        clear_send_failure(state, project_id, session_id);
+    }
+}
+
 /// The user dealt with it, or it stopped being true: the card, the dot and the bell's row go.
 pub(crate) fn clear_send_failure(state: &AppState, project_id: &str, session_id: &str) {
     let (had_card, had_held) = registry()
@@ -1052,11 +1111,43 @@ pub(crate) async fn resend_after_start(
     project_id: &str,
     session_id: &str,
 ) -> Result<(), DomainStateError> {
+    resend_matching_failure(state, project_id, session_id, |failure| {
+        failure.next == SendFailureNext::StartAgain
+    })
+    .await
+}
+
+pub(crate) fn should_resend_after_account_switch(failure: &SendFailure, was_removed: bool) -> bool {
+    failure.reason.contains("was removed from Ghostex")
+        || (was_removed && failure.next == SendFailureNext::StartAgain)
+}
+
+/// After a user switches a chat off a removed account (or onto this computer's login), retry a
+/// failed message whose reason was that removed account (or a startup failure while on the removed
+/// account), checking the transcript first so nothing is ever sent twice.
+pub(crate) async fn resend_after_account_switch(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    was_removed: bool,
+) -> Result<(), DomainStateError> {
+    resend_matching_failure(state, project_id, session_id, |failure| {
+        should_resend_after_account_switch(failure, was_removed)
+    })
+    .await
+}
+
+async fn resend_matching_failure(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    matches: impl Fn(&SendFailure) -> bool,
+) -> Result<(), DomainStateError> {
     let prompt_id = registry().lock().ok().and_then(|registry| {
         registry
             .cards
             .get(&card_key(project_id, session_id))
-            .filter(|failure| failure.next == SendFailureNext::StartAgain)
+            .filter(|failure| matches(failure))
             .map(|failure| failure.prompt_id.clone())
     });
     let Some(prompt_id) = prompt_id else {

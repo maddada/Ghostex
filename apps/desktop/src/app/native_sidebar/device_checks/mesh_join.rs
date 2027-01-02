@@ -8,7 +8,8 @@
 //! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
 //! never count: they are on the card, or wait in Settings › Devices.
 use super::mesh::{
-    Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, comes_back, look,
+    Ask, Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, comes_back,
+    denied_there, look, nobody_approved,
 };
 use super::mesh_easy::is_setting_up;
 use super::mesh_saved::{
@@ -116,7 +117,7 @@ impl GhostexGpuiApp {
         targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
         cx: &mut Context<Self>,
     ) {
-        Self::finish_joins(targets, true, cx);
+        Self::finish_joins(targets, true, vec![], cx);
     }
 
     /// `target`'s computer just let this app in: what waited for that is finished now, not at the
@@ -141,10 +142,12 @@ impl GhostexGpuiApp {
     }
 
     /// Brings in the wanted computers that are connected. Only a click's own round
-    /// (`background` off) may put an ask on that computer.
+    /// (`background` off) may put an ask on that computer, and not on the servers in `unanswered`:
+    /// their ask ended without an answer since that click.
     pub(super) fn finish_joins(
         targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
         background: bool,
+        unanswered: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         static ONE_AT_A_TIME: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
@@ -191,6 +194,14 @@ impl GhostexGpuiApp {
                 let Some((server, target)) = targets.iter().find(its_own).cloned() else {
                     continue;
                 };
+                if unanswered.contains(&want.server) {
+                    joined.push(Joined {
+                        done: Err(nobody_approved(&want.name)),
+                        server: want.server,
+                        machine: target.machine_id,
+                    });
+                    continue;
+                }
                 let port = target.local_port;
                 let mut new = Candidate {
                     server: want.server.clone(),
@@ -330,18 +341,18 @@ impl GhostexGpuiApp {
                         if background && (error == quiet || error.starts_with(NOT_OWNER)) =>
                     {
                         if outdated.contains(&panel.notice) {
-                            panel.notice.clear();
+                            panel.notice_is_over();
                         }
                     }
                     Some(error) if in_its_row.contains(error) => {}
                     Some(error) => panel.notice = error.clone(),
-                    None if !joined.is_empty() => panel.notice.clear(),
+                    None if !joined.is_empty() => panel.notice_is_over(),
                     None => {}
                 }
                 app.connect_window_joined(&joined, cx);
                 // The open card says so itself.
                 if let Some(line) = access_off(&off).filter(|_| !app.main_card_is_open()) {
-                    app.dispatch_gpui_workspace_action_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "info",
                         "Your computers are connected",
                         &line,
@@ -383,10 +394,25 @@ impl GhostexGpuiApp {
                 continue;
             }
             let _ = this.update(cx, |app, cx| {
+                let panel = &mut app.native_sidebar.checks.mesh;
                 // It still asks for that Approve.
-                let notice = &mut app.native_sidebar.checks.mesh.notice;
-                if own_ask_words(&target).is_some_and(|pin| notice.ends_with(&pin)) {
-                    notice.clear();
+                if own_ask_words(&target).is_some_and(|pin| panel.notice.ends_with(&pin)) {
+                    let asked = match &panel.ask {
+                        Some(Ask::Add(new, ..)) if new.machine == target.machine_id => {
+                            Some(new.name.clone())
+                        }
+                        _ => None,
+                    };
+                    match (asked, held_back(&target)) {
+                        // The line is about another computer than the open question, if one is open.
+                        (None, _) => panel.notice.clear(),
+                        (Some(name), Some(HeldBack::Denied)) => panel.notice = denied_there(&name),
+                        (Some(name), Some(HeldBack::Lapsed)) => {
+                            panel.notice = nobody_approved(&name)
+                        }
+                        // Approved: the window closes by itself once the computer is in.
+                        (Some(_), _) => {}
+                    }
                 }
                 cx.notify();
             });
@@ -571,7 +597,7 @@ impl GhostexGpuiApp {
             }
             .await;
             let _ = this.update(cx, |app, cx| match wanted {
-                Ok(_) => Self::finish_joins(vec![(server, target)], false, cx),
+                Ok(_) => Self::finish_joins(vec![(server, target)], false, vec![], cx),
                 // The card lists the computers, so its button answers that question too.
                 Err(error) if error == UNCONFIRMED => app.main_card_due(cx),
                 Err(error) => app.connect_window_joined(
@@ -589,7 +615,12 @@ impl GhostexGpuiApp {
 
     /// Tells the pairing window how it went, or shows it when that window is closed by now.
     fn connect_window_joined(&mut self, joined: &[Joined], cx: &mut Context<Self>) {
+        let quiet_retry = crate::app::owner_security::NOT_OWNER_IN_BACKGROUND;
         for one in joined {
+            // A retry by itself asked nobody. What the click said, and the row, still hold.
+            if matches!(&one.done, Err(error) if error == quiet_retry) {
+                continue;
+            }
             let done = match &one.done {
                 Ok(Came::In(_)) => Ok(true),
                 Ok(Came::TheyDo) => Ok(false),

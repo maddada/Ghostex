@@ -901,6 +901,13 @@ impl TerminalView {
         }
     }
 
+    /// Nothing of what runs in it was there yet when it was last laid out.
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn was_blank(&self) -> bool {
+        let frame = self.frame.as_ref();
+        frame.is_none_or(|frame| frame.images.is_empty() && frame.rows.iter().all(row_is_blank))
+    }
+
     pub fn model(&self) -> &TerminalModel {
         &self.model
     }
@@ -2032,6 +2039,33 @@ impl TerminalView {
         }
         let _ = self.model.write_input(text.as_bytes());
         self.after_send_input(cx);
+    }
+
+    /// Types a key that this terminal had no chance to hear: it came while the terminal was not
+    /// attached or not drawn yet. The platform's text input never heard of it either, so its text is
+    /// written here.
+    pub fn type_key(&mut self, event: &KeyDownEvent, caps_lock: bool, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+        let text = if modifiers.control {
+            // Windows sends AltGr as Ctrl and Alt.
+            modifiers.alt && event.prefer_character_input
+        } else {
+            !modifiers.platform && (!modifiers.alt || !self.model.option_sends_alt())
+        };
+        let ctrl_v =
+            modifiers.control && modifiers.number_of_modifiers() == 1 && keystroke.key == "v";
+        let text = match ctrl_v {
+            true => Some("\u{16}"),
+            false => keystroke_text(keystroke).filter(|_| text),
+        };
+        match text {
+            Some(text) => {
+                let _ = self.model.write_input(text.as_bytes());
+                self.after_send_input(cx);
+            }
+            None => self.handle_key_down(event, caps_lock, cx),
+        }
     }
 
     /// Host-initiated paste (app-level Cmd+V routing): honors bracketed
@@ -5093,6 +5127,18 @@ fn build_row_layout(
         runs,
         graphics,
     }
+}
+
+/// Whether a key can wait for its terminal (`TerminalView::type_key`): not a shortcut of the system,
+/// and not a part of a character that is still being composed.
+pub(crate) fn may_be_typed_later(event: &KeyDownEvent) -> bool {
+    let keystroke = &event.keystroke;
+    let modifiers = &keystroke.modifiers;
+    let alt_gr = modifiers.control && modifiers.alt;
+    !modifiers.platform
+        && !closes_window_on_windows(keystroke)
+        && (alt_gr || !event.prefer_character_input)
+        && !matches!(keystroke.key.as_str(), "dead" | "process" | "unidentified")
 }
 
 /// Alt+F4. A program in the terminal never gets it, as in Windows' own terminal, and a web page

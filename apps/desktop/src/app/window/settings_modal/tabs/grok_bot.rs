@@ -17,9 +17,10 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::{module, settings_catalog};
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, Off, RowCardTone, RowSpec, SettingsPage, Wait,
-    card_inset, hold_link, keep_answer, last_answer, reset_key, row_card, segmented_field,
-    setting_row, settings_button, settings_list_item, settings_note_row, settings_section,
-    settings_text_input, switch_control, waiting_bar, with_row_card,
+    card_inset, hold_link, keep_answer, last_answer, reset_key, row_card, say_unread,
+    segmented_field, setting_row, settings_button, settings_list_item, settings_note_row,
+    settings_section, settings_section_unread, settings_text_input, skeleton, skeleton_item,
+    switch_control, unread_line, waiting_bar, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -40,6 +41,12 @@ use std::time::Duration;
 const ENDPOINT: &str = "/api/grokbot";
 /// This page's name for [`keep_answer`].
 const PAGE: &str = "grokBot";
+/// How many rows the last answer brought, for their skeletons (`SettingsStore::skeleton_rows`):
+/// the Connected view's, or the checklist's.
+const CONNECTED_ROWS: &str = "grokBot/connected";
+const STEP_ROWS: &str = "grokBot/steps";
+/// The checklist's rows before the bot was heard of.
+const ALL_STEP_ROWS: usize = 6;
 /// `.settings-page-width grid gap-6 px-5 py-5`: 20px above the first section on top of its own 12px.
 const PAGE_TOP_PADDING: f32 = 20.0;
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -78,6 +85,8 @@ struct Setup {
     app_confirmed: bool,
     brief_seen: bool,
     test_arrived: Option<bool>,
+    /// The likely answer, before the real one: what it says is drawn as a skeleton.
+    coming: bool,
 }
 
 impl Setup {
@@ -92,6 +101,7 @@ impl Setup {
             app_confirmed: answer["appConfirmedAt"].as_i64().is_some(),
             brief_seen: answer["briefSeenAt"].as_i64().is_some(),
             test_arrived: answer["testArrived"].as_bool(),
+            coming: false,
         }
     }
 
@@ -176,13 +186,17 @@ fn ago(at_ms: i64) -> String {
         .unwrap_or(at_ms);
     let seconds = ((now - at_ms) / 1000).max(0);
     match seconds {
-        0..=59 => "just now".to_string(),
-        60..=3599 => format!("{} min ago", seconds / 60),
-        3600..=86_399 => format!("{} h ago", seconds / 3600),
-        _ => format!(
-            "{} ago",
-            ghostex_gx_protocol::plural(seconds / 86_400, "day", "days")
-        ),
+        0..=59 => ghostex_i18n::tr("just now").to_string(),
+        60..=3599 => {
+            ghostex_i18n::tr_args("{count} min ago", &[("count", &(seconds / 60).to_string())])
+        }
+        3600..=86_399 => {
+            ghostex_i18n::tr_args("{count} h ago", &[("count", &(seconds / 3600).to_string())])
+        }
+        _ => match seconds / 86_400 {
+            1 => ghostex_i18n::tr("1 day ago").to_string(),
+            count => ghostex_i18n::tr_args("{count} days ago", &[("count", &count.to_string())]),
+        },
     }
 }
 
@@ -256,7 +270,11 @@ impl GrokBotTab {
     fn new(store: Entity<SettingsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://… (POST to)"));
-        let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Key"));
+        let key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder(crate::app::window::native_modal_kit::tr_text("Key"))
+        });
         let refresh = cx.spawn(async move |page, cx| {
             loop {
                 cx.background_executor().timer(REFRESH_EVERY).await;
@@ -580,13 +598,19 @@ impl GrokBotTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(if *bad { p.destructive } else { p.muted }))
-                .child(crate::app::screenshot_mode::masked_string(words))
+                .child(crate::app::screenshot_mode::masked_string(
+                    ghostex_i18n::tr_sent(words),
+                ))
                 .into_any_element()
         })
     }
 
     fn detail(words: impl Into<SharedString>) -> Option<AnyElement> {
-        Some(div().child(words.into()).into_any_element())
+        Some(
+            div()
+                .child(crate::app::window::native_modal_kit::tr_text(words))
+                .into_any_element(),
+        )
     }
 
     fn switch_row(&mut self, p: &SettingsPalette, on: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -635,7 +659,9 @@ impl GrokBotTab {
         };
         let spec = RowSpec::new("Send to Grok Bot")
             .description(format!(
-                "{what} Notes sent within a minute of each other arrive as one summary."
+                "{} {}",
+                ghostex_i18n::tr(what),
+                ghostex_i18n::tr("Notes sent within a minute of each other arrive as one summary.")
             ))
             .keyed(&values, SENDS_KEY)
             .marker_after_label();
@@ -667,7 +693,7 @@ impl GrokBotTab {
             div()
                 .text_size(px(12.0))
                 .text_color(hsla(p.muted))
-                .child(words)
+                .child(crate::app::window::native_modal_kit::tr_text(words))
         };
         let field = |page: &mut Self,
                      input: Entity<InputState>,
@@ -783,12 +809,19 @@ impl GrokBotTab {
                 ),
             ),
         };
+        let coming = |width: f32| Some(waiting_bar(p, width, DETAIL_LINE).into_any_element());
+        let (detail, controls) = if setup.coming {
+            let controls = controls.map(|controls| skeleton(p, controls).into_any_element());
+            (coming(440.0), controls)
+        } else {
+            (Self::detail(detail), controls)
+        };
         rows.push(settings_list_item(
             p,
             Some(status),
             None,
             "1. Grok Bot desktop app",
-            Self::detail(detail),
+            detail,
             controls,
         ));
 
@@ -804,7 +837,11 @@ impl GrokBotTab {
                 Some(ListItemStatus::Success),
                 None,
                 "2. Add the Ghostex bot",
-                Self::detail("The bot reached this computer"),
+                if setup.coming {
+                    coming(170.0)
+                } else {
+                    Self::detail("The bot reached this computer")
+                },
                 None,
             ));
         } else {
@@ -862,7 +899,11 @@ impl GrokBotTab {
                 Some(ListItemStatus::Neutral),
                 None,
                 "2. Add the Ghostex bot",
-                Self::detail("Waiting for the bot's first command…"),
+                if setup.coming {
+                    coming(170.0)
+                } else {
+                    Self::detail("Waiting for the bot's first command…")
+                },
                 None,
             ));
             rows.push(card_inset(
@@ -1083,13 +1124,17 @@ impl GrokBotTab {
         let busy = self.holds_presses(cx);
         let mut rows = Vec::new();
         let sent = match setup.last_sent_at {
-            Some(at) => format!(
-                "{} {} sent · last one {}",
-                setup.sent,
-                if setup.sent == 1 { "note" } else { "notes" },
-                ago(at)
-            ),
-            None => "No note sent yet".to_string(),
+            Some(at) => {
+                if setup.sent == 1 {
+                    ghostex_i18n::tr_args("1 note sent · last one {ago}", &[("ago", &ago(at))])
+                } else {
+                    ghostex_i18n::tr_args(
+                        "{count} notes sent · last one {ago}",
+                        &[("count", &setup.sent.to_string()), ("ago", &ago(at))],
+                    )
+                }
+            }
+            None => ghostex_i18n::tr("No note sent yet").to_string(),
         };
         let (status, detail) = match &setup.last_error {
             // From the last visit, which keeps only that there was one.
@@ -1098,7 +1143,8 @@ impl GrokBotTab {
                 ListItemStatus::Warning,
                 // The problem's text may name an address or a key.
                 crate::app::screenshot_mode::masked_string(format!(
-                    "{sent} · Last problem: {error}"
+                    "{sent} · {}",
+                    ghostex_i18n::tr_args("Last problem: {error}", &[("error", error)])
                 )),
             ),
             None => (ListItemStatus::Success, sent),
@@ -1135,7 +1181,10 @@ impl GrokBotTab {
             if setup.url.is_empty() {
                 Some(waiting_bar(p, 260.0, DETAIL_LINE).into_any_element())
             } else {
-                Self::detail(format!("{} · key saved", short_url(&setup.url)))
+                Self::detail(ghostex_i18n::tr_args(
+                    "{short_url} · key saved",
+                    &[("short_url", &short_url(&setup.url))],
+                ))
             },
             (!self.changing).then(|| {
                 settings_button(
@@ -1191,6 +1240,44 @@ impl GrokBotTab {
     }
 }
 
+/// The setup part while it is still to come.
+impl GrokBotTab {
+    /// Keeps how many rows the part has, for the next visit's skeletons.
+    fn remember_rows(&self, connected: usize, steps: usize, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            store.remember_rows(CONNECTED_ROWS, connected, cx);
+            store.remember_rows(STEP_ROWS, steps, cx);
+        });
+    }
+
+    /// The rows that stood there the last time, and else a new computer's checklist: what is the same
+    /// for every answer stands already, the rest is a skeleton. Also says whether they are the
+    /// Connected view's.
+    fn coming_rows(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (bool, Vec<AnyElement>) {
+        let store = self.store.read(cx);
+        let known = usize::from(store.set_up_here(SettingsTabId::GrokBot));
+        let connected = store.skeleton_rows(CONNECTED_ROWS, known) > 0;
+        let all_steps = store.skeleton_rows(STEP_ROWS, ALL_STEP_ROWS) >= ALL_STEP_ROWS;
+        let mut likely = Setup::from_answer(&json!({ "connected": connected, "app": "missing" }));
+        likely.brief_seen = !all_steps;
+        likely.coming = true;
+        if !connected {
+            return (false, self.checklist(p, &likely, window, cx));
+        }
+        let mut rows = self.connected_rows(p, &likely, window, cx).into_iter();
+        // Only the answer says that it is connected, and what was sent.
+        let state = rows
+            .next()
+            .map(|row| skeleton_item(p, 0, true, true, row).into_any_element());
+        (true, state.into_iter().chain(rows).collect())
+    }
+}
+
 impl Render for GrokBotTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (p, search, matching) = {
@@ -1207,34 +1294,25 @@ impl Render for GrokBotTab {
             )
         };
         let on = self.enabled(cx);
+        if let Some(error) = self.read_error.clone().filter(|_| on) {
+            let line = unread_line(
+                &p,
+                "grok-bot-unread",
+                &error,
+                self.reading,
+                |page: &mut Self, _window, cx| {
+                    page.read(cx);
+                    cx.notify();
+                },
+                cx,
+            );
+            say_unread(line, cx);
+        }
         let mut blocks = Vec::new();
         // Off, the switch is the whole page, so it shows even when a search doesn't match it.
         if !on || search.row_visible("switch", SWITCH_KEY) {
             let switch = self.switch_row(&p, on, cx);
-            // A failed call to gxserver is an error card inside the switch row until a read works.
-            let error = self.read_error.clone().filter(|_| on).map(|error| {
-                row_card(
-                    "grok-bot-read-error",
-                    RowCardTone::Error,
-                    "Couldn't read Grok Bot setup",
-                )
-                .body("Ghostex couldn't get it from this computer.")
-                .detail(Some(error))
-                .action(
-                    NoticeAction::primary(
-                        "Try again",
-                        bind_press(cx, |page: &mut Self, _window, cx| {
-                            if !page.reading {
-                                page.read(cx);
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .busy(self.reading),
-                )
-                .render(&p)
-            });
-            let mut rows = vec![with_row_card(switch, error)];
+            let mut rows = vec![switch];
             if !on {
                 rows.push(settings_note_row(&p, "Off: Ghostex sends nothing to Grok Bot and doesn't tell agents about it. This pauses notes only: the bot can still run ghostex commands on this computer through the Grok Bot desktop app until you set Execution on this computer to Never allow in Grok Bot (Settings > Computer)."));
             }
@@ -1252,10 +1330,20 @@ impl Render for GrokBotTab {
             let mut rows = Vec::new();
             let mut title = "Set up";
             let mut description: Option<SharedString> = None;
+            let mut coming_line = None;
+            let step_line = |step: usize| -> SharedString {
+                ghostex_i18n::tr_args("Control your agents from Grok Bot on your phone, and get their notes there. Step {step} of 4.", &[("step", &step.to_string())]).into()
+            };
             match &setup {
                 None => {
-                    if self.read_error.is_none() {
-                        rows.push(settings_note_row(&p, "Checking…"));
+                    let connected;
+                    (connected, rows) = self.coming_rows(&p, window, cx);
+                    if connected {
+                        title = "Connection";
+                    } else if !p.narrow {
+                        // Which step it is comes with the answer.
+                        description = Some(step_line(1));
+                        coming_line = Some(waiting_bar(&p, 400.0, 18.85).into_any_element());
                     }
                 }
                 Some(setup)
@@ -1271,6 +1359,7 @@ impl Render for GrokBotTab {
                 Some(setup) if setup.connected => {
                     title = "Connection";
                     rows = self.connected_rows(&p, setup, window, cx);
+                    self.remember_rows(rows.len(), 0, cx);
                 }
                 Some(setup) => {
                     let step = if !setup.app_done() {
@@ -1280,8 +1369,9 @@ impl Render for GrokBotTab {
                     } else {
                         3
                     };
-                    description = Some(format!("Control your agents from Grok Bot on your phone, and get their notes there. Step {step} of 4.").into());
+                    description = Some(step_line(step));
                     rows = self.checklist(&p, setup, window, cx);
+                    self.remember_rows(0, rows.len(), cx);
                 }
             }
             let section_id = if title == "Connection" {
@@ -1301,11 +1391,13 @@ impl Render for GrokBotTab {
                 ]
                 .iter()
                 .any(|key| search.row_visible("setup", key));
-            if shown && let Some(section) = settings_section(&p, title, description, None, rows) {
+            if shown
+                && let Some(section) =
+                    settings_section_unread(&p, title, description, coming_line, None, rows)
+            {
                 blocks.push(PageBlock::section(section_id, section));
             }
-            // How high the part above gets is known only then, and it would push this one.
-            if (known || !shown) && search.row_visible("notes", SENDS_KEY) {
+            if search.row_visible("notes", SENDS_KEY) {
                 let rows = vec![self.sends_row(&p, cx)];
                 if let Some(section) = settings_section(&p, "Notes", None, None, rows) {
                     blocks.push(PageBlock::section("notes", section));
@@ -1401,5 +1493,21 @@ mod tests {
         page.read_with(cx, |page, _| {
             assert!(page.knows_its_height() && page.setup.is_none());
         });
+        let likely = cx.add_window(|_, _| gpui::Empty);
+        let rows = |cx: &mut TestAppContext| {
+            likely
+                .update(cx, |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        let p = page.store.read(cx).palette();
+                        let (connected, rows) = page.coming_rows(&p, window, cx);
+                        (connected, rows.len())
+                    })
+                })
+                .unwrap()
+        };
+        // A new computer's checklist, and then what stood there the last time.
+        assert_eq!(rows(cx), (false, ALL_STEP_ROWS));
+        page.update(cx, |page, cx| page.remember_rows(4, 0, cx));
+        assert_eq!(rows(cx), (true, 4));
     }
 }

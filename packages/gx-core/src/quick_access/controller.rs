@@ -707,12 +707,22 @@ impl QuickAccessController {
             }
             "actionHotkey" => {
                 let key = str_field("key");
-                let items = self.row_action_items(&key, context);
+                let mut items = self.row_action_items(&key, context);
                 let id = super::row_actions::action_for_hotkey(
                     &items,
                     command["hotkey"].as_str().unwrap_or(""),
                 )
                 .map(|item| item.id.clone());
+                // Delete Chat asks by its key too: the actions open with its row asking.
+                if id.as_deref() == Some("remove") && self.is_chat_row(&key) {
+                    for item in &mut items {
+                        item.asking = item.id == "remove";
+                    }
+                    self.menu_prompt_key = None;
+                    self.menu_row_key = Some(key);
+                    effects.push(QuickAccessEffect::Update(QuickAccessUpdate::Menu(items)));
+                    return effects;
+                }
                 if let Some(id) = id {
                     if self.run_row_action(&key, &id, context, &mut effects) {
                         return effects;
@@ -924,6 +934,10 @@ impl QuickAccessController {
                         .cloned()
                         .unwrap_or_default(),
                 });
+            }
+            "chatIsBack" => {
+                let history_id = message["historyId"].as_str().unwrap_or("");
+                self.chat_is_back(history_id, context, &mut effects);
             }
             "previousSessionsResult" => {
                 if request_id != self.sessions_request_id.as_deref() {

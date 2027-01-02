@@ -115,7 +115,10 @@ pub(crate) fn toggle_dropdown<V: SettingsPage>(
     cx: &mut Context<V>,
 ) {
     if state(page).filter.is_none() {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
+        });
         let subscription = cx.subscribe_in(
             &filter,
             window,

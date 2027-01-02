@@ -20,25 +20,19 @@ pub(crate) struct CoordinatorBoardView {
     /// How wide the docked column was last drawn, sliding included; 0 while it is not docked.
     pub(in crate::app::native_chat) dock_drawn_width: f32,
     pub(in crate::app::native_chat) scroll: ScrollHandle,
-    /// The view the switch last picked here: it applies at once, before the settings file comes
-    /// back with it, and on the web page, which cannot save settings, for as long as the page is open.
-    view_override: Option<&'static str>,
+    /// The docked column's box at its last paint, which a row's Choices menu stays inside.
+    pub(in crate::app::native_chat) panel_bounds:
+        std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The docked column is being drawn: the Inbox's rows take its width and its scroll, not the
+    /// chat box's (work_cards/panel_inbox.rs).
+    pub(in crate::app::native_chat) drawing_panel: std::cell::Cell<bool>,
+    /// The docked column's width this frame (unscaled), and a drag of its edge (width.rs).
+    pub(super) width: f32,
+    pub(super) width_drag: Option<WidthDrag>,
     /// The row whose × was clicked once and waits for the second click (`REMOVE_ARMED_FOR`).
     pub(super) armed: Option<String>,
     /// The floating card's list.
     pub(super) menu_scroll: ScrollHandle,
-    /// Each column's rows in the columns view, by group id.
-    pub(super) column_scrolls: std::cell::RefCell<std::collections::HashMap<String, ScrollHandle>>,
-    /// The columns view's row, which scrolls sideways when the open columns do not fit.
-    pub(super) columns_scroll: ScrollHandle,
-    /// The columns collapsed here, ahead of the settings file (and on the web page, which cannot
-    /// save settings, for as long as the page is open).
-    pub(super) collapsed_override: Option<Vec<String>>,
-    /// A drag on the row's background that scrolls it: where the pointer went down and the row's
-    /// offset then.
-    pub(super) pan: Option<(gpui::Pixels, gpui::Pixels)>,
-    /// A card took this mouse press, so the row under it does not start a pan.
-    pub(super) card_pressed: bool,
     /// The card a board pill in the chat asked to see (`focus` in the core's board), ringed for a
     /// moment once its list has scrolled to it.
     pub(super) focus: Option<BoardFocus>,
@@ -47,6 +41,8 @@ pub(crate) struct CoordinatorBoardView {
     /// Where a count on the dock's status line was clicked: the next focus opens the panel as its
     /// floating card there, over the chat, even where it could dock (work_cards/).
     pub(in crate::app::native_chat) float_at: Option<gpui::Bounds<gpui::Pixels>>,
+    /// The Inbox on the chat box draws its list open (work_cards/dock.rs).
+    pub(in crate::app::native_chat) dock_open_drawn: bool,
     /// The dock's top edge at its last paint, `None` while it is not drawn: the work items list
     /// its header's button opens sits above the dock instead of over it (work_cards/).
     pub(in crate::app::native_chat) dock_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
@@ -62,6 +58,9 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) dock_scroll: gpui::ScrollHandle,
     /// Scrolls the dock's rows, and Catch up's list, to what was opened in them.
     pub(in crate::app::native_chat) dock_opened: crate::opened_into_view::OpenedIntoView,
+    /// Where the Inbox's list ends, on the chat box and in the panel (sticky_section.rs).
+    pub(in crate::app::native_chat) dock_end: super::super::sticky_section::StickyEnd,
+    pub(in crate::app::native_chat) panel_end: super::super::sticky_section::StickyEnd,
     pub(in crate::app::native_chat) catch_up_list_opened: crate::opened_into_view::OpenedIntoView,
     /// When each approval row was first drawn, by row key: its answers take no click for
     /// `APPROVAL_ARM_MS` after it appears (work_actions.rs `approval_armed`).
@@ -109,6 +108,12 @@ pub(crate) struct CoordinatorBoardView {
     /// The panel's window once open, and while it opens.
     pub(in crate::app::native_chat) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(in crate::app::native_chat) dock_modal_opening: bool,
+    /// Scroll handle of the open floating Inbox card's body (`dock_ask_modal.rs`).
+    pub(in crate::app::native_chat) dock_modal_scroll: gpui::ScrollHandle,
+    /// One-shot vertical scroll position (pixels from top) to restore on the floating Inbox card
+    /// after a restart once layout computes its scrollable height.
+    pub(in crate::app::native_chat) dock_modal_restore_scroll_y:
+        std::rc::Rc<std::cell::Cell<Option<f32>>>,
     /// Read message was pressed on this Being built page, at this time: its panel opens once the
     /// core says the message is open (being_built_panel.rs), since on the web the core answers later.
     pub(in crate::app::native_chat) being_built_asked: Option<(String, web_time::Instant)>,
@@ -169,6 +174,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) ask_picks: std::collections::HashMap<String, Vec<String>>,
     /// Keyboard-focused row index in the Session Inbox (`focusSessionInbox`, arrows/Enter/E/S/Esc).
     pub(in crate::app::native_chat) inbox_focus: Option<usize>,
+    /// Scroll attempts left for that row (`scroll_into_view`).
+    pub(in crate::app::native_chat) inbox_focus_tries: std::rc::Rc<std::cell::Cell<u8>>,
     /// Focus handle for the Session Inbox keyboard triage mode.
     pub(in crate::app::native_chat) inbox_focus_handle: Option<gpui::FocusHandle>,
     /// The quoted picture whose card shows, whether above its pill, and the wait before it does (request_words.rs).
@@ -176,6 +183,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) picture_preview_task: Option<(String, gpui::Task<()>)>,
     /// The Inbox rows held in place while the pointer is over its list (inbox_hold.rs).
     pub(in crate::app::native_chat) inbox_hold: Option<super::inbox_hold::InboxHold>,
+    /// The search in the Inbox's header, while open (inbox_search.rs).
+    pub(in crate::app::native_chat) inbox_search: Option<super::inbox_search::InboxSearch>,
     /// What the Inbox lists (work_cards/dock_lists.rs).
     pub(in crate::app::native_chat) dock_lists: super::super::work_cards::KeptLists,
     /// The height the Inbox's list was last drawn at, for `keep_inbox_height`.
@@ -227,33 +236,14 @@ impl NativeChatView {
         side_panel_fits(pane, p.scale)
     }
 
-    /// The view the Board pill opens: the switch's pick here, else the setting, else the list.
-    pub(in crate::app::native_chat) fn board_view(&self) -> &'static str {
-        if let Some(view) = self.board.view_override {
-            return view;
-        }
-        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
-        match settings.object().get(VIEW_SETTING).and_then(Value::as_str) {
-            Some(COLUMNS_VIEW) => COLUMNS_VIEW,
-            _ => LIST_VIEW,
-        }
-    }
-
-    /// The dock header's work items button (work_cards/) was clicked: in the list view the
-    /// docked column comes or goes where there is room, else the floating card opens or shuts; in
-    /// the columns view the overlay does.
+    /// The dock header's work items button (work_cards/) was clicked: the docked column comes
+    /// or goes where there is room, else the floating card opens or shuts.
     pub(in crate::app::native_chat) fn toggle_coordinator_board(
         &mut self,
         pill: gpui::Bounds<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.board_view() == COLUMNS_VIEW {
-            if !self.chat_menu_toggled_shut(BOARD_COLUMNS_TRIGGER, cx) {
-                self.open_board_columns_after_dock(window, cx);
-            }
-            return;
-        }
         let p = ChatAppearance::current(&self.snapshot);
         if self.board_fits(&p) {
             self.board.open = !self.board.open;
@@ -264,73 +254,6 @@ impl NativeChatView {
         } else {
             self.toggle_pill_menu(BOARD_MENU, pill, window, cx);
         }
-    }
-
-    /// The switch in a view's header: saves `view` as the setting and shows the board that way.
-    ///
-    /// CDXC:Coordinators 2026-11-05 WHY:
-    /// The floating card and the columns are menu windows of their own, so a click on their switch
-    /// arrives with that window, which the switch then closes. The next view was opened from it
-    /// (its timer, deferral and frame belonged to the closing window), so nothing opened and the
-    /// board just shut. The switch therefore always runs from the window the chat is drawn in.
-    pub(super) fn switch_board_view(
-        &mut self,
-        view: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(main) = self.open_main_window(cx)
-            && main != window.window_handle()
-        {
-            let chat = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = main.update(cx, |_, window, cx| {
-                    chat.update(cx, |this, cx| this.switch_board_view(view, window, cx))
-                });
-            });
-            return;
-        }
-        self.board.view_override = Some(view);
-        self.host("setCoordinatorBoardView", json!({ "view": view }), cx);
-        if view == COLUMNS_VIEW {
-            self.open_board_columns_after_dock(window, cx);
-        } else {
-            let p = ChatAppearance::current(&self.snapshot);
-            if self.board_fits(&p) {
-                self.close_pill_menu(cx);
-                self.board.open = true;
-            } else {
-                // The card replaces the columns as one menu replaces another. Closing the columns
-                // first handed focus back to the chat, which shut the card that opened after it.
-                let pill = self.pill_bounds.cell(BOARD_MENU).get();
-                self.toggle_pill_menu(BOARD_MENU, pill, window, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    /// Closes the docked list, if it is open, and opens the columns once the chat has taken its
-    /// width back: a chat that changes size closes any window over it (child_window.rs
-    /// `pane_frame_changed`), so the dock snaps shut instead of sliding and the overlay opens after
-    /// it. Always after the click that asked for it, which would otherwise count as a press outside
-    /// the new window.
-    pub(super) fn open_board_columns_after_dock(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let was_docked = self.board.docked;
-        self.board.open = false;
-        if was_docked {
-            self.board.motion.reset();
-        }
-        let wait = std::time::Duration::from_millis(if was_docked { 150 } else { 16 });
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            let _ = this.update_in(cx, |this, window, cx| this.open_board_columns(window, cx));
-        })
-        .detach();
-        cx.notify();
     }
 
     /// Restore on a card under Removed, at the end of its title line.
@@ -373,61 +296,6 @@ impl NativeChatView {
         )
     }
 
-    /// The overlay's size (unscaled): the chat less a margin all round.
-    pub(super) fn board_columns_size(&self) -> (f32, f32) {
-        let scale = ChatAppearance::current(&self.snapshot).scale;
-        let pane = self.bounds.get().size;
-        (
-            (f32::from(pane.width) / scale - 2.0 * OVERLAY_MARGIN).max(480.0),
-            (f32::from(pane.height) / scale - 2.0 * OVERLAY_MARGIN - 16.0).max(280.0),
-        )
-    }
-
-    /// Opens the columns over the chat, a margin in from its edges: upward from a trigger as wide
-    /// as the overlay along the chat's bottom (the variant that
-    /// opens at a point fits its width to text rows, which a panel has none of).
-    fn open_board_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.board_value().is_none() {
-            return;
-        }
-        let scale = ChatAppearance::current(&self.snapshot).scale;
-        let (width, height) = self.board_columns_size();
-        let pane = self.bounds.get();
-        let trigger = gpui::Bounds::new(
-            gpui::point(
-                pane.origin.x + px(OVERLAY_MARGIN * scale),
-                pane.origin.y + pane.size.height - px(OVERLAY_MARGIN * scale),
-            ),
-            gpui::size(px(width * scale), px(0.0)),
-        );
-        self.menu_side = Some(super::option_menu::MenuSide::Right);
-        // Owned by the columns trigger whichever way they open (the header's Work button, the
-        // List/Columns switch, the dock's pill), so the Work button shows lit while they are up
-        // and its next press shuts them (`work_panel_shown`, `chat_menu_toggled_shut`).
-        //
-        // CDXC:Coordinators 2026-11-25 WHY: opened from the switch or after the dock's delay, the
-        // columns had no owner: the Work button stayed unlit, and its press, which dismissed
-        // them as an outside click, found nothing of its own and opened them again. With the
-        // panel's × gone (Q4867 B) that left only Escape or a click elsewhere.
-        self.menu_toggle.arm(BOARD_COLUMNS_TRIGGER);
-        self.show_chat_menu(
-            vec![json!({"pillMenu": {"id": BOARD_COLUMNS_MENU, "height": height}})],
-            trigger,
-            width,
-            window,
-            cx,
-        );
-        if let Some(menu) = &self.option_menu {
-            menu.update(cx, |menu, _| menu.set_pill(BOARD_COLUMNS_TRIGGER));
-        }
-    }
-
-    /// The overlay's content height, or `None` once the board is gone.
-    pub(in crate::app::native_chat) fn board_columns_height(&self) -> Option<f32> {
-        self.board_value()?;
-        Some(self.board_columns_size().1)
-    }
-
     /// Opens what a card or row points to (gx-chat-core `go`, or its `open`): a page at once from
     /// the view, as the chat's page card's Open does (`open_page_card`), a work item ask's own
     /// panel (`openWorkAsk`), anything else through the core.
@@ -439,8 +307,8 @@ impl NativeChatView {
     ) {
         let page = &command["page"];
         if let Some(url) = page["url"].as_str().filter(|url| !url.is_empty()) {
-            // A page is a jump like any other: the board closes first (`invoke_board_jump`).
-            self.close_board_for_jump(cx);
+            // A page is a jump like any other (`invoke_board_jump`).
+            self.close_board_over_chat(cx);
             self.open_page_card(
                 url.to_string(),
                 text(page, "title"),
@@ -458,21 +326,22 @@ impl NativeChatView {
     }
 
     /// Runs a board click. One that jumps into a chat (a question or page chip, a card's question
-    /// or page, a thread row that opens its chat) closes the board first, whichever way it is
-    /// showing (docked, the floating card, the columns), so the chat is visible at the target.
-    /// Everything that stays on the board (a drag, Done, the ×, a menu) keeps it open.
+    /// or page, a thread row that opens its chat) first closes a board that lies over the chat (the
+    /// floating card), so the chat is visible at the target. The docked panel covers
+    /// nothing and stays.
     ///
-    /// CDXC:Coordinators 2026-11-09 DECISION:
-    /// User: "when i click in the board to jump to a question please close the board".
+    /// CDXC:Coordinators 2026-12-30 DECISION:
+    /// User, of the Work panel beside the chat: "why does work collapse when i click on one of
+    /// them? keep it open". Only its ×, the header's Work button, Session details and the chat's
+    /// Inbox bar close the docked panel. Supersedes, for the docked panel, 2026-11-09's "when i click in the board to jump to a question please close the board", which still holds for the floating card.
     pub(super) fn invoke_board_jump(&mut self, action: Value, cx: &mut Context<Self>) {
         if board_action_jumps(&action) {
-            self.close_board_for_jump(cx);
+            self.close_board_over_chat(cx);
         }
         self.invoke(action, cx);
     }
 
-    fn close_board_for_jump(&mut self, cx: &mut Context<Self>) {
-        self.board.open = false;
+    fn close_board_over_chat(&mut self, cx: &mut Context<Self>) {
         self.close_pill_menu(cx);
         cx.notify();
     }
@@ -544,10 +413,19 @@ impl CoordinatorBoardDockHost {
 }
 
 impl Render for CoordinatorBoardDockHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match self.chat.upgrade() {
-            Some(chat) => chat.update(cx, |chat, cx| chat.render_coordinator_board_dock_body(cx)),
-            None => div().into_any_element(),
-        }
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(chat) = self.chat.upgrade() else {
+            return div().into_any_element();
+        };
+        chat.update(cx, |chat, cx| {
+            chat.board.drawing_panel.set(true);
+            let body = chat.render_coordinator_board_dock_body(cx);
+            chat.board.drawing_panel.set(false);
+            // An Inbox fold in it moves on this view's frames.
+            if chat.disclosure_motion.borrow().running() {
+                window.request_animation_frame();
+            }
+            body
+        })
     }
 }

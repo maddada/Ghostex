@@ -1,6 +1,7 @@
 mod panels;
 mod row_hint;
 pub(super) mod space_rows;
+mod tools;
 mod turn_off;
 
 use super::{
@@ -320,18 +321,17 @@ impl GhostexGpuiApp {
 
     /// CDXC:Sidebar 2026-09-21 DECISION:
     /// User: the sidebar menu drops down from its trigger button rather than opening where the pointer was: its right edge lines up with the button's right edge, and it sits below the button with a gap (4px since 2026-09-25, `HEADER_MENU_TRIGGER_GAP`). Clicking the button again closes it.
-    /// The More menu as it opens now: its Collapse All row says what the next press does to the
-    /// Unified groups, which fold without the menu being rebuilt, and the rows that have another
-    /// place on screen or are switched off are left out.
+    /// The More menu as it opens now: the rows that have another place on screen or are switched off
+    /// are left out.
     ///
     /// CDXC:Sidebar 2026-11-11 DECISION:
-    /// User (main menu page, Q2502): Add Project leaves the menu, since its button sits in the top row beside the menu, and comes back as the menu's first row while the sidebar is too narrow for that button (`add_project_in_row` is the top row's own answer, `top_row_fit`). A row that opens one of the app's panels (Ask Ghostex AI; Extensions, Dev servers and Resources moved to the rail's ⋯ on 2026-12-19) is listed only while that panel is offered (its Settings switch: titlebar/menu_panels.rs), as they were in the three-dots menu; the menu itself is built without those switches, so they are asked here, when it opens.
+    /// User (main menu page, Q2502), of a button in the top row beside the menu: the menu has its row only while the sidebar is too narrow for that button. Since 2026-12-30 the button is Collapse All, no longer Add Project (fold_all.rs; `fold_all_in_row` is the top row's own answer, `top_row_fit`). A row that opens one of the app's panels (Ask Ghostex AI; Extensions, Dev servers and Resources moved to the rail's ⋯ on 2026-12-19) is listed only while that panel is offered (its Settings switch: titlebar/menu_panels.rs), as they were in the three-dots menu; the menu itself is built without those switches, so they are asked here, when it opens.
     /// The Commands row carries its hotkey (`commands_shortcut`, as the settings have it now) as
     /// its hint.
     pub(crate) fn native_sidebar_more_menu_now(
         &self,
         items: &Value,
-        add_project_in_row: bool,
+        fold_all_in_row: bool,
         commands_shortcut: Option<&str>,
         cx: &gpui::App,
     ) -> Value {
@@ -375,12 +375,7 @@ impl GhostexGpuiApp {
                             .as_str()
                             .is_some_and(|panel| self.sidebar_menu_panel_offered(panel)))
             };
-            if add_project_in_row {
-                rows.retain(|row| {
-                    row["command"]["type"] != "sidebarAction"
-                        || row["command"]["action"] != ghostex_gx_core::ADD_PROJECT_ACTION
-                });
-            }
+            self.settle_collapse_all_menu_row(rows, fold_all_in_row);
             for row in rows.iter_mut() {
                 if let Some(children) = row.get_mut("children").and_then(Value::as_array_mut) {
                     let listed = children.len();
@@ -397,22 +392,6 @@ impl GhostexGpuiApp {
                     .is_none_or(|children| !children.is_empty())
             });
             trim_menu_separators(rows);
-        }
-        let all_folded = self.native_sidebar.unified.as_ref().is_some_and(|unified| {
-            let saved = &self.gx_store.unified_sidebar.saved;
-            !unified.groups.is_empty()
-                && unified
-                    .groups
-                    .iter()
-                    .all(|group| saved.folded_groups.contains(&group.repo_key))
-        });
-        if all_folded && let Some(rows) = items.as_array_mut() {
-            for row in rows {
-                if row["command"]["action"] == ghostex_gx_core::UNIFIED_TOGGLE_GROUPS_ACTION {
-                    row["label"] = Value::from("Expand All");
-                    row["icon"] = Value::from(ghostex_gx_core::EXPAND_ALL_ICON);
-                }
-            }
         }
         // CDXC:Sidebar 2026-11-22 DECISION:
         // User: "Don't show links here, only in the 3 dots in the rail." Custom links and Add link…
@@ -991,20 +970,10 @@ impl GhostexGpuiApp {
         // This row already owns the submenu on screen, so a click on it is a request to shut it.
         let owns_open_child = child_open && panel.child_item == Some(item_index);
         if item["back"] == true {
-            if let Some(items) = panel.pages.pop() {
-                panel.replace_items(items);
-            }
+            panel.close_page();
         } else if let Some(children) = item["children"].as_array() {
             if item["presentation"] == "page" {
-                panel.pages.push(panel.items.clone());
-                panel.replace_items(
-                    std::iter::once(
-                        serde_json::json!({"label": "Back", "icon": "chevron-left", "back": true}),
-                    )
-                    .chain(std::iter::once(serde_json::json!({"separator": true})))
-                    .chain(children.clone())
-                    .collect(),
-                );
+                panel.open_page(children.clone());
                 truncate_panels(menu, panel_index + 1);
             } else if owns_open_child {
                 if toggle {
@@ -1166,7 +1135,8 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// A click on one of a quick row's buttons: it runs that button's command and closes the menu,
+    /// A click on one of a quick row's buttons, on an icon button above the rows (`tools`) or on a
+    /// row's Only: it runs that button's command and closes the menu,
     /// as a click on a row with a command does.
     fn activate_native_sidebar_menu_quick(
         &mut self,
@@ -1202,7 +1172,12 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|menu| menu.panels.get(panel_index))
             .and_then(|panel| panel.items.get(item_index))
-            .and_then(|item| item["quick"].get(button_index))
+            .and_then(|item| {
+                let named = |row: &'static str| item[row].get(button_index);
+                named("quick")
+                    .or_else(|| named("tools"))
+                    .or_else(|| item.get("only"))
+            })
             .cloned()
         else {
             return;
@@ -1459,6 +1434,35 @@ impl GhostexGpuiApp {
         let Some(menu) = app.native_sidebar.menu.as_mut() else {
             return;
         };
+        // On the icon buttons Left and Right move along them. On a row with an Only, Right runs it.
+        let panel_index = menu.panels.len() - 1;
+        let panel = &mut menu.panels[panel_index];
+        if let Some(index) = panel.selected {
+            let has =
+                |part: &str| (panel.items.get(index)).is_some_and(|item| item.get(part).is_some());
+            let tools = has("tools");
+            let only = key == "right" && has("only");
+            let (run, tool) = match key {
+                "left" | "right" if tools => {
+                    panel.move_tool(Some(key == "right"));
+                    (false, 0)
+                }
+                "enter" | "space" if tools => (true, panel.tool),
+                _ => (only, 0),
+            };
+            if run {
+                app.activate_native_sidebar_menu_quick(panel_index, index, tool, window, cx);
+            }
+            if run || tools && matches!(key, "left" | "right") {
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+        let Some(menu) = app.native_sidebar.menu.as_mut() else {
+            return;
+        };
         // The agent account page returns on Escape or Left, like the React launcher.
         let back = menu
             .panels
@@ -1469,14 +1473,27 @@ impl GhostexGpuiApp {
             .cloned();
         match key {
             "escape" => {
-                if let Some(command) = back {
+                // A project list goes back to the menu it opened from.
+                let project_list = (menu.panels.last_mut()).filter(|panel| panel.is_search_page());
+                if let Some(panel) = project_list {
+                    panel.close_page();
+                } else if let Some(command) = back {
                     app.dispatch_native_sidebar_ui(command, cx);
                 } else {
                     app.close_native_sidebar_menu(window, cx);
                 }
             }
+            // In a typed text it is no way back.
+            "left"
+                if menu
+                    .panels
+                    .last()
+                    .is_some_and(|panel| panel.is_typed_into()) => {}
             "left" => {
-                if menu.panels.len() > 1 {
+                let page = menu.panels.last_mut();
+                if page.is_some_and(SidebarMenuPanel::close_page) {
+                    // Back to the menu the page stands in.
+                } else if menu.panels.len() > 1 {
                     let len = menu.panels.len() - 1;
                     truncate_panels(menu, len);
                     // The parent row keeps the keyboard cursor but no longer owns a panel,
@@ -1484,8 +1501,6 @@ impl GhostexGpuiApp {
                     if let Some(panel) = menu.panels.last_mut() {
                         panel.child_item = None;
                     }
-                } else if let Some(items) = menu.panels[0].pages.pop() {
-                    menu.panels[0].replace_items(items);
                 } else if let Some(command) = back {
                     app.dispatch_native_sidebar_ui(command, cx);
                 }

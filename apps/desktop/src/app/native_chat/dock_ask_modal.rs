@@ -172,6 +172,14 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    // An approval's reason line, or the notice its button opened (approval_why.rs).
+    let why = &row["approvalWhy"];
+    if why["notice"].is_object() {
+        body_unscaled += 8.0 + 20.0 + 17.0 + 8.0 + 30.0;
+        body_unscaled += wrapped_lines(&text(&why["notice"], "text"), 6.4, body_col - 24.0) * 17.0;
+    } else if !text(why, "text").is_empty() {
+        body_unscaled += 16.0 + wrapped_lines(&text(why, "text"), 6.4, body_col - 20.0) * 17.0;
+    }
     let what = text(&row["review"], "what");
     if !what.is_empty() {
         body_unscaled += 12.0 + (1.0 + wrapped_lines(&what, 6.8, body_col)) * PROSE_LINE_HEIGHT;
@@ -603,9 +611,97 @@ impl Render for DockAskPanel {
 }
 
 impl NativeChatView {
+    /// Snapshot of an open floating Inbox card window on this chat (`row_key`, `for_agents`,
+    /// `scroll_y`) for reopening at the same spot after a restart. Excludes transient panels
+    /// (Recent history, Being built, Queued prompt, read-only answered cards).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_dock_modal_snapshot(&self) -> Option<(String, bool, f32)> {
+        if self.pane_hidden || self.board.dock_modal_window.is_none() {
+            return None;
+        }
+        let key = self.board.dock_modal.as_ref()?;
+        if key == super::recent_panel::RECENT_HISTORY_KEY
+            || key.starts_with(super::queued_prompt_panel::QUEUED_PANEL_PREFIX)
+            || key.starts_with(super::being_built_panel::BEING_BUILT_PANEL_PREFIX)
+            || key.starts_with(super::resource_modal::RESOURCE_PREFIX)
+        {
+            return None;
+        }
+        // Only reopen cards that are still active in the open Inbox dock (not read-only Recent).
+        let row = self.open_dock_row_of(key)?;
+        if row["readOnly"].is_object() {
+            return None;
+        }
+        let scroll_y = (-f32::from(self.board.dock_modal_scroll.offset().y)).max(0.0);
+        Some((key.clone(), self.board.dock_modal_for_agents, scroll_y))
+    }
+
+    /// Reopens a saved floating Inbox card on this chat ONLY if `row_key` is still open in
+    /// `workDock.rows` or `workDock.statuses.rows` (never pops up answered/withdrawn/snoozed rows).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn restore_dock_modal_snapshot(
+        &mut self,
+        row_key: &str,
+        for_agents: bool,
+        scroll_y: f32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.board.dock_modal.is_some() || self.board.dock_modal_opening {
+            return false;
+        }
+        let Some(row) = self.open_dock_row_of(row_key) else {
+            return false;
+        };
+        if row["readOnly"].is_object() {
+            return false;
+        }
+        self.open_dock_ask_modal_cx(row_key, cx);
+        self.board.dock_modal_for_agents = for_agents;
+        if scroll_y.is_finite() && scroll_y > 0.5 {
+            self.board.dock_modal_restore_scroll_y.set(Some(scroll_y));
+        }
+        true
+    }
+
+    /// Open (unanswered, active) dock row `key` from `workDock.rows` or `workDock.statuses.rows`.
+    #[cfg(not(ghostex_web))]
+    fn open_dock_row_of(&self, key: &str) -> Option<Value> {
+        let dock = &self.snapshot["workDock"];
+        dock["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(dock["statuses"]["rows"].as_array().into_iter().flatten())
+            .find(|row| row["key"].as_str() == Some(key))
+            .cloned()
+    }
+
     /// The row the panel shows, as the dock has it now, or `None` when it has left the dock.
     pub(super) fn dock_ask_row(&self) -> Option<Value> {
         self.dock_row_of(self.board.dock_modal.as_deref()?)
+    }
+
+    /// The key of the Inbox's row for the status, question or to-do `item` (`S12`, `Q61`).
+    pub(super) fn dock_key_of_item(&self, item: &str) -> Option<String> {
+        let dock = &self.snapshot["workDock"];
+        ["rows", "snoozed", "recent", "done"]
+            .into_iter()
+            .flat_map(|list| dock[list].as_array().into_iter().flatten())
+            .chain(dock["statuses"]["rows"].as_array().into_iter().flatten())
+            .find(|row| {
+                [
+                    &row["statusId"],
+                    &row["markUnread"]["statusId"],
+                    &row["tag"],
+                ]
+                .into_iter()
+                .any(|known| {
+                    known
+                        .as_str()
+                        .is_some_and(|known| known.eq_ignore_ascii_case(item))
+                })
+            })
+            .and_then(|row| row["key"].as_str().map(str::to_string))
     }
 
     /// The Inbox's row `key`, whichever of its lists it stands in.
@@ -613,17 +709,17 @@ impl NativeChatView {
         // Snoozed and Recent drawer rows open it too (with legacy "done" fallback), and the
         // Statuses section's to-do style statuses (inbox_statuses.rs).
         let dock = &self.snapshot["workDock"];
-        let recent = dock["recent"]
-            .as_array()
+        // `older` holds what the Inbox's search finds past Recent's day (inbox_search.rs).
+        let recent = ["recent", "older"]
             .into_iter()
-            .flatten()
+            .flat_map(|list| dock[list].as_array().into_iter().flatten())
             .find(|row| row["key"].as_str() == Some(key));
         // A finished row under Recent is drawn gray (work_cards/recent.rs `recent_row_look`), and its
         // card takes the same mark (`dock_row_mark`).
         if let Some(row) = recent.filter(|row| text(row, "kind") == "finished") {
             return Some(super::work_cards::recent_row_look(row));
         }
-        ["rows", "snoozed", "recent", "done"]
+        ["rows", "snoozed", "recent", "done", "older"]
             .into_iter()
             .flat_map(|list| dock[list].as_array().into_iter().flatten())
             .chain(dock["statuses"]["rows"].as_array().into_iter().flatten())
@@ -696,6 +792,18 @@ impl NativeChatView {
         self.open_asked_being_built_panel(cx);
         self.sync_notice_card(cx);
         self.sync_resource_card(cx);
+        #[cfg(not(ghostex_web))]
+        if self.board.dock_modal.is_none()
+            && self.snapshot["workDock"].is_object()
+            && let Some(app) = self.config.app.clone()
+        {
+            let chat = cx.entity();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    app.try_restore_open_chat_dock_card(&chat, cx);
+                });
+            });
+        }
         let Some(key) = self.board.dock_modal.clone() else {
             return;
         };
@@ -792,6 +900,10 @@ impl NativeChatView {
         }
         if self.board.dock_modal.as_deref() != Some(key) {
             self.board.dock_modal_for_agents = false;
+            self.board
+                .dock_modal_scroll
+                .set_offset(gpui::point(px(0.0), px(0.0)));
+            self.board.dock_modal_restore_scroll_y.set(None);
         }
         self.board.dock_modal = Some(key.to_owned());
         self.board.dock_modal_replied = self
@@ -1317,12 +1429,45 @@ impl NativeChatView {
         // Seen, a divider and Reply, or a couple of answers: never wrapped.
         let wraps = buttons.len() > 4;
         let mut frame = CardFrame::new("dock-ask-content", title, band, head)
+            .track_scroll(self.board.dock_modal_scroll.clone())
             .on_text_menu(cx.listener(Self::panel_text_menu))
             .foot(lead, buttons, wraps);
         if has_body {
             frame = frame.body(column);
         }
-        Some(frame.draw(Some(measured), p).into_any_element())
+        let restore_scroll = {
+            let handle = self.board.dock_modal_scroll.clone();
+            let pending = self.board.dock_modal_restore_scroll_y.clone();
+            let chat = cx.weak_entity();
+            gpui::canvas(
+                move |_, _, cx| {
+                    if let Some(target) = pending.get() {
+                        let max_y = f32::from(handle.max_offset().y);
+                        if max_y > 0.5 {
+                            pending.set(None);
+                            let current_y = (-f32::from(handle.offset().y)).max(0.0);
+                            if current_y < 1.0 {
+                                let y = target.min(max_y).max(0.0);
+                                handle.set_offset(gpui::point(px(0.0), px(-y)));
+                                let chat = chat.clone();
+                                cx.defer(move |cx| {
+                                    let _ = chat.update(cx, |_, cx| cx.notify());
+                                });
+                            }
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0()
+        };
+        Some(
+            frame
+                .draw(Some(measured), p)
+                .child(restore_scroll)
+                .into_any_element(),
+        )
     }
 
     /// Quiet neutral availability pill on a Done status card (Q1088 `plain-pill`), cut with an

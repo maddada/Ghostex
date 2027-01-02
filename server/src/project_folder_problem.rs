@@ -294,6 +294,7 @@ fn check(state: &AppState) {
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let mut seen = HashMap::new();
     let mut missing: HashMap<String, String> = HashMap::new();
+    let mut back: HashSet<String> = HashSet::new();
     // What may be read without waking a sleeping disk or hanging on a dead share
     // (project_folder_mounts.rs), what was published last, and the projects a refused terminal
     // asked to be read now.
@@ -349,6 +350,9 @@ fn check(state: &AppState) {
                 continue;
             }
             let path_state = project_path_state(project);
+            if was_missing && path_state == ProjectPathState::Available {
+                back.insert(project_id.to_string());
+            }
             let problem = match path_state {
                 ProjectPathState::Missing | ProjectPathState::NotDirectory => {
                     project_path(project).and_then(|path| path_problem_for(path, true))
@@ -411,6 +415,60 @@ fn check(state: &AppState) {
         );
     }
     mark_sessions(state, &repository, &missing);
+    send_messages_of_folders_back(state, &db, mounts.as_deref(), &back);
+}
+
+/// Sends the messages that failed because their chat's folder was away, once it is back. `back` are
+/// the projects this pass saw come back.
+///
+/// CDXC:Projects 2026-12-31 DECISION: User: "i get error when i tried to prompt a session on a
+/// folder that isn't available cuz my hdd isn't connected pls fix". The message stays in the chat
+/// under a card that names the folder, and goes out by itself when the folder is back. Nothing
+/// reached the agent before, so it can't arrive twice. The limits of a chat that wakes again hold
+/// here too (session_chat_wake_recovery.rs): a message older than a day waits for Retry, and a
+/// closed chat stays closed.
+pub(crate) fn send_messages_of_folders_back(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    mounts: Option<&[crate::project_folder_mounts::Mount]>,
+    back: &HashSet<String>,
+) {
+    let since = (chrono::Utc::now()
+        - chrono::Duration::hours(crate::session_chat_send_wake::STARTUP_SEND_WAKE_MAX_AGE_HOURS))
+    .to_rfc3339();
+    let waiting = db
+        .prepare(
+            "SELECT DISTINCT q.projectId, q.sessionId, COALESCE(NULLIF(s.cwd, ''), p.path)
+             FROM session_chat_queued_prompts q
+             JOIN sessions s ON s.projectId = q.projectId AND s.sessionId = q.sessionId
+             JOIN projects p ON p.projectId = q.projectId
+             WHERE q.state = 'failed' AND q.errorMessage LIKE ?1 AND q.createdAt >= ?2
+               AND s.lifecycleState != 'stopped'",
+        )
+        .and_then(|mut query| {
+            query
+                .query_map(
+                    [crate::session_chat_send_wake::FOLDER_AWAY_ERRORS, &since],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?
+                .collect::<rusqlite::Result<Vec<(String, String, String)>>>()
+        })
+        .unwrap_or_default();
+    let mut sent = false;
+    for (project_id, session_id, folder) in waiting {
+        // The watch's own rule: a network share is read only when it was just mounted.
+        let may_read = back.contains(&project_id)
+            || crate::project_folder_mounts::watch_read(&folder, mounts).0 != WatchRead::Never;
+        if may_read && std::path::Path::new(&folder).is_dir() {
+            sent |= crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready_with_db(
+                state, db, &project_id, &session_id,
+            )
+            .changed();
+        }
+    }
+    if sent {
+        crate::session_chat_queue_runtime::kick_session_chat_queue();
+    }
 }
 
 /// The card on the chat of every session of a project whose folder is missing: the session can't

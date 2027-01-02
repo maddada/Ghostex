@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+mod first_visit;
 mod late_answers;
 #[path = "settings_browser_profiles.rs"]
 mod settings_browser_profiles;
@@ -213,6 +214,7 @@ fn deliver_in_turn(slot: &Slot, payload: Value, cx: &mut App) {
 
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.clone();
+    super::connect_app_demo::offer_to_settings(&state, cx);
     let settings = Rc::new(RefCell::new(story_settings(&state)));
     // With a test gxserver, the page starts on that server's settings so its theme changes line up.
     if let Some(server) = settings_themes::server_settings() {
@@ -334,7 +336,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.defer(move |cx| reply(Err(error), cx));
                     return;
                 }
-                if path != "/api/cloudBoxes" {
+                if late_answers::is_ahead() {
+                    eprintln!("asked ahead: {path} {params}");
+                } else if path != "/api/cloudBoxes" {
                     eprintln!("gxserver rpc: {path} {params}");
                 }
                 if settings_machines::forwards_memory(&host_state, &path) {
@@ -465,6 +469,32 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                // Settings > Background model's button and its line about today's runs.
+                if path == "/api/titleAgentMenu"
+                    && let Some(op @ ("label" | "status")) = params["op"].as_str()
+                {
+                    let activity = json!({ "runsToday": 14 });
+                    let label = json!({
+                        "agent": "claude",
+                        "agentName": "Claude",
+                        "icon": "claude",
+                        "label": "Haiku 4.5 · Low",
+                        "activity": activity.clone(),
+                    });
+                    let answer = if op == "label" {
+                        label
+                    } else {
+                        json!({
+                            "agent": "claude",
+                            "model": "",
+                            "effort": "",
+                            "label": label,
+                            "activity": activity,
+                        })
+                    };
+                    cx.defer(move |cx| reply(Ok(answer), cx));
+                    return;
+                }
                 if path == "/api/boosts" && host_state == "page-boosts" {
                     let result = forward_local_boosts(&params);
                     cx.defer(move |cx| reply(result, cx));
@@ -555,6 +585,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     if let Some(result) = answer {
                         cx.defer(move |cx| reply(result, cx));
                     }
+                    return;
+                }
+                if let Some(answer) = settings_coordinators::made_up(&path, &params) {
+                    cx.defer(move |cx| reply(Ok(answer), cx));
                     return;
                 }
                 let result = match settings_f1::rpc(&host_state, &path, &params) {
@@ -692,9 +726,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             }
             SettingsModalCommand::OpenThemeEditor => eprintln!("open theme editor"),
             SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
-            SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
+            SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Sessions mode"),
             SettingsModalCommand::OpenAccounts => eprintln!("open accounts"),
             SettingsModalCommand::SaveOpenForms(stored) => eprintln!("open forms: {stored:?}"),
+            SettingsModalCommand::SaveListRows(rows) => eprintln!("list rows: {rows:?}"),
         }
     });
     let open_message = match state.as_str() {
@@ -803,6 +838,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "settings"
     };
     let mut request = SettingsOpenRequest::from_open_message(modal_id, &open_message);
+    request.sidebar_workspaces = settings_workspaces::known_to_the_app(&state);
     if state == "pick-color" {
         request.open_color_picker = Some("workspaceBackgroundColor".to_string());
     }
@@ -846,6 +882,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         settings_f2::gxserver_rpc_available(&state) || settings_f1::gxserver_rpc_available(&state)
     };
     request.preview_state = (!state.is_empty()).then(|| state.clone());
+    request.sidebar_accounts = settings_f1::sidebar_accounts(&state);
     request.air = air();
     let (base_width, base_height) = if request.air {
         super::native_modal_kit::simple_settings_base_size()
@@ -860,42 +897,49 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     } else {
         demo.palette
     };
-    let config = SettingsModalConfig {
-        palette,
-        request,
-        sidebar_state: sidebar_state(&settings.borrow()),
-        open_forms: serde_json::Value::Null,
-        devices_page: None,
+    let page = request
+        .gxserver_rpc_available
+        .then(|| request.requested_tab());
+    let (asks, known) = (host.clone(), settings.clone());
+    let open = move |cx: &mut App| {
+        let config = SettingsModalConfig {
+            palette,
+            request,
+            sidebar_state: sidebar_state(&settings.borrow()),
+            open_forms: serde_json::Value::Null,
+            devices_page: None,
+        };
+        let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
+            .parse::<f32>()
+            .unwrap_or(base_width);
+        // `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT=<points>`: taller, so a whole page fits one capture.
+        let height = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT")
+            .parse::<f32>()
+            .unwrap_or(base_height);
+        // The app knows the main computer from its start (`read_settings_rail` in app/updates/mod.rs).
+        // `GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE=1`: Settings opens before that answer.
+        let app_asked = super::env("GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE") != "1";
+        settings_f1::prepare(&state, app_asked);
+        if settings_sync::gxserver_rpc_available()
+            && app_asked
+            && let Ok(status) = settings_sync::rpc("/api/readSettingsSync", &json!({}))
+        {
+            super::settings_modal::fields::primary_line::know_main_computer(&status, cx);
+        }
+        let (window, view) = super::open_settings_dialog_window(
+            width,
+            height,
+            move |window, cx| cx.new(|cx| GpuiSettingsModalWindow::new(config, host, window, cx)),
+            cx,
+        );
+        settings_f2::after_open(window, cx);
+        late_answers::reopen(view.clone(), cx);
+        *slot.borrow_mut() = Some((window, view));
+        for payload in EARLY_PAYLOADS.with(|early| std::mem::take(&mut *early.borrow_mut())) {
+            deliver(&slot, payload, cx);
+        }
     };
-    let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
-        .parse::<f32>()
-        .unwrap_or(base_width);
-    // `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT=<points>`: taller, so a whole page fits one capture.
-    let height = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT")
-        .parse::<f32>()
-        .unwrap_or(base_height);
-    // The app knows the main computer from its start (`read_settings_rail` in app/updates/mod.rs).
-    // `GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE=1`: Settings opens before that answer.
-    let app_asked = super::env("GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE") != "1";
-    settings_f1::prepare(&state, app_asked);
-    if settings_sync::gxserver_rpc_available()
-        && app_asked
-        && let Ok(status) = settings_sync::rpc("/api/readSettingsSync", &json!({}))
-    {
-        super::settings_modal::fields::primary_line::know_main_computer(&status, cx);
-    }
-    let (window, view) = super::open_settings_dialog_window(
-        width,
-        height,
-        move |window, cx| cx.new(|cx| GpuiSettingsModalWindow::new(config, host, window, cx)),
-        cx,
-    );
-    settings_f2::after_open(window, cx);
-    late_answers::reopen(view.clone(), cx);
-    *slot.borrow_mut() = Some((window, view));
-    for payload in EARLY_PAYLOADS.with(|early| std::mem::take(&mut *early.borrow_mut())) {
-        deliver(&slot, payload, cx);
-    }
+    first_visit::ask(page, asks, known, open, cx);
 }
 
 /// `GHOSTEX_NATIVE_MODAL_DEMO_AIR=1`: the state's page as Gx Air's simple settings draw it.

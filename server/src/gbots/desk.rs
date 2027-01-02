@@ -44,16 +44,16 @@ fn short(text: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// A past moment in the desk's words: "14:05" today, "yesterday 14:05", "Mon 14:05" this week,
+/// A past moment in the desk's words: "2:05 PM" today, "yesterday 2:05 PM", "Mon 2:05 PM" this week,
 /// "3 Dec" before.
 fn when(at: DateTime<Local>) -> String {
     let today = Local::now().date_naive();
     let day = at.date_naive();
     let days = (today - day).num_days();
     match days {
-        0 => at.format("%H:%M").to_string(),
-        1 => format!("yesterday {}", at.format("%H:%M")),
-        2..=6 => at.format("%a %H:%M").to_string(),
+        0 => crate::clock_text::moment(&at, "{time}"),
+        1 => crate::clock_text::moment(&at, "yesterday {time}"),
+        2..=6 => crate::clock_text::moment(&at, "%a {time}"),
         _ => at.format("%-d %b").to_string(),
     }
 }
@@ -182,7 +182,7 @@ fn recent(folder: &Path) -> Vec<Value> {
         let date = NaiveDate::parse_from_str(text(&day, "date"), "%Y-%m-%d").ok();
         let lines = day["lines"].as_array().cloned().unwrap_or_default();
         for line in lines.iter().rev().filter_map(Value::as_str) {
-            // `HH:MM · chat title · summary` (memory/log.rs `append_line`).
+            // `1:30 PM · chat title · summary` (memory/log.rs `day`).
             let mut parts = line.splitn(3, " · ");
             let time = parts.next().unwrap_or_default();
             let title = parts.next().unwrap_or_default();

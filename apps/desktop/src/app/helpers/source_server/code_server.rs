@@ -286,6 +286,12 @@ pub(crate) fn source_code_server_runtime_availability(
     if target.component_platform().is_none() && source_code_server_resolve_repo_root().is_ok() {
         return SourceCodeServerRuntimeAvailability::Available;
     }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    if matches!(&target.endpoint, SourceCodeServerRuntimeEndpoint::Local) {
+        return SourceCodeServerRuntimeAvailability::Failed(
+            SourceCodeServerRuntimeFailure::IntelMacUnsupported,
+        );
+    }
     let store = match source_code_server_component_store(Some(target)) {
         Ok(Some(store)) => store,
         Ok(None) => {
@@ -306,11 +312,33 @@ pub(crate) fn source_code_server_runtime_availability(
         }
     };
     let component_platform = source_code_server_component_store_platform(target);
+    // CDXC:CodeEditor 2026-12-30 WHY:
+    // On Windows WSL, `resolve_packaged_source_runtime` (packaged_install.rs) already stopped hashing and gunzipping the 240 MB archive on every launch (CDXC:CodeEditor 2026-10-16) because `install_packaged_source_runtime` verifies it right before unpacking into WSL. Calling `query_current` here still ran that full 240 MB SHA-256 and two gunzip passes on every WSL open; use the marker and file-presence check on WSL and the process-cached check elsewhere.
+    #[cfg(target_os = "windows")]
+    if !native_local && matches!(&target.endpoint, SourceCodeServerRuntimeEndpoint::Local) {
+        return match store.installed_current(SOURCE_CODE_SERVER_COMPONENT_NAME) {
+            Ok(true) => SourceCodeServerRuntimeAvailability::Available,
+            Ok(false) => {
+                let platform = component_store::current_platform().ok();
+                if platform.as_deref().is_some_and(|platform| {
+                    store
+                        .previous_install_for_platform(SOURCE_CODE_SERVER_COMPONENT_NAME, platform)
+                        .is_some()
+                }) {
+                    SourceCodeServerRuntimeAvailability::UpdateRequired
+                } else {
+                    SourceCodeServerRuntimeAvailability::InstallRequired
+                }
+            }
+            Err(_) => SourceCodeServerRuntimeAvailability::Failed(
+                SourceCodeServerRuntimeFailure::InstallOther,
+            ),
+        };
+    }
     let installed = match component_platform.as_deref() {
-        Some(platform) => {
-            store.query_current_for_platform(SOURCE_CODE_SERVER_COMPONENT_NAME, platform)
-        }
-        None => store.query_current(SOURCE_CODE_SERVER_COMPONENT_NAME),
+        Some(platform) => store
+            .query_current_verified_once_for_platform(SOURCE_CODE_SERVER_COMPONENT_NAME, platform),
+        None => store.query_current_verified_once(SOURCE_CODE_SERVER_COMPONENT_NAME),
     };
     match installed {
         Ok(installed) if installed.installed => SourceCodeServerRuntimeAvailability::Available,
@@ -414,7 +442,13 @@ pub(crate) fn source_code_server_resolve_repo_root() -> Result<PathBuf, String> 
         }
     }
     if !configured_root_is_set && let Some(store) = on_demand_component_store()? {
-        let installed = source_code_server_query_local_component(&store)?;
+        let installed = match source_code_server_local_component_platform() {
+            Some(platform) => store.query_current_verified_once_for_platform(
+                SOURCE_CODE_SERVER_COMPONENT_NAME,
+                &platform,
+            )?,
+            None => store.query_current_verified_once(SOURCE_CODE_SERVER_COMPONENT_NAME)?,
+        };
         if installed.installed
             && installed.path.join("out/node/entry.js").is_file()
             && source_code_server_validate_development_payload(&installed.path).is_ok()
@@ -652,8 +686,25 @@ pub(crate) fn source_code_server_node_install_candidates(
 }
 
 pub(crate) fn source_code_server_node_major(node_path: &Path) -> Option<u64> {
-    if !node_path.is_file() {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::SystemTime;
+    type NodeMajorCache = HashMap<(PathBuf, u64, Option<SystemTime>), Option<u64>>;
+    static NODE_MAJOR_CACHE: OnceLock<Mutex<NodeMajorCache>> = OnceLock::new();
+
+    let metadata = fs::metadata(node_path).ok()?;
+    if !metadata.is_file() {
         return None;
+    }
+    let cache_key = (
+        node_path.to_path_buf(),
+        metadata.len(),
+        metadata.modified().ok(),
+    );
+    let cache = NODE_MAJOR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(cached) = guard.get(&cache_key)
+    {
+        return *cached;
     }
     let mut command = crate::app::helpers::gpui_background_command(node_path);
     let output = command
@@ -662,11 +713,20 @@ pub(crate) fn source_code_server_node_major(node_path: &Path) -> Option<u64> {
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    if !output.status.success() {
-        return None;
+    let major = if output.status.success() {
+        String::from_utf8(output.stdout)
+            .ok()
+            .and_then(|version| source_code_server_first_integer(version.trim()))
+    } else {
+        None
+    };
+    // A failure is asked again: what the program was missing may be there by then.
+    if major.is_some()
+        && let Ok(mut guard) = cache.lock()
+    {
+        guard.insert(cache_key, major);
     }
-    let version = String::from_utf8(output.stdout).ok()?;
-    source_code_server_first_integer(version.trim())
+    major
 }
 
 pub(crate) fn source_code_server_first_integer(value: &str) -> Option<u64> {
@@ -799,12 +859,14 @@ impl SourceCodeServerReadiness {
 }
 
 pub(crate) fn source_code_server_readiness_at(port: u16) -> SourceCodeServerReadiness {
+    // CDXC:CodeEditor 2026-12-30 WHY:
+    // On Windows a connection to a loopback port nobody listens on is only refused after the whole timeout (Windows sends its SYN again first), which added over a second to the check before every start. A listener on this computer answers within a few milliseconds.
     let Ok(address) =
         format!("{}:{}", SOURCE_CODE_SERVER_EDITOR_HOST, port).parse::<std::net::SocketAddr>()
     else {
         return SourceCodeServerReadiness::default();
     };
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(1)) else {
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(150)) else {
         return SourceCodeServerReadiness::default();
     };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
@@ -870,13 +932,37 @@ pub(crate) fn source_code_server_wait_until_responsive_at(
     port: u16,
     timeout: Duration,
 ) -> SourceCodeServerReadiness {
+    source_code_server_wait_until_responsive_with_wake(port, timeout, None)
+}
+
+pub(crate) fn source_code_server_wait_until_responsive_with_wake(
+    port: u16,
+    timeout: Duration,
+    wake_rx: Option<std::sync::mpsc::Receiver<()>>,
+) -> SourceCodeServerReadiness {
+    use std::sync::mpsc::RecvTimeoutError;
     let deadline = Instant::now() + timeout;
+    let mut poll_ms = 15u64;
     while Instant::now() < deadline {
         let readiness = source_code_server_readiness_at(port);
         if readiness.is_ready() {
             return readiness;
         }
-        thread::sleep(SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let sleep_for = Duration::from_millis(poll_ms).min(remaining);
+        match wake_rx.as_ref().map(|rx| rx.recv_timeout(sleep_for)) {
+            Some(Ok(())) => {
+                poll_ms = 15;
+                continue;
+            }
+            Some(Err(RecvTimeoutError::Timeout)) => {}
+            // The server's output has ended: nothing wakes this any more, so it pauses by itself.
+            Some(Err(RecvTimeoutError::Disconnected)) | None => thread::sleep(sleep_for),
+        }
+        poll_ms = (poll_ms * 2).min(SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL.as_millis() as u64);
     }
     source_code_server_readiness_at(port)
 }
@@ -893,7 +979,7 @@ pub(crate) fn source_code_server_wait_until_not_responsive(timeout: Duration) ->
         if !source_code_server_health_check() {
             return true;
         }
-        thread::sleep(SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL);
+        thread::sleep(Duration::from_millis(25));
     }
     !source_code_server_health_check()
 }

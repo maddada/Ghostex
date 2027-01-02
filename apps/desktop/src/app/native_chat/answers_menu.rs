@@ -66,7 +66,11 @@ impl NativeChatView {
             .open_main_window(cx)
             .is_none_or(|main| main == window.window_handle());
         // The Inbox for its rows; a card elsewhere keeps to the window or chat it is in.
-        let dock = self.board.dock_bounds.get();
+        let dock = if self.inbox_in_panel() {
+            self.board.panel_bounds.get()
+        } else {
+            self.board.dock_bounds.get()
+        };
         let within = if in_main && dock.contains(&trigger.center()) {
             dock
         } else if in_main && self.bounds.get().size.width > gpui::px(0.0) {

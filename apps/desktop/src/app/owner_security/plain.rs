@@ -196,6 +196,7 @@ pub(crate) fn opens_door(action: &ghostex_gx_protocol::approval::SensitiveAction
             | SensitiveAction::RaiseCloudLimit
             | SensitiveAction::UseCloudBoxes
             | SensitiveAction::AutopilotHeldStep
+            | SensitiveAction::OutsideAppMessage
     )
 }
 

@@ -171,14 +171,14 @@ impl ComputerNames {
             .collect();
     }
 
-    /// A chat deleted here leaves at once; the next answer no longer lists it.
-    pub(crate) fn forget_chat(&mut self, key: &SessionKey) {
+    /// A chat deleted here leaves at once, and is back at once with Undo.
+    pub(crate) fn set_unlisted(&mut self, key: &SessionKey, unlisted: bool) {
         let id = (key.project_id.clone(), key.session_id.clone());
-        if let Some(index) = self.by_session.remove(&id) {
-            self.chats[index].unlisted = true;
-            // Asked for again in full: the list held is no longer the one gxserver named.
-            self.revisions.remove("chats");
+        if let Some(index) = self.by_session.get(&id) {
+            self.chats[*index].unlisted = unlisted;
         }
+        // Asked for again in full: the list held is no longer the one gxserver named.
+        self.revisions.remove("chats");
     }
 }
 

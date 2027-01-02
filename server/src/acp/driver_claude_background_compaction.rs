@@ -30,7 +30,9 @@ use std::fs;
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
-use crate::acp::claude_in_place_compaction::{with_background_running_note, InPlace, Offer};
+use crate::acp::claude_in_place_compaction::{
+    with_background_running_note, InPlace, Kept, Offer, Said,
+};
 use crate::acp::claude_prepared_compaction as rules;
 use crate::acp::claude_prepared_compaction_stream as stream_rules;
 use crate::acp::claude_quick_compact_lease::{
@@ -47,6 +49,10 @@ const SWITCH_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// After a summary failed in the middle of a job, how much further the chat must fill (a share of
 /// the compaction point) before the next try, so a job never pays for one at every step.
 const RETRY_GROWTH: f64 = 0.1;
+/// The same where nothing was written, so nothing paid: the chat had no finished step to end the
+/// summary at. Until 2026-12-30 that waited for [`RETRY_GROWTH`] as well, 37K tokens, which a busy
+/// chat often no longer had before it compacted.
+const NO_CUT_GROWTH: f64 = 0.02;
 
 /// How far towards the size Ghostex compacts a coordinator at its summary is prepared.
 ///
@@ -69,6 +75,11 @@ pub(super) struct BackgroundCompaction {
     /// `completed_turns` when the context size was last read.
     checked_turns: u64,
     preparing: bool,
+    preparing_since: Option<Instant>,
+    /// Ghostex is about to compact this idle chat and wants its summary first ([`prepare_now`]).
+    asked: Asked,
+    /// What the plugin says about the compaction Claude is at, for the chat's label.
+    said: Option<Said>,
     ready: Option<PreparedCopy>,
     /// The cut of the last copy started, so the same stretch is never summarized twice.
     tried_cut: Option<String>,
@@ -96,6 +107,26 @@ pub(super) struct BackgroundCompaction {
     short_copy_disabled: bool,
 }
 
+/// How far a summary asked for by [`prepare_now`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Asked {
+    #[default]
+    No,
+    /// The watcher starts it at its next look.
+    Wanted,
+    /// It was started, so the chat is not asked for another one.
+    Tried,
+}
+
+/// How a chat came through a compaction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Compacted {
+    /// A summary was waiting in place.
+    offered: bool,
+    /// What the plugin said it did.
+    said: Option<Said>,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct PreparedCopy {
     source: String,
@@ -113,6 +144,8 @@ pub(super) struct PreparedCopy {
     in_place_only: bool,
     /// Base summary text extracted outside the session lock (without the running-tasks note).
     summary: Option<String>,
+    /// Kept from an earlier host of this chat ([`take_kept`]).
+    restored: bool,
 }
 
 /// A prepared copy file whose deletion was deferred until after the session state lock is dropped.
@@ -187,15 +220,28 @@ impl BackgroundCompaction {
     /// belongs to the conversation before it. `used` is the size last seen, which stays until the
     /// next reply reports the new one. Any copy file left behind must be deleted after the state
     /// lock is dropped.
-    pub(super) fn compacted(&mut self, used: Option<u64>) -> (bool, Option<CopyToDelete>) {
-        let took_over = self.ready.as_ref().is_some_and(|ready| ready.in_place);
+    pub(super) fn compacted(&mut self, used: Option<u64>) -> (Compacted, Option<CopyToDelete>) {
+        let how = Compacted {
+            offered: self.ready.as_ref().is_some_and(|ready| ready.in_place),
+            said: self.in_place.as_ref().and_then(InPlace::said),
+        };
+        if let Some(in_place) = &self.in_place {
+            in_place.forget_said();
+        }
+        self.said = None;
+        self.asked = Asked::No;
         let stale = drop_ready(self);
         self.compactions += 1;
         self.usage.clear();
         self.tried_cut = None;
         self.retry_at = None;
         self.checked_used = used;
-        (took_over, stale)
+        (how, stale)
+    }
+
+    /// What the chat shows while Claude compacts it.
+    pub(super) fn compacting_label(&self) -> &'static str {
+        (self.said.and_then(Said::label)).unwrap_or("Compacting conversation")
     }
 
     /// A new Claude is about to start. `rewound`: on an earlier message than the summary covers.
@@ -227,8 +273,12 @@ fn coordinator_point() -> Option<u64> {
     if std::env::var(crate::coordinators::COORDINATOR_ROLE_ENV).as_deref() != Ok("coordinator") {
         return None;
     }
-    let settings = crate::agents::claude_idle_compaction::ClaudeCompaction::read();
-    settings.idle_compaction.then_some(settings.min_tokens)
+    let paths = crate::paths::get_gxserver_paths(None);
+    let saved = crate::shared_settings_file::read_shared_settings(&paths);
+    use crate::agents::claude_idle_compaction::{managed_idle_min_tokens, ClaudeCompaction};
+    ClaudeCompaction::from_settings(saved.as_ref())
+        .idle_compaction
+        .then(|| managed_idle_min_tokens(saved.as_ref()))
 }
 
 /// Whether the settings file itself says on, rather than the default: what a Codex chat needs where
@@ -288,6 +338,8 @@ pub(super) fn shut_down(state: &Mutex<ClaudeState>) {
     }
     let (stale, in_place) = {
         let background = &mut lock(state).background;
+        // The summary in place stays for the chat's next host (`InPlace::keep`).
+        background.ready.take_if(|ready| ready.in_place);
         (drop_ready(background), background.in_place.clone())
     };
     if let Some(copy) = stale {
@@ -303,6 +355,7 @@ fn drop_ready(background: &mut BackgroundCompaction) -> Option<CopyToDelete> {
     let ready = background.ready.take()?;
     if let Some(in_place) = background.in_place.as_ref().filter(|_| ready.in_place) {
         in_place.withdraw();
+        in_place.forget(&ready.source);
         None
     } else {
         Some(background.schedule_delete(ready.path, ready.cut))
@@ -339,21 +392,88 @@ pub(super) fn add_plugin(
     Some(in_place.folder().to_path_buf())
 }
 
-/// Says in the host's log how the chat compacted. `offered`: a summary was waiting in place.
-/// `row`: the compaction's own row id. One Claude took over by itself is kept as Quick Compact's
-/// (chat_compactions.rs); a `/compact` that found the summary waiting stays its sender's.
+/// Offers the summary an earlier host of this chat left, for a Claude resumed on `session`: a chat
+/// that was closed, restarted or updated after its summary was written does not wait for, or pay
+/// for, a second one. The plugin still checks that it fits the conversation.
+pub(super) fn take_kept(s: &mut ClaudeState, session: Option<&str>) {
+    let (Some(in_place), Some(session), None) =
+        (&s.background.in_place, session, &s.background.ready)
+    else {
+        return;
+    };
+    let Some(kept) = in_place.kept(session) else {
+        return;
+    };
+    let ready = PreparedCopy {
+        source: kept.offer.session.clone(),
+        copy: String::new(),
+        cut: kept.offer.cut.clone(),
+        path: PathBuf::new(),
+        model: kept.model,
+        effort: kept.effort,
+        after_tokens: kept.after_tokens,
+        tokens_at_cut: kept.tokens_at_cut,
+        in_place: true,
+        in_place_only: true,
+        summary: None,
+        restored: true,
+    };
+    if !suits(s, &ready) {
+        in_place.forget(session);
+        return;
+    }
+    if in_place.offer(&kept.offer).is_ok() {
+        s.background.ready = Some(ready);
+    }
+}
+
+/// The chat was just put on another model or effort: a summary written for the one before is gone
+/// before a `/compact` sent right behind the switch could take it.
+pub(super) fn options_picked(state: &Mutex<ClaudeState>) {
+    let (_, stale) = drop_left_behind(&mut lock(state));
+    if let Some(copy) = stale {
+        copy.delete();
+    }
+}
+
+/// Ghostex is about to compact this idle chat (server/session_idle_compaction_sweep.rs): the
+/// summary is written first, beside the chat, so a message sent meanwhile is answered at once and
+/// the compaction itself takes a moment. `state`: `ready`, `preparing` (`forMs` long so far), or
+/// `none` when this chat compacts the usual way.
+pub(super) fn prepare_now(s: &mut ClaudeState) -> Value {
+    let background = &mut s.background;
+    if background.ready.is_some() {
+        return json!({ "state": "ready" });
+    }
+    let can = !s.working && !s.compacting && s.child_pid != 0 && background.in_place_loaded();
+    if can && !background.preparing && background.asked == Asked::No {
+        background.asked = Asked::Wanted;
+    }
+    if background.preparing || (can && background.asked == Asked::Wanted) {
+        let since = background.preparing_since.filter(|_| background.preparing);
+        let ms = since.map_or(0, |since| since.elapsed().as_millis() as u64);
+        return json!({ "state": "preparing", "forMs": ms });
+    }
+    json!({ "state": "none" })
+}
+
+/// Says in the host's log how the chat compacted. `row`: the compaction's own row id. One Claude
+/// took over by itself is kept as Quick Compact's (chat_compactions.rs); a `/compact` that found
+/// the summary waiting stays its sender's.
 pub(super) fn report_compaction(
-    offered: bool,
+    how: Compacted,
     metadata: &Value,
     target: Option<&crate::acp::child_lifetime::ChildRecordTarget>,
     row: Option<&str>,
 ) {
     let ms = metadata.get("duration_ms").and_then(Value::as_u64);
-    let Some(ms) = ms.filter(|_| offered) else {
+    let Some(ms) = ms.filter(|_| how.offered || how.said.is_some()) else {
         return;
     };
-    // Writing a summary takes many seconds; taking one over takes milliseconds.
-    if ms < 1_500 {
+    // Where the plugin could not say: writing a summary takes many seconds, taking one over
+    // milliseconds.
+    let took_over = (how.said).map_or(ms < 1_500, |said| said == Said::Took);
+    if took_over {
         if metadata.get("trigger").and_then(Value::as_str) == Some("auto") {
             if let (Some(target), Some(row)) = (target, row) {
                 keep_quick(target, vec![row.to_string()], false);
@@ -361,7 +481,11 @@ pub(super) fn report_compaction(
         }
         println!("\r\n[Claude Native] Moved onto the summary prepared in the background, without a restart ({ms} ms).");
     } else {
-        println!("\r\n[Claude Native] The summary prepared in the background did not fit; Claude compacted the usual way ({:.1}s).", ms as f64 / 1000.0);
+        let why = (how.said.and_then(Said::why_written)).unwrap_or("the prepared one did not fit");
+        println!(
+            "\r\n[Claude Native] Claude wrote its own summary ({:.1}s): {why}.",
+            ms as f64 / 1000.0
+        );
     }
     let _ = std::io::stdout().flush();
 }
@@ -396,6 +520,7 @@ pub(super) struct Watcher {
     pub(super) state: Arc<Mutex<ClaudeState>>,
     pub(super) active_transport: Arc<Mutex<Option<Arc<ClaudeTransport>>>>,
     pub(super) shutting_down: Arc<AtomicBool>,
+    pub(super) activity: ClaudeActivityReporter,
 }
 
 /// When the watcher looks at the chat.
@@ -403,6 +528,8 @@ pub(super) struct Watcher {
 enum Look {
     /// A reply just ended.
     Reply,
+    /// Ghostex asked for the summary of this idle chat ([`prepare_now`]).
+    Asked,
     /// Claude is working and its context grew to this size. Only where it can take the summary
     /// over by itself: a chat moved by a restart moves between replies.
     Job(u64),
@@ -417,6 +544,9 @@ pub(super) fn start_watcher(watcher: Watcher) {
         thread::sleep(WATCH_INTERVAL);
         if watcher.shutting_down.load(Ordering::Acquire) {
             return;
+        }
+        if hear_plugin(&mut lock(&watcher.state)) {
+            watcher.activity.sync();
         }
         let (waiting, stale) = drop_left_behind(&mut lock(&watcher.state));
         if let Some(copy) = stale {
@@ -451,7 +581,7 @@ pub(super) fn start_watcher(watcher: Watcher) {
             continue;
         };
         let used = match look {
-            Look::Reply => context.get("totalTokens").and_then(Value::as_u64),
+            Look::Reply | Look::Asked => context.get("totalTokens").and_then(Value::as_u64),
             Look::Job(used) => Some(used),
         };
         let threshold = (context.get("isAutoCompactEnabled") != Some(&Value::Bool(false)))
@@ -468,14 +598,18 @@ pub(super) fn start_watcher(watcher: Watcher) {
         let watcher = watcher.clone();
         thread::spawn(move || {
             let started = Instant::now();
-            let outcome = prepare(
-                &watcher,
-                &start.source,
-                start.model.clone(),
-                start.effort.clone(),
-                start.read_only,
-                start.level,
-            );
+            // Whatever happens in there, a compaction waiting for this summary must hear its end.
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                prepare(
+                    &watcher,
+                    &start.source,
+                    start.model.clone(),
+                    start.effort.clone(),
+                    start.read_only,
+                    start.level,
+                )
+            }))
+            .unwrap_or_else(|_| Err("it ended unexpectedly".to_string()));
             if let Some(line) = finish_summary(&watcher.state, &start, outcome, started.elapsed()) {
                 println!("\r\n[Claude Native] {line}");
                 let _ = std::io::stdout().flush();
@@ -484,12 +618,53 @@ pub(super) fn start_watcher(watcher: Watcher) {
     });
 }
 
+/// Notes what the plugin says about the compaction Claude is at; `true` when that is news.
+fn hear_plugin(s: &mut ClaudeState) -> bool {
+    let in_place = s.background.in_place.as_ref().filter(|_| s.compacting);
+    let said = in_place.and_then(InPlace::said);
+    std::mem::replace(&mut s.background.said, said) != said
+}
+
+/// Whether `ready` was written with the model and effort the chat is on.
+///
+/// CDXC:AgentProviders 2026-12-30 WHY:
+/// One kept from before a restart carries the size limit of its model's context window (`Offer`):
+/// taken over on a model with a smaller one, it could leave the chat too full to go on. So a model
+/// or effort the new Claude is known to run counts at once, and only one not known yet does not
+/// before the first reply. The same model can be named differently after a restart (`opus[1m]`,
+/// `claude-opus-5-6[1m]`), which must not cost the chat its summary.
+fn suits(s: &ClaudeState, ready: &PreparedCopy) -> bool {
+    if s.current_model == ready.model && s.current_effort == ready.effort {
+        return true;
+    }
+    if !ready.restored {
+        return false;
+    }
+    let unknown_yet = s.completed_turns == 0;
+    let model = match (s.current_model.as_deref(), ready.model.as_deref()) {
+        (Some(now), Some(then)) => is_same_model(now, then),
+        (None, _) => unknown_yet,
+        (Some(_), None) => false,
+    };
+    model && (s.current_effort == ready.effort || (s.current_effort.is_none() && unknown_yet))
+}
+
+/// Whether both names mean one model with one context window.
+fn is_same_model(a: &str, b: &str) -> bool {
+    let long = |model: &str| model.trim().to_ascii_lowercase().ends_with("[1m]");
+    let label = |model: &str| {
+        crate::agent_model_catalog::resolve_acp_model("claude", Some(model), None, None)
+            .map(|(_, label, _)| label)
+    };
+    a == b || (long(a) == long(b) && label(a).is_some_and(|name| label(b) == Some(name)))
+}
+
 /// Whether a summary waits in place; one written for another model or effort is dropped.
 fn drop_left_behind(s: &mut ClaudeState) -> (bool, Option<CopyToDelete>) {
     let Some(ready) = s.background.ready.as_ref().filter(|ready| ready.in_place) else {
         return (false, None);
     };
-    let current = s.current_model == ready.model && s.current_effort == ready.effort;
+    let current = suits(s, ready);
     let stale = if !current {
         drop_ready(&mut s.background)
     } else {
@@ -504,12 +679,21 @@ fn next_look(s: &mut ClaudeState) -> Option<Look> {
         return None;
     }
     if !s.working {
-        if !s.pending_requests.is_empty() || s.completed_turns == s.background.checked_turns {
+        if !s.pending_requests.is_empty() {
             return None;
         }
-        s.background.checked_turns = s.completed_turns;
-        return Some(Look::Reply);
+        if s.completed_turns != s.background.checked_turns {
+            s.background.checked_turns = s.completed_turns;
+            return Some(Look::Reply);
+        }
+        let asked = s.background.asked == Asked::Wanted && !s.compacting;
+        if !asked || !s.background.in_place_loaded() {
+            return None;
+        }
+        s.background.asked = Asked::Tried;
+        return Some(Look::Asked);
     }
+    s.background.asked = Asked::No;
     let used = s.usage_used_tokens?;
     if s.compacting
         || !s.background.worth_a_look(used, s.current_model.as_deref())
@@ -547,11 +731,13 @@ fn start_summary(
     background.threshold_model = model.clone();
     let mut stale = None;
     if let Some(used) = used.filter(|_| look == Look::Reply) {
-        // A compaction since the copy was cut leaves the copy behind.
+        // A compaction since the copy was cut leaves the copy behind, and one kept in place is of
+        // no use to a Claude that came back without the plugin.
+        let loaded = background.in_place_loaded();
         if background
             .ready
             .as_ref()
-            .is_some_and(|ready| used < ready.tokens_at_cut)
+            .is_some_and(|ready| used < ready.tokens_at_cut || (ready.in_place && !loaded))
         {
             stale = drop_ready(background);
         }
@@ -565,9 +751,11 @@ fn start_summary(
     }
     let rewinding = s.resume_session_at.is_some() || s.fresh_session_id.is_some();
     let wanted = !rewinding
+        // A compaction that began since the look writes its own.
+        && !s.compacting
         && !s.background.preparing
         && s.background.ready.is_none()
-        && used.is_some_and(|used| s.background.due(used));
+        && used.is_some_and(|used| look == Look::Asked || s.background.due(used));
     if !wanted {
         return (None, stale);
     }
@@ -584,6 +772,11 @@ fn start_summary(
         used,
     };
     s.background.preparing = true;
+    s.background.preparing_since = Some(Instant::now());
+    // A compaction that starts before it is done waits for it.
+    if let Some(in_place) = &s.background.in_place {
+        in_place.preparing(true);
+    }
     (Some(start), stale)
 }
 
@@ -615,14 +808,39 @@ fn finish_summary_locked(
     outcome: Result<Option<PreparedCopy>, String>,
     took: Duration,
 ) -> (Option<String>, Option<CopyToDelete>) {
+    let finished = offer_summary(s, start, outcome, took);
     s.background.preparing = false;
-    if !matches!(&outcome, Ok(Some(_))) {
-        let growth = s.background.threshold.unwrap_or(0) as f64 * RETRY_GROWTH;
+    s.background.preparing_since = None;
+    // Last: a compaction waiting for this goes on now, with the summary if it is in place.
+    if let Some(in_place) = &s.background.in_place {
+        in_place.preparing(false);
+    }
+    finished
+}
+
+/// Offers a finished summary to the chat's Claude, or keeps its copy for a restart.
+fn offer_summary(
+    s: &mut ClaudeState,
+    start: &Start,
+    outcome: Result<Option<PreparedCopy>, String>,
+    took: Duration,
+) -> (Option<String>, Option<CopyToDelete>) {
+    let share = match &outcome {
+        Ok(Some(_)) => None,
+        Ok(None) => Some(NO_CUT_GROWTH),
+        Err(_) => Some(RETRY_GROWTH),
+    };
+    if let Some(share) = share {
+        let growth = s.background.threshold.unwrap_or(0) as f64 * share;
         s.background.retry_at = start.used.map(|used| used + growth as u64);
     }
     let mut ready = match outcome {
         Ok(Some(ready)) => ready,
-        Ok(None) => return (None, None),
+        Ok(None) if s.background.cancelled.load(Ordering::Acquire) => return (None, None),
+        Ok(None) => {
+            let line = "Quick Compact: no finished step to end a new summary at yet; looking again as the chat grows.";
+            return (Some(line.to_string()), None);
+        }
         Err(err) => return (Some(format!("Quick Compact skipped: {err}")), None),
     };
     let still_current = s.native_session_id.as_deref() == Some(start.source.as_str())
@@ -630,8 +848,9 @@ fn finish_summary_locked(
         && s.current_effort == ready.effort
         && s.background.compactions == start.compactions
         && s.background.ready.is_none()
-        // Claude is already writing its own, which this one came too late for.
-        && !s.compacting
+        // Claude is compacting: the plugin waits for this one. Without it Claude writes its own,
+        // which this one came too late for.
+        && (!s.compacting || s.background.in_place_loaded())
         && !s.background.cancelled.load(Ordering::Acquire);
     if !still_current {
         return (
@@ -707,6 +926,22 @@ fn hand_over(background: &BackgroundCompaction, ready: &mut PreparedCopy) -> Opt
     };
     if in_place.offer(&offer).is_ok() {
         ready.in_place = true;
+        // For this chat's next Claude, whose background work will have ended with this one.
+        let kept = Kept {
+            offer: Offer {
+                summary: base_summary.to_string(),
+                ..offer
+            },
+            model: ready.model.clone(),
+            effort: ready.effort.clone(),
+            after_tokens: ready.after_tokens,
+            tokens_at_cut: ready.tokens_at_cut,
+        };
+        if let Err(err) = in_place.keep(&kept) {
+            eprintln!(
+                "[Claude Native] Quick Compact could not keep the summary for a restart: {err}"
+            );
+        }
         return Some(background.schedule_delete(ready.path.clone(), ready.cut.clone()));
     }
     None
@@ -717,7 +952,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Copies the chat at its newest finished row and runs /compact on the copy in its own Claude.
-/// `Ok(None)` when there is nothing to do (no cut, or this stretch was tried already).
+/// `Ok(None)` when there is nothing to do yet (no cut, or this stretch was tried already).
 fn prepare(
     watcher: &Watcher,
     source: &str,
@@ -829,9 +1064,10 @@ fn prepare(
         level,
         &watcher.state,
     )?;
-    if claude_opted_out(&watcher.cwd, &watcher.parsed.profile, &launch.acp_envs)
-        || cancelled.load(Ordering::Acquire)
-    {
+    if claude_opted_out(&watcher.cwd, &watcher.parsed.profile, &launch.acp_envs) {
+        return Err("this account's Claude settings turn background summaries off".to_string());
+    }
+    if cancelled.load(Ordering::Acquire) {
         return Ok(None);
     }
     stream_rules::write_copy_from_plan(&source_path, &copy_path, &plan, &copy)
@@ -862,6 +1098,7 @@ fn prepare(
         in_place: false,
         in_place_only: plan.shortened,
         summary,
+        restored: false,
     }))
 }
 
@@ -1105,8 +1342,7 @@ pub(super) fn apply_before_send(
             return Applied::No;
         };
         let current = s.native_session_id.as_deref() == Some(ready.source.as_str())
-            && s.current_model == ready.model
-            && s.current_effort == ready.effort
+            && suits(&s, &ready)
             && s.resume_session_at.is_none()
             && s.fresh_session_id.is_none();
         if !current || !enabled() {

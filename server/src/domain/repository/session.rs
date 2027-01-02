@@ -708,6 +708,24 @@ impl<'a> DomainRepository<'a> {
         Ok(mapped)
     }
 
+    /// Project id, session id and `updatedAt` of every session changed at or after `since`, newest
+    /// first: what the Library's slow run reads (library/old_files.rs), without hydrating a row.
+    pub(crate) fn sessions_changed_since(
+        &self,
+        since: &str,
+    ) -> DomainResult<Vec<(String, String, String)>> {
+        self.db
+            .prepare_cached(
+                "SELECT projectId, sessionId, updatedAt FROM sessions
+                 WHERE updatedAt >= ?1 ORDER BY updatedAt DESC, sessionId ASC",
+            )
+            .map_err(sql_error)?
+            .query_map([since], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(sql_error)
+    }
+
     /// Full session rows whose `runtimeSettings.<key>` is a JSON object, in `list_sessions`
     /// order: the rows a `session.pointer("/runtimeSettings/<key>").and_then(Value::as_object)`
     /// filter over the whole registry keeps, with the test run in SQLite so only those rows are
@@ -1106,6 +1124,34 @@ impl<'a> DomainRepository<'a> {
         Ok(chats.iter().any(|chat| {
             chat.lifecycle == "running" && chat.agent_id.as_deref().map(str::trim) == Some(agent_id)
         }))
+    }
+
+    /// Cached in-memory keys of OpenCode / Neon Hub sessions from `session_marks`:
+    /// `(running_or_sleeping, all_opencode)`. Lets the OpenCode mirror refresher exit early on
+    /// computers without OpenCode and avoid hydrating non-OpenCode sessions.
+    pub fn opencode_session_keys(
+        &self,
+    ) -> DomainResult<(
+        std::collections::HashSet<(String, String)>,
+        std::collections::HashSet<(String, String)>,
+    )> {
+        let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+        let mut live = std::collections::HashSet::new();
+        let mut all = std::collections::HashSet::new();
+        for chat in chats.iter() {
+            let Some(agent_id) = chat.agent_id.as_deref().map(str::trim) else {
+                continue;
+            };
+            if !crate::opencode_turn_activity::runs_opencode(agent_id) {
+                continue;
+            }
+            let key = (chat.project_id.clone(), chat.session_id.clone());
+            if matches!(chat.lifecycle.as_str(), "running" | "sleeping") {
+                live.insert(key.clone());
+            }
+            all.insert(key);
+        }
+        Ok((live, all))
     }
 
     /// Full session rows whose recorded agent conversation is `agent_session_id`, in `list_sessions` order.

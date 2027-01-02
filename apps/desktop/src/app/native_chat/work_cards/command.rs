@@ -35,10 +35,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
+        let pad_x = dock_row_pad(animate);
         Some(
             self.approval_command_column(key, row, animate, p, cx)?
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
+                .pl(px((pad_x + DOCK_LEAD) * s))
+                .pr(px(pad_x * s))
                 .pb(px(6.0 * s))
                 .into_any_element(),
         )
@@ -240,10 +241,11 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let strip = self.needs_you_command_strip(key, row, true, animate, p, cx)?;
         let s = p.scale;
+        let pad_x = dock_row_pad(animate);
         Some(
             div()
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
+                .pl(px((pad_x + DOCK_LEAD) * s))
+                .pr(px(pad_x * s))
                 .pb(px(6.0 * s))
                 .w_full()
                 .min_w_0()
@@ -266,6 +268,9 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if row["connect"].is_object() {
+            return self.connect_card(key, row, compact, p, cx);
+        }
         let raw_command = text(row, "command");
         let trimmed = raw_command.trim();
         if trimmed.is_empty() {

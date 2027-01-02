@@ -103,11 +103,14 @@ action_kinds! {
     InboxStatuses => "inboxStatuses",
     InboxReview => "inboxReview",
     InboxPings => "inboxPings",
+    // Search in the Inbox opened or closed, `{open}` (extras/inbox_search.rs).
+    InboxSearch => "inboxSearch",
     InboxCatchUp => "inboxCatchUp",
     // An answer given in the Inbox of every project (extras/inbox_catch_up/elsewhere.rs).
     InboxAnswer => "inboxAnswer",
     RunNeedsYouCommand => "runNeedsYouCommand",
     StopNeedsYouCommand => "stopNeedsYouCommand",
+    OpenConnectStep => "openConnectStep",
     ShowInChat => "showInChat",
     HideWorkDock => "hideWorkDock",
     ShowWorkDock => "showWorkDock",
@@ -183,6 +186,7 @@ action_kinds! {
     RefreshComposerChrome => "refreshComposerChrome",
     Stash => "stash",
     RestoreReturned => "restoreReturned",
+    BoxAnswersPlaced => "boxAnswersPlaced",
     ApplyReturned => "applyReturned",
     RestoreSubmission => "restoreSubmission",
     EditUnsent => "editUnsent",
@@ -225,6 +229,8 @@ action_kinds! {
     TakeBackQueued => "takeBackQueued",
     Unsend => "unsend",
     SendWaitingNow => "sendWaitingNow",
+    // A message that waits out its Unsend goes to the queue instead (composer/unsend.rs).
+    QueueWaiting => "queueWaiting",
     // A new coordinator's first message card (composer/first_message.rs).
     FirstMessageStart => "firstMessageStart",
     FirstMessageEdit => "firstMessageEdit",
@@ -252,6 +258,7 @@ action_kinds! {
     InlineAnswerText => "inlineAnswerText",
     PreviousQuestion => "previousQuestion",
     JumpToQuestion => "jumpToQuestion",
+    StepPage => "stepPage",
     QuestionForLater => "questionForLater",
     ImportPageAnswers => "importPageAnswers",
     ExportPage => "exportPage",
@@ -283,6 +290,8 @@ action_kinds! {
     AsyncQuestionSend => "asyncQuestionSend",
     AsyncQuestionSkip => "asyncQuestionSkip",
     DismissNotice => "dismissNotice",
+    // An approval card's "Stop asking in this chat" and its notice (`questions/approval_why.rs`).
+    StopAsking => "stopAsking",
     SignInCode => "signInCode",
     NoticePrimary => "noticePrimary",
     NoticeSecondary => "noticeSecondary",
@@ -391,8 +400,6 @@ action_kinds! {
     ToggleSummary => "toggleSummary",
     SetVerbose => "setVerbose",
     SetDetailLevel => "setDetailLevel",
-    // Quiet View (`transcript/quiet_view.rs`): `on` true or false, or null for the default.
-    SetQuietView => "setQuietView",
     Retry => "retry",
     // Retry on the card of a session whose computer is offline (`session/computer.rs`).
     ComputerRetry => "computerRetry",

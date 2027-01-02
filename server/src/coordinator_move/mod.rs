@@ -7,6 +7,10 @@
 
 mod afterwards;
 mod arriving;
+mod code;
+mod crew;
+mod crew_arriving;
+mod crew_leaving;
 mod durable;
 mod http;
 mod leaving;
@@ -19,6 +23,7 @@ mod workers;
 
 use rusqlite::Connection;
 
+pub(crate) use crew::{followers_on_their_way, STAYS_KEY};
 pub(crate) use http::{handle, ENDPOINT};
 pub(crate) use leaving::hold_again;
 pub(crate) use limits::{on_their_way, refused, still_takes_messages};
@@ -80,11 +85,12 @@ pub(crate) fn start_refusal(db: &Connection, key: &Key) -> Result<Option<String>
 fn whereabouts(found: &ledger::Move) -> String {
     use ledger::State;
     let computer = parcel::elsewhere(&found.other).computer;
+    let it = found.called();
     match found.state {
-        State::Received => "This coordinator hasn't arrived here yet.".to_string(),
-        State::Refused => "This coordinator didn't come to this computer.".to_string(),
-        State::Packed | State::Released => format!("This coordinator is moving to {computer}."),
-        _ => format!("This coordinator is on {computer} now. Open it there."),
+        State::Received => format!("This {it} hasn't arrived here yet."),
+        State::Refused => format!("This {it} didn't come to this computer."),
+        State::Packed | State::Released => format!("This {it} is moving to {computer}."),
+        _ => format!("This {it} is on {computer} now. Open it there."),
     }
 }
 
@@ -121,11 +127,13 @@ pub(crate) fn check_removal(
         // The way out when the old computer never comes back is to drop the move
         // (`ledger::refuse_for_good`).
         Some(found) if found.state == ledger::State::Received => Err(refuse(format!(
-            "A coordinator from {} is on its way into this project. Finish that move or drop it first.",
+            "A {} from {} is on its way into this project. Finish that move or drop it first.",
+            found.called(),
             found.other.computer
         ))),
         Some(found) => Err(refuse(format!(
-            "A coordinator here is moving to {}. Wait until the move is done.",
+            "A {} here is moving to {}. Wait until the move is done.",
+            found.called(),
             found.other.computer
         ))),
     }

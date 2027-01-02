@@ -2,7 +2,7 @@
 //! in the app, on a paired phone and in a terminal outside Ghostex. An agent, and a terminal inside
 //! Ghostex, get a sentence saying so. Turning off is open to all.
 
-use super::settings_sync_follow_main::{existing, follow, Computer};
+use super::settings_sync_follow_main::{existing, follow, seen, Computer};
 use super::*;
 use crate::remote_access::{RemotePairedDeviceRecord, RemotePairingRepository};
 use crate::security::SessionRole;
@@ -83,13 +83,17 @@ fn pair_phone(state: &AppState) -> String {
     token
 }
 
-/// One call through the whole HTTP entry, which settles who is calling.
+/// One call through the whole HTTP entry, which settles who is calling. It says that what it
+/// changes was seen (`seen`), which makes no agent the user.
 async fn call(
     state: &Arc<AppState>,
     caller: &Caller,
     path: &str,
-    params: Value,
+    mut params: Value,
 ) -> (StatusCode, Value) {
+    if path != SAVE {
+        params["seen"] = seen(state, path, &params).await;
+    }
     let body = json!({ "protocolVersion": 1, "params": params });
     let mut request = rpc_request(path, &caller.token, body);
     if let Some(pane) = caller.pane {
@@ -108,8 +112,9 @@ async fn call(
 async fn save(computer: &mut Computer, caller: &Caller, patch: Value) -> (StatusCode, Value) {
     let state = computer.state.clone();
     let params = json!({ "action": "updateSettingsPatch", "payload": { "patch": patch } });
-    let (answer, ()) = tokio::join!(call(&state, caller, SAVE, params), computer.app_saves());
-    answer
+    computer
+        .app_saves_during(call(&state, caller, SAVE, params))
+        .await
 }
 
 /// The call is refused, and says both ways that work.
@@ -204,6 +209,43 @@ async fn with_a_main_computer_the_user_turns_sync_on_in_a_saved_setting() {
         &agent,
         save(&mut main, &agent, json!({ SWITCH: true })).await,
     );
+}
+
+/// `ghostex settings set` says at once that the switch stays off, and saves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_switch_stays_off_until_its_changes_were_seen() {
+    let own = |copy: bool| existing(json!({ SWITCH: false, COPY: copy }));
+    let mut main = Computer::new("S1a", own(true)).await;
+    let mut laptop = Computer::new("S2b", own(false)).await;
+    follow(&mut main, &mut laptop).await;
+    let before = main.settings();
+    for user in users(&main.state) {
+        for (patch, more) in [
+            (json!({ SWITCH: true }), false),
+            (json!({ SWITCH: true, "completionSound": "arcade" }), true),
+        ] {
+            let (status, body) = save(&mut main, &user, patch).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{}: {body}", user.name);
+            let message = body["message"].as_str().unwrap_or_default();
+            assert!(message.starts_with("Sync wasn't turned on"), "{message}");
+            assert!(message.contains("Settings > Sync"), "{message}");
+            assert_eq!(message.contains("Nothing in this request"), more);
+            assert_eq!(main.settings(), before, "{}", user.name);
+        }
+        taken(
+            &user,
+            save(&mut main, &user, json!({ SWITCH: false })).await,
+        );
+    }
+    assert!(!syncs(&main, SWITCH).await);
+
+    // Seen and turned on, saving it again starts nothing.
+    let user = the_app(&main.state);
+    let turn_on = json!({ "switches": [SWITCH] });
+    taken(&user, call(&main.state, &user, TURN_ON, turn_on).await);
+    main.app_saves().await;
+    taken(&user, save(&mut main, &user, json!({ SWITCH: true })).await);
+    assert!(syncs(&main, SWITCH).await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -326,6 +368,35 @@ async fn the_user_turns_sync_on_and_picks_the_main_computer_in_the_sync_calls() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_user_picks_the_main_computer_in_gbots_too() {
+    let settings = || existing(json!({ SWITCH: false, "gbotsEnabled": true }));
+    let mut main = Computer::new("S1a", settings()).await;
+    let mut laptop = Computer::new("S2b", settings()).await;
+    follow(&mut main, &mut laptop).await;
+    let pick = |id: &str| json!({ "op": "mainPick", "serverId": id });
+    let picked = async || {
+        let status = main.call("/api/readSettingsSync", json!({})).await;
+        status["primary"]["serverId"].clone()
+    };
+    for agent in agents(&main.state) {
+        refused(
+            &agent,
+            call(&main.state, &agent, "/api/gbots", pick("S2b")).await,
+        );
+        assert_eq!(picked().await, "S1a", "{}", agent.name);
+    }
+    for user in users(&main.state) {
+        for id in ["S2b", "S1a"] {
+            taken(
+                &user,
+                call(&main.state, &user, "/api/gbots", pick(id)).await,
+            );
+            assert_eq!(picked().await, *id, "{}", user.name);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_user_undoes_a_listed_change_that_turned_sync_off() {
     let (main, _laptop) = main_and_laptop().await;
     let shared = format!("primary/setting/{SWITCH}");
@@ -398,7 +469,9 @@ async fn the_user_undoes_an_agents_change_that_turned_sync_off() {
     assert_eq!(main.settings()[SWITCH], json!(false));
 
     let state = main.state.clone();
-    let (answer, ()) = tokio::join!(call(&state, &user, CONTROLS, undo), main.app_saves());
+    let answer = main
+        .app_saves_during(call(&state, &user, CONTROLS, undo))
+        .await;
     taken(&user, answer);
     assert_eq!(main.settings()[SWITCH], json!(true));
 }

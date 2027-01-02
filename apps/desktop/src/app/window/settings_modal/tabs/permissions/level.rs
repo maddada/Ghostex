@@ -23,8 +23,22 @@ impl Point {
     }
 }
 
-fn points(level: PermissionLevel, deletes_checked: bool) -> Vec<(Point, &'static str)> {
+/// What runs and what asks on `level` with the switches of `settings`: a card never says that
+/// something asks which runs, or runs which asks.
+fn points(level: PermissionLevel, settings: &Map<String, Value>) -> Vec<(Point, &'static str)> {
+    let trusts = trust_project_folders_on(settings);
+    let leaves_plan = plan_exit_on(settings);
     match level {
+        PermissionLevel::AskEverything if trusts => vec![
+            (
+                Point::Runs,
+                "Trusts project and worktree folders without asking",
+            ),
+            (
+                Point::Asks,
+                "Asks before edits, file copies, commands and leaving plan mode",
+            ),
+        ],
         PermissionLevel::AskEverything => vec![(
             Point::Asks,
             "Asks before edits, file copies, commands, trusting a new folder and leaving plan mode",
@@ -39,21 +53,40 @@ fn points(level: PermissionLevel, deletes_checked: bool) -> Vec<(Point, &'static
                 "Asks before risky commands, deletes, files outside your project and leaving plan mode",
             ),
         ],
-        PermissionLevel::SkipPermissions => vec![
-            (
-                Point::Runs,
-                "Edits, copies files, runs commands, trusts folders and leaves plan mode without asking",
-            ),
-            if deletes_checked {
-                (Point::Checked, "The supervisor model checks deletes first")
+        PermissionLevel::SkipPermissions => {
+            let runs = match (trusts, leaves_plan) {
+                (true, true) => {
+                    "Edits, copies files, runs commands, trusts folders and leaves plan mode without asking"
+                }
+                (true, false) => {
+                    "Edits, copies files, runs commands and trusts folders without asking"
+                }
+                (false, true) => {
+                    "Edits, copies files, runs commands and leaves plan mode without asking"
+                }
+                (false, false) => "Edits, copies files and runs commands without asking",
+            };
+            let mut points = vec![(Point::Runs, runs)];
+            points.push(if delete_check_on(settings) {
+                (
+                    Point::Checked,
+                    "In Native chats, the supervisor model checks deletes first",
+                )
             } else {
                 (
                     Point::Unchecked,
                     "Deletes are not checked first: you turned that off",
                 )
-            },
-            (Point::Asks, "Pairing, sharing and secrets still ask"),
-        ],
+            });
+            if !trusts {
+                points.push((Point::Asks, "Asks before trusting a new folder"));
+            }
+            if !leaves_plan {
+                points.push((Point::Asks, "Asks before leaving plan mode"));
+            }
+            points.push((Point::Asks, "Pairing, sharing and secrets still ask"));
+            points
+        }
     }
 }
 
@@ -90,18 +123,19 @@ impl PermissionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let values = self.values(cx);
-        let current = computer_level(values.map());
+        // Until another computer said its level, no card is the picked one.
+        let current = (!self.waits(Asked::ReadSettings)).then(|| computer_level(values.map()));
         let cards = PermissionLevel::ALL
             .into_iter()
             .map(|level| {
-                let selected = level == current;
+                let selected = Some(level) == current;
                 // A card that isn't picked says what picking it sets.
-                let deletes_checked = if selected {
-                    delete_check_on(values.map())
+                let points = if selected {
+                    points(level, values.map())
                 } else {
-                    delete_check_on(&level.preset_patch(""))
+                    points(level, &level.preset_patch("picked"))
                 };
-                self.level_card(p, level, selected, deletes_checked, cx)
+                self.level_card(p, level, selected, points, cx)
             })
             .collect::<Vec<_>>();
         let description = match &self.machine_name {
@@ -128,7 +162,6 @@ impl PermissionsTab {
                     .items_stretch()
                     .children(cards),
             )
-            .children(self.raise_elsewhere_card(p))
             .into_any_element()
     }
 
@@ -137,11 +170,10 @@ impl PermissionsTab {
         p: &SettingsPalette,
         level: PermissionLevel,
         selected: bool,
-        deletes_checked: bool,
+        points: Vec<(Point, &'static str)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hover = p.raised_hover;
-        let points = points(level, deletes_checked);
         let description = points
             .iter()
             .map(|(_, text)| ghostex_i18n::tr(text))
@@ -207,27 +239,6 @@ impl PermissionsTab {
             .into_any_element()
     }
 
-    /// Under the cards after a press that would raise another computer's level, which only that
-    /// computer or its paired phone can do.
-    fn raise_elsewhere_card(&self, p: &SettingsPalette) -> Option<AnyElement> {
-        let name = self.machine_name.as_deref()?;
-        if !self.raise_refused || self.machine.is_none() {
-            return None;
-        }
-        Some(
-            NoticeCard::new(
-                "permissions-raise-elsewhere",
-                icon::INFO_CIRCLE,
-                ghostex_i18n::tr_args("Raise it on {computer}", &[("computer", name)]),
-            )
-            .body(ghostex_i18n::tr_args(
-                "To raise the level, open this page on {computer}, or on a phone paired with it, and confirm there that it's you.",
-                &[("computer", name)],
-            ))
-            .render(&settings_notice_colors(p)),
-        )
-    }
-
     /// The closed row with the switches a level sets, each with the chats it counts for.
     pub(super) fn fine_tune_section(
         &mut self,
@@ -236,8 +247,13 @@ impl PermissionsTab {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let values = self.values(cx);
-        let open = searching || self.fine_tune_open;
-        let state = fine_tune_state(values.map());
+        let waits = self.waits(Asked::ReadSettings);
+        let open = (searching || self.fine_tune_open) && !waits;
+        let state = if waits {
+            skeleton(p, quiet(p, "As the level sets it")).into_any_element()
+        } else {
+            quiet(p, fine_tune_state(values.map()))
+        };
         let mut rows = vec![settings_fold_row(
             p,
             FoldRow {
@@ -245,7 +261,7 @@ impl PermissionsTab {
                 label: ghostex_i18n::tr("Fine-tune this level").to_string().into(),
                 open,
                 frame: FoldFrame::SectionRow,
-                trailing: Some(quiet(p, state)),
+                trailing: Some(state),
                 held_open: searching.then_some(OPEN_WHILE_SEARCHING),
             },
             |page: &mut Self, _window, cx| {
@@ -295,16 +311,19 @@ impl PermissionsTab {
             ));
         }
         // An older gxserver may not send it; the row then stays hidden.
-        if let Some(on) = self.autopilot_config()["readOnlyLeavePlan"].as_bool() {
+        let read_only = RowSpec::new("Let read-only helper threads leave plan mode")
+            .hint("Counts while Autopilot answers for you")
+            .description(
+                "Approve a read-only helper's request to stop planning and start changing files.",
+            );
+        let waits = self.waits(Asked::ReadAutopilot);
+        let on = self.autopilot_config()["readOnlyLeavePlan"].as_bool();
+        if waits || on.is_some() {
             rows.push(toggle_field_with(
                 p,
                 "autopilotReadOnlyLeavePlan",
-                RowSpec::new("Let read-only helper threads leave plan mode")
-                    .hint("Counts while Autopilot answers for you")
-                    .description(
-                        "Approve a read-only helper's request to stop planning and start changing files.",
-                    ),
-                on,
+                read_only.coming(waits),
+                on == Some(true),
                 None,
                 |page: &mut Self, checked, _, cx| {
                     page.set_autopilot(json!({ "readOnlyLeavePlan": checked }), cx)
@@ -317,9 +336,9 @@ impl PermissionsTab {
             p,
             DELETE_CHECK_SETTING,
             RowSpec::new("Check delete commands with the supervisor")
-                .hint("Counts for chats on Skip permissions")
+                .hint("Counts for Native chats on Skip permissions")
                 .description(
-                    "On Skip permissions, commands that delete files or data go to the supervisor model first, even while Autopilot is off. If it doesn't approve, the command is blocked and the agent tries another way. Removing your home, system or project folder is always blocked.",
+                    "On Skip permissions, commands that delete files or data go to the supervisor model first, even while Autopilot is off. If it doesn't approve, the command is blocked and the agent tries another way. Removing your home, system or project folder is always blocked. This doesn't cover Terminal-based chats.",
                 ),
             deletes_checked,
             None,
@@ -337,7 +356,7 @@ impl PermissionsTab {
             p,
             PLAN_EXIT_SETTING,
             RowSpec::new("Switch from plan mode to edit mode")
-                .hint("Counts for chats on Skip permissions")
+                .hint("Counts for Native chats on Skip permissions")
                 .description(
                     "Approve an agent's \"Ready to code?\" at once in Native chats on Skip permissions.",
                 ),

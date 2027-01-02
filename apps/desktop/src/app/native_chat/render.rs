@@ -249,7 +249,11 @@ impl NativeChatView {
         let scale = super::appearance::ChatAppearance::current(&self.snapshot).scale;
         let left_bottom =
             super::scroll_bottom::transcript_left_bottom(&self.list, &self.spliced_height, scale);
-        if self.scroll_bottom_drawn.replace(left_bottom) != left_bottom {
+        let away =
+            super::scroll_bottom::transcript_distance_to_end(&self.list, &self.spliced_height)
+                > super::status_row::status_height(scale);
+        let ring = self.status_out_of_sight.replace(away) != away;
+        if self.scroll_bottom_drawn.replace(left_bottom) != left_bottom || ring {
             self.notify_scroll_bottom_changed(cx);
         }
     }
@@ -299,6 +303,7 @@ impl Render for NativeChatView {
         let s = p.scale;
         // Docked, floating or none: decided before anything measures the transcript's width, and
         // before the hold below reads whether the docked column is sliding.
+        self.sync_board_width(&p);
         self.sync_session_details(&p, window, cx);
         self.sync_coordinator_board(&p, window, cx);
         self.sync_window_width(&p, window);
@@ -361,7 +366,8 @@ impl Render for NativeChatView {
             crate::app::helpers::indicator_animation::take_animation_only_render(cx.entity_id());
         // A view shown another session holds no rows for the last one's sent messages
         // (send_watch.rs); a no-op otherwise, since the watch keeps the list in step itself.
-        if self.sync_sent_rows()
+        let sent_changed = self.sync_sent_rows();
+        if (self.sync_status_row() || sent_changed)
             && let Some(host) = &self.transcript_host
         {
             window.render_view_this_frame(host.entity_id());
@@ -379,8 +385,7 @@ impl Render for NativeChatView {
             }
             // The composer is not drawn, so neither is its working card, nor its where pill.
             self.set_where_pill_shows_project(false, cx);
-            overlay.set(indicator_overlay::WORKING_LEAD, None);
-            overlay.set(indicator_overlay::WORKING_TRACK, None);
+            overlay.set(indicator_overlay::JUMP_RING, None);
             overlay.set(indicator_overlay::SEND_TIP, None);
         }
         let composer: StagePart = if !covered {
@@ -399,8 +404,9 @@ impl Render for NativeChatView {
             // (helpers/floating_glass.rs, `frosted_hosting_active`).
             let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
             let jump_down_in_pane = !hosted && rows > 0 && self.scroll_bottom_drawn.get();
-            // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it.
-            let lift_rows = lifted && !jump_down_in_pane;
+            // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it, nor
+            // above the saved copy's pill (saved_copy_line.rs).
+            let lift_rows = lifted && !jump_down_in_pane && !self.snapshot["savedCopy"].is_object();
             // The rows draw their moving parts themselves (`sync_motion_in_place`): no layer.
             let in_place = |key: &'static str, layer: Option<indicator_overlay::Layer>| {
                 let layer = layer.filter(|_| !rows_in_place);

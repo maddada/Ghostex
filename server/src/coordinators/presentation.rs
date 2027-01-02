@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
+use super::left_workers::StandIns;
 use super::records::{list_coordinators, read_coordinator, read_thread, SessionKey, ThreadRecord};
 use super::state::ThreadProgress;
 use crate::domain::DomainRepository;
@@ -62,6 +63,11 @@ fn insert_fields(
             )
             .as_str()),
         );
+        let runtime = raw_session.and_then(|session| session.get("runtimeSettings"));
+        let stays = runtime.and_then(|runtime| runtime.get(crate::coordinator_move::STAYS_KEY));
+        if stays == Some(&json!(true)) {
+            object.insert("staysOnThisComputer".to_string(), json!(true));
+        }
     }
 }
 
@@ -111,6 +117,7 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
         // `None` too) so a concurrent `/api/setMainCoordinator` cannot label two rows main in one
         // snapshot.
         let mut mains_by_project: HashMap<String, Option<SessionKey>> = HashMap::new();
+        let mut stand_ins = StandIns::new(db, repository);
         for session in sessions {
             let key = session_key(session);
             let is_coordinator = read_coordinator(db, &key.0, &key.1)
@@ -157,9 +164,15 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
                 thread.as_ref().map(|thread| (thread, raw)),
                 &generated_at,
             );
+            if let Some(thread) = &thread {
+                stand_ins.place(session, thread);
+            }
             if is_coordinator {
                 super::last_line::insert_last_line(session, repository, &key, raw);
                 super::remote_threads::insert_coordinator_remote_threads(session, db, &key);
+                if is_main {
+                    stand_ins.add_remote(session, &key);
+                }
                 if super::v2_rollout::is_v1_silenced(db, &key) {
                     silence_presentation_coordinator(session);
                 } else {
@@ -223,6 +236,7 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
     } else {
         Some(super::remote_threads::cached_remote_threads_presentation_by_coordinator(db))
     };
+    let mut stand_ins = StandIns::new(db, repository).knowing(&mains);
     for session in sessions {
         let key = session_key(session);
         let thread = threads.get(&(key.0.as_str(), key.1.as_str())).copied();
@@ -257,6 +271,9 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
             thread.map(|thread| (thread, raw)),
             &generated_at,
         );
+        if let Some(thread) = thread {
+            stand_ins.place(session, thread);
+        }
         if is_coordinator {
             super::last_line::insert_last_line(session, repository, &key, raw);
             if let Some(remote_threads) = remote_threads_by_coordinator
@@ -269,6 +286,9 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
                         remote_threads.clone(),
                     );
                 }
+            }
+            if is_main {
+                stand_ins.add_remote(session, &key);
             }
             if super::v2_rollout::is_v1_silenced(db, &key) {
                 silence_presentation_coordinator(session);
@@ -292,6 +312,7 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
 fn silence_presentation_coordinator(session: &mut Value) {
     if let Some(object) = session.as_object_mut() {
         object.insert("pendingQuestionCount".to_string(), Value::from(0));
+        object.remove("pendingNeedsYouCount");
         object.insert("coordinatorV1Silenced".to_string(), Value::Bool(true));
         if let Some(attention) = object.get_mut("attention").and_then(Value::as_object_mut) {
             attention.remove("handoverNeedsYou");
@@ -319,11 +340,21 @@ fn add_coordinator_open_questions(
     raw_session: Option<&Value>,
 ) {
     let lifecycle = session.get("lifecycleState").and_then(Value::as_str);
-    let extra = match lifecycle {
-        Some("running") => unsnoozed_asks,
+    let (extra, extra_needs_you) = match lifecycle {
+        Some("running") => (unsnoozed_asks, 0),
         Some("sleeping") => {
             let (questions, needs_you) = raw_session.map_or((0, 0), sleeping_asks);
-            unsnoozed_asks.saturating_add(questions + needs_you)
+            // Sleeping Native chats already publish their open to-dos in `session_projection`;
+            // avoid double-counting them here (and in `live_activity/runtime.rs`).
+            let extra_needs_you = if raw_session.is_some_and(crate::acp::session_is_non_cli) {
+                0
+            } else {
+                needs_you
+            };
+            (
+                unsnoozed_asks.saturating_add(questions + extra_needs_you),
+                extra_needs_you,
+            )
         }
         _ => return,
     };
@@ -341,6 +372,16 @@ fn add_coordinator_open_questions(
         "pendingQuestionCount".to_string(),
         Value::from(current.saturating_add(extra as u64)),
     );
+    if extra_needs_you > 0 {
+        let current_needs_you = object
+            .get("pendingNeedsYouCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        object.insert(
+            "pendingNeedsYouCount".to_string(),
+            Value::from(current_needs_you.saturating_add(extra_needs_you as u64)),
+        );
+    }
 }
 
 /// Whether the coordinator turn behind `attention` (a finished attention, timed by its
@@ -453,6 +494,10 @@ pub fn insert_coordinator_session_projection(
         thread.as_ref().map(|thread| (thread, Some(raw_session))),
         &now_iso(),
     );
+    let mut stand_ins = StandIns::new(db, repository);
+    if let Some(thread) = &thread {
+        stand_ins.place(presentation_session, thread);
+    }
     if is_coordinator {
         let key = (project_id, session_id);
         super::last_line::insert_last_line(
@@ -462,6 +507,9 @@ pub fn insert_coordinator_session_projection(
             Some(raw_session),
         );
         super::remote_threads::insert_coordinator_remote_threads(presentation_session, db, &key);
+        if is_main {
+            stand_ins.add_remote(presentation_session, &key);
+        }
         if super::v2_rollout::is_v1_silenced(db, &key) {
             silence_presentation_coordinator(presentation_session);
         } else {

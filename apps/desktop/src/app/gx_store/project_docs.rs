@@ -452,11 +452,15 @@ impl GhostexGpuiApp {
                     None => self.gx_document_edit::<SpacesDocument>(document, cx),
                 }
             }
-            ProjectWrite::GroupOrder { group_ids } => {
+            ProjectWrite::GroupOrder { group_ids, placed } => {
                 self.gx_store.project_moves.group_orders += 1;
                 // The same entry point the renderer's own posts reach, so the project order write
                 // has one implementation and not two.
-                let message = json!({ "type": "syncGroupOrder", "groupIds": group_ids });
+                let message = json!({
+                    "type": "syncGroupOrder",
+                    "groupIds": group_ids,
+                    "placedGroupIds": placed,
+                });
                 if !self.gx_store_run_project_order_message(&message, cx) {
                     self.dispatch_native_sidebar_command(message, cx);
                 }

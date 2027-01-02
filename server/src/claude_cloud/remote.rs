@@ -89,6 +89,76 @@ fn get(login: &Login, path: &str) -> Result<Value, String> {
     Err("claude.ai refused the session's Claude login.".to_string())
 }
 
+/// What claude.ai says about the login's way to a GitHub repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RepoAccess {
+    Readable,
+    /// The account has no GitHub connected.
+    NoGithub,
+    /// Claude's GitHub app is not on the repository.
+    NoApp,
+    /// claude.ai did not say.
+    Unknown,
+}
+
+/// A debug build's own answers about repositories, so the connect card can be tried without a
+/// real Claude login.
+fn repo_access_api() -> String {
+    let own = cfg!(debug_assertions).then(|| std::env::var("GHOSTEX_CLAUDE_REPO_ACCESS_URL").ok());
+    own.flatten().unwrap_or_else(|| API.to_string())
+}
+
+/// The question Claude Code asks before `--cloud` clones a repository.
+pub(super) fn repo_access(login: &Login, repo: &str) -> RepoAccess {
+    for token in &login.tokens {
+        let answer = crate::http_agent::agent()
+            .get(format!(
+                "{}/api/oauth/organizations/{}/code/repos/{repo}",
+                repo_access_api(),
+                login.organization
+            ))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("anthropic-version", "2023-06-01")
+            .header("x-organization-uuid", &login.organization)
+            .header("Accept", "application/json")
+            .config()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(20)))
+            .build()
+            .call();
+        let Ok(mut response) = answer else {
+            return RepoAccess::Unknown;
+        };
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_string().unwrap_or_default();
+        match parse_repo_access(status, &body) {
+            // An older token of the same login; the next one may be current.
+            RepoAccess::Unknown if matches!(status, 401 | 403) => continue,
+            access => return access,
+        }
+    }
+    // Every token was refused, as in `get`.
+    crate::accounts::claude_resets::forget_keychain_reads();
+    RepoAccess::Unknown
+}
+
+fn parse_repo_access(status: u16, body: &str) -> RepoAccess {
+    if body.contains("github_not_connected") {
+        return RepoAccess::NoGithub;
+    }
+    if body.contains("github_app_not_installed") {
+        return RepoAccess::NoApp;
+    }
+    let installed = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|answer| answer["status"]["app_installed"].as_bool());
+    match installed {
+        Some(true) if status == 200 => RepoAccess::Readable,
+        Some(false) => RepoAccess::NoApp,
+        _ => RepoAccess::Unknown,
+    }
+}
+
 /// Where the session is, as claude.ai shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RemoteStatus {
@@ -400,6 +470,25 @@ mod tests {
         );
         value["session_status"] = json!("something new");
         assert_eq!(parse_session(&value).status, None);
+    }
+
+    /// A wrong "yes" here could upload work that was never pushed.
+    #[test]
+    fn only_a_clear_yes_reads_a_repository_from_github() {
+        let yes = r#"{"status":{"app_installed":true}}"#;
+        assert_eq!(parse_repo_access(200, yes), RepoAccess::Readable);
+        assert_eq!(parse_repo_access(500, yes), RepoAccess::Unknown);
+        assert_eq!(
+            parse_repo_access(200, r#"{"status":{"app_installed":false}}"#),
+            RepoAccess::NoApp
+        );
+        assert_eq!(
+            parse_repo_access(401, r#"{"error":{"message":"github_not_connected"}}"#),
+            RepoAccess::NoGithub
+        );
+        for (status, body) in [(200, "{}"), (200, "<html>"), (401, ""), (503, "")] {
+            assert_eq!(parse_repo_access(status, body), RepoAccess::Unknown);
+        }
     }
 
     #[test]

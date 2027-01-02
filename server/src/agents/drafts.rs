@@ -452,7 +452,11 @@ pub(crate) fn switch_draft_agent(
     // Not only drafts: a coordinator before Start and an agent that has recorded no prompt switch
     // in place too (CDXC:Drafts 2026-11-21 in agents/no_conversation.rs). Each keeps what it is:
     // a draft stays a draft, the others stay off the Drafts shelf.
-    if !session_has_no_conversation(db, &session) {
+    if !crate::accounts::apart::has_no_conversation(
+        db,
+        &crate::accounts::store::read(db)?,
+        &session,
+    )? {
         return Err(DomainStateError {
             code: "invalidState",
             message:
@@ -590,6 +594,10 @@ pub(crate) fn switch_draft_agent(
         if let Some(value) = params.get(key).filter(|value| !value.is_null()) {
             create_params.insert(key.to_string(), value.clone());
         }
+    }
+    let models_key = crate::coordinators::THREAD_MODELS_KEY;
+    if let Some(models) = session.pointer(&format!("/runtimeSettings/{models_key}")) {
+        create_params.insert(models_key.to_string(), models.clone());
     }
     // CDXC:AgentProviders 2026-09-16 DECISION:
     // User: switching Codex to Claude or Claude to Codex must choose the same account as launching the target agent from the sidebar button.
@@ -1258,7 +1266,7 @@ mod first_activity_tests {
 }
 
 /// The runtime settings a draft's agent owns, gone when the draft gets another agent.
-const DRAFT_AGENT_RUNTIME_KEYS: [&str; 24] = [
+const DRAFT_AGENT_RUNTIME_KEYS: [&str; 26] = [
     "accountId",
     "accountName",
     "accountColor",
@@ -1288,6 +1296,10 @@ const DRAFT_AGENT_RUNTIME_KEYS: [&str; 24] = [
     // The old agent's model: kept, a Claude draft switched to fx without a model started fx
     // with `--model sonnet`. A model picked for the new agent rides `agentModel`.
     crate::agent_model_pins::SESSION_PIN_KEY,
+    // Where a conversation found outside Ghostex lives: kept, the next agent was started
+    // Terminal-based in that folder (GitHub #3522, joined_chat/outside_mark.rs).
+    "externalSession",
+    "externalAgentHome",
 ];
 
 /// The launch settings an agent owns.

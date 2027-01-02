@@ -146,6 +146,54 @@ The computer icons for Manjaro, EndeavourOS, CachyOS, Linux Mint, Pop!_OS, openS
 
 The NixOS logo is the NixOS project's, from <https://brand.nixos.org/logos/nixos-logomark-black-flat-minimal.svg>, licensed CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>); it was made monochrome and scaled.
 
+## Agent logos
+
+The logos of the coding agents (`packages/core-ui/assets/*.svg`, drawn by the desktop app, the web app and the phone). They show which agent a chat runs. Most are their makers' trademarks: those come with brand rules, not with an open-source licence, and Ghostex is not made or endorsed by these companies. Looked up on 1 January 2027; the comparison with each source and the makers' terms in their own words are in the phone app's repository, `third-party/agent-logos/`. A new logo gets a line here.
+
+- `amp-cli.svg` (Amp): Amp's press kit, <https://ampcode.com/press-kit>.
+- `antigravity-cli.svg` (Google Antigravity): Google's Antigravity mark, <https://antigravity.google/>, in one colour.
+- `claude.svg` (Claude): Bootstrap Icons 1.13.2 (MIT, Copyright (c) 2019-2024 The Bootstrap Authors), <https://github.com/twbs/icons/tree/v1.13.2>; Anthropic's trademark.
+- `codex.svg` (Codex): the OpenAI Blossom from gilbarbara/logos at 875d71c (CC0 1.0), <https://github.com/gilbarbara/logos>; OpenAI's trademark.
+- `command-code.svg` (Command Code): the "command" icon of Feather 4.29.2 (MIT, Copyright (c) 2013-2023 Cole Bemis), <https://github.com/feathericons/feather/tree/v4.29.2>.
+- `copilot.svg` (GitHub Copilot): the svgl collection at 69f2cee (MIT, Copyright (c) 2022 Pablo Hdez), <https://github.com/pheralb/svgl>; GitHub's trademark.
+- `cursor-cli.svg` (Cursor): Cursor's brand assets, <https://cursor.com/brand>.
+- `dsh.svg` (DeepSeek): DeepSeek's whale, <https://www.deepseek.com/>; the exact file was not found.
+- `empryo.svg` (Empryo): Empryo's website, <https://empryo.com/>.
+- `factory-droid.svg` (Factory Droid): Factory's website icon, <https://factory.ai/favicon.svg>.
+- `freebuff.svg` (Freebuff): Freebuff's mark, <https://freebuff.com/>, with square corners; the exact file was not found.
+- `fx.svg` (fx): fx's website, <https://fx.sh/>.
+- `grok-build.svg` (Grok): Grok's website icon, <https://grok.com/images/favicon.svg>.
+- `mastra.svg` (Mastra): Mastra's website icon, <https://mastra.ai/favicon/new-brand/icon.svg>.
+- `neon.svg` (Neon): Neon's brand page, <https://neon.com/brand>.
+- `opencode.svg` (OpenCode): OpenCode's brand page, <https://opencode.ai/brand>, in blue.
+- `pi.svg` (Pi): Pi's website, <https://pi.dev/logo.svg>, in one colour.
+- `acp.svg` and `claude-cloud.svg`: Tabler Icons 3.52.0 (MIT, Copyright (c) 2020-2026 Paweł Kuna), <https://github.com/tabler/tabler-icons>.
+- `muse.svg` (Muse Code): Lobe Icons 1.107.0 (MIT, Copyright (c) 2023 LobeHub), <https://github.com/lobehub/lobe-icons>.
+
+Origin not found, so no licence is known for these drawings. Most are not the maker's own logo: `browser.svg`, `codebuddy.svg`, `devin.svg`, `gemini.svg`, `hermes-agent.svg`, `kimi.svg`, `kiro.svg`, `omp.svg`, `openclaude.svg`, `qoder.svg`, `rovo-dev.svg`, `zcode.svg`.
+
+The MIT licence of the collections named above, each with its own copyright line:
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## JetBrains Mono
 
 The JetBrains Mono Regular 2.304 font the browser build bundles (`apps/gpui-web/fonts/JetBrainsMono-Regular.ttf`), and the 13 character bitmaps the desktop app draws theme artwork with in the ASCII style (`ASCII_GLYPHS` in `apps/desktop/src/app/helpers/window_art.rs`, rendered from that font and scaled down), and the digits of JetBrains Mono Bold (as patched by Nerd Fonts) the tray icon draws its badge with (`apps/tray-helper/assets/JetBrainsMonoNerdFont-Bold-Digits.ttf`, a subset holding only 0 to 9). <https://github.com/JetBrains/JetBrainsMono>, SIL Open Font License 1.1:
@@ -345,7 +393,7 @@ The browser component Ghostex downloads is the Chromium Embedded Framework, <htt
 
 ## Ghostex terminal palettes
 
-The Ghostex terminal palettes (Settings > Terminal > Customize the terminal), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
+The Ghostex terminal palettes (Settings > Terminal > Power User Flags), from the theme projects below. The files, their sources and how the adapted ones were written are listed in `.dependencies/theme-presets/README.md`.
 
 ### Catppuccin (Mocha, Macchiato, Frappé, Latte)
 

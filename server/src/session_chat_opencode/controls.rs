@@ -104,7 +104,9 @@ pub(crate) fn model_catalog(client: &Client, info: &Value) -> Result<Value, Doma
 /// thread's own lineup and the one gxserver serves to every thread (`agent_model_lineups.rs`).
 ///
 /// CDXC:AgentProviders 2026-11-07 WHY:
-/// Issue #482: OpenCode Console (`opencode`) and OpenCode Go (`opencode-go`) list 17 models under the same name, so the picker showed identical rows and the pill could not say whether a thread bills per token or uses the Go subscription. A name more than one provider uses gets that provider's own display name (`/api/provider`, asked through `providers` only when such a clash exists, else the provider id): "DeepSeek V4.1 Flash · OpenCode Go". The row label carries it, so the picker rows, the pill and the search all read it on the desktop and the phone alike; a name only one provider uses stays bare.
+/// Issue #482: OpenCode Console (`opencode`) and OpenCode Go (`opencode-go`) list 17 models under the same name, so the picker showed identical rows and the pill could not say whether a thread bills per token or uses the Go subscription. Each name gets its provider's own display name (`/api/provider`, asked through `providers`, else the provider id): "DeepSeek V4.1 Flash · OpenCode Go". The row label carries it, so the picker rows, the pill and the search all read it on the desktop and the phone alike.
+///
+/// CDXC:AgentProviders 2027-01-01 DECISION: the user picked "Also show the provider on every OpenCode model" (GitHub #3632, #3633). Until then only a name two providers share said it.
 ///
 /// CDXC:AgentProviders 2026-12-04 WHY:
 /// GitHub #1165: a new OpenCode chat started on the first model OpenCode lists (its newest, one the user had never picked) and on the middle level of its variants, because no row said which model or level OpenCode itself would use. `default` (the `/api/model/default` answer, the model OpenCode runs when a session names none: its configured `model`, else its own pick) marks that row `default`, and a model whose configured settings name a `reasoningEffort` that is one of its variants gets it as `defaultEffort`. Both are fields the catalog already had, so every client that reads the lineup, older phones included, starts there; the first row and the middle level stay the fallback.
@@ -130,34 +132,16 @@ pub(crate) fn lineup_entry(
             Some((provider, name, label.to_string(), model))
         })
         .collect();
-    let mut providers_of_label: std::collections::HashMap<String, std::collections::HashSet<&str>> =
-        std::collections::HashMap::new();
-    for (provider, _, label, _) in &named {
-        providers_of_label
-            .entry(label.to_lowercase())
-            .or_default()
-            .insert(provider);
-    }
-    let shared = |label: &str| {
-        providers_of_label
-            .get(&label.to_lowercase())
-            .is_some_and(|providers| providers.len() > 1)
-    };
-    let provider_names: std::collections::HashMap<String, String> =
-        if named.iter().any(|(_, _, label, _)| shared(label)) {
-            providers()
-                .and_then(|answer| answer["data"].as_array().cloned())
-                .into_iter()
-                .flatten()
-                .filter_map(|provider| {
-                    let id = provider["id"].as_str()?;
-                    let name = provider["name"].as_str().map(str::trim)?;
-                    (!name.is_empty()).then(|| (id.to_string(), name.to_string()))
-                })
-                .collect()
-        } else {
-            Default::default()
-        };
+    let provider_names: std::collections::HashMap<String, String> = providers()
+        .and_then(|answer| answer["data"].as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|provider| {
+            let id = provider["id"].as_str()?;
+            let name = provider["name"].as_str().map(str::trim)?;
+            (!name.is_empty()).then(|| (id.to_string(), name.to_string()))
+        })
+        .collect();
     let rows: Vec<Value> = named
         .iter()
         .map(|(provider, name, label, model)| {
@@ -167,15 +151,11 @@ pub(crate) fn lineup_entry(
                 .flatten()
                 .filter_map(|v| v["id"].as_str())
                 .collect();
-            let label = if shared(label) {
-                let provider_name = provider_names
-                    .get(*provider)
-                    .map(String::as_str)
-                    .unwrap_or(provider);
-                format!("{label} \u{b7} {provider_name}")
-            } else {
-                label.clone()
-            };
+            let provider_name = provider_names
+                .get(*provider)
+                .map(String::as_str)
+                .unwrap_or(provider);
+            let label = format!("{label} \u{b7} {provider_name}");
             let mut row = json!({"value":format!("{provider}/{name}"),"label":label,"efforts":variants,"contextWindow":model["limit"]["context"]});
             if default_model.is_some_and(|(id, model_id)| id == *provider && model_id == *name) {
                 row["default"] = json!(true);

@@ -125,7 +125,7 @@ ureq = { version = "3.5", features = ["json"] }
 # User chose OpenTunnel as the default built-in tunnel provider, embedded as the Rust library crate
 # behind a pluggable provider trait (server/src/sharing/). Pure Rust (tokio + rustls + ring).
 opentunnel = "0.6.2"
-hyper = { version = "1", features = ["client", "http1"] }
+hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # Native Muse Code speaks MSP through Meta's own Rust SDK; pin the exact Muse Code release it pairs with (acp/driver_muse/).
 muse-code-sdk = "=1.4.25"
@@ -141,6 +141,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha1 = "0.11"
 sha2 = "0.11"
+# Holds a bound, non-listening loopback TCP port for refusing-port unit tests on Linux (`test_home::RefusingPort`); already in Cargo.lock.
+socket2 = "0.6"
 subtle = "2"
 # Unpacks signed component archives in process (server/src/components/mod.rs); already in Cargo.lock.
 tar = "0.4"

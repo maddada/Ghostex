@@ -100,6 +100,7 @@ mod web_commands;
 pub(crate) mod web_transport;
 mod work_links;
 mod work_mode;
+mod worker_resort;
 mod workspace_groups;
 mod workspace_return;
 mod workspaces;
@@ -113,8 +114,8 @@ pub(crate) use create::AskedFrom;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{
     AS_WORDS, InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings,
-    can_sweep, done_words, inbox_answer_can_be_undone, inbox_chat_opened, offered, queued_in,
-    watch_inbox_page,
+    can_sweep, done_words, inbox_answer_can_be_undone, inbox_chat_opened, merge_picks, offered,
+    queued_in, sweep_count, watch_inbox_page,
 };
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{

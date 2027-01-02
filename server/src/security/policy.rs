@@ -140,6 +140,9 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     crate::visual_pages::SEND_PAGE_TO_CLAUDE_ENDPOINT,
     // Settings > Cloud Boxes: a higher daily limit (`makes_owner_clicks` below).
     "/api/cloudBoxes",
+    // Connecting an app outside Ghostex, and all that opens its door: yours alone
+    // (outside_apps/http.rs).
+    crate::outside_apps::OUTSIDE_APPS_ENDPOINT,
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,

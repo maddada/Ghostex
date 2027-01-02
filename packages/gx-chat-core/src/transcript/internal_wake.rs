@@ -9,6 +9,11 @@ use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 use crate::session::appended_notes::{mark_of, without_added_notes};
 use crate::transcript::ghostex_words::{words, Words};
 
+/// The first and last words of what Ghostex writes to a coordinator that left the user's message
+/// without an answer. What the agent says next is that answer.
+pub const STILL_WAITS_OPEN: &str = "Ghostex: the user still waits for your answer to \"";
+pub const STILL_WAITS_END: &str = "If they asked for no answer, reply only `ok`.";
+
 /// Starts of prompts that Quiet View folds and a turn's end reads as Ghostex's, but that keep
 /// their row in the full view: a report and a note are their own cards, a `<ghostex-system>` block
 /// is dropped before it gets here (`session/appended_notes.rs`), and a version update from before
@@ -17,6 +22,7 @@ use crate::transcript::ghostex_words::{words, Words};
 const FOLDED_PREFIXES: &[&str] = &[
     "Ghostex thread report:",
     "Ghostex thread note:",
+    "Ghostex batched ",
     "<ghostex-system>",
     "Ghostex: your instructions were updated from Coordinator ",
 ];
@@ -25,6 +31,17 @@ const FOLDED_PREFIXES: &[&str] = &[
 /// the whole message; otherwise the first starts it, the last ends it (an empty last: one line, whose end varies), and the ones
 /// between stand inside it.
 const NOTICES: &[&[&str]] = &[
+    // What the workers are doing (`server/src/server/coordinator_runtime/scout.rs`).
+    &["Ghostex scout: ", "If nothing needs to change, reply only ok."],
+    // Asked of a worker that stopped without a word (`server/src/coordinators/worker_words.rs`).
+    &[
+        "Ghostex: you stopped without telling your coordinator anything.",
+        "Nobody reads your final message by itself.",
+    ],
+    &[
+        "Ghostex: the time you gave for your wait is over.",
+        "Nobody reads your final message by itself.",
+    ],
     &[
         "Ghostex active pipeline check: open item(s) have no active owner:",
         "close the item, or park/wait it explicitly.",
@@ -79,6 +96,8 @@ const NOTICES: &[&[&str]] = &[
         "any held reports follow.",
     ],
     &["Ghostex: no new output from you for ", "or carry on."],
+    // A turn that left the user's message with only "ok" (server/src/coordinators/stop_guard.rs).
+    &[STILL_WAITS_OPEN, STILL_WAITS_END],
     // What the user answered to an agent's own ask (server/src/cloud_boxes/runs/owner_answer.rs).
     &["Ghostex: the user said yes to \"", ""],
     &["Ghostex: the user said no to \"", ""],
@@ -124,6 +143,7 @@ const NOTICES: &[&[&str]] = &[
         "Ghostex sent this automatically after the usage limit reset. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
         CONTINUE_END,
     ],
+    FULL_CHAT_RETRY,
     ERROR_RETRY,
     ERROR_RETRY_BARE,
     &[
@@ -174,6 +194,12 @@ pub const GO_ON_IN_PROJECT: &str = "Ghostex: this chat is in the project now, an
 
 const ERROR_RETRY: &[&str] = &[
     "Ghostex sent this automatically after a temporary error. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
+    CONTINUE_END,
+];
+/// After Ghostex compacted a chat its agent refused to go on with
+/// (`server/src/accounts/refused_request.rs`).
+const FULL_CHAT_RETRY: &[&str] = &[
+    "Ghostex compacted this chat because it was full and sent this automatically. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
     CONTINUE_END,
 ];
 /// The same until 2026-11-14, when it was also sent after a usage limit.
@@ -286,6 +312,18 @@ pub(crate) fn is_opening_prompt(message: &ChatMessage) -> bool {
 /// SEE-ALSO: `server/src/coordinators/quiet_turn_end.rs` (`is_internal_coordinator_wake_text`).
 pub fn is_internal_coordinator_wake_text(text: &str) -> bool {
     is_drawn_wake_text(text) || read(text.trim()) == Words::Hidden
+}
+
+/// Whether `text` is a reminder the agent set for itself (`ghostex reminder add`), which its chat
+/// draws like a message of the user's.
+/// SEE-ALSO: the sender, `server/src/automations/reminders.rs`.
+pub(crate) fn is_reminder(text: &str) -> bool {
+    text.trim_start()
+        .strip_prefix("Reminder R")
+        .and_then(|rest| rest.split_once(' '))
+        .is_some_and(|(number, rest)| {
+            number.parse::<u32>().is_ok() && rest.starts_with("(you set it on ")
+        })
 }
 
 /// Whether `text`, of a row the chat draws, is one Ghostex wrote: the hidden ones are gone by then

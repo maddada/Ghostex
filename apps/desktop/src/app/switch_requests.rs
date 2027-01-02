@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
             if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &mut toast.action {
                 if !sr.paused {
                     let elapsed = now.saturating_sub(sr.started_at_ms);
-                    sr.remaining_ms = sr.remaining_ms.saturating_sub(elapsed).max(250);
+                    sr.remaining_ms = sr.remaining_ms.saturating_sub(elapsed).max(3_000);
                     sr.paused = true;
                     toast.epoch = next_epoch;
                     changed = true;

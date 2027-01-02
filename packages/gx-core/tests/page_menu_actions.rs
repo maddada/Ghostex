@@ -17,7 +17,9 @@ fn action(kind: PendingActionKind, failure: Option<&str>) -> PendingAction {
         created_at_ms: 0,
         attempts: 0,
         failure: failure.map(str::to_string),
+        still_tried: false,
         waits: None,
+        draft: None,
     }
 }
 
@@ -26,8 +28,8 @@ fn a_page_menu_choice_is_tried_again_and_says_when_it_failed() {
     for (kind, on_its_way, failed) in [
         (
             PendingActionKind::PageDismiss,
-            "Dismissing page",
-            "Page not dismissed",
+            "Discarding page",
+            "Page not discarded",
         ),
         (
             PendingActionKind::PageSnooze,

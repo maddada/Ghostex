@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
   "maxGrowthBytes": 2000000,
-  "notes": "Ceilings use decimal MB (1,000,000 bytes). Mac and x64: set before 15.0.0 from builds with its size cuts (2026-12-27; the small Windows update 2026-12-28). ARM and WSL: about 5% above the published 15.0.0 files, the small Windows update 8%. Android is unchanged since v14.2.0, because the cuts did not touch it. Any release whose download grows by more than maxGrowthBytes over the previous stable release requires a written reason under growthOverrides[version][key] (or '*') or GHOSTEX_RELEASE_SIZE_GROWTH_REASON.",
+  "notes": "Ceilings use decimal MB (1,000,000 bytes). Mac and x64: set before 15.0.0 from builds with its size cuts (2026-12-27; the small Windows update 2026-12-28). ARM and WSL: about 5% above the published 15.0.0 files, the small Windows update 8%. Mac, Linux, Windows and the servers: raised for 15.1.0 from an estimate (2026-12-31), about 12% above 15.0.2 for the servers and 10% for the apps; set them again from the published 15.1.0 files. Android is unchanged since v14.2.0, because the cuts did not touch it. Any release whose download grows by more than maxGrowthBytes over the previous stable release requires a written reason under growthOverrides[version][key] (or '*') or GHOSTEX_RELEASE_SIZE_GROWTH_REASON.",
   "ceilings": {
     "macos-arm64.dmg": {
-      "maxBytes": 88000000,
+      "maxBytes": 89000000,
       "baseline14_2_0Bytes": 99393696
     },
     "macos-arm64-installer.dmg": {
-      "maxBytes": 60000000
+      "maxBytes": 63000000
     },
     "windows-x64.exe": {
-      "maxBytes": 78000000,
+      "maxBytes": 83000000,
       "baseline14_2_0Bytes": 116306200
     },
     "windows-x64-full.nupkg": {
-      "maxBytes": 151000000,
+      "maxBytes": 163000000,
       "baseline14_2_0Bytes": 174741774
     },
     "windows-x64-delta.nupkg": {
@@ -24,11 +24,11 @@
       "checkGrowth": false
     },
     "windows-arm64.exe": {
-      "maxBytes": 71000000,
+      "maxBytes": 75000000,
       "baseline14_2_0Bytes": 100868672
     },
     "windows-arm64-full.nupkg": {
-      "maxBytes": 146000000,
+      "maxBytes": 153000000,
       "baseline14_2_0Bytes": 162125680
     },
     "windows-arm64-delta.nupkg": {
@@ -37,57 +37,57 @@
       "checkGrowth": false
     },
     "linux-deb-x64": {
-      "maxBytes": 90000000,
+      "maxBytes": 97000000,
       "baseline14_2_0Bytes": 112610468
     },
     "linux-deb-arm64": {
-      "maxBytes": 82000000,
+      "maxBytes": 86000000,
       "baseline14_2_0Bytes": 97783984
     },
     "linux-rpm-x64": {
-      "maxBytes": 100000000,
+      "maxBytes": 106000000,
       "baseline14_2_0Bytes": 111377381
     },
     "linux-rpm-arm64": {
-      "maxBytes": 88000000,
+      "maxBytes": 92000000,
       "baseline14_2_0Bytes": 97072609
     },
     "linux-tar-x64": {
-      "maxBytes": 107000000,
+      "maxBytes": 113000000,
       "baseline14_2_0Bytes": 119009014
     },
     "linux-tar-arm64": {
-      "maxBytes": 100000000,
+      "maxBytes": 105000000,
       "baseline14_2_0Bytes": 110525354
     },
     "linux-appimage-x64": {
-      "maxBytes": 126000000,
+      "maxBytes": 134000000,
       "baseline14_2_0Bytes": 141543928
     },
     "linux-appimage-arm64": {
-      "maxBytes": 120000000,
+      "maxBytes": 127000000,
       "baseline14_2_0Bytes": 132307464
     },
     "gxserver-linux-x64.tar.gz": {
-      "maxBytes": 80000000,
+      "maxBytes": 87000000,
       "baseline14_2_0Bytes": 79284318
     },
     "gxserver-linux-x64.tar.xz": {
-      "maxBytes": 53000000
+      "maxBytes": 57000000
     },
     "gxserver-linux-arm64.tar.gz": {
-      "maxBytes": 76000000,
+      "maxBytes": 81000000,
       "baseline14_2_0Bytes": 71863236
     },
     "gxserver-linux-arm64.tar.xz": {
-      "maxBytes": 48000000
+      "maxBytes": 51000000
     },
     "gxserver-wsl-windows-x64.zip": {
-      "maxBytes": 81000000,
+      "maxBytes": 87000000,
       "baseline14_2_0Bytes": 79113315
     },
     "gxserver-wsl-windows-arm64.zip": {
-      "maxBytes": 76000000,
+      "maxBytes": 81000000,
       "baseline14_2_0Bytes": 71762262
     },
     "android.apk": {
@@ -98,5 +98,9 @@
       "maxBytes": 48000000
     }
   },
-  "growthOverrides": {}
+  "growthOverrides": {
+    "15.1.0": {
+      "*": "15.1.0 brings many new features; their compiled code makes the server program and the apps larger."
+    }
+  }
 }

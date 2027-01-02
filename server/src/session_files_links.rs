@@ -231,7 +231,7 @@ async fn chat_names_file(
                     && (Path::new(candidate).is_absolute() || candidate.starts_with('~'))
             })
             // A named path that is itself a link names the link, not the file it points at: that
-            // file counts only when the chat names it too (`linked_target` in chat_file.rs).
+            // file counts only when the chat names it too (`BrowserLinkTarget::Outside` in browser_link.rs).
             .filter(|candidate| {
                 !std::fs::symlink_metadata(crate::project_docs::expanded_chat_file_path(
                     candidate.trim(),
@@ -507,7 +507,7 @@ fn session_lists(
 
 /// The picture files the agent's tool calls opened, as the chat's read tiles name them
 /// (`read_images::image_paths_in_call`).
-fn tool_read_images(messages: &[Value], cwd: Option<&str>) -> Vec<String> {
+pub(crate) fn tool_read_images(messages: &[Value], cwd: Option<&str>) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for message in messages {
         let blocks = message.get("blocks").and_then(Value::as_array);
@@ -639,7 +639,7 @@ fn read_transcript(
 }
 
 /// A relative path made absolute against the session's folder, when the file is there.
-fn absolute_in(cwd: &str, path: &str) -> Option<String> {
+pub(crate) fn absolute_in(cwd: &str, path: &str) -> Option<String> {
     let relative = Path::new(path);
     if relative.is_absolute() || path.starts_with('/') || path.starts_with('~') {
         return None;

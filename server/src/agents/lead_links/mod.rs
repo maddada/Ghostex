@@ -102,9 +102,13 @@ enum LinkCaller {
 
 fn link_caller(caller: &Principal) -> LinkCaller {
     match caller {
-        Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent => {
-            LinkCaller::User
+        Principal::Owner { .. } | Principal::Device { .. } => LinkCaller::User,
+        // A call from a Ghostex pane is that pane's session.
+        Principal::LocalAgent if crate::audit::token_file_names_session() => {
+            crate::server::own_call_card_gate::callers_session(caller)
+                .map_or(LinkCaller::Refused, LinkCaller::Session)
         }
+        Principal::LocalAgent => LinkCaller::User,
         Principal::Session {
             project_id,
             session_id,
@@ -119,18 +123,20 @@ fn link_caller(caller: &Principal) -> LinkCaller {
     }
 }
 
+/// The session `caller` links as, `None` for the user, or why it may not link at all.
+pub(crate) fn linking_session(caller: &Principal) -> Result<Option<SessionKey>, &'static str> {
+    match link_caller(caller) {
+        LinkCaller::User => Ok(None),
+        LinkCaller::Session(key) => Ok(Some(key)),
+        LinkCaller::Peer { .. } | LinkCaller::Refused => Err(NOT_ALLOWED),
+    }
+}
+
 const NOT_ALLOWED: &str = "Only the user, or a session on this computer, can change lead links.";
 
-/// The calling session, when an agent session's own token made the call.
+/// The calling session; `None` for the user and everybody else.
 fn calling_session(caller: &Principal) -> Option<SessionKey> {
-    match caller {
-        Principal::Session {
-            project_id,
-            session_id,
-            ..
-        } => Some((project_id.clone(), session_id.clone())),
-        _ => None,
-    }
+    linking_session(caller).ok().flatten()
 }
 
 fn is_coordinator_or_thread(db: &Connection, key: &SessionKey) -> bool {

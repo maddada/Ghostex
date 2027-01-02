@@ -49,8 +49,12 @@ pub(super) fn reason_post() -> ReasonPost {
                 let issue = gx_rpc_with_timeout(None, "/api/sendFeedback", params, SEND_TIMEOUT)
                     .await
                     .map_err(|error| error.message)?;
+                if issue["waiting"] == true {
+                    let message = issue["message"].as_str().unwrap_or_default();
+                    return Ok(SentReason::Kept(message.to_string()));
+                }
                 match (issue["issueNumber"].as_u64(), issue["issueUrl"].as_str()) {
-                    (Some(number), Some(url)) => Ok(SentReason {
+                    (Some(number), Some(url)) => Ok(SentReason::Posted {
                         number,
                         url: url.to_string(),
                     }),

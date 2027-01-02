@@ -191,6 +191,8 @@ export interface GxserverPresentationProject {
   };
   /** The project is a GBot's folder (published whether GBots are on or off); clients never list it as a project. */
   gbotsProject?: true;
+  /** Only an agent's worker made this folder a project (server/src/agents/worker_folders.rs): clients list it only while it holds a chat of its own. */
+  addedByAgent?: true;
   /** The project is Autopilot's own "Autopilot" project (its supervisor's folder, server/src/autopilot/supervisor.rs); each sidebar hides it once, as if the user had hidden it. Present only when true. */
   autopilotSupervisorProject?: true;
   /** Issues Workflow (formerly Work mode) is on for this project: a Linear key applies, its workspace is signed in to Jira, or `gh` is signed in (server/src/work_mode/project.rs); present only when true. */
@@ -514,6 +516,8 @@ export interface GxserverPresentationSession {
   activity: GxserverPresentationSessionActivity;
   /** Unanswered async questions, independent of working/completion activity. */
   pendingQuestionCount?: number;
+  /** Open Needs you to-dos included in pendingQuestionCount; absent when zero or on older daemons. */
+  pendingNeedsYouCount?: number;
   /** Stuck on a permission prompt or approval card only the user can grant (the red dot); absent when not. */
   awaitingApproval?: boolean;
   /** Everything it waits for the user on is snoozed in the Inbox: clients draw no needs-you dot for it. */
@@ -565,6 +569,8 @@ export interface GxserverPresentationSession {
   startedByCoordinator?: boolean;
   coordinatorProjectId?: GxserverProjectId;
   coordinatorSessionId?: GxserverSessionId;
+  /** That coordinator stands in for the thread's own, closed one (gxserver `coordinators/left_workers.rs`). */
+  coordinatorStandsIn?: boolean;
   coordinatorThreadState?: 'waiting' | 'working' | 'finished' | 'sleeping' | 'closed' | 'done';
   /** The main session this session is a side chat of; side chats are left out of the session lists. */
   sideChatParentSessionId?: string;
@@ -823,6 +829,7 @@ export interface GxserverSidebarWorkspace {
   claudeAccountId?: string;
   claudeAccountIds?: readonly string[];
   codexAccountIds?: readonly string[];
+  grokAccountIds?: readonly string[];
   color: string;
   homeMachineId?: string;
   homeMachineName?: string;

@@ -182,7 +182,10 @@ pub(super) async fn route_control_http(
             })
             .await
         }
-        "/api/draftFeedback" | "/api/sendFeedback" | FEEDBACK_COMMENT_ENDPOINT => {
+        "/api/draftFeedback"
+        | "/api/sendFeedback"
+        | FEEDBACK_COMMENT_ENDPOINT
+        | crate::feedback::FEEDBACK_WAITING_ENDPOINT => {
             handle_feedback_http(
                 state.paths.app_state_dir.clone(),
                 endpoint.path,
@@ -355,6 +358,7 @@ pub(super) async fn route_control_http(
         | "/api/enableSshAccess"
         | "/api/remotePairingCode"
         | "/api/pairedDevices"
+        | "/api/readDevicesShape"
         | "/api/removePairedDevice"
         | "/api/pairDevice"
         | "/api/pairOverSsh"
@@ -394,6 +398,26 @@ pub(super) async fn route_control_http(
         crate::visual_pages::SEND_PAGE_TO_CLAUDE_ENDPOINT => {
             crate::visual_pages::handle_send_page_to_claude_http(
                 &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT => {
+            crate::outside_apps::handle_outside_app_call_http(
+                state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::outside_apps::OUTSIDE_APPS_ENDPOINT => {
+            crate::outside_apps::handle_outside_apps_http(
+                state,
                 &caller,
                 endpoint.path,
                 request_id,
@@ -449,7 +473,9 @@ pub(super) async fn route_control_http(
         }
         path if crate::settings_sync::SETTINGS_SYNC_ENDPOINTS.contains(&path) => {
             let caller_is_user = caller.is_users_own_caller();
-            crate::server::blocking_section(move || {
+            let stops = (path == crate::settings_sync::STOP_ENDPOINT)
+                .then(|| (state.clone(), request_id.clone()));
+            let answer = crate::server::blocking_section(move || {
                 crate::settings_sync::handle_settings_sync_http(
                     &state,
                     caller_is_user,
@@ -458,7 +484,13 @@ pub(super) async fn route_control_http(
                     &body_json,
                 )
             })
-            .await
+            .await;
+            match stops {
+                Some((state, request_id)) => {
+                    crate::settings_sync::once_the_app_has_it(state, request_id, answer).await
+                }
+                None => answer,
+            }
         }
         path if crate::connected_computers::HELD_SEND_ENDPOINTS.contains(&path) => {
             crate::connected_computers::handle_held_sends_http(
@@ -466,6 +498,7 @@ pub(super) async fn route_control_http(
                 endpoint.path,
                 request_id,
                 &body_json,
+                caller.is_users_own_caller(),
             )
         }
         path if crate::connected_computers::CONNECTED_COMPUTER_ENDPOINTS.contains(&path) => {
@@ -499,7 +532,8 @@ pub(super) async fn route_control_http(
         "/api/appUpdateStatus"
         | "/api/appUpdateCheck"
         | "/api/appUpdateInstall"
-        | "/api/appUpdateSetAuto" => {
+        | "/api/appUpdateSetAuto"
+        | "/api/appUpdateReady" => {
             crate::app_update::handle_app_update_http(&state, endpoint.path, request_id, &body_json)
                 .await
         }

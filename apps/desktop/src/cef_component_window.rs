@@ -720,12 +720,15 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
             .ok_or_else(|| "The CEF framework executable has no parent directory.".to_string())?;
         // Run signature verification and signature inspection in parallel so the two `-d` spawns
         // do not serialize behind `--verify --deep --strict`, while caching the running app's own
-        // signature details once per process.
+        // signature details once per process. The verification waits for those: they decide which
+        // certificate it asks for.
         let (verify_result, app_signature_result, cef_signature_result) =
             std::thread::scope(|scope| {
                 let verify = scope.spawn(|| {
+                    let requirement = macos_cef_requirement(&current_app_code_signature_info()?)?;
                     Command::new("/usr/bin/codesign")
                         .args(["--verify", "--deep", "--strict"])
+                        .args(requirement.map(|requirement| format!("-R={requirement}")))
                         .arg(framework)
                         .output()
                         .map_err(|error| {
@@ -751,6 +754,13 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
             });
         let verification = verify_result?;
         if !verification.status.success() {
+            // Another team's component is what this app would download again, so say that instead
+            // of offering a clean copy.
+            if let (Ok(app), Ok(cef)) = (&app_signature_result, &cef_signature_result)
+                && names_another_team(app, cef)
+            {
+                validate_macos_cef_signature(app, cef)?;
+            }
             return Err(CefRuntimeProblem::files_unusable("The downloaded CEF component failed macOS code-signature verification. Retry to download a clean copy.".to_string()));
         }
         let app_signature = app_signature_result?;
@@ -837,8 +847,34 @@ fn parse_macos_code_signature_info(diagnostics: &str) -> Result<MacosCodeSignatu
     })
 }
 
+/// What the CEF framework's certificate has to be, in macOS's requirement language: for an app
+/// signed by a team, one Apple issued to the same team. A build without a team asks for nothing
+/// here (`validate_macos_cef_signature` has its rules).
+#[cfg(any(target_os = "macos", test))]
+fn macos_cef_requirement(app: &MacosCodeSignatureInfo) -> Result<Option<String>, String> {
+    let Some(team) = &app.team_identifier else {
+        return Ok(None);
+    };
+    if team.len() != 10 || !team.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err("Could not read the team Ghostex is signed by.".to_string());
+    }
+    Ok(Some(format!(
+        "anchor apple generic and certificate leaf[subject.OU] = \"{team}\""
+    )))
+}
+
+/// Whether both are signed by a team and the teams differ.
+#[cfg(any(target_os = "macos", test))]
+fn names_another_team(app: &MacosCodeSignatureInfo, cef: &MacosCodeSignatureInfo) -> bool {
+    matches!(
+        (&app.team_identifier, &cef.team_identifier),
+        (Some(app), Some(cef)) if app != cef
+    )
+}
+
 /// Checks that the running app can load a CEF framework that already passed
-/// `codesign --verify --deep --strict`.
+/// `codesign --verify --deep --strict` with `macos_cef_requirement`. It compares only what the two
+/// signatures say about themselves; whose certificate it is, that requirement has settled.
 ///
 /// CDXC:CefRuntime 2026-12-28 WHY:
 /// Certificate-signed builds run with Hardened Runtime library validation and must load only a
@@ -1167,6 +1203,43 @@ TeamIdentifier=not set
         let malformed = parsed_signature("Signature=adhoc\nTeamIdentifier=not set\n");
         assert!(!malformed.is_adhoc);
         assert!(malformed.enforces_library_validation);
+    }
+
+    #[test]
+    fn signed_app_asks_for_its_own_teams_apple_certificate() {
+        assert_eq!(
+            macos_cef_requirement(&parsed_signature(DEV_ID_APP_DIAGNOSTICS)),
+            Ok(Some(
+                "anchor apple generic and certificate leaf[subject.OU] = \"KTKP595G3B\""
+                    .to_string()
+            ))
+        );
+        for no_team in [ADHOC_APP_DIAGNOSTICS, LINKER_SIGNED_ADHOC_DIAGNOSTICS] {
+            assert_eq!(macos_cef_requirement(&parsed_signature(no_team)), Ok(None));
+        }
+        for unreadable in [
+            "KTKP595G3",
+            "KTKP595G3BB",
+            "KTKP5\" or 1",
+            "KTKP595G3\u{e9}",
+        ] {
+            let mut app = parsed_signature(DEV_ID_APP_DIAGNOSTICS);
+            app.team_identifier = Some(unreadable.to_string());
+            assert!(macos_cef_requirement(&app).is_err(), "{unreadable}");
+        }
+    }
+
+    #[test]
+    fn only_a_named_other_team_counts_as_another_team() {
+        let app = parsed_signature(DEV_ID_APP_DIAGNOSTICS);
+        let other = parsed_signature(OTHER_TEAM_CEF_DIAGNOSTICS);
+        assert!(names_another_team(&app, &other));
+        assert!(validate_macos_cef_signature(&app, &other).is_err());
+        let same = parsed_signature(DEV_ID_CEF_DIAGNOSTICS);
+        let no_team = parsed_signature(ADHOC_APP_DIAGNOSTICS);
+        assert!(!names_another_team(&app, &same));
+        assert!(!names_another_team(&app, &no_team));
+        assert!(!names_another_team(&no_team, &other));
     }
 
     #[test]

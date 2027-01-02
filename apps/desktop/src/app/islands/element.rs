@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use ghostex_islands_core::metrics::{HEADER_H, RADIUS};
 use ghostex_islands_core::{
-    Edge, Frame, GhostFrame, IslandFrame, Rect, Size, Tile,
+    ContentId, Edge, Frame, GhostFrame, IslandFrame, Rect, Size, Tile,
     geom::{lerp, smoothstep},
 };
 use gpui::{
@@ -16,6 +16,7 @@ use gpui::{
     Stateful, Styled as _, Window, div, point, prelude::FluentBuilder as _, px, relative, size,
 };
 
+use super::body::Body;
 use super::card::stand_in;
 use super::doorstep::{doorstep, undrawn_keyboard};
 use super::from_sidebar;
@@ -30,6 +31,8 @@ use crate::app::helpers::*;
 
 /// The card under the pointer while an island is dragged.
 const GHOST_RADIUS: f32 = 12.0;
+/// What the corner with the window's own buttons has left of the first of them (caption.rs).
+pub(super) const BEFORE_BUTTONS: f32 = 6.0;
 /// The least an island's bar shrinks to in the overview, so its title can still be read.
 const BAR_LEAST: f32 = 24.0;
 /// How far out a bar begins and ends to turn from a picture of itself into its title: from about
@@ -213,6 +216,17 @@ impl IslandsStage {
         let sliding = self.scene.sliding() || self.scene.resizing();
         let coming = self.coming(&frame, window, cx);
         self.pictures.borrow_mut().begin(sliding, focused, &coming);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let held = self.held.is_some() || self.scene.dragging();
+            let back = !self.scene.in_overview();
+            let mut pictures = self.pictures.borrow_mut();
+            pictures.zoomed(frame.overview, held, back, focused);
+            let body = |id| self.face(id)?.body.as_ref();
+            let scale = self.scene.overview_scale();
+            let slides = self.scene.sliding();
+            pictures.before_the_islands(slides, &coming, scale, body, window, cx);
+        }
         for island in &frame.islands {
             strip = strip.children(self.island(island, &frame, window, cx));
         }
@@ -226,12 +240,21 @@ impl IslandsStage {
         strip = strip.children(far.and_then(|body| doorstep(body, window, cx)));
         let drawn = |page| coming.iter().any(|coming| coming.id == page);
         strip = strip.children(self.undrawn_address(drawn, cx));
+        #[cfg(target_os = "macos")]
         let due = self.pictures.borrow_mut().end();
+        #[cfg(not(target_os = "macos"))]
+        let due = {
+            let scale = self.scene.overview_scale();
+            let due = self.pictures.borrow_mut().end(scale);
+            self.save_pictures_soon(cx);
+            due
+        };
         match due {
             Some(Duration::ZERO) => cx.on_next_frame(window, |_, _, cx| cx.notify()),
             Some(wait) => self.draw_again_in(wait, cx),
             None => {}
         }
+        strip = strip.children(self.pointed_ring());
         if let Some(merge) = frame.merge {
             let ink = Hsla::from(chrome_ink());
             strip = strip.child(
@@ -331,7 +354,7 @@ impl IslandsStage {
                 let look = self.bar_look(tile, cx);
                 let bar = || {
                     let bar = div().w(whole.width).h(whole.height);
-                    self.bar(bar, content.w, tile, window, cx)
+                    self.bar(bar, content.w, false, tile, window, cx)
                         .into_any_element()
                 };
                 let mut pictures = self.pictures.borrow_mut();
@@ -363,7 +386,7 @@ impl IslandsStage {
             // in the overview it is drawn small enough to fit under the bar. A page stands there
             // too, but keeps the island's width: beside its own colour a strip left over would show.
             if !body.stands_on_its_end() {
-                if scale != 1.0 && !body.is_page(cx) {
+                if scale != 1.0 && !self.lies_as_a_page(id, body, cx) {
                     scale = scale.min((rect.h - bar_height).max(0.0) / h.max(1.0));
                 }
                 place = Rect::new(x, bar_height, w * scale, h * scale);
@@ -389,6 +412,10 @@ impl IslandsStage {
             .overflow_hidden()
             .child(at(place).child(view))
         });
+        #[cfg(not(target_os = "macos"))]
+        let view = view.or_else(|| self.picture_without_view(id, island, (slid, bar_height)));
+        // Where not every island is a picture, one without has a card with all it says.
+        let pictured = PICTURED || self.pictures.borrow().has(id);
         let small = self.face(id).filter(|_| PICTURED && scale != 1.0);
         let stand_in = small.and_then(|face| {
             let drawn = self.pictures.borrow().has(id);
@@ -441,21 +468,23 @@ impl IslandsStage {
                         // Before the window's own buttons, for a pane that reaches under them.
                         let under = self.place.caption > 0.0 && rect.y < HEADER_H;
                         let under = match under {
-                            true => rect.right() - self.caption_left(),
+                            true => self.under_caption(rect.right()),
                             false => 0.0,
                         };
-                        let room = (rect.w - past - under.max(0.0)).max(0.0);
+                        let room = (rect.w - past - under).max(0.0);
                         // Its padding keeps a bar wider than a sliver of room, so there the room cuts it.
                         let cut = under > 0.0;
                         let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
                         let bar = bar.left(px(x)).top(px(y)).w(px(room));
-                        let bar = self.bar(bar, room, tile, window, cx);
+                        let touches_top =
+                            island.whole && !island.closing && self.touches_top(tile.id);
+                        let bar = self.bar(bar, room, touches_top, tile, window, cx);
                         let place = Rect::new(slid + past, -1.0, room, bar_height);
                         body.child(match cut {
                             true => at(place).overflow_hidden().child(bar).into_any_element(),
                             false => bar.into_any_element(),
                         })
-                    } else if !PICTURED {
+                    } else if !pictured {
                         // The bar goes as the card comes, which has all it says.
                         let out = smoothstep(0.0, 0.5, frame.overview);
                         let place = at(Rect::new(slid, -1.0, rect.w, rect.h));
@@ -479,14 +508,54 @@ impl IslandsStage {
         Some(self.card(("island", tile.id.0), card, inside))
     }
 
+    #[cfg(target_os = "macos")]
+    fn lies_as_a_page(&self, _: ContentId, body: &Body, cx: &App) -> bool {
+        body.is_page(cx)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn lies_as_a_page(&self, id: ContentId, body: &Body, cx: &App) -> bool {
+        self.pictures.borrow().stands_now(id, body, cx) == super::picture::Stands::AsWide
+    }
+
+    /// In the overview: the picture of a chat that is still being made, where its view will be.
+    #[cfg(not(target_os = "macos"))]
+    fn picture_without_view(
+        &self,
+        id: ContentId,
+        island: &IslandFrame,
+        (left, bar_height): (f32, f32),
+    ) -> Option<Div> {
+        use super::picture::Stands;
+
+        let IslandFrame { rect, scale, .. } = *island;
+        if scale == 1.0 {
+            return None;
+        }
+        let mut pictures = self.pictures.borrow_mut();
+        let room = body_size(island, self.scene.header);
+        let (w, h) = (room.width.as_f32(), room.height.as_f32());
+        let below = (rect.h - bar_height).max(0.0);
+        let (scale, y) = match pictures.stands(id)? {
+            Stands::AtItsEnd => (scale, below - h * scale),
+            Stands::AtItsTop => (scale.min(below / h.max(1.0)), 0.0),
+            Stands::AsWide => (scale, 0.0),
+        };
+        let x = (rect.w - island.content.w * island.scale) * 0.5;
+        let picture = pictures.draw_without_view(id, room, scale)?;
+        let place = Rect::new(left, bar_height - 1.0, rect.w, below);
+        let picture = at(Rect::new(x, y, w * scale, h * scale)).child(picture);
+        Some(at(place).overflow_hidden().child(picture))
+    }
+
     /// The corner a card leaves to the window's buttons where it is under them: the macOS lights, or
     /// the ones Ghostex draws at the right. No window has both.
     fn step(&self, place: Rect, radius: f32) -> Option<(StepCorner, WorkAreaCardNotch)> {
         let (corner, width, bottom) = match self.place.lights {
             Some((right, bottom)) => (StepCorner::Left, right - place.x, bottom),
             None if self.place.caption > 0.0 => {
-                let (left, bottom) = (self.caption_left(), self.scene.header);
-                (StepCorner::Right, place.right() - left, bottom)
+                let width = self.under_caption(place.right());
+                (StepCorner::Right, width, self.scene.header)
             }
             None => return None,
         };
@@ -502,9 +571,17 @@ impl IslandsStage {
         (under && room).then_some((corner, WorkAreaCardNotch { width, height }))
     }
 
-    /// Where the window's own buttons start in the stage.
-    fn caption_left(&self) -> f32 {
-        self.size.width.as_f32() - self.place.margin - self.place.caption
+    /// How far a pane that ends at `right` reaches into the corner with the window's own buttons:
+    /// not at all while it ends in the room before the first of them, where it needs no step. The
+    /// widest pane with a neighbour peeking in ends right at that button, so half a point is let go.
+    fn under_caption(&self, right: f32) -> f32 {
+        let corner = self.size.width.as_f32() - self.place.margin - self.place.caption;
+        let under = right - corner;
+        if under > BEFORE_BUTTONS * self.scale + 0.5 {
+            under
+        } else {
+            0.0
+        }
     }
 
     /// A card on the ground: every island, and what a strip with nothing open has in its place.

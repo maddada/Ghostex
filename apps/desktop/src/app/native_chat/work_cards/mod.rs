@@ -17,13 +17,12 @@
 //! glass (the user's standing rule: no black fills on glass).
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::pills_strip::STRIP_PAD_X;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use super::{
     approval_text, cards, composer, coordinator_board, disclosure_motion, fonts, inbox_blocked,
-    inbox_hold, inbox_pings, inbox_statuses, inter_agent_message, link_words, new_session_welcome,
-    option_menu, pills_strip, recent_panel, rich_markdown, row_click, run_command, state,
-    sticky_section, work_actions, work_cards, working_card,
+    inbox_hold, inbox_pings, inbox_search, inbox_statuses, inter_agent_message, link_words,
+    new_session_welcome, option_menu, pills_strip, recent_panel, rich_markdown, row_click,
+    run_command, state, sticky_section, work_actions, work_cards,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -36,11 +35,13 @@ use serde_json::{Value, json};
 mod card_stack;
 mod command;
 mod computer_row;
+mod connect_card;
 mod dock;
 mod dock_lists;
 mod fold_all;
 mod header;
 mod look;
+mod panel_inbox;
 mod recent;
 mod row;
 mod row_parts;
@@ -48,7 +49,7 @@ mod sizes;
 mod words;
 
 pub(super) use dock::dock_limit;
-pub(super) use dock_lists::{CATCH_UP, DockLists, DockRows, KeptLists, StatusSection};
+pub(super) use dock_lists::{CATCH_UP, DockLists, DockRows, KeptLists, SEARCH, StatusSection};
 pub(super) use header::*;
 pub(crate) use look::dock_row_mark;
 pub(super) use look::*;

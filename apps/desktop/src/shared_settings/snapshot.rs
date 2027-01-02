@@ -70,6 +70,11 @@ impl SharedSidebarSettingsSnapshot {
                 .get(ghostex_i18n::SETTING_KEY)
                 .and_then(Value::as_str),
         );
+        ghostex_i18n::clock::set_from_setting(
+            object
+                .get(ghostex_i18n::clock::SETTING_KEY)
+                .and_then(Value::as_str),
+        );
         Self {
             revision,
             content_hash,

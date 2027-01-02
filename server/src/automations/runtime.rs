@@ -44,13 +44,6 @@ impl Drop for LaunchGuard {
     }
 }
 
-fn is_launching(automation_id: &str) -> bool {
-    launching_automations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .contains(automation_id)
-}
-
 #[derive(Clone)]
 pub struct AutomationRuntime {
     pub(super) auth_token_file: String,
@@ -196,63 +189,49 @@ impl AutomationRuntime {
                 let _ = self.routine_due(&repository, &db, &automation);
                 continue;
             }
-            if has_active_run(&db, &automation.id)? || is_launching(&automation.id) {
-                upsert_run(&db, &skipped_run_record(&db, &automation)?)?;
-                update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
+            // A new interval due during setup is an overlap, unlike a tick that
+            // simply sees a worker still waiting for its first slot.
+            if has_active_run(&db, &automation.id)? {
+                let _ = queue_scheduled_run(self, &repository, &db, &automation, DueRun::Overlap);
                 continue;
             }
-            update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
-            let is_worktree = automation
+            if automation
                 .execution_mode
                 .get("kind")
                 .and_then(Value::as_str)
-                == Some("worktree");
-            if is_worktree {
+                == Some("worktree")
+            {
                 if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    // A second tick can see this same deadline while the worker waits. Leave it
+                    // due until the worker can commit a run, including across server restarts.
                     let Some(guard) = LaunchGuard::claim(&automation.id) else {
                         continue;
                     };
                     let runtime = self.clone();
-                    let automation_id = automation.id.clone();
-                    let permits = launch_permits().clone();
-                    // Run slow worktree creation + setup commands off the scheduler loop so one
-                    // 20-minute worktree setup never freezes other due automations or reminders.
                     handle.spawn(async move {
-                        let _guard = guard;
-                        let Ok(_permit) = permits.acquire_owned().await else {
+                        let Ok(permit) = launch_permits().clone().acquire_owned().await else {
                             return;
                         };
                         let _ = tokio::task::spawn_blocking(move || {
-                            let Ok(db) = open_gxserver_database(&runtime.paths) else {
-                                return;
-                            };
-                            // Re-read from SQLite after waiting for a permit so edits, disables,
-                            // deletes, or manual runs that landed while queued are honored.
-                            let Ok(Some(fresh)) = read_automation_by_id(&db, &automation_id) else {
-                                return;
-                            };
-                            if !fresh.enabled {
-                                return;
-                            }
+                            let _permit = permit;
+                            let _guard = guard;
+                            let db =
+                                open_gxserver_database(&runtime.paths).map_err(internal_error)?;
                             let repository = DomainRepository::new(&db, runtime.server_id.as_str());
-                            if fresh.owner_bot_id.is_some() || fresh.precheck.is_some() {
-                                let _ = runtime.routine_due(&repository, &db, &fresh);
-                                return;
-                            }
-                            if has_active_run(&db, &fresh.id).unwrap_or(true) {
-                                if let Ok(skipped) = skipped_run_record(&db, &fresh) {
-                                    let _ = upsert_run(&db, &skipped);
-                                }
-                                return;
-                            }
-                            let _ = queue_automation_run(&runtime, &repository, &db, &fresh);
+                            queue_scheduled_run(
+                                &runtime,
+                                &repository,
+                                &db,
+                                &automation,
+                                DueRun::Launch,
+                            )
                         })
                         .await;
                     });
                     continue;
                 }
             }
-            let _ = queue_automation_run(self, &repository, &db, &automation);
+            let _ = queue_scheduled_run(self, &repository, &db, &automation, DueRun::Launch);
         }
         Ok(())
     }
@@ -269,14 +248,12 @@ impl AutomationRuntime {
     pub(super) fn spawn_run_watcher(
         &self,
         project_id: String,
-        run_id: String,
+        watch: RunWatch,
         session_project_id: String,
         session_id: String,
         pending_prompt: Option<PendingPrompt>,
     ) {
-        let Some(watch) = RunWatch::claim(&run_id) else {
-            return;
-        };
+        let run_id = watch.0.clone();
         let runtime = self.clone();
         tokio::spawn(async move {
             let _watch = watch;
@@ -567,8 +544,8 @@ static WATCHED_RUNS: std::sync::LazyLock<std::sync::Mutex<std::collections::Hash
 pub(super) struct RunWatch(String);
 
 impl RunWatch {
-    fn claim(run_id: &str) -> Option<Self> {
-        let mut watched = WATCHED_RUNS.lock().ok()?;
+    pub(super) fn claim(run_id: &str) -> Option<Self> {
+        let mut watched = WATCHED_RUNS.lock().unwrap_or_else(|e| e.into_inner());
         watched
             .insert(run_id.to_string())
             .then(|| Self(run_id.to_string()))
@@ -577,16 +554,11 @@ impl RunWatch {
 
 impl Drop for RunWatch {
     fn drop(&mut self) {
-        if let Ok(mut watched) = WATCHED_RUNS.lock() {
-            watched.remove(&self.0);
-        }
+        WATCHED_RUNS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
     }
-}
-
-pub(super) fn is_run_watched(run_id: &str) -> bool {
-    WATCHED_RUNS
-        .lock()
-        .is_ok_and(|watched| watched.contains(run_id))
 }
 
 /*
@@ -628,5 +600,146 @@ impl TurnWatch {
                 false
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod scheduled_worktree_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn fixture(schedule: Value) -> (tempfile::TempDir, AutomationRuntime, String) {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
+        crate::storage::initialize_gxserver_storage(&paths).unwrap();
+        let runtime = AutomationRuntime::new(paths, "S7k", String::new());
+        let db = open_gxserver_database(&runtime.paths).unwrap();
+        let project = DomainRepository::new(&db, "S7k")
+            .create_project(
+                json!({"name":"Test","path":temp.path()})
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap();
+        let project_id = project["projectId"].as_str().unwrap().to_owned();
+        let due = "2020-01-01T00:00:00.000Z";
+        db.execute(
+            "INSERT INTO automations (automationId, projectId, agentId, name, prompt, enabled,
+             scheduleJson, executionModeJson, nextRunAt, createdAt, updatedAt)
+             VALUES (?1, ?2, 'test', 'Test', 'Test', 1, ?3, ?4, ?5, ?5, ?5)",
+            rusqlite::params![
+                format!("test-{}", uuid::Uuid::new_v4()),
+                project_id,
+                schedule.to_string(),
+                json!({"kind":"worktree"}).to_string(),
+                due
+            ],
+        )
+        .unwrap();
+        (temp, runtime, project_id)
+    }
+
+    #[tokio::test]
+    async fn once_reaches_worktree_setup_exactly_once() {
+        let (_temp, runtime, project) =
+            fixture(json!({"kind":"once","runAt":"2020-01-01T00:00:00.000Z"}));
+        let db = open_gxserver_database(&runtime.paths).unwrap();
+        runtime.run_scheduler_tick().unwrap();
+        runtime.run_scheduler_tick().unwrap();
+        // The temporary project has no Git repo, so reaching setup produces a visible failure.
+        for _ in 0..200 {
+            let runs = read_runs_for_project(&db, &project).unwrap();
+            if runs.iter().any(|run| run.status == "needs_attention") {
+                assert_eq!(runs.len(), 1);
+                assert!(read_due_automations(&db).unwrap().is_empty());
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("one-time worktree did not reach setup");
+    }
+
+    #[test]
+    fn restart_before_worker_starts_keeps_interval_due() {
+        let (_temp, runtime, project) = fixture(json!({"kind":"interval","everyMs":3600000}));
+        // A current-thread executor never polls spawned tasks until block_on. Drop the queue.
+        {
+            let executor = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let _entered = executor.enter();
+            runtime.run_scheduler_tick().unwrap();
+        }
+        let db = open_gxserver_database(&runtime.paths).unwrap();
+        assert_eq!(read_due_automations(&db).unwrap().len(), 1);
+        runtime.run_scheduler_tick().unwrap();
+        assert_eq!(read_runs_for_project(&db, &project).unwrap().len(), 1);
+        assert!(read_due_automations(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn edited_deadline_and_pause_overtake_waiting_worker() {
+        let (_temp, runtime, project) = fixture(json!({"kind":"interval","everyMs":3600000}));
+        let db = open_gxserver_database(&runtime.paths).unwrap();
+        let repository = DomainRepository::new(&db, "S7k");
+        let due = read_due_automations(&db).unwrap().pop().unwrap();
+        let mut edited = due.clone();
+        edited.next_run_at = Some("2099-01-01T00:00:00.000Z".to_string());
+        upsert_automation(&db, &edited).unwrap();
+        queue_scheduled_run(&runtime, &repository, &db, &due, DueRun::Launch).unwrap();
+        assert_eq!(
+            read_automation_by_id(&db, &due.id)
+                .unwrap()
+                .unwrap()
+                .next_run_at,
+            edited.next_run_at
+        );
+        edited.enabled = false;
+        edited.next_run_at = None;
+        upsert_automation(&db, &edited).unwrap();
+        queue_scheduled_run(&runtime, &repository, &db, &due, DueRun::Launch).unwrap();
+        assert!(read_runs_for_project(&db, &project).unwrap().is_empty());
+        assert!(
+            !read_automation_by_id(&db, &due.id)
+                .unwrap()
+                .unwrap()
+                .enabled
+        );
+    }
+
+    #[test]
+    fn failed_run_insert_leaves_schedule_due() {
+        let (_temp, runtime, _) = fixture(json!({"kind":"interval","everyMs":3600000}));
+        let db = open_gxserver_database(&runtime.paths).unwrap();
+        let repository = DomainRepository::new(&db, "S7k");
+        let due = read_due_automations(&db).unwrap().pop().unwrap();
+        db.execute_batch(
+            "CREATE TEMP TRIGGER reject_run BEFORE INSERT ON automation_runs
+            BEGIN SELECT RAISE(ABORT, 'test insert failure'); END;",
+        )
+        .unwrap();
+        assert!(queue_scheduled_run(&runtime, &repository, &db, &due, DueRun::Launch).is_err());
+        assert_eq!(read_due_automations(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn recovery_leaves_live_setup_alone_but_records_overlap() {
+        let (_temp, runtime, project) = fixture(json!({"kind":"interval","everyMs":3600000}));
+        let db = open_gxserver_database(&runtime.paths).unwrap();
+        let due = read_due_automations(&db).unwrap().pop().unwrap();
+        let run = create_run_record(&due, "queued", None);
+        let watch = RunWatch::claim(&run.id).unwrap();
+        upsert_run(&db, &run).unwrap();
+        runtime.run_scheduler_tick().unwrap();
+        assert_eq!(read_run(&db, &project, &run.id).unwrap().status, "queued");
+        let runs = read_runs_for_project(&db, &project).unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(runs.iter().any(|r| r.status == "skipped"));
+        drop(watch);
+        runtime.run_scheduler_tick().unwrap();
+        assert_eq!(
+            read_run(&db, &project, &run.id).unwrap().status,
+            "needs_attention"
+        );
     }
 }

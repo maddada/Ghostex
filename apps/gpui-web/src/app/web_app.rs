@@ -119,10 +119,10 @@ pub(crate) struct GhostexGpuiApp {
     /// `storage_open` (`web_host/storage.rs`).
     pub(crate) storage_takeover: Option<Entity<crate::app::native_storage::StoragePage>>,
     pub(crate) storage_open: bool,
-    /// The Media Gen page (the desktop's `app/native_media_gen/`), drawn in the work area while
-    /// `media_gen_open` (`web_host/media_gen.rs`).
-    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
-    pub(crate) media_gen_open: bool,
+    /// The Library (the desktop's `app/native_library/`), drawn in the work area while
+    /// `library_open` says so, and whether with Media Gen on (`web_host/library.rs`).
+    pub(crate) library_takeover: Option<Entity<crate::app::native_library::LibraryPage>>,
+    pub(crate) library_open: Option<bool>,
     /// The Achievements page (the desktop's `app/native_achievements/`), drawn in the work area
     /// while `achievements_open` (`web_host/achievements.rs`).
     pub(crate) achievements_takeover:
@@ -218,8 +218,8 @@ impl GhostexGpuiApp {
             inbox_open: false,
             storage_takeover: None,
             storage_open: false,
-            media_gen_takeover: None,
-            media_gen_open: false,
+            library_takeover: None,
+            library_open: None,
             achievements_takeover: None,
             achievements_open: false,
             live_pages_takeover: None,
@@ -493,6 +493,7 @@ impl GhostexGpuiApp {
 
     // Native focus and window plumbing the browser has no counterpart for.
     pub(crate) fn reveal_floating_sessions(&mut self, _cx: &mut Context<Self>) {}
+    pub(crate) fn reveal_opened_session(&mut self, _row_id: &str, _cx: &mut Context<Self>) {}
 
     /// Popout opens a session in a window of its own on the desktop (app/session_popup/); a page
     /// has no windows.
@@ -501,6 +502,18 @@ impl GhostexGpuiApp {
     /// Option-click opens a session in a pane beside the one in front on the desktop
     /// (app/row_open.rs); a page has one pane, so the click only shows the session.
     pub(crate) fn note_row_click(&mut self, _row_id: &str, _beside: bool) {}
+
+    /// The desktop keeps a click on a terminal until its computer is connected (app/row_wait.rs);
+    /// this build connects to no other computer.
+    pub(crate) fn row_waiting_for_its_computer(&self) -> Option<&str> {
+        None
+    }
+    pub(crate) fn row_opens_while_away(&self, _row_id: &str) -> bool {
+        false
+    }
+    pub(crate) fn row_waits_since(&self, _then: web_time::Instant) -> bool {
+        false
+    }
 
     /// The desktop connects to a computer a coordinator's nested thread runs on before opening it
     /// (session_chat_fork_branches.rs); this build streams no other computer, so it never nests one.

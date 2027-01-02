@@ -100,6 +100,23 @@ pub(super) struct NoticeRule {
 // --- codex ------------------------------------------------------------------
 
 const CODEX_RULES: &[NoticeRule] = &[
+    // Codex's own error row, never the same words in a reply (GitHub #3474).
+    NoticeRule {
+        kind: SESSION_CHAT_NOTICE_AGENT_ERROR,
+        severity: SessionChatTerminalNoticeSeverity::Error,
+        title: CHAT_FULL_TITLE,
+        detail: "Compact it to go on, or start a new chat.",
+        blocks_input: false,
+        signatures: &[NoticeSignature {
+            scope: NoticeScope::Banner,
+            parts: &[NoticePart::Text(
+                "\u{25a0} Codex ran out of room in the model's context window",
+            )],
+            corroborators: &[],
+        }],
+        actions: &[OPEN_TERMINAL],
+        quote_evidence: true,
+    },
     NoticeRule {
         kind: SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
         severity: SessionChatTerminalNoticeSeverity::Error,

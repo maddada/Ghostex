@@ -130,6 +130,7 @@ impl GhostexGpuiApp {
             answers: Vec::new(),
             words,
             until: Instant::now() + wait,
+            wait,
             reply: None,
             way_back: None,
         });

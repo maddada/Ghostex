@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::document::{FlowDocument, FlowSpaceRef};
 use super::keys::{founder_of, CHAT, FLOW_UNGROUPED, SPACE};
+use crate::settings_sync::is_gbot_key;
 
 /// A chat and the coordinators above it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -127,6 +128,11 @@ pub(super) fn space_of_lane(
         .get(SPACE, lane)
         .and_then(|space| serde_json::from_value::<FlowSpaceRef>(space.clone()).ok());
     let own = || space_index(spaces, own?);
+    // Where a GBot is, the sidebar says (sidebar_view/gbots.rs). gxserver names none here, so its
+    // chats get no accounts from a Space.
+    if founder_of(lane).is_some_and(is_gbot_key) {
+        return own();
+    }
     match moved {
         Some(moved) if moved.id.is_empty() => None,
         Some(moved) => space_index(spaces, &moved).or_else(own),
@@ -156,6 +162,29 @@ mod tests {
             id: id.into(),
             name: id.to_uppercase(),
         }
+    }
+
+    /// Its Space holds accounts and sign-ins, which are not for a bot.
+    #[test]
+    fn a_gbots_chat_gets_no_space_from_the_lanes() {
+        let document = FlowDocument::from_wire(&serde_json::json!({ "values": {
+            "space/p:gbot:b_ada": { "id": "work", "name": "WORK" },
+            "space/p:shop": { "id": "work", "name": "WORK" },
+        }}));
+        let places = FlowPlaces {
+            spaces: vec![space("work")],
+            ..FlowPlaces::default()
+        };
+        let space_of = |project: Option<&str>, made_in: &str| {
+            let line = FlowChatLine {
+                chats: vec![("chat".into(), Some(made_in.into()))],
+                project: project.map(str::to_string),
+                at_home: false,
+            };
+            document.space_of_chat(&line, &places).map(|space| space.id)
+        };
+        assert_eq!(space_of(Some("shop"), "p:shop").as_deref(), Some("work"));
+        assert_eq!(space_of(None, "p:gbot:b_ada"), None);
     }
 
     #[test]

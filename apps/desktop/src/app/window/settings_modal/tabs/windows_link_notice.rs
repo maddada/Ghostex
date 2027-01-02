@@ -28,15 +28,16 @@ const AMBER_TEXT_LIGHT: u32 = 0x92400e;
 /// Windows machine; `None` is this computer.
 pub(crate) fn notice_lines(remote_name: Option<&str>) -> (String, String) {
     let title = match remote_name {
-        Some(name) => format!("Windows Developer Mode is recommended on {name}"),
+        Some(name) => ghostex_i18n::tr_args(
+            "Windows Developer Mode is recommended on {name}",
+            &[("name", &name)],
+        ),
         None => "Windows Developer Mode is recommended".to_string(),
     };
     let place = if remote_name.is_some() { "there " } else { "" };
     (
         title,
-        format!(
-            "Without it Windows blocks symbolic links, so Ghostex links hooks and skills with junctions and file copies instead. Turn it on {place}in Windows Settings > System > For developers > Developer Mode."
-        ),
+        ghostex_i18n::tr(if remote_name.is_some() { "Without it Windows blocks symbolic links, so Ghostex links hooks and skills with junctions and file copies instead. Turn it on there in Windows Settings > System > For developers > Developer Mode." } else { "Without it Windows blocks symbolic links, so Ghostex links hooks and skills with junctions and file copies instead. Turn it on in Windows Settings > System > For developers > Developer Mode." }).to_string(),
     )
 }
 
@@ -64,7 +65,7 @@ pub(crate) fn machine_key(machine_id: Option<&str>) -> &str {
 /// The X's words: what it hides, and where.
 fn hide_label(remote_name: Option<&str>) -> String {
     match remote_name {
-        Some(name) => format!("Hide on {name}"),
+        Some(name) => ghostex_i18n::tr_args("Hide on {name}", &[("name", &name)]),
         None => "Hide on this computer".to_string(),
     }
 }

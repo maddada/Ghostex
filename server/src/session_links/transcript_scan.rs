@@ -367,7 +367,7 @@ pub(super) struct Place {
 
 /// Whether the agent only ever adds rows to its transcript. The others write their last rows again,
 /// or all of them, so where one of theirs was read to means nothing to a later run.
-pub(super) fn only_adds(agent: SessionChatTranscriptAgent) -> bool {
+pub(crate) fn only_adds(agent: SessionChatTranscriptAgent) -> bool {
     matches!(
         agent,
         SessionChatTranscriptAgent::Claude | SessionChatTranscriptAgent::Codex
@@ -385,7 +385,7 @@ fn read_bytes(file: &File, from: u64, to: u64) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn seam(file: &File, at: u64) -> Option<u64> {
+pub(crate) fn seam(file: &File, at: u64) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
     hasher.write(&read_bytes(file, at.saturating_sub(SEAM_BYTES), at).ok()?);
     Some(hasher.finish())
@@ -393,7 +393,7 @@ fn seam(file: &File, at: u64) -> Option<u64> {
 
 /// Where the whole rows between `from` and `len` end: a row the agent is still writing is left for
 /// the next look.
-fn rows_end(file: &File, from: u64, len: u64) -> std::io::Result<u64> {
+pub(crate) fn rows_end(file: &File, from: u64, len: u64) -> std::io::Result<u64> {
     let mut look = TAIL_BYTES;
     loop {
         let start = len.saturating_sub(look).max(from);
@@ -476,6 +476,24 @@ fn follow_rows(
     Some(last_rows)
 }
 
+/// One lock per transcript path so two concurrent passes on the same transcript deduplicate
+/// without letting a slow cold scan of one huge transcript stall every other session's link scan.
+fn transcript_path_lock(path: &Path) -> std::sync::Arc<Mutex<()>> {
+    use std::sync::{Arc, OnceLock, Weak};
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
+    let table = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = table
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = guard.get(path).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let lock = Arc::new(Mutex::new(()));
+    guard.insert(path.to_path_buf(), Arc::downgrade(&lock));
+    lock
+}
+
 /// BLOCKING. What the transcript said so far, reading only what was added since the last call, also
 /// one of an earlier gxserver run. `None` when it could not be read, or has to be read from its
 /// beginning and the pass has used up its `full_reads`.
@@ -487,10 +505,10 @@ pub(crate) fn scan_transcript(
     session_id: &str,
     full_reads: &mut usize,
 ) -> Option<TranscriptLinks> {
-    // Two passes can run at once (the minute's and one a client asked for). The second waits here and
-    // finds what the first one read, or it would read the same transcript in full too.
-    static READING: Mutex<()> = Mutex::new(());
-    let _reading = READING
+    // Two passes can run at once (the minute's and one a client asked for). The second waits on
+    // this transcript's lock and finds what the first one read, while other transcripts proceed.
+    let path_lock = transcript_path_lock(path);
+    let _reading = path_lock
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let metadata = std::fs::metadata(path).ok()?;
@@ -539,7 +557,7 @@ pub(crate) fn scan_transcript(
                 }
             }
         };
-        let (rows, all_read) =
+        let (rows, all_read, rows_begin) =
             read_rows_since(agent, path, read_to, scan.read_to, project_id, session_id);
         // Better the links from before a rewind than none, when the transcript can't be read again.
         if let Some(found) = found_before.filter(|_| !all_read) {
@@ -551,6 +569,16 @@ pub(crate) fn scan_transcript(
         scan.missed_rows |= !all_read || end.is_err();
         scan.place.seam = seam(&file, read_to).filter(|_| lasting);
         scan.place.rewind = rewind;
+        // The Library takes in what the new rows show, so nobody reads the transcript for it again.
+        crate::library::note_new_rows(crate::library::NewRows {
+            transcript: path.to_path_buf(),
+            from: rows_begin,
+            to: read_to,
+            all_read: all_read && end.is_ok(),
+            project_id: project_id.to_string(),
+            session_id: session_id.to_string(),
+            rows,
+        });
         (scan.read_to, scan.len, scan.modified) = (read_to, len, modified);
         known = Some(scan);
     }
@@ -560,7 +588,8 @@ pub(crate) fn scan_transcript(
     Some(links)
 }
 
-/// The rows at or past byte `from`, oldest first, and whether that is all of them.
+/// The rows at or past byte `from`, oldest first, whether every read worked, and where the rows
+/// begin: at `from`, or later when there are more than [`MAX_PAGES`] of them.
 fn read_rows_since(
     agent: SessionChatTranscriptAgent,
     path: &Path,
@@ -568,11 +597,11 @@ fn read_rows_since(
     from: u64,
     project_id: &str,
     session_id: &str,
-) -> (Vec<Value>, bool) {
+) -> (Vec<Value>, bool, u64) {
     let mut before = len;
     let mut rows: Vec<Value> = Vec::new();
     if len <= from {
-        return (rows, true);
+        return (rows, true, from);
     }
     let mut page_rows = if from > 0 {
         // Few rows are shorter than this.
@@ -584,7 +613,7 @@ fn read_rows_since(
         let Ok(page) = crate::session_chat_history::read_history(
             agent, path, before, page_rows, true, false, project_id, session_id,
         ) else {
-            return (rows, false);
+            return (rows, false, before);
         };
         let mut older: Vec<Value> = page
             .get("messages")
@@ -598,7 +627,7 @@ fn read_rows_since(
             .unwrap_or(0);
         // A file that is gone gives an empty last page, not an error.
         if read == 0 && next >= before && !path.is_file() {
-            return (rows, false);
+            return (rows, false, before);
         }
         let reached_old_rows = next <= from;
         if from > 0 {
@@ -614,7 +643,7 @@ fn read_rows_since(
             || page.get("hasMore").and_then(Value::as_bool) != Some(true)
             || next >= before
         {
-            break;
+            return (rows, true, from);
         }
         page_rows = if from > 0 {
             // At least twice as many each time: rows far shorter than the newest take few pages too.
@@ -625,7 +654,7 @@ fn read_rows_since(
         };
         before = next;
     }
-    (rows, true)
+    (rows, true, before)
 }
 
 /// How many rows of about `row_bytes` are in `bytes`, at least `least` and at most a full page.
@@ -690,6 +719,28 @@ mod tests {
             row.extend(extra.clone());
         }
         row.to_string()
+    }
+
+    /// The Library reads on where the pass stopped, so what it left out has to be known.
+    #[test]
+    fn a_very_long_chat_says_how_far_back_it_was_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("transcript.jsonl");
+        let read = |rows: usize| {
+            let text: String = (0..rows)
+                .map(|at| {
+                    let extra = serde_json::json!({ "uuid": format!("u{at}") });
+                    claude_row("assistant", serde_json::json!("ok"), extra) + "\n"
+                })
+                .collect();
+            std::fs::write(&path, &text).expect("write transcript");
+            let agent = crate::session_chat::SessionChatTranscriptAgent::Claude;
+            read_rows_since(agent, &path, text.len() as u64, 0, "P1", "S1")
+        };
+        let (_, all_read, begin) = read(10);
+        assert_eq!((all_read, begin), (true, 0));
+        let (_, all_read, begin) = read(MAX_PAGES * PAGE_ROWS + 50);
+        assert!(all_read && begin > 0);
     }
 
     /// What a Claude transcript links and suggests (Linear), read the way the links pass reads it.

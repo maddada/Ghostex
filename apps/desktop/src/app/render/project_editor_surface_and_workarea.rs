@@ -116,7 +116,8 @@ impl GhostexGpuiApp {
         let page_ready = self
             .project_workarea_runtime_cef_surfaces
             .get(&slot_key)
-            .is_none_or(|owned| owned.page_ready());
+            .is_none_or(|owned| owned.page_ready() && !owned.server_just_gone(cx));
+        self.note_view_page_drawn(page_ready);
         /*
         CDXC:Theming 2026-09-23 DECISION:
         User: "please stop making any of the views have this 6px margin from all sides when we're in glass mode we don't need it". Under window glass these pages, which cannot be see-through, fill the view panel edge to edge like the opaque window. Supersedes the same day's inset solid card.
@@ -156,6 +157,11 @@ impl GhostexGpuiApp {
                     div()
                         .absolute()
                         .inset_0()
+                        .bg(if slot_key.is_code_editor() {
+                            source_view_background_color()
+                        } else {
+                            chrome_color(0x000000, 0xffffff).into()
+                        })
                         .child(self.render_view_skeleton(mode)),
                 )
             });
@@ -269,6 +275,15 @@ impl GhostexGpuiApp {
                                 ProjectEditorPlaceholderAction::RetrySourceLoad,
                             ]
                         },
+                    };
+                }
+                #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+                if failure == SourceCodeServerRuntimeFailure::IntelMacUnsupported {
+                    return ProjectEditorPlaceholderSignature {
+                        mode: TitlebarMode::Source,
+                        title: Some("VS Code isn’t supported yet".to_string()),
+                        message: failure.placeholder_message().to_string(),
+                        actions: Vec::new(),
                     };
                 }
                 return ProjectEditorPlaceholderSignature {

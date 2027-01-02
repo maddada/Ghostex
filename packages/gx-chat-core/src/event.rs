@@ -93,6 +93,11 @@ pub enum Event {
     /// the first document it sends is current. A host that never sends this keeps every timer
     /// running.
     Visibility { shown: bool },
+    /// Whether every window showing this chat is minimized or fully covered.
+    ///
+    /// Only the reads that start git wait then; uncovering the window runs what they owe in the same
+    /// turn (`session::timers::held_while_covered`). A host that never sends this keeps them running.
+    WindowCovered { covered: bool },
     /// Whether this chat is currently focused in an active window (`announcements`).
     ///
     /// Hosts with multiple panes or windows (desktop, web) send this alongside `Visibility` so
@@ -241,6 +246,10 @@ pub struct StartConfig {
     /// older phones, whose row says where to answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answers_owner_asks: bool,
+    /// The host is a phone, which may raise the level of any computer it is paired with after Face
+    /// ID or the fingerprint (`questions/approval_why.rs`). The desktop app raises only its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raises_paired_computers: bool,
     /// This chat box asks for changes to the Live page with this id (`composer/page_box.rs`).
     /// Absent for a chat's own box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -296,10 +305,6 @@ pub struct ComposerBootRead {
     /// The Simple override, or absent to follow the setting (`state/transcript_view.rs`).
     #[serde(default)]
     pub simple_override: Value,
-    /// The chat's own Quiet View choice, or absent to follow the default
-    /// (`transcript/quiet_view.rs`).
-    #[serde(default)]
-    pub quiet_view: Value,
     /// The `viewSync` record: when each view record was picked and whether the session's computer
     /// has the pick (`transcript/view_sync.rs`); absent from an older host.
     #[serde(default)]
@@ -382,6 +387,10 @@ pub struct ChatSettings {
     /// reply arrow puts the row in the chat box instead of opening the small reply form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_reply_in_chat: Option<bool>,
+    /// The Tapping an answer setting (`chatAnswerTap` set to `chat`), the same way: on, a tapped
+    /// answer goes into the chat box (`questions/box_answers.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_tap_in_chat: Option<bool>,
     /// The Picking a model setting (`chatModelPickScope` set to `session`), the same way: on, a
     /// plain pick in the model picker applies to this chat only and the other gesture saves the
     /// default.
@@ -413,6 +422,11 @@ pub struct ChatSettings {
     /// no Quiet View (the phone), whose chats stay in the full view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiet_view: Option<crate::transcript::quiet_view::QuietViewSettings>,
+    /// The host draws what threads sent as bubbles a quiet line goes on past
+    /// (`QuietViewSettings::bubbles`), for one that takes the other settings from the computer: the
+    /// phone. An older phone leaves it out and keeps a line before each of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draws_bubbles: Option<bool>,
     /// The status line under the chat box follows the session's computer: the pins its reads carry
     /// (`statusLinePins`) are drawn in place of this host's own, which stay for a computer that
     /// sends none (`menus/context/computer_pins.rs`). The phone sends `true`; absent (the desktop,

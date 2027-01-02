@@ -84,6 +84,7 @@ pub(crate) async fn serve(
     state: Arc<AppState>,
     path: String,
     host: Option<String>,
+    in_app: bool,
 ) -> RoutedResponse {
     let Some((id, icon)) = app_of(&path) else {
         return status(StatusCode::NOT_FOUND);
@@ -103,7 +104,7 @@ pub(crate) async fn serve(
         return respond(bytes, "image/png", "sandbox; default-src 'none'");
     }
     let policy = served_policy(&id, host.as_deref());
-    let header_policy = format!("sandbox allow-scripts allow-forms allow-popups; {policy}");
+    let header_policy = format!("{}; {policy}", crate::visual_pages::saves::sandbox(in_app));
     let page = tokio::task::spawn_blocking(move || {
         read_current_html(&state_dir, &id).map(|html| {
             crate::visual_pages::with_app_block(

@@ -116,13 +116,14 @@ pub(crate) fn create_started_workspace_terminal(
     let project = repository.get_project(&project_id)?.ok_or_else(|| {
         DomainStateError::not_found(format!("Project {project_id} does not exist."))
     })?;
-    let cwd = string_field(&project, "path")
-        .filter(|path| cwd_exists(path))
-        .ok_or_else(|| {
-            ZmxEndpointError::DependencyUnavailable(
-                "Cannot start terminal because the project directory is missing.".to_string(),
-            )
-        })?;
+    let path = string_field(&project, "path").unwrap_or_default();
+    if !cwd_exists(&path) {
+        return Err(ZmxEndpointError::DependencyUnavailable(format!(
+            "The terminal can't start because the project's folder can't be reached: {path}."
+        ))
+        .into());
+    }
+    let cwd = path;
     // The new terminal's daemon runs from a copy of the app that outlives updates (zmx/session_host.rs).
     let zmx = super::session_daemon_zmx(require_zmx()?);
     let mut create_params = Map::new();
@@ -186,23 +187,32 @@ pub(crate) fn create_started_workspace_terminal(
         zmx_name: zmx_name.clone(),
     };
     let global_session_ref = string_field(&session, "globalRef");
-    let start_command = |nothing_runs| {
-        build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
-            cwd: cwd.clone(),
-            global_session_ref: global_session_ref.clone(),
-            gxserver_auth_token_file: Some(context.auth_token_file.clone()),
-            gxserver_base_url: Some(context.base_url.clone()),
-            gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
-            prompt_editor: prompt_editor.clone(),
-            session_name: zmx_name.clone(),
-            zmx_executable_path: zmx.executable_path.clone(),
-            session_token: crate::security::session_token_for_launch(
-                &project_id,
-                &session_id,
-                &[],
-                nothing_runs,
-            ),
-        })
+    let start_command = |nothing_runs| -> ZmxEndpointResult<String> {
+        let session_token_file = crate::security::session_token_file_for_launch(
+            &project_id,
+            &session_id,
+            &[],
+            nothing_runs,
+            false,
+        )
+        .map_err(|error| {
+            ZmxEndpointError::DependencyUnavailable(format!(
+                "Could not write the session's key file: {error}"
+            ))
+        })?;
+        Ok(build_zmx_shell_provider_command(
+            ZmxShellProviderCommandInput {
+                cwd: cwd.clone(),
+                global_session_ref: global_session_ref.clone(),
+                gxserver_auth_token_file: Some(context.auth_token_file.clone()),
+                gxserver_base_url: Some(context.base_url.clone()),
+                gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
+                prompt_editor: prompt_editor.clone(),
+                session_name: zmx_name.clone(),
+                zmx_executable_path: zmx.executable_path.clone(),
+                session_token_file,
+            },
+        ))
     };
     let new_terminal = || Ok(());
     if let Err(error) =
@@ -408,6 +418,19 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             if was_closed && params.get("unlessClosed") == Some(&Value::Bool(true)) {
                 return Err(DomainStateError::bad_request("This chat was closed.").into());
             }
+            // A start only for the compaction: the user put the chat to sleep since it was picked.
+            if params.get("keepActivity") == Some(&Value::Bool(true))
+                && !crate::agents::idle_compaction::released_by_ghostex(&require_session(
+                    repository,
+                    &read_lifecycle_params(params)?,
+                )?)
+            {
+                return Err(DomainStateError::bad_request("This chat was put to sleep.").into());
+            }
+            if endpoint_path == "/api/wakeSession" {
+                let lifecycle = read_lifecycle_params(params)?;
+                crate::session_chat_queue_hold::end(&lifecycle.project_id, &lifecycle.session_id);
+            }
             let mut attach =
                 match create_attach_session_metadata(repository, params, context, agent_settings) {
                     Ok(attach) => attach,
@@ -498,6 +521,21 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 );
                 update.insert("lifecycleState".to_string(), json!("running"));
                 update.insert("providerState".to_string(), provider_state);
+                // CDXC:SessionSleep 2027-01-01 WHY: `keepActivity` is for a start nobody asked for
+                // (agents/idle_compaction.rs). The idle release stops only a chat that is idle or
+                // finished, so nothing is stale there, and resetting it marked an unread reply read.
+                // Any other wake ends the sleep the release made, so its mark goes: after a crash
+                // the chat would otherwise still read as stopped by Ghostex.
+                let keeps_activity = params.get("keepActivity") == Some(&Value::Bool(true));
+                if !keeps_activity {
+                    let lifecycle = read_lifecycle_params(params)?;
+                    crate::agents::idle_compaction::note_stop(
+                        repository.connection(),
+                        &lifecycle.project_id,
+                        &lifecycle.session_id,
+                        false,
+                    );
+                }
                 let lifecycle_session = repository.update_session_for_lifecycle(&update)?;
                 crate::accounts::quota_wait::clear_on_lifecycle_change(
                     repository,
@@ -506,7 +544,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 // CDXC:SessionSleep 2026-12-12 WHY: A wake can reattach to a live agent.
                 // Resetting its activity erases its approval card until the host reports
                 // the same pending request again. Only a fresh start has stale activity.
-                let session = if provider_started {
+                let session = if provider_started && !keeps_activity {
                     apply_wake_session_activity_suppression(repository, &lifecycle_session)?
                 } else {
                     lifecycle_session
@@ -548,6 +586,9 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 if crate::presentation::effective_lifecycle_state(&session) != "running"
                     && !(explicit_sleep(params) && sleeping_row_still_runs(&session))
                 {
+                    if explicit_sleep(params) {
+                        note_stop(repository, params, &lifecycle);
+                    }
                     return Ok(ZmxEndpointOutput {
                         created_workspace_terminal: None,
                         result: json!({
@@ -578,6 +619,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             crate::accounts::quota_wait::clear_on_lifecycle_change(repository, &session);
             crate::accounts::carry_on::clear_when_closed(repository, &session);
             crate::accounts::asleep::note_sleep(repository, &session, false);
+            note_stop(repository, params, &lifecycle);
             json!({
                 "action": action,
                 "keptAsleep": kept_asleep,
@@ -595,6 +637,9 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 if crate::presentation::effective_lifecycle_state(&session) != "running"
                     && !(explicit_sleep(params) && sleeping_row_still_runs(&session))
                 {
+                    if explicit_sleep(params) {
+                        note_stop(repository, params, &lifecycle);
+                    }
                     return Ok(ZmxEndpointOutput {
                         created_workspace_terminal: None,
                         result: json!({ "declined": "notRunning", "session": session }),
@@ -702,15 +747,26 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 status". A session with an unanswered question card (the pink question dot) is
                 waiting on the user, so every client's inactivity sweep is declined here too; an
                 explicit Sleep on the row still goes through.
-                Cards and Needs you to-dos put the pink dot there too, and one can open after the
-                sweep picked the session.
+                Cards and (for Terminal-based Auto Sleep) Needs you to-dos put the pink dot there
+                too, and one can open after the sweep picked the session.
+
+                CDXC:SessionSleep 2026-12-29 DECISION:
+                User (Q3568, "Yes, both, and its pink dot stays", GitHub #3244 point 5): an open
+                Needs you to-do alone no longer holds a Native chat back from Native idle release
+                (`sleepTrigger: nativeIdle`), because released Native chats keep their pink dot
+                (`presentation/session_projection.rs`) and answering the to-do wakes the chat.
+                Approvals, question cards, unanswered pages/forms, coordinator asks, owner asks,
+                queued messages and background work still decline here, and Terminal-based Auto
+                Sleep still declines open to-dos.
                 */
                 let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+                let include_todos = !(native_idle && crate::acp::session_is_non_cli(&session));
                 if crate::session_approval::session_has_question(&session)
                     || crate::coordinators::inbox_waits_on_user(
                         repository.connection(),
                         &key,
                         &session,
+                        include_todos,
                     )
                 {
                     return Ok(ZmxEndpointOutput {
@@ -818,6 +874,11 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 }
             }
             let target_lifecycle = if endpoint_path == "/api/sleepSession" {
+                crate::session_chat_queue_hold::note_sleep(
+                    params,
+                    &lifecycle.project_id,
+                    &lifecycle.session_id,
+                );
                 "sleeping"
             } else {
                 "stopped"
@@ -827,6 +888,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             crate::accounts::quota_wait::clear_on_lifecycle_change(repository, &session);
             crate::accounts::carry_on::clear_when_closed(repository, &session);
             crate::accounts::asleep::note_sleep(repository, &session, !explicit_sleep(params));
+            note_stop(repository, params, &lifecycle);
             // Claude's SessionEnd hook cannot post from a pane a sleep killed; the hook-free
             // comparison counts the observer's SessionEnd for it as expected (comparison.rs).
             if endpoint_path == "/api/sleepSession" {
@@ -893,6 +955,25 @@ fn explicit_sleep(params: &Map<String, Value>) -> bool {
     )
 }
 
+/// Keeps whether Ghostex's own idle release stopped the chat (`RELEASED_AT_KEY` in
+/// agents/idle_compaction.rs). An automatic sleep that comes too late changes nothing; the user's
+/// own, also of a chat that sleeps already, takes the mark off.
+fn note_stop(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+    lifecycle: &LifecycleParams,
+) {
+    let by_release = crate::session_keep_awake::sleep_trigger_is_native_idle(
+        params.get("sleepTrigger").and_then(Value::as_str),
+    );
+    crate::agents::idle_compaction::note_stop(
+        repository.connection(),
+        &lifecycle.project_id,
+        &lifecycle.session_id,
+        by_release,
+    );
+}
+
 pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
     if crate::presentation::effective_lifecycle_state(session) != "sleeping" {
         return false;
@@ -908,26 +989,25 @@ pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
     {
         return true;
     }
-    crate::acp::session_is_acp(session) && native_host_process_found(&zmx_name)
+    crate::acp::session_is_acp(session) && matches!(native_host_process(&zmx_name), Ok(Some(_)))
 }
 
-/// A live `ghostex acp-host` for `zmx_name` found in its lock or the process table (an unreadable
-/// table finds nothing).
-pub(super) fn native_host_process_found(zmx_name: &str) -> bool {
-    native_host_runs(zmx_name) == Some(true)
-}
-
-/// The same question where "can't tell" matters: `None` for an unreadable table.
-pub(super) fn native_host_runs(zmx_name: &str) -> Option<bool> {
+/// The live `ghostex acp-host` for `zmx_name`, from its lock or the process table; `Err` when that
+/// can't be read, so that nobody takes "can't tell" for "gone".
+pub(super) fn native_host_process(zmx_name: &str) -> Result<Option<u32>, ()> {
     let mut parts = zmx_name.split('-');
     let (Some(server_id), Some(project_id), Some(session_id), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        // No session's terminal has such a name.
-        return Some(false);
+        return Ok(None);
     };
     let paths = get_gxserver_paths(None);
     crate::acp::find_running_host_pid(&paths, server_id, project_id, session_id, zmx_name)
+}
+
+/// The same question where "can't tell" matters: `None` for an unreadable table.
+pub(super) fn native_host_runs(zmx_name: &str) -> Option<bool> {
+    native_host_process(zmx_name)
         .ok()
         .map(|found| found.is_some())
 }

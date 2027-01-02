@@ -66,6 +66,11 @@ pub(crate) enum GpuiAppModalKind {
     VisualPage,
     Extension(ExtensionId),
     UpdateAvailable,
+    /// What the update brought (whats_new_lifecycle.rs).
+    WhatsNew,
+    /// The bug report and the version to go back to (downgrade_lifecycle.rs). Only the app itself
+    /// opens it: `from_modal_id` doesn't know it.
+    Downgrade,
     /// Name, agent, goal and first request of a new coordinator (new_coordinator_modal_lifecycle.rs).
     NewCoordinator,
     /// Name, instructions and agent of a new GBot (new_gbot_modal_lifecycle.rs).
@@ -96,6 +101,8 @@ pub(crate) enum GpuiAppModalKind {
     /// Import Chats, from the More options menu and the sidebar's import card
     /// (import_chats_lifecycle.rs).
     ImportChats,
+    /// Use Ghostex in Another App, from Quick Access (connect_app_lifecycle.rs).
+    ConnectApp,
     /// "Ghostex closed unexpectedly", opened by the app at the open after a crash
     /// (crash_report_modal_lifecycle.rs), never by a bridge message.
     CrashReport,
@@ -113,6 +120,8 @@ pub(crate) enum GpuiAppModalKind {
     MoveCoordinator,
     /// The sudo password of an agent CLI update (agent_update_password_modal_lifecycle.rs).
     AgentUpdatePassword,
+    /// "Update PC?" before an update that ends what runs on another computer (remote_conn/app_update_question.rs).
+    RemoteUpdateConfirm,
     /// The sidebar ⋯ menu's Add link… and a link's Edit… (custom_link_modal_lifecycle.rs).
     CustomLink,
     /// "Paste potentially unsafe text?" for terminal paste protection (terminal_input/paste_and_shortcuts.rs).
@@ -179,6 +188,7 @@ impl GpuiAppModalKind {
                 ExtensionId::new(value.trim_start_matches("extension:")).map(Self::Extension)
             }
             "updateAvailable" => Some(Self::UpdateAvailable),
+            "whatsNew" => Some(Self::WhatsNew),
             "newCoordinator" => Some(Self::NewCoordinator),
             "newGbot" => Some(Self::NewGbot),
             "newBot" => Some(Self::NewBot),
@@ -194,12 +204,14 @@ impl GpuiAppModalKind {
             "coordinatorDetails" => Some(Self::CoordinatorDetails),
             "feedback" => Some(Self::Feedback),
             "importChats" => Some(Self::ImportChats),
+            "connectApp" => Some(Self::ConnectApp),
             "crashReport" => Some(Self::CrashReport),
             "createLinearTicket" => Some(Self::CreateLinearTicket),
             "workLinkPicker" => Some(Self::WorkLinkPicker),
             "addSessionLink" => Some(Self::AddSessionLink),
             "moveCoordinator" => Some(Self::MoveCoordinator),
             "agentUpdatePassword" => Some(Self::AgentUpdatePassword),
+            "remoteUpdateConfirm" => Some(Self::RemoteUpdateConfirm),
             "customLink" => Some(Self::CustomLink),
             "terminalPasteConfirm" => Some(Self::TerminalPasteConfirm),
             "closeSessionsConfirm" => Some(Self::CloseSessionsConfirm),
@@ -252,6 +264,8 @@ impl GpuiAppModalKind {
             Self::VisualPage => "visualPage",
             Self::Extension(id) => extension_modal_id(id),
             Self::UpdateAvailable => "updateAvailable",
+            Self::WhatsNew => "whatsNew",
+            Self::Downgrade => "downgrade",
             Self::NewCoordinator => "newCoordinator",
             Self::NewGbot => "newGbot",
             Self::NewBot => "newBot",
@@ -267,12 +281,14 @@ impl GpuiAppModalKind {
             Self::CoordinatorDetails => "coordinatorDetails",
             Self::Feedback => "feedback",
             Self::ImportChats => "importChats",
+            Self::ConnectApp => "connectApp",
             Self::CrashReport => "crashReport",
             Self::CreateLinearTicket => "createLinearTicket",
             Self::WorkLinkPicker => "workLinkPicker",
             Self::AddSessionLink => "addSessionLink",
             Self::MoveCoordinator => "moveCoordinator",
             Self::AgentUpdatePassword => "agentUpdatePassword",
+            Self::RemoteUpdateConfirm => "remoteUpdateConfirm",
             Self::CustomLink => "customLink",
             Self::TerminalPasteConfirm => "terminalPasteConfirm",
             Self::CloseSessionsConfirm => "closeSessionsConfirm",
@@ -326,6 +342,8 @@ impl GpuiAppModalKind {
             Self::VisualPage => "Live page",
             Self::Extension(_) => "Extension",
             Self::UpdateAvailable => "Update",
+            Self::WhatsNew => "What's New",
+            Self::Downgrade => "Downgrade",
             Self::NewCoordinator => "New Coordinator",
             Self::NewGbot => "New GBot",
             Self::NewBot => "New Bot",
@@ -341,12 +359,14 @@ impl GpuiAppModalKind {
             Self::CoordinatorDetails => "Coordinator",
             Self::Feedback => "Send Bug / Feedback",
             Self::ImportChats => "Import Chats",
+            Self::ConnectApp => "Use Ghostex in Another App",
             Self::CrashReport => "Crash Report",
             Self::CreateLinearTicket => "Create Linear Ticket",
             Self::WorkLinkPicker => "Link Session",
             Self::AddSessionLink => "Add a Link",
             Self::MoveCoordinator => "Move Coordinator",
             Self::AgentUpdatePassword => "Password",
+            Self::RemoteUpdateConfirm => "Update",
             Self::CustomLink => "Add Link",
             Self::TerminalPasteConfirm => "Paste",
             Self::CloseSessionsConfirm => "Close",
@@ -523,6 +543,9 @@ impl GpuiAppModalKind {
                 px(APP_MODAL_HOST_UPDATE_AVAILABLE_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_UPDATE_AVAILABLE_WINDOW_HEIGHT),
             ),
+            // As wide as the update window and as high as a page (window/whats_new_modal.rs).
+            Self::WhatsNew => size(px(640.0), px(820.0)),
+            Self::Downgrade => size(px(560.0), px(520.0)),
             Self::NewCoordinator => size(
                 px(crate::app::window::NEW_COORDINATOR_MODAL_WIDTH),
                 px(crate::app::window::NEW_COORDINATOR_MODAL_INITIAL_HEIGHT),
@@ -581,6 +604,9 @@ impl GpuiAppModalKind {
             // `IMPORT_CHATS_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/import_chats_modal.rs (the
             // web build has no such window).
             Self::ImportChats => size(px(560.0), px(660.0)),
+            // `CONNECT_APP_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/connect_app_modal.rs (not in
+            // the web build either).
+            Self::ConnectApp => size(px(520.0), px(380.0)),
             Self::CrashReport => size(
                 px(crate::app::window::CRASH_REPORT_MODAL_WIDTH),
                 px(crate::app::window::CRASH_REPORT_MODAL_INITIAL_HEIGHT),
@@ -611,7 +637,7 @@ impl GpuiAppModalKind {
             Self::Extension(id) => extension_modal_window_size(id),
             // `TERMINAL_PASTE_CONFIRM_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/terminal_paste_confirm_modal.rs.
             Self::TerminalPasteConfirm => size(px(440.0), px(180.0)),
-            Self::CloseSessionsConfirm => size(
+            Self::CloseSessionsConfirm | Self::RemoteUpdateConfirm => size(
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_WIDTH),
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_INITIAL_HEIGHT),
             ),
@@ -764,6 +790,7 @@ impl GpuiAppModalKind {
             | Self::RemoteSetup
             | Self::Feedback
             | Self::ImportChats
+            | Self::ConnectApp
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro
@@ -803,8 +830,9 @@ impl GpuiAppModalKind {
             | Self::AddSessionLink
             | Self::MoveCoordinator
             | Self::AgentUpdatePassword
+            | Self::RemoteUpdateConfirm
             | Self::CustomLink => serde_json::Value::Null,
-            Self::UpdateAvailable => serde_json::json!({
+            Self::UpdateAvailable | Self::WhatsNew | Self::Downgrade => serde_json::json!({
                 "modal": self.modal_id(),
                 "type": "open",
             }),

@@ -66,6 +66,10 @@ pub struct OffscreenView {
     unpainted: Mutex<Option<(i32, i32)>>,
     /// The page was made to hand over GPU frames (`accelerated_paint`).
     gpu_frames: AtomicBool,
+    /// The page has a transparent background (`background_color == 0`), so translucent pixels need
+    /// straight-alpha unpremultiplication on Linux/Windows CPU frames (macOS GPU `surface_bgra_fragment`
+    /// already divides by alpha).
+    transparent: AtomicBool,
 }
 
 /// The window and the monitor it is on, in screen DIPs, for `screen_info` and `root_screen_rect`.
@@ -136,7 +140,15 @@ impl OffscreenView {
             display: Mutex::new(None),
             unpainted: Mutex::new(None),
             gpu_frames: AtomicBool::new(false),
+            transparent: AtomicBool::new(false),
         })
+    }
+
+    /// Marks this windowless page as transparent (`background_color == 0`). Must be called before
+    /// `windowless_window_info`.
+    pub fn set_transparent(&self, transparent: bool) {
+        self.transparent.store(transparent, Ordering::Release);
+        self.frames.set_unpremultiply_cpu(transparent);
     }
 
     fn display(&self) -> Option<HostDisplay> {
@@ -360,13 +372,30 @@ impl OffscreenView {
 
     /// Whether the page is made with shared textures (`gpu_frames/` installed its hook).
     fn accelerated_paint(&self) -> bool {
+        // CDXC:Extensions 2026-12-30 WHY:
+        // On Linux (wgpu) and Windows (D3D11), GPU frames are painted via GPUI's straight-alpha
+        // polychrome sprite shaders, which double-multiply premultiplied translucent pixels from
+        // Chromium. Keep transparent pages on CPU dirty-rect paints there so `FrameSlot`
+        // unpremultiplies them in place without modifying the zed fork; macOS's Metal
+        // `surface_bgra_fragment` already divides by `color.a`.
+        if cfg!(not(target_os = "macos")) && self.transparent.load(Ordering::Acquire) {
+            self.gpu_frames.store(false, Ordering::Release);
+            return false;
+        }
         // Probes the GPU path the first time and installs its hook (gpu_frames/); false after a
         // GPU frame failed, so later pages take CPU frames.
         let gpu = !super::super::creating_with_cpu_frames()
             && self.rate.driven()
             && super::gpu_frames::install()
             && accelerated_paint_hook().is_some();
-        self.gpu_frames.store(gpu, Ordering::Release);
+        if gpu {
+            if !self.gpu_frames.swap(true, Ordering::AcqRel) {
+                super::gpu_loss::note_gpu_page_created();
+            }
+        } else if self.gpu_frames.swap(false, Ordering::AcqRel) {
+            super::gpu_loss::note_gpu_page_dropped();
+        }
+        self.rate.set_takes_gpu_frames(gpu);
         gpu
     }
 
@@ -380,6 +409,14 @@ impl OffscreenView {
     pub fn note_shown(&self) {
         if self.rate.driven() {
             self.frames.note_shown();
+        }
+    }
+}
+
+impl Drop for OffscreenView {
+    fn drop(&mut self) {
+        if self.gpu_frames.swap(false, Ordering::AcqRel) {
+            super::gpu_loss::note_gpu_page_dropped();
         }
     }
 }
@@ -505,6 +542,9 @@ wrap_render_handler! {
             // SAFETY: CEF hands a `width * height * 4` BGRA buffer that lives for this call.
             let source =
                 unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) };
+            if width > 1 && height > 1 {
+                super::gpu_loss::note_any_paint(self.view.takes_gpu_frames());
+            }
             self.view.rate.note_cef_paint(false);
             self.view.note_painted(&type_, width, height);
             self.view
@@ -520,10 +560,14 @@ wrap_render_handler! {
             info: Option<&AcceleratedPaintInfo>,
         ) {
             if let (Some(hook), Some(info)) = (accelerated_paint_hook(), info) {
-                self.view.rate.note_cef_paint(true);
                 let painted = &info.extra.coded_size;
                 self.view.note_painted(&type_, painted.width, painted.height);
-                hook(&self.view.frames, type_, dirty_rects, info);
+                if hook(&self.view.frames, type_, dirty_rects, info) {
+                    if painted.width > 1 && painted.height > 1 {
+                        super::gpu_loss::note_any_paint(self.view.takes_gpu_frames());
+                    }
+                    self.view.rate.note_cef_paint(true);
+                }
             }
         }
 

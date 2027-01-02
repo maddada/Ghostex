@@ -1,4 +1,4 @@
-//! The small search window: projects, chats and Live pages by name. It asks the computers for their
+//! The small search window: projects, GBots, chats and Live pages by name. It asks the computers for their
 //! pages with the same call Gx Max's search does, and opens what it finds the way the sidebar does.
 
 use std::rc::Rc;
@@ -16,7 +16,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
-use super::faces::{BigFace, Face, coordinator_face};
+use super::faces::{BigFace, Face, coordinator_face, gx_ai_face};
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::GpuiRemoteProjectReference;
@@ -24,6 +24,8 @@ use crate::app::hotkeys::RunConfiguredGhostexHotkey;
 use crate::app::model::{
     AIR_SEARCH_HEIGHT, AIR_SEARCH_WIDTH, GpuiAppModalKind, GpuiRemoteGxserverRequestTarget,
 };
+use crate::app::native_sidebar::gbots_rows::GbotLook;
+use crate::app::native_sidebar::gbots_space::gbot_face;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
     MODAL_UI_FONT, ModalCornerClose, ModalPalette, PressExt as _, hsla, modal_edge_scrollbar,
@@ -36,10 +38,10 @@ use crate::app::window::quick_access::palette::QuickAccessPalette;
 const NAMES_PATH: &str = "/api/readSearchNames";
 const ROW_HEIGHT: f32 = 48.0;
 const FACE: f32 = 24.0;
-const GROUPS: [&str; 3] = ["Projects", "Chats", "Live pages"];
+const GROUPS: [&str; 4] = ["Projects", "GBots", "Chats", "Live pages"];
 
 pub(super) enum SearchCommand {
-    /// The project of a group in the sidebar.
+    /// The project or GBot of a group in the sidebar.
     Project(String),
     /// The chat of a row in the sidebar.
     Chat(String),
@@ -57,7 +59,7 @@ pub(crate) struct GpuiAirSearchWindow {
     big: BigFace,
     input: Entity<InputState>,
     query: String,
-    found: [Vec<AirFound>; 3],
+    found: [Vec<AirFound>; 4],
     selected: usize,
     /// How many computers have not answered with their pages yet.
     waiting: usize,
@@ -156,6 +158,10 @@ impl GpuiAirSearchWindow {
                 let chat = self.search.chat(project, chat)?;
                 Some(SearchCommand::Chat(chat.row_id.clone()))
             }
+            AirFound::AiChat(at) => {
+                let chat = self.search.ai_chat(at)?;
+                Some(SearchCommand::Chat(chat.row_id.clone()))
+            }
             AirFound::Page(at) => {
                 let page = self.search.page(at)?;
                 Some(SearchCommand::Page(page.url.clone(), page.machine.clone()))
@@ -217,14 +223,25 @@ impl GpuiAirSearchWindow {
             AirFound::Project(at) => {
                 let project = self.search.project(at)?;
                 let behind = hsla(p.solid_surface);
-                let face = Face::of(project).draw(self.big, p.light, behind, FACE);
+                let face = match &project.bot {
+                    Some(bot) => gbot_face(&GbotLook::of(bot), FACE),
+                    None => Face::of(project).draw(self.big, p.light, behind, FACE),
+                };
                 (face, &project.title, project.computer.as_ref())
             }
             AirFound::Chat { project, chat } => {
                 let chat = self.search.chat(project, chat)?;
                 let project = self.search.project(project)?;
-                let face = coordinator_face(project, &chat.row_id, FACE);
+                let face = match &project.bot {
+                    Some(bot) => gbot_face(&GbotLook::of(bot), FACE),
+                    None => coordinator_face(project, &chat.row_id, FACE),
+                };
                 (face, &chat.title, Some(&project.title))
+            }
+            AirFound::AiChat(at) => {
+                let chat = self.search.ai_chat(at)?;
+                let face = gx_ai_face(hsla(p.foreground), hsla(p.solid_surface), FACE);
+                (face, &chat.title, None)
             }
             AirFound::Page(at) => {
                 let page = self.search.page(at)?;

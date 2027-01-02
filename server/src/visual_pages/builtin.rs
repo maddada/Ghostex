@@ -21,7 +21,7 @@ pub(super) const BUILTIN_END: &str = "<!--/gx-builtin-->";
 /// `serve.rs upgrade_relayed_page`): any newer Ghostex release upgrades older peers automatically
 /// without a manual bump, and bumping `KIT_REV` upgrades dev builds within the same version
 /// without ever downgrading a newer peer's block.
-pub(super) const KIT_REV: u32 = 3;
+pub(super) const KIT_REV: u32 = 10;
 const KIT_REV_PREFIX: &str = "<!--gx-kit:";
 const KIT_REV_SUFFIX: &str = "-->";
 const MARKETING_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
@@ -57,6 +57,7 @@ pub(super) fn block_len_hint(policy: &str) -> usize {
         + FIT_STYLE.len()
         + FIT_SCRIPT.len()
         + MEDIA_SCRIPT.len()
+        + include_str!("saves.js").len()
         + policy.len()
         + 4096
 }
@@ -76,12 +77,17 @@ pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
     out.push_str("\">");
     out.push_str(THEME_STYLE);
     out.push_str(PAGE_BOOTSTRAP);
+    out.push_str(&clock_script());
     out.push_str(MEDIA_SCRIPT);
     out.push_str(concat!(
         "<style>",
         include_str!("videos/player.css"),
         "</style><script>",
         include_str!("videos/player.js"),
+        "</script><style>",
+        include_str!("saves.css"),
+        "</style><script>",
+        include_str!("saves.js"),
         "</script>"
     ));
     out.push_str(PAGE_API);
@@ -92,6 +98,16 @@ pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
     out.push_str(FIT_STYLE);
     out.push_str(FIT_SCRIPT);
     out.push_str(BUILTIN_END);
+}
+
+/// `window.__gxClock(date)`, which writes a time of day in the page's own parts: `1:30 PM`, or
+/// `13:30` with that picked in Settings > General. A page opened through its share link comes from
+/// this server too, so its visitors see it as its owner does.
+fn clock_script() -> String {
+    format!(
+        "<script>window.__gxClock=function(d){{var h=d.getHours(),m=(\"0\"+d.getMinutes()).slice(-2);return {}?(\"0\"+h).slice(-2)+\":\"+m:(h%12||12)+\":\"+m+(h<12?\" AM\":\" PM\");}};</script>",
+        crate::clock_text::hour24()
+    )
 }
 
 /// The stored page with today's built-in block in place of the one it was published with.

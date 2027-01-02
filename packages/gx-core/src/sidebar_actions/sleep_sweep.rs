@@ -16,7 +16,7 @@
 //! apps/desktop/sidebar/gxserver-runtime/auto-sleep.ts (`sleepInactiveSessionsFromTitlebar`,
 //! `sleepAllLocalDaemonSessions`, deleted with this port).
 
-use ghostex_gx_protocol::{LifecycleState, PresentationSession};
+use ghostex_gx_protocol::{LifecycleState, PresentationSession, ProviderSessionState};
 
 use crate::core::Core;
 use crate::keys::{MachineId, SessionKey};
@@ -49,6 +49,16 @@ pub fn running_local_session_ids(core: &Core) -> Vec<String> {
     machine_rows(core, &MachineId::Local, |row| {
         row.lifecycle_state == LifecycleState::Running
     })
+}
+
+/// How many sessions run a program on this computer now. A draft whose agent hasn't started is
+/// `Running` too, with nothing behind it yet.
+pub fn started_local_session_count(core: &Core) -> usize {
+    machine_rows(core, &MachineId::Local, |row| {
+        row.lifecycle_state == LifecycleState::Running
+            && (!row.is_draft || row.provider_session_state == ProviderSessionState::Exists)
+    })
+    .len()
 }
 
 /// A machine's rows that pass `keep`, in the daemon's array order (sort key byte order), as sidebar

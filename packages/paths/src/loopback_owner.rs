@@ -1372,7 +1372,7 @@ mod tests {
         assert_eq!(url_host_port("http://127.0.0.1:http/"), None);
         assert!(is_loopback_host("localhost") && is_loopback_host("[::1]"));
         assert!(is_loopback_host("127.0.0.2"));
-        assert!(!is_loopback_host("100.105.82.19") && !is_loopback_host("evil.example"));
+        assert!(!is_loopback_host("100.64.0.11") && !is_loopback_host("evil.example"));
         // A host that is not loopback is never checked.
         assert_eq!(check_url("ws://evil.example:22/api/cefDevtools/x"), Ok(()));
     }

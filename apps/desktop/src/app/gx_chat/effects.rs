@@ -121,9 +121,27 @@ pub(super) fn route(effect: Effect) -> Routed {
                 params,
             }))
         }
-        Effect::Open(OpenTarget::Url { url, external }) => {
+        Effect::SwapComposerText { expected, content } => {
+            let mut params = Map::new();
+            params.insert("expected".into(), Value::String(expected));
+            params.insert("content".into(), Value::String(content));
+            Routed::Renderer(Box::new(HostRequest {
+                id: None,
+                kind: RequestKind::ComposerSwapExpected,
+                method: String::new(),
+                params,
+            }))
+        }
+        Effect::Open(OpenTarget::Url {
+            url,
+            external,
+            step,
+        }) => {
             let mut params = Map::new();
             params.insert("url".into(), Value::String(url));
+            if let Some(step) = step {
+                params.insert("step".into(), serde_json::json!(step));
+            }
             if external {
                 params.insert("external".into(), Value::Bool(true));
             }

@@ -34,6 +34,7 @@ impl GhostexGpuiApp {
             "agents-hub" => _ = self.show_takeover_page(TakeoverPage::AgentsHub, cx),
             "automations" => _ = self.show_takeover_page(TakeoverPage::AllAutomations, cx),
             "storage" => _ = self.show_takeover_page(TakeoverPage::Storage, cx),
+            "library" => _ = self.show_takeover_page(TakeoverPage::Library, cx),
             "media" => _ = self.show_takeover_page(TakeoverPage::MediaGen, cx),
             "achievements" => self.show_achievements_page(None, cx),
             "live-pages" => self.show_live_pages_place(cx),
@@ -57,10 +58,7 @@ impl GhostexGpuiApp {
                 window,
                 cx,
             ),
-            "gbots" => self.dispatch_native_sidebar_ui(
-                json!({ "type": "setSidebarMode", "mode": "gbots" }),
-                cx,
-            ),
+            "gbots" => self.show_native_sidebar_gbots(true, cx),
             "control-panel" => {
                 let (project_id, session_id) =
                     coordinator.ok_or("Say which chat's page to open.")?;

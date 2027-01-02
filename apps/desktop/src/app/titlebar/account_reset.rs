@@ -61,12 +61,12 @@ impl GhostexGpuiApp {
 
     /// The usage panel's Refresh now and Usage > Limits' Try again: reads the account's usage
     /// again on the gxserver that owns it (`readUsageNow`), then refreshes every account button and
-    /// calls `done`.
+    /// calls `done` with `Ok(())` or a plain explanation of why usage could not be refreshed.
     pub(crate) fn refresh_account_usage_now(
         &mut self,
         titlebar_key: &str,
         cx: &mut gpui::Context<Self>,
-        done: impl FnOnce(&mut gpui::AsyncApp) + 'static,
+        done: impl FnOnce(Result<(), String>, &mut gpui::AsyncApp) + 'static,
     ) {
         let account = self
             .titlebar_accounts
@@ -87,8 +87,8 @@ impl GhostexGpuiApp {
             .zip(target)
             .map(|(id, target)| (target, json!({"operation":"readUsageNow","id":id})));
         cx.spawn(async move |this, cx| {
-            if let Some((target, params)) = request {
-                let _ = cx
+            let outcome = if let Some((target, params)) = request {
+                let response = cx
                     .background_executor()
                     .spawn(async move {
                         let timeout = Duration::from_secs(120);
@@ -110,8 +110,23 @@ impl GhostexGpuiApp {
                         this.titlebar_accounts_revision.wrapping_add(1);
                     this.refresh_titlebar_accounts(cx);
                 });
-            }
-            done(cx);
+                match response {
+                    Ok(answer) if answer["ok"] == false => {
+                        let message = answer["message"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Could not refresh this account's usage right now.")
+                            .to_string();
+                        Err(message)
+                    }
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(error),
+                }
+            } else {
+                Err("Could not reach this account's computer to refresh usage.".to_string())
+            };
+            done(outcome, cx);
         })
         .detach();
     }

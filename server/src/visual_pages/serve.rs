@@ -44,7 +44,7 @@ pub(crate) const READ_ONLY_QUERY: &str = "gx-readonly=1";
 /// CDXC:SessionChat 2026-10-24 WHY:
 /// The floating window adds this script through CEF; the Files view and the reader's own browser, where Settings > Chat > Open Ghostex pages in can send a page instead, have no way to. They load the page with `?gx-page-script=1`, so the same file gives them the same viewer and the same scroll position on gxserver (`/visual/<id>/scroll`). The phone keeps its own page sheet script (user decision) and never asks for it.
 /// SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/page_script.js (the script), apps/desktop/src/app/visual_page_modal_lifecycle.rs (the setting).
-const PAGE_SCRIPT: &str =
+static PAGE_SCRIPT: &str =
     include_str!("../../../apps/desktop/src/app/window/visual_page_modal/page_script.js");
 
 /// `GET /visual/<id>`: a page `ghostex show` published, answered before the auth gate.
@@ -61,6 +61,7 @@ pub(crate) async fn serve(
     query: Option<String>,
     host: Option<String>,
     linked_port: Option<u16>,
+    in_app: bool,
 ) -> RoutedResponse {
     let gxserver_state_dir: PathBuf = paths.root_dir.clone();
     let Some(id) = path
@@ -87,9 +88,9 @@ pub(crate) async fn serve(
         .as_deref()
         .or_else(|| served_host(host.as_deref()));
     let assets = wants_assets && host.is_some();
+    let pictures = super::phone_pictures::asked(query.as_deref()).filter(|_| assets);
     let policy = served_policy(&id, host, assets);
-    let content_security_policy =
-        format!("sandbox allow-scripts allow-forms allow-popups; {policy}");
+    let content_security_policy = format!("{}; {policy}", super::saves::sandbox(in_app));
     let read_only = query
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == READ_ONLY_QUERY));
@@ -125,7 +126,9 @@ pub(crate) async fn serve(
             page_script,
             read_only,
             answers_to_thread,
+            in_app,
             assets,
+            pictures,
             policy: policy.clone(),
             broadcast,
         };
@@ -162,7 +165,9 @@ pub(crate) async fn serve(
             note,
             PageAsked {
                 page_script,
+                in_app,
                 assets,
+                pictures,
                 broadcast,
             },
         ));
@@ -205,9 +210,16 @@ pub(crate) async fn serve(
 #[derive(Clone, Copy)]
 struct PageAsked {
     page_script: bool,
+    /// In the app, where the page may start a download (saves.rs).
+    in_app: bool,
     assets: bool,
+    /// The width a phone wants large pictures at (phone_pictures.rs).
+    pictures: Option<u32>,
     broadcast: bool,
 }
+
+/// Tells the page's own script (saves.js) that the app shows it.
+const APP_PAGE_SCRIPT: &str = "<script>window.__gxAppPage=true</script>";
 
 /// The stored `page` as this response sends it: its large pictures split out, its text masked, and
 /// today's built-in block with `policy` and `record` in it.
@@ -220,6 +232,8 @@ fn page_body(
     note: Option<&str>,
     asked: PageAsked,
 ) -> Vec<u8> {
+    // Before anything is changed in it: a page made of parts is drawn anew from its own list.
+    let page = with_todays_parts(page);
     let page = if asked.assets {
         assets::split_page_at(page, id, prefix)
     } else {
@@ -235,7 +249,17 @@ fn page_body(
     } else {
         super::shared::with_video_prefix(page, prefix)
     };
-    let body = render(page, record, asked.page_script, policy, note);
+    let page = match asked.pictures {
+        Some(width) => super::phone_pictures::sized(page, width),
+        None => page,
+    };
+    let mut body = render(page, record, asked.page_script, policy, note);
+    if asked.in_app {
+        body = match String::from_utf8(body) {
+            Ok(html) => in_head(html, APP_PAGE_SCRIPT).into_bytes(),
+            Err(error) => error.into_bytes(),
+        };
+    }
     if asked.broadcast {
         super::broadcast_mask::with_marker(body)
     } else {
@@ -322,17 +346,13 @@ pub(super) fn served_policy(id: &str, host: Option<&str>, assets: bool) -> Strin
                 "media-src data: blob: https:",
                 &format!("media-src data: blob: https: http://{host}/visual/video/"),
             );
+            // Pictures kept beside the page come from where its recordings do (videos/files.rs).
+            let mut pictures = format!("img-src data: blob: https: http://{host}/visual/video/");
             if assets {
-                policy.replace(
-                    "img-src data: blob: https:",
-                    &format!(
-                        "img-src data: blob: https: {}",
-                        assets::image_source(host, id)
-                    ),
-                )
-            } else {
-                policy
+                pictures.push(' ');
+                pictures.push_str(&assets::image_source(host, id));
             }
+            policy.replace("img-src data: blob: https:", &pictures)
         }
         None => {
             PAGE_CONTENT_SECURITY_POLICY.replace("connect-src https: 'self'", "connect-src https:")
@@ -411,6 +431,17 @@ fn upgrade_relayed_html(html: &str, policy: &str, page_script: bool) -> Option<S
     Some(out)
 }
 
+/// `page` drawn with today's parts when it is made of them (parts/page.rs `today`).
+pub(super) fn with_todays_parts(page: Vec<u8>) -> Vec<u8> {
+    match std::str::from_utf8(&page)
+        .ok()
+        .and_then(super::parts::page::today)
+    {
+        Some(html) => html.into_bytes(),
+        None => page,
+    }
+}
+
 /// The page as it is served: [`with_page_state`], then [`with_read_only`] when `note` is given,
 /// built in one pass over the stored page where its built-in block is found.
 ///
@@ -429,7 +460,7 @@ pub(super) fn render(
     policy: &str,
     note: Option<&str>,
 ) -> Vec<u8> {
-    let html = match String::from_utf8(page) {
+    let html = match String::from_utf8(with_todays_parts(page)) {
         Ok(html) => html,
         // The passes below send such a page as stored, and nothing when it is read-only.
         Err(_) if note.is_some() => return Vec::new(),
@@ -601,7 +632,9 @@ fn push_state_script(
                 // A card sent on its own shows its own state (`sentCards`).
                 // A change request that failed is back in the page's change box (`changeUnsent`).
                 .filter(|(key, _)| {
-                    !super::cards::is_card_job(key) && !super::change_send::is_change_job(key)
+                    !super::cards::is_card_job(key)
+                        && !super::card_pages::is_job(key)
+                        && !super::change_send::is_change_job(key)
                 })
                 .filter_map(|(key, job)| {
                     job["failure"]
@@ -619,6 +652,10 @@ fn push_state_script(
                 state["deliveryPending"] = serde_json::Value::Bool(true);
             }
         }
+        // A page of any length takes single cards here (kit/send_one.js `anyCard`).
+        state["anyCard"] = serde_json::Value::Bool(true);
+        // The Live pages asked for from its cards (kit/card_page.js); there even when empty.
+        state[super::card_pages::RECORD_KEY] = super::card_pages::served(record);
         if let Some(cards) = super::cards::served_cards(record) {
             state["sentCards"] = cards;
         }
@@ -722,7 +759,9 @@ mod tests {
             None,
             PageAsked {
                 page_script: false,
+                in_app: false,
                 assets: true,
+                pictures: None,
                 broadcast,
             },
         );

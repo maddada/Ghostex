@@ -119,9 +119,10 @@ fn managed_hex(params: &Value) -> Value {
 pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Value, String>> {
     Some(Ok(match path {
         "/api/managedTools" if state.starts_with("dictation") => managed_hex(params),
-        "/api/readDictateSettings" | "/api/setDictateSettings" | "/api/deleteOldSpeechModels" => {
-            dictate_settings(state)
-        }
+        "/api/readDictateSettings"
+        | "/api/readDictateShape"
+        | "/api/setDictateSettings"
+        | "/api/deleteOldSpeechModels" => dictate_settings(state),
         "/api/readVoiceAgent" => json!({
             "chatgptSignInAvailable": state == "voice-agent-openai",
             "keys": {
@@ -133,6 +134,14 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Valu
                 "gist": "You went through the release branch and asked to follow up on the phone build."
             },
             "memorySummaryPending": false,
+            "language": "en",
+            "languages": [{ "code": "en", "label": "English" }, { "code": "de", "label": "German" }],
+            "turnWords": { "en": ["reply", "over"], "de": ["fertig"] },
+        }),
+        "/api/readVoiceAgentShape" => json!({
+            "keys": { "xai": true, "openai": false },
+            "offersSignIn": state == "voice-agent-openai",
+            "remembers": true,
         }),
         "/api/listDictations" => json!({ "dictations": [], "count": 0, "totalBytes": 0 }),
         _ => return None,

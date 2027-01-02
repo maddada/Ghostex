@@ -15,7 +15,7 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Condvar, Mutex, OnceLock},
 };
 
 #[derive(Default)]
@@ -25,6 +25,7 @@ struct ScanActivity {
     pending_refresh: HashSet<PathBuf>,
 }
 
+static SCAN_FINISHED: Condvar = Condvar::new();
 static SCAN_ACTIVITY: OnceLock<Mutex<ScanActivity>> = OnceLock::new();
 
 struct ScanningGuard(Option<PathBuf>);
@@ -37,11 +38,10 @@ impl Drop for ScanningGuard {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 activity.active.remove(&path);
-                // If an explicit refresh or bot-sync rescan arrived while this scan failed, clear
-                // `scanned` so the next `discover()` runs it instead of skipping on an older mark.
-                if activity.pending_refresh.remove(&path) {
-                    activity.scanned.remove(&path);
-                }
+                // A failed pass must be retried, even if it was refreshing an older scan.
+                activity.pending_refresh.remove(&path);
+                activity.scanned.remove(&path);
+                SCAN_FINISHED.notify_all();
             }
         }
     }
@@ -124,24 +124,30 @@ pub(crate) fn discover(
         .isolated_agent_home_dir
         .as_ref()
         .unwrap_or(&paths.home_dir);
-    // Never hold `SCAN_ACTIVITY` across disk walks or OpenCode pagination: if another scan for
-    // this database is already running, record an explicit refresh for one follow-up pass and
-    // return immediately so listing closed sessions does not stall.
+    // A normal listing can use an earlier complete scan, but never an empty first
+    // result. A refresh during a pass needs one follow-up, shared by all such callers.
+    // Waiting releases the mutex, so unrelated databases can still scan in parallel.
     {
         let mut activity = SCAN_ACTIVITY
             .get_or_init(Default::default)
             .lock()
             .map_err(error)?;
-        if !refresh && activity.scanned.contains(&paths.state_db_file) {
+        let path = &paths.state_db_file;
+        if !refresh && activity.scanned.contains(path) {
             return Ok(());
         }
-        if !activity.active.insert(paths.state_db_file.clone()) {
+        if activity.active.contains(path) {
             if refresh {
-                activity.pending_refresh.insert(paths.state_db_file.clone());
+                activity.pending_refresh.insert(path.clone());
             }
-            return Ok(());
+            activity = SCAN_FINISHED
+                .wait_while(activity, |state| state.active.contains(path))
+                .map_err(error)?;
+            if activity.scanned.contains(path) {
+                return Ok(());
+            }
         }
-        activity.pending_refresh.remove(&paths.state_db_file);
+        activity.active.insert(path.clone());
     }
     let mut guard = ScanningGuard(Some(paths.state_db_file.clone()));
     loop {
@@ -156,6 +162,7 @@ pub(crate) fn discover(
         activity.scanned.insert(paths.state_db_file.clone());
         activity.active.remove(&paths.state_db_file);
         guard.0 = None;
+        SCAN_FINISHED.notify_all();
         return Ok(());
     }
 }

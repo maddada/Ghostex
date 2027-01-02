@@ -392,6 +392,7 @@ pub(crate) fn dispatch_agent_http_blocking(
                         );
                         super::never_stop::card_stored(state, project_id, session_id);
                     }
+                    crate::stop_asking::activity_changed(state, project_id, session_id);
                     crate::autopilot::signal_turn_ended(project_id, session_id);
                     crate::accounts::queued_switch::turn_ended(project_id, session_id);
                 }
@@ -587,6 +588,14 @@ pub(crate) fn dispatch_agent_http_blocking(
                         &state.paths.home_dir,
                         "pending",
                     );
+                }
+            }
+            // Opened on a phone, or its attention marked as seen.
+            if endpoint_path == "/api/updateAgentActivity"
+                && params.get("event").and_then(Value::as_str) == Some("acknowledge")
+            {
+                if let Some(session) = presentation_session.clone() {
+                    super::news_was_seen(state, &[session]);
                 }
             }
             // The terminal-typed half of "Unpark after sending a message"; the

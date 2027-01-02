@@ -19,6 +19,10 @@
 
 mod answer_details;
 mod api;
+pub(crate) mod connect;
+mod connect_watch;
+mod merge_asks;
+mod news;
 mod recent_reply;
 mod review;
 mod review_old;
@@ -43,7 +47,7 @@ pub(crate) const INBOX_FULL_NAME: &str = "Session Inbox";
 pub(crate) use answer_details::checked_answer_details;
 pub use api::SESSION_NEEDS_YOU_ENDPOINT;
 pub(crate) use api::{
-    add_auto_status_note_with_extras, add_ghostex_item, add_ghostex_question,
+    add_auto_status_note_with_extras, add_checked, add_ghostex_item, add_ghostex_question,
     add_ghostex_question_item, add_question_item, changed as notify_changed,
     changed_without_delta as notify_changed_without_delta, drop_ghostex_item, ghostex_item_open,
     handle_needs_you_request_with_window, highest_tag, hold_tags, hold_tags_locked,
@@ -53,6 +57,8 @@ pub(crate) use api::{
     turn_ended, update_ghostex_item, update_ghostex_question, withdraw_todos_with, GhostexQuestion,
     StatusNoteExtras,
 };
+pub(crate) use connect_watch::start as start_connect_watch;
+pub(crate) use news::{is_filed, News, Stands, AUTO_CLOSED};
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{
     is_approval_message, note_opened as note_review_opened, resume as resume_approvals,
@@ -62,10 +68,10 @@ pub(crate) use review::{
 pub(crate) use runner::{command_runs, finish_elsewhere, handle_board_command_op};
 pub(crate) use store::NewItem;
 pub(crate) use store::{
-    command_refusal, had_open_since as had_open_todo_since, has_any, is_snooze_active, open_count,
-    open_or_recent_todo_tags, paste_refusal, snooze_end_iso, snooze_ended,
-    waiting_items as waiting_todos, write as write_record, write_lock, NeedsYouItem,
-    NeedsYouRecord, StatusAction, StatusNote, REMINDER_KIND, RUNTIME_KEY,
+    command_refusal, had_open_since as had_open_todo_since, has_any, is_snooze_active,
+    is_status_reference, open_count, open_or_recent_todo_tags, open_tags, paste_refusal,
+    snooze_end_iso, snooze_ended, waiting_items as waiting_todos, write as write_record,
+    write_lock, NeedsYouItem, NeedsYouRecord, StatusAction, StatusNote, REMINDER_KIND, RUNTIME_KEY,
 };
 pub(crate) use suggestion_answers::resume as resume_suggestion_answers;
 pub(crate) use suggestion_cards::Report as SuggestionReport;

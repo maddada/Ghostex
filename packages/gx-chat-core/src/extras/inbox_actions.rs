@@ -100,7 +100,7 @@ pub(super) fn press(
                 return Vec::new();
             }
             let refs: Vec<&str> = page_ids.iter().map(String::as_str).collect();
-            // Review's Approve and Approve all (extras/inbox_review.rs).
+            // Review's Merge (extras/inbox_review.rs).
             let approve = flag(action, "approve");
             let (mut effects, pages) = if approve {
                 crate::questions::later::mark_approved(state, &refs)
@@ -113,7 +113,7 @@ pub(super) fn press(
                 params.insert("op".to_string(), json!("cancel"));
                 params.insert("key".to_string(), json!(format!("needs-you:{tag}")));
                 params.insert("item".to_string(), json!(tag));
-                params.insert("label".to_string(), json!("Dismissed"));
+                params.insert("label".to_string(), json!("Discarded"));
                 if let Some(effect) =
                     crate::extras::coordinator_board::answer(state, &params, next_request_id())
                 {
@@ -177,7 +177,7 @@ pub(super) fn press(
             let label = if approve {
                 approved_label(approved.len())
             } else if only_suggestions {
-                format!("Dismissed {}", seen_statuses.len())
+                format!("Discarded {}", seen_statuses.len())
             } else {
                 undo_label(
                     pages.len() + seen_statuses.len(),
@@ -361,7 +361,7 @@ fn undo_label(pages: usize, todos: usize, pings: usize) -> String {
         }
     };
     let pages = (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses")));
-    let todos = (todos > 0).then(|| format!("{} dismissed", count(todos, "to-do", "to-dos")));
+    let todos = (todos > 0).then(|| format!("{} discarded", count(todos, "to-do", "to-dos")));
     let pings = (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings")));
     let parts: Vec<String> = [pings, pages, todos].into_iter().flatten().collect();
     match parts.as_slice() {

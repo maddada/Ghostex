@@ -381,8 +381,9 @@ pub(crate) fn format_last_active_full(ts: i64) -> String {
     match (ts > 0).then(|| utc_parts(ts)).flatten() {
         Some((month, day, hour, minute, _)) => {
             format!(
-                "last active {} {day} {hour:02}:{minute:02} UTC",
-                MONTHS[month]
+                "last active {} {day} {} UTC",
+                MONTHS[month],
+                ghostex_i18n::clock::time(hour, minute)
             )
         }
         None => "last active unknown".to_string(),

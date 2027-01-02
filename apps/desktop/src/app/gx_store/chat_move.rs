@@ -125,7 +125,7 @@ async fn waits_for_its_person(source: Remote, project_id: &str, session_id: &str
 }
 
 async fn branch_of(remote: Remote, project_id: String) -> Option<String> {
-    calls::read_git_state(remote, project_id, false)
+    calls::read_git_state(remote, project_id, false, false)
         .await
         .ok()
         .filter(|read| read.is_repo)

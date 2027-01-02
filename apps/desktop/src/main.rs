@@ -22,6 +22,7 @@ mod cli_argument_forward;
 mod component_store;
 mod crash_report;
 mod data_url_image;
+mod downgrade_report;
 mod fold_motion;
 #[cfg(all(feature = "freeze-detector", unix))]
 mod freeze_detector;
@@ -65,6 +66,7 @@ mod terminal_osc_title;
 mod terminal_scrollbar_reveal;
 mod terminal_wheel;
 mod ui_fonts;
+mod whats_new;
 #[cfg(target_os = "windows")]
 mod windows_cli_link;
 #[cfg(target_os = "windows")]
@@ -435,7 +437,6 @@ fn main() {
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_settings_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_usage_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_autopilot_once();
-        shared_settings::sidebar_rail_bell::migrate_sidebar_rail_gbots_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_devices_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_remote_screen_once();
         shared_settings::sidebar_rail_bell::migrate_sidebar_rail_freefall_once();

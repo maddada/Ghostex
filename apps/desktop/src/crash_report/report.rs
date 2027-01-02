@@ -261,6 +261,7 @@ fn ghostex_version_text(version: &str) -> String {
 }
 
 fn when_text(at_ms: u64) -> String {
+    // machine-time: a crash report is read by Ghostex's makers beside logs, not by the user.
     date_text(at_ms, "%Y-%m-%d %H:%M UTC")
 }
 

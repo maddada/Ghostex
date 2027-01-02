@@ -36,9 +36,6 @@ pub(crate) struct NativeSidebarSnapshot {
     /// The list shows only Autopilot's rows (gx-core `SidebarMode::Autopilot`).
     #[serde(default)]
     pub(crate) autopilot_mode: bool,
-    /// GBots are on, so the rail draws the GBots button.
-    #[serde(default)]
-    pub(crate) gbots_available: bool,
     /// The list shows only the GBots (gx-core `SidebarMode::Gbots`).
     #[serde(default)]
     pub(crate) gbots_mode: bool,
@@ -202,6 +199,9 @@ pub(crate) struct NativeSidebarSession {
     pub(crate) activity: String,
     #[serde(default)]
     pub(crate) has_background_work: bool,
+    /// A coordinator's news the user has not seen (gx-core `SessionRow::has_unseen_news`).
+    #[serde(default)]
+    pub(crate) has_unseen_news: bool,
     #[serde(default)]
     pub(crate) model_selection_failed: bool,
     /// The session's program reported `error` (OSC 7501) and drives its status.

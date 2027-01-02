@@ -3,7 +3,8 @@ use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
 use super::{
-    broadcast_state_changed, device_may_use_screen, require_sharing_strict, EndpointResult, Refusal,
+    access::lock_refuses, broadcast_state_changed, device_may_use_screen, require_sharing_strict,
+    EndpointResult, Refusal,
 };
 use crate::{
     remote_screen::{diagnose, gate, helper, lock, permissions, windows},
@@ -21,8 +22,12 @@ fn require_agent_access(state: &AppState) -> Result<(), Refusal> {
     Ok(())
 }
 
-async fn require_unlocked(message: &'static str) -> Result<(), Refusal> {
-    if lock::is_screen_locked_off_thread().await {
+async fn require_unlocked(
+    state: &AppState,
+    caller: &Principal,
+    message: &'static str,
+) -> Result<(), Refusal> {
+    if lock_refuses(&state.paths, caller) && lock::is_screen_locked_off_thread().await {
         return Err(Refusal::new(
             StatusCode::LOCKED,
             "remoteScreenLocked",
@@ -232,11 +237,17 @@ pub(super) async fn handle_displays(
 
 pub(super) async fn handle_screenshot(
     state: &AppState,
+    caller: &Principal,
     params: &Map<String, Value>,
 ) -> EndpointResult {
     let checked_epoch = require_sharing_strict(state, params)?;
     require_agent_access(state)?;
-    require_unlocked("This computer is locked. Unlock it to capture the screen.").await?;
+    require_unlocked(
+        state,
+        caller,
+        "This computer is locked. Unlock it to capture the screen.",
+    )
+    .await?;
     let target = ensure_helper_for_agent(state, true, Some(checked_epoch)).await?;
     match helper::request_helper(&target, Method::GET, "/screenshot", None).await {
         Ok((200, headers, bytes)) => {
@@ -310,11 +321,17 @@ pub(super) async fn handle_wait(state: &AppState, params: &Map<String, Value>) -
 
 pub(super) async fn handle_input(
     state: &AppState,
+    caller: &Principal,
     mut params: Map<String, Value>,
 ) -> EndpointResult {
     let checked_epoch = require_sharing_strict(state, &params)?;
     require_agent_access(state)?;
-    require_unlocked("This computer is locked. Unlock it before controlling the screen.").await?;
+    require_unlocked(
+        state,
+        caller,
+        "This computer is locked. Unlock it before controlling the screen.",
+    )
+    .await?;
     let target = ensure_helper_for_agent(state, false, Some(checked_epoch)).await?;
     params.remove("sharingEpoch");
     let payload = Value::Object(params);

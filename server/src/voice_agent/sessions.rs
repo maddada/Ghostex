@@ -70,8 +70,9 @@ pub(super) struct Waiting {
 }
 
 /// What waits on the user in a session, counted as its pink dot counts it
-/// (`pendingQuestionCount`): while it sleeps, only a coordinator's. What only the user may allow has
-/// the red shield (`awaitingApproval`) instead, asleep too.
+/// (`pendingQuestionCount`): while it sleeps, a coordinator's or a released Native chat's open
+/// to-dos. What only the user may allow has the red shield (`awaitingApproval`) instead, asleep
+/// too.
 ///
 /// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the earlier rule, only the questions of the latest turn, for the list; the announcements keep it (`SessionInfo::state`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -387,6 +388,48 @@ pub(super) fn list_sessions(state: &AppState) -> Result<Vec<SessionInfo>, String
     Ok(rows)
 }
 
+/// An open chat as [`open_chats`] lists it.
+pub(crate) struct OpenChat {
+    pub(crate) project_id: String,
+    pub(crate) session_id: String,
+    pub(crate) waits_on_user: bool,
+    /// What it is and how it stands, in the words a call uses.
+    pub(crate) said: Value,
+}
+
+/// This computer's open chats for the apps outside Ghostex (`outside_apps/look.rs`), waiting ones
+/// first. Blocking.
+pub(crate) fn open_chats(state: &AppState) -> Result<Vec<OpenChat>, String> {
+    let rows = sorted(list_sessions(state)?);
+    let said = |row: &SessionInfo| {
+        let full = row.to_tool_value();
+        let mut said = json!({ "chat": row.reference() });
+        for key in [
+            "title",
+            "project",
+            "agent",
+            "state",
+            "waitingOn",
+            "waitingForYou",
+            "questionCardOpen",
+        ] {
+            if let Some(value) = full.get(key) {
+                said[key] = value.clone();
+            }
+        }
+        said
+    };
+    Ok(rows
+        .iter()
+        .map(|row| OpenChat {
+            project_id: row.project_id.clone(),
+            session_id: row.session_id.clone(),
+            waits_on_user: row.waits_on_user(),
+            said: said(row),
+        })
+        .collect())
+}
+
 /// `bells` takes the sessions only a look at their screen can tell about.
 fn list_sessions_in(
     db: &rusqlite::Connection,
@@ -496,6 +539,10 @@ pub(super) fn session_info(
     };
     let (questions, needs_you) = crate::presentation::unanswered_asks(session);
     let for_you = match state {
+        VoiceState::Sleeping if crate::acp::session_is_non_cli(session) => ForYou {
+            needs_you,
+            ..Default::default()
+        },
         VoiceState::Sleeping => ForYou::default(),
         _ => ForYou {
             questions,
@@ -508,7 +555,8 @@ pub(super) fn session_info(
             .then_some(VoiceState::WaitingOnApproval),
         attention: attention::attention(session, thread),
         turn_over: thread == ThreadState::Finished,
-        question_card: crate::session_approval::session_awaits_answer(session)
+        question_card: !crate::autopilot::never_asks(session)
+            && crate::session_approval::session_awaits_answer(session)
             && !crate::session_approval::session_holds_permission_card(session)
             && !crate::model_switch_question::writes_summary(session),
         muted: (projects.iter()).any(|project| project.project_id == project_id && project.muted),

@@ -178,14 +178,12 @@ impl NativeChatView {
         });
         if let Some(at) = at {
             // The row can be in a folded Inbox or under "Show N more".
-            if self.effective_dock_hidden() {
-                self.set_optimistic_dock_hidden(false, cx);
-            }
-            if at >= super::work_cards::dock_limit(&self.snapshot["workDock"]) {
+            self.show_inbox(cx);
+            if at >= self.inbox_ping_limit() {
                 self.expanded
                     .insert(super::work_cards::DOCK_ALL_ROWS.to_string());
             }
-            self.board.inbox_focus = Some(at);
+            self.set_inbox_focus(at);
             cx.notify();
             return true;
         }
@@ -223,7 +221,7 @@ impl NativeChatView {
                 .pl(px(7.0 * s))
                 .pr(px(3.0 * s))
                 .py(px(2.0 * s))
-                .rounded_full()
+                .rounded(px(super::chat_pills::PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(p.foreground.opacity(0.1))
                 .text_size(px(13.0 * s))

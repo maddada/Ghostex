@@ -221,6 +221,20 @@ pub(super) async fn route_agents_http(
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
         }
+        crate::accounts::shape::ENDPOINT => {
+            let shape = match read_domain_rpc_params(&body_json) {
+                Ok(params) => crate::accounts::shape::read(&state, &params).await,
+                Err(error) => Err(error),
+            };
+            match shape {
+                Ok(shape) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, shape),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         "/api/agentAccounts" => {
             accounts_http::handle_accounts_http(
                 &state,
@@ -365,16 +379,17 @@ pub(super) async fn route_agents_http(
                         },
                     ));
                 }
-                // An ACP child agent inherits `GHOSTEX_SESSION_TOKEN` and must never impersonate
+                // An ACP child agent shares its session's token and must never impersonate
                 // `acp-host` on its own `/api/agentChatChannel` to steal or fake-ACK `"mode"`
                 // downgrades. Require the per-session host channel secret (which `acp-host`
-                // strips from the child subprocess environment before spawning the agent).
+                // takes from a one-shot file and never hands to the agent).
                 // Verify the secret first so authenticated `acp-host` traffic (the hot path)
                 // never touches SQLite, and short-circuit `agent_is_acp`/`live_is_acp` before
                 // running `session_is_acp_in_db` off the async runtime.
                 let provided = params.get("channelSecret").and_then(Value::as_str);
                 if !crate::acp::channel::verify_channel_secret(
                     &state.auth_token,
+                    &state.security.session_tokens,
                     own_project,
                     own_session,
                     provided,
@@ -594,7 +609,8 @@ pub(super) async fn route_agents_http(
         | "/api/transitionSession"
         | "/api/sleepSession"
         | "/api/wakeSession"
-        | "/api/killSession" => {
+        | "/api/killSession"
+        | "/api/closeSessions" => {
             // A chat on Skip permissions starts its own new terminal with a command; everyone else
             // goes on into the refusal below.
             if crate::agents::own_terminal::lets_through(
@@ -616,7 +632,7 @@ pub(super) async fn route_agents_http(
             if matches!(
                 endpoint.path.as_str(),
                 "/api/startSessionProvider" | "/api/wakeSession" | "/api/attachSessionMetadata"
-            ) && !caller.is_user_device()
+            ) && !caller.may_raise_level()
             {
                 if let Ok(params) = read_domain_rpc_params(&body_json) {
                     let has_startup_text = params
@@ -624,13 +640,26 @@ pub(super) async fn route_agents_http(
                         .and_then(Value::as_str)
                         .is_some_and(|s| !s.trim().is_empty());
                     if has_startup_text {
+                        let message =
+                            crate::connected_computers::user_acted::start_refusal(&caller);
+                        if message.is_some() && endpoint.path == "/api/startSessionProvider" {
+                            let (state, caller) = (state.clone(), caller.clone());
+                            let removed = crate::server::blocking_section(move || {
+                                crate::server::remove_unstarted_terminal(&state, &caller, &params)
+                            });
+                            if let Err(error) = removed.await {
+                                eprintln!("take back a refused terminal failed: {}", error.message);
+                            }
+                        }
                         return Ok(domain_error_response(
                             endpoint.path,
                             request_id,
                             DomainStateError {
                                 code: "forbidden",
-                                message: "Only your own devices can pass a custom startup command."
-                                    .to_string(),
+                                message: message.unwrap_or_else(|| {
+                                    "Only your own devices can pass a custom startup command."
+                                        .to_string()
+                                }),
                             },
                         ));
                     }
@@ -657,7 +686,7 @@ pub(super) async fn route_agents_http(
             }
             if matches!(
                 endpoint.path.as_str(),
-                "/api/killSession" | "/api/transitionSession"
+                "/api/killSession" | "/api/transitionSession" | "/api/closeSessions"
             ) {
                 if let crate::security::Principal::Session {
                     project_id,

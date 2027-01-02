@@ -12,6 +12,10 @@ pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_
 #[path = "blank_page.rs"]
 mod blank_page;
 pub(crate) use blank_page::PageStaysBlank;
+#[path = "first_load.rs"]
+mod first_load;
+#[path = "gpu_pause_guard.rs"]
+mod gpu_pause_guard;
 #[path = "live_video.rs"]
 mod live_video;
 #[path = "cef_surface_picture.rs"]
@@ -40,7 +44,8 @@ impl PageBridge {
 }
 
 /// After a failed wait (the page navigated), how long before asking its next document.
-const PAGE_BRIDGE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+const PAGE_BRIDGE_RETRY_INITIAL: std::time::Duration = std::time::Duration::from_millis(50);
+const PAGE_BRIDGE_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// How long a hidden windowless page retains its last CPU/GPU frame before releasing RAM/VRAM.
 /// Fast back-and-forth switches under this timeout stay instant; pages left hidden release their
@@ -79,15 +84,41 @@ fn dev_tools_width(wanted: f32, row: f32) -> f32 {
     wanted.clamp(DEVTOOLS_MIN_WIDTH.min(max), max)
 }
 
+thread_local! {
+    /// Every live windowless `CefSurface`, so repeated GPU helper crashes can close and pause all
+    /// of them at once even if a window is hidden.
+    static LIVE_WINDOWLESS_SURFACES: std::cell::RefCell<Vec<gpui::WeakEntity<CefSurface>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Pauses every live windowless `CefSurface` after repeated GPU helper crashes (keeping any page
+/// that reports unsaved typed text open while it still draws, until it stays silent or the GPU
+/// helper crashes again).
+pub(crate) fn pause_all_windowless_surfaces(cx: &mut gpui::App) {
+    let surfaces: Vec<gpui::WeakEntity<CefSurface>> = LIVE_WINDOWLESS_SURFACES.with(|list| {
+        let mut list = list.borrow_mut();
+        list.retain(|surface| surface.upgrade().is_some());
+        list.clone()
+    });
+    for surface in surfaces {
+        let _ = surface.update(cx, |surface, cx| surface.pause_or_protect_windowless(cx));
+    }
+}
+
 pub(crate) struct CefSurface {
     background: Hsla,
-    browser: Rc<CefBrowser>,
+    browser: Option<Rc<CefBrowser>>,
+    windowless: bool,
     pub(crate) focus_handle: FocusHandle,
     id: String,
     visible: bool,
+    /// True while hidden behind a loading skeleton on screen: Chromium stays awake and receives
+    /// BeginFrame ticks so initial load and first paint run un-throttled.
+    keep_awake: bool,
     /// When the page last went off screen, for the idle sweep (`app/web_page_sleep.rs`).
     hidden_since: Option<std::time::Instant>,
-    workarea_theme: Option<(bool, u32, u32, bool)>,
+    /// Light, chrome, content, glass and 24-hour times, as the page last heard them.
+    workarea_theme: Option<(bool, u32, u32, bool, bool)>,
     /// What the page asked of the computer, waiting for an answer (`site_prompt`).
     site_prompts: site_prompt::SitePromptQueue,
     /// The id the DevTools endpoint lists this page under, once asked (`learn_devtools_target_id`).
@@ -123,6 +154,10 @@ pub(crate) struct CefSurface {
     /// (or after the single post-show repaint retry fires).
     evicted_while_hidden: bool,
     blank_check: blank_page::BlankCheck,
+    first_load: first_load::FirstLoad,
+    /// Keeps a windowless surface with unsaved typed text open while it still draws after repeated
+    /// GPU losses, and pauses it once clean, silent, or the helper crashes again.
+    _gpu_pause_guard: Option<gpui::Task<()>>,
 }
 
 impl CefSurface {
@@ -158,6 +193,13 @@ impl CefSurface {
         initial_frame: Option<(Bounds<Pixels>, f32)>,
         cx: &mut gpui::App,
     ) -> Result<gpui::Entity<Self>, String> {
+        let windowless = crate::cef::new_page_is_drawn();
+        if windowless && crate::cef::gpu_pages_paused() {
+            if let Some(on_load_end) = page_load_end_handler {
+                cx.defer(move |_| on_load_end());
+            }
+            return Ok(cx.new(|cx| Self::paused(id, background, visible, true, cx)));
+        }
         let browser = Rc::new(CefBrowser::new(
             parent_ns_view,
             &url,
@@ -176,7 +218,7 @@ impl CefSurface {
             page_load_end_handler,
             mobile_user_agent,
             initial_frame,
-            crate::cef::new_page_is_drawn(),
+            windowless,
         )?);
         Ok(cx.new(|cx| Self::from_browser(id, background, visible, browser, cx)))
     }
@@ -196,6 +238,79 @@ impl CefSurface {
         page_load_end_handler: Option<cef::PageLoadEndHandler>,
         cx: &mut gpui::App,
     ) -> Result<gpui::Entity<Self>, String> {
+        Self::try_new_extension_with_mode(
+            id,
+            parent_ns_view,
+            url,
+            profile,
+            prepaint_background_color,
+            uses_system_page_appearance,
+            background,
+            visible,
+            bridge_surface,
+            bridge_event_handler,
+            page_load_end_handler,
+            crate::cef::new_page_is_drawn(),
+            cx,
+        )
+    }
+
+    /// Always-windowless extension surface (used by custom sidebar pages so the app's background
+    /// stays visible behind them and Ghostex's menus paint above them regardless of the global
+    /// `windowlessWebViews` setting).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_new_windowless_extension(
+        id: String,
+        parent_ns_view: *mut std::ffi::c_void,
+        url: String,
+        profile: String,
+        prepaint_background_color: u32,
+        background: Hsla,
+        visible: bool,
+        bridge_surface: cef::ExtensionBridgeSurfaceSpec,
+        bridge_event_handler: cef::ExtensionBridgeEventHandler,
+        page_load_end_handler: Option<cef::PageLoadEndHandler>,
+        cx: &mut gpui::App,
+    ) -> Result<gpui::Entity<Self>, String> {
+        Self::try_new_extension_with_mode(
+            id,
+            parent_ns_view,
+            url,
+            profile,
+            prepaint_background_color,
+            false,
+            background,
+            visible,
+            bridge_surface,
+            bridge_event_handler,
+            page_load_end_handler,
+            true,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_new_extension_with_mode(
+        id: String,
+        parent_ns_view: *mut std::ffi::c_void,
+        url: String,
+        profile: String,
+        prepaint_background_color: u32,
+        uses_system_page_appearance: bool,
+        background: Hsla,
+        visible: bool,
+        bridge_surface: cef::ExtensionBridgeSurfaceSpec,
+        bridge_event_handler: cef::ExtensionBridgeEventHandler,
+        page_load_end_handler: Option<cef::PageLoadEndHandler>,
+        windowless: bool,
+        cx: &mut gpui::App,
+    ) -> Result<gpui::Entity<Self>, String> {
+        if windowless && crate::cef::gpu_pages_paused() {
+            if let Some(on_load_end) = page_load_end_handler {
+                cx.defer(move |_| on_load_end());
+            }
+            return Ok(cx.new(|cx| Self::paused(id, background, visible, true, cx)));
+        }
         let browser = Rc::new(CefBrowser::new(
             parent_ns_view,
             &url,
@@ -214,9 +329,59 @@ impl CefSurface {
             page_load_end_handler,
             None,
             None,
-            crate::cef::new_page_is_drawn(),
+            windowless,
         )?);
         Ok(cx.new(|cx| Self::from_browser(id, background, visible, browser, cx)))
+    }
+
+    /// A windowless surface created after repeated GPU helper crashes paused windowless pages for
+    /// the rest of this run: owns no CEF browser and draws the quiet restart line instead.
+    pub(crate) fn paused(
+        id: String,
+        background: Hsla,
+        visible: bool,
+        windowless: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        Self {
+            background,
+            browser: None,
+            windowless,
+            focus_handle: cx.focus_handle().tab_stop(false),
+            id,
+            visible,
+            keep_awake: false,
+            hidden_since: (!visible).then(std::time::Instant::now),
+            workarea_theme: None,
+            site_prompts: site_prompt::SitePromptQueue::new(cx),
+            devtools_target_id: None,
+            show_when_placed: false,
+            pending_show: std::cell::Cell::new(None),
+            picture: Default::default(),
+            dev_tools_fraction: crate::cef::DEFAULT_DEVTOOLS_FRACTION,
+            dev_tools_drag: None,
+            dev_tools_row_width: Rc::new(std::cell::Cell::new(0.0)),
+            video: Default::default(),
+            video_bounds: Default::default(),
+            frame: PageFrame::shared(),
+            dev_tools_frame: PageFrame::shared(),
+            dev_tools_focus: cx.focus_handle().tab_stop(false),
+            page_pointer_down: std::cell::RefCell::new(None),
+            _frame_wake: None,
+            frame_wake_tx: None,
+            evicted_while_hidden: false,
+            blank_check: Default::default(),
+            first_load: Default::default(),
+            _gpu_pause_guard: None,
+        }
+    }
+
+    /// A page paused after repeated graphics crashes has no browser, so it never drew: a custom
+    /// sidebar then gives way to the normal one.
+    pub(crate) fn has_drawn_windowless_frame(&self) -> bool {
+        self.browser.as_ref().is_some_and(|browser| {
+            browser.is_windowless() && browser.offscreen_view().frames().drew_page()
+        })
     }
 
     pub(crate) fn from_browser(
@@ -249,34 +414,39 @@ impl CefSurface {
                 loop {
                     let state = surface.read_with(cx, |surface, _| {
                         let visible = surface.visible;
+                        let keep_awake = surface.keep_awake;
                         let mut has_frames = surface.has_retained_windowless_frames();
-                        if !visible && !has_frames {
+                        if !visible && !keep_awake && !has_frames {
                             // Clear any non-frame wake (such as a cursor update while hidden)
                             // before parking in `woken.next().await`, then re-check under the
                             // slot lock so a concurrently pushed frame cannot miss its wake.
-                            surface.browser.clear_offscreen_woken();
+                            if let Some(browser) = surface.browser.as_ref() {
+                                browser.clear_offscreen_woken();
+                            }
                             has_frames = surface.has_retained_windowless_frames();
                         }
                         (
                             visible,
+                            keep_awake,
                             surface.hidden_for(),
                             has_frames,
                             surface.evicted_while_hidden,
                         )
                     });
-                    let (is_visible, hidden_for, has_frames, evicted_while_hidden) = match state {
-                        Ok(state) => state,
-                        Err(_) if surface.upgrade().is_none() => break,
-                        Err(_) => {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(16))
-                                .await;
-                            continue;
-                        }
-                    };
-                    if is_visible {
+                    let (is_visible, is_keep_awake, hidden_for, has_frames, evicted_while_hidden) =
+                        match state {
+                            Ok(state) => state,
+                            Err(_) if surface.upgrade().is_none() => break,
+                            Err(_) => {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(16))
+                                    .await;
+                                continue;
+                            }
+                        };
+                    if is_visible || is_keep_awake {
                         evicted_at = None;
-                        if evicted_while_hidden {
+                        if is_visible && evicted_while_hidden {
                             if has_frames {
                                 repaint_retry_deadline = None;
                                 let _ = surface.update(cx, |surface, _| {
@@ -289,17 +459,23 @@ impl CefSurface {
                         } else {
                             repaint_retry_deadline = None;
                         }
-                        let wait_for = match (external_bf, repaint_retry_deadline) {
-                            (true, Some(deadline)) => Some(
+                        let loading_probe = std::time::Duration::from_millis(32);
+                        let wait_for = match (
+                            external_bf,
+                            is_visible,
+                            repaint_retry_deadline,
+                        ) {
+                            (true, true, Some(deadline)) => Some(
                                 crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE.min(
                                     deadline.saturating_duration_since(std::time::Instant::now()),
                                 ),
                             ),
-                            (true, None) => Some(crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE),
-                            (false, Some(deadline)) => {
+                            (true, true, None) => Some(crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE),
+                            (true, false, _) => Some(loading_probe),
+                            (false, true, Some(deadline)) => {
                                 Some(deadline.saturating_duration_since(std::time::Instant::now()))
                             }
-                            (false, None) => None,
+                            (false, _, _) => None,
                         };
                         let woke = if let Some(wait) = wait_for {
                             let next_wake = woken.next();
@@ -324,8 +500,10 @@ impl CefSurface {
                                                             if surface.evicted_while_hidden
                                                                 && !surface
                                                                     .has_retained_windowless_frames()
+                                                                && let Some(browser) =
+                                                                    surface.browser.as_ref()
                                                             {
-                                                                surface.browser.draw_again();
+                                                                browser.draw_again();
                                                                 cx.notify();
                                                             }
                                                             surface.evicted_while_hidden = false;
@@ -342,8 +520,10 @@ impl CefSurface {
                                         }
                                     } else if external_bf {
                                         let _ = surface.read_with(cx, |surface, _| {
-                                            if surface.visible {
-                                                surface.browser.idle_probe();
+                                            if (surface.visible || surface.keep_awake)
+                                                && let Some(browser) = surface.browser.as_ref()
+                                            {
+                                                browser.idle_probe();
                                             }
                                         });
                                     }
@@ -484,7 +664,12 @@ impl CefSurface {
                 foreground
                     .spawn(async move {
                         let _ = surface.update_in(&mut async_cx, |surface, window, cx| {
-                            if surface.visible && surface.browser.owns_native_focus() {
+                            if surface.visible
+                                && surface
+                                    .browser
+                                    .as_ref()
+                                    .is_some_and(|browser| browser.owns_native_focus())
+                            {
                                 surface.focus_handle.focus(window, cx);
                             }
                         });
@@ -529,7 +714,11 @@ impl CefSurface {
                 foreground
                     .spawn(async move {
                         let _ = surface.update(&mut async_cx, |surface, cx| {
-                            if !surface.browser.dev_tools_docked() {
+                            if !surface
+                                .browser
+                                .as_ref()
+                                .is_some_and(|browser| browser.dev_tools_docked())
+                            {
                                 surface.dev_tools_drag = None;
                             }
                             cx.notify();
@@ -540,17 +729,33 @@ impl CefSurface {
         }
         let browser_id = browser.identifier();
         site_prompt::register_site_prompt_surface(browser_id, cx.weak_entity());
+        if windowless {
+            let weak = cx.weak_entity();
+            LIVE_WINDOWLESS_SURFACES.with(|list| {
+                let mut list = list.borrow_mut();
+                list.retain(|entry| entry.upgrade().is_some());
+                list.push(weak);
+            });
+        }
         let entity_id = cx.entity_id();
         cx.on_release(move |_, _| {
-            site_prompt::unregister_site_prompt_surface(browser_id, entity_id)
+            site_prompt::unregister_site_prompt_surface(browser_id, entity_id);
+            if windowless {
+                LIVE_WINDOWLESS_SURFACES.with(|list| {
+                    list.borrow_mut()
+                        .retain(|entry| entry.entity_id() != entity_id);
+                });
+            }
         })
         .detach();
         Self {
             background,
-            browser,
+            browser: Some(browser),
+            windowless,
             focus_handle: cx.focus_handle().tab_stop(false),
             id,
             visible,
+            keep_awake: false,
             hidden_since: (!visible).then(std::time::Instant::now),
             workarea_theme: None,
             site_prompts: site_prompt::SitePromptQueue::new(cx),
@@ -571,7 +776,32 @@ impl CefSurface {
             frame_wake_tx,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            first_load: Default::default(),
+            _gpu_pause_guard: None,
         }
+    }
+
+    /// Closes this windowless surface's live CEF browser after repeated GPU helper crashes so
+    /// Chromium stops respawning the crashing helper while keeping its pane metadata intact.
+    fn pause_windowless(&mut self, cx: &mut gpui::Context<Self>) {
+        if !self.windowless {
+            return;
+        }
+        self.stop_page_video();
+        self.video_bounds.set(None);
+        self.dev_tools_drag = None;
+        self.frame.borrow_mut().set_target(None);
+        self.dev_tools_frame.borrow_mut().set_target(None);
+        self._frame_wake = None;
+        self.frame_wake_tx = None;
+        self._gpu_pause_guard = None;
+        drop(self.browser.take());
+        cx.notify();
+    }
+
+    /// Whether this surface is windowless (remains true after pausing for GPU loss).
+    pub(crate) fn is_windowless(&self) -> bool {
+        self.windowless
     }
 
     /// The id the DevTools endpoint lists this page under; `None` until the page has answered.
@@ -582,7 +812,12 @@ impl CefSurface {
     /// Asks the page for its DevTools target id (`cef/shell/page_target_id.rs`) and keeps the
     /// answer. A page keeps its id for its whole life, so it is asked once.
     pub(crate) fn learn_devtools_target_id(surface: &Entity<Self>, cx: &mut gpui::App) {
-        let Some(request) = surface.read(cx).browser.request_devtools_target_id() else {
+        let Some(request) = surface
+            .read(cx)
+            .browser
+            .as_ref()
+            .and_then(|browser| browser.request_devtools_target_id())
+        else {
             return;
         };
         let surface = surface.downgrade();
@@ -600,7 +835,9 @@ impl CefSurface {
     pub(crate) fn load_url(&mut self, url: &str) {
         self.stop_page_video();
         self.picture.borrow_mut().invalidate();
-        self.browser.load_url(url);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.load_url(url);
+        }
     }
 
     pub(crate) fn refresh_workarea_theme(&mut self, light: bool) {
@@ -611,10 +848,11 @@ impl CefSurface {
             light,
         );
         let glass = crate::app::helpers::window_glass_active();
-        if self.workarea_theme != Some((light, chrome, content, glass))
+        let look = Some((light, chrome, content, glass, ghostex_i18n::clock::hour24()));
+        if self.workarea_theme != look
             && self.execute_app_owned_script(&workarea_theme_script(light, chrome, content, glass))
         {
-            self.workarea_theme = Some((light, chrome, content, glass));
+            self.workarea_theme = look;
             self.background = gpui::rgb(content).into();
         }
     }
@@ -629,94 +867,132 @@ impl CefSurface {
     /// Runs `handler` on every real press in the page: a windowed page's presses GPUI never sees
     /// (macOS only), or every press in a windowless page.
     pub(crate) fn on_page_pointer_down(&self, handler: Rc<dyn Fn()>) {
-        if self.browser.is_windowless() {
+        if self.windowless {
             *self.page_pointer_down.borrow_mut() = Some(handler);
-        } else {
-            self.browser.on_native_page_pointer_down(handler);
+        } else if let Some(browser) = self.browser.as_ref() {
+            browser.on_native_page_pointer_down(handler);
         }
     }
 
     /// The top-left corner of the page's view in the window, once a paint has placed it.
     pub(crate) fn view_origin(&self) -> Option<Point<Pixels>> {
-        self.browser.view_origin()
+        self.browser
+            .as_ref()
+            .and_then(|browser| browser.view_origin())
     }
 
     pub(crate) fn can_go_back(&self) -> bool {
-        self.browser.can_go_back()
+        self.browser
+            .as_ref()
+            .is_some_and(|browser| browser.can_go_back())
     }
 
     pub(crate) fn go_back(&mut self) {
-        self.browser.go_back();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.go_back();
+        }
     }
 
     pub(crate) fn can_go_forward(&self) -> bool {
-        self.browser.can_go_forward()
+        self.browser
+            .as_ref()
+            .is_some_and(|browser| browser.can_go_forward())
     }
 
     pub(crate) fn go_forward(&mut self) {
-        self.browser.go_forward();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.go_forward();
+        }
     }
 
     pub(crate) fn set_waiting(&mut self, waiting: bool) {
-        self.browser.set_waiting(waiting);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.set_waiting(waiting);
+        }
     }
 
     pub(crate) fn set_muted(&mut self, muted: bool) {
-        self.browser.set_muted(muted);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.set_muted(muted);
+        }
     }
 
     pub(crate) fn reload(&mut self) {
-        self.browser.reload();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.reload();
+        }
     }
 
     pub(crate) fn stop_load(&mut self) {
-        self.browser.stop_load();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.stop_load();
+        }
     }
 
     pub(crate) fn find_text(&mut self, search_text: &str, forward: bool, find_next: bool) {
-        self.browser.find_text(search_text, forward, find_next);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.find_text(search_text, forward, find_next);
+        }
     }
 
     pub(crate) fn stop_finding(&mut self, clear_selection: bool) {
-        self.browser.stop_finding(clear_selection);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.stop_finding(clear_selection);
+        }
     }
 
     /// The address of what the page shows now.
     pub(crate) fn page_url(&self) -> String {
-        self.browser.page_url()
+        self.browser
+            .as_ref()
+            .map_or_else(String::new, |browser| browser.page_url())
     }
 
     /// Ctrl+F in the page and its find counts, for a page made without a page metadata handler.
     pub(crate) fn set_find_callbacks(&self, callbacks: Option<cef::BrowserFindCallbacks>) {
-        self.browser.set_find_callbacks(callbacks);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.set_find_callbacks(callbacks);
+        }
     }
 
     pub(crate) fn is_zoomed(&self) -> bool {
-        self.browser.zoom_level().abs() > BROWSER_ZOOM_EPSILON
+        self.zoom_level().abs() > BROWSER_ZOOM_EPSILON
     }
 
     pub(crate) fn zoom_level(&self) -> f64 {
-        self.browser.zoom_level()
+        self.browser
+            .as_ref()
+            .map_or(0.0, |browser| browser.zoom_level())
     }
 
     pub(crate) fn zoom_in(&mut self) {
-        self.browser.zoom_in();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.zoom_in();
+        }
     }
 
     pub(crate) fn zoom_out(&mut self) {
-        self.browser.zoom_out();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.zoom_out();
+        }
     }
 
     pub(crate) fn set_zoom_level(&mut self, level: f64) {
-        self.browser.set_zoom_level(level);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.set_zoom_level(level);
+        }
     }
 
     pub(crate) fn reset_zoom(&mut self) {
-        self.browser.reset_zoom();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.reset_zoom();
+        }
     }
 
     pub(crate) fn toggle_dev_tools(&mut self) {
-        self.browser.toggle_dev_tools();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.toggle_dev_tools();
+        }
     }
 
     /// Follows a drag of the divider between the page and DevTools.
@@ -740,14 +1016,19 @@ impl CefSurface {
     }
 
     /// Windowless DevTools beside a windowless page: its own page frame, focus and keys.
-    fn render_windowless_dev_tools(&self, view: Entity<Self>, width: gpui::Length) -> AnyElement {
-        let browser = self.browser.clone();
+    fn render_windowless_dev_tools(
+        &self,
+        browser: Rc<CefBrowser>,
+        view: Entity<Self>,
+        width: gpui::Length,
+    ) -> AnyElement {
         let frame = self.dev_tools_frame.clone();
         frame.borrow_mut().set_target(
             browser
                 .dev_tools_page()
                 .map(|(page, offscreen)| PageTarget::new(page, offscreen)),
         );
+        let weak_browser = Rc::downgrade(&browser);
         let focus_handle = self.dev_tools_focus.clone();
         let up = frame.clone();
         div()
@@ -762,7 +1043,9 @@ impl CefSurface {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        if view.read(cx).visible {
+                        if view.read(cx).visible
+                            && let Some(browser) = weak_browser.upgrade()
+                        {
                             browser.place_dev_tools(bounds, window.scale_factor());
                         }
                         window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
@@ -791,6 +1074,7 @@ impl CefSurface {
     /// The page with DevTools beside it, a divider between them that drags to resize.
     fn render_docked_dev_tools(
         &self,
+        browser: Rc<CefBrowser>,
         page: gpui::Stateful<gpui::Div>,
         under_site_prompt: bool,
         cx: &mut gpui::Context<Self>,
@@ -837,11 +1121,10 @@ impl CefSurface {
                     cx.notify();
                 }),
             );
-        let dev_tools = if self.browser.is_windowless() {
-            self.render_windowless_dev_tools(view.clone(), width)
+        let dev_tools = if browser.is_windowless() {
+            self.render_windowless_dev_tools(browser, view.clone(), width)
         } else {
             let view = view.clone();
-            let browser = self.browser.clone();
             let focus_handle = self.focus_handle.clone();
             let surface_id = self.id.clone();
             div()
@@ -925,7 +1208,9 @@ impl CefSurface {
     }
 
     pub(crate) fn set_mobile_user_agent(&mut self, agent: Option<cef::BrowserMobileUserAgent>) {
-        self.browser.set_mobile_user_agent(agent);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.set_mobile_user_agent(agent);
+        }
     }
 
     /// A screenshot of the top of the page (`cef/shell/page_screenshot.rs`).
@@ -935,19 +1220,25 @@ impl CefSurface {
         height: f64,
         scale: f64,
     ) -> Option<cef::PageScreenshot> {
-        self.browser.capture_page_top(width, height, scale)
+        self.browser
+            .as_ref()
+            .and_then(|browser| browser.capture_page_top(width, height, scale))
     }
 
     /// Answers once the page has loaded with its web fonts and pictures, or after `timeout_ms`,
     /// saying whether it is at its top (`cef/shell/page_screenshot.rs`).
     pub(crate) fn wait_for_page_settled(&self, timeout_ms: u64) -> Option<cef::PageSettled> {
-        self.browser.wait_for_page_settled(timeout_ms)
+        self.browser
+            .as_ref()
+            .and_then(|browser| browser.wait_for_page_settled(timeout_ms))
     }
 
     /// Evaluates an async JS expression in the page and returns its string result
     /// (`cef/shell/page_screenshot.rs`).
     pub(crate) fn evaluate_page_script(&self, script: &str) -> Option<cef::PageSettled> {
-        self.browser.evaluate_page_script(script)
+        self.browser
+            .as_ref()
+            .and_then(|browser| browser.evaluate_page_script(script))
     }
 
     /// Overrides the viewport default background to transparent (or clears the override) for
@@ -956,35 +1247,50 @@ impl CefSurface {
         &self,
         transparent: bool,
     ) -> Option<cef::PageSettled> {
-        self.browser.set_default_background_transparent(transparent)
+        self.browser
+            .as_ref()
+            .and_then(|browser| browser.set_default_background_transparent(transparent))
     }
 
-    pub(crate) fn browser(&self) -> &Rc<CefBrowser> {
-        &self.browser
+    pub(crate) fn browser(&self) -> Option<&Rc<CefBrowser>> {
+        self.browser.as_ref()
+    }
+
+    pub(crate) fn frame(&self) -> &SharedPageFrame {
+        &self.frame
     }
 
     pub(crate) fn browser_identifier(&self) -> i32 {
-        self.browser.identifier()
+        self.browser
+            .as_ref()
+            .map_or(0, |browser| browser.identifier())
     }
 
     pub(crate) fn focus(&mut self) {
-        self.browser.focus();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.focus();
+        }
     }
 
     /// Whether the page has the keyboard, for a caller that borrows it and gives it back.
     pub(crate) fn has_keyboard(&self) -> bool {
-        self.browser.owns_native_focus()
+        self.browser
+            .as_ref()
+            .is_some_and(|browser| browser.owns_native_focus())
     }
 
     #[cfg(target_os = "macos")]
     pub(crate) fn owns_native_focus(&self) -> bool {
-        self.browser.owns_native_focus()
+        self.browser
+            .as_ref()
+            .is_some_and(|browser| browser.owns_native_focus())
     }
 
     #[cfg(target_os = "macos")]
     pub(crate) fn native_view_contains_responder(&self, responder: *mut std::ffi::c_void) -> bool {
         self.browser
-            .native_view()
+            .as_ref()
+            .and_then(|browser| browser.native_view())
             .is_some_and(|native_view| cef::native_view_contains_responder(native_view, responder))
     }
 
@@ -993,7 +1299,9 @@ impl CefSurface {
         CDXC:Browser 2026-06-23-11:04:
         Toolbar feedback injection goes through the tab-owned CEF surface so Browser wake/focus, GitHub disablement, and loaded-surface ownership stay in GPUI's normal Browser path. CEF main-frame execution is fire-and-forget; a false result means only that no main frame was available or the page never loaded, not that page-side feedback completed.
         */
-        !self.browser.page_load_failed() && self.browser.execute_java_script_in_main_frame(script)
+        self.browser.as_ref().is_some_and(|browser| {
+            !browser.page_load_failed() && browser.execute_java_script_in_main_frame(script)
+        })
     }
 
     pub(crate) fn execute_app_owned_script(&mut self, script: &str) -> bool {
@@ -1007,7 +1315,9 @@ impl CefSurface {
         CDXC:RemoteMachines 2026-06-24-16:48:
         GPUI remote-machine status, sanitized request responses, and presentation refreshes use the same first-party script boundary to dispatch sidebar-only CustomEvents. Callers must serialize only app-owned event payloads and never inject tokens, SSH details, command text, URLs, paths, daemon bodies, or renderer-provided scripts.
         */
-        self.browser.execute_java_script_in_main_frame(script)
+        self.browser
+            .as_ref()
+            .is_some_and(|browser| browser.execute_java_script_in_main_frame(script))
     }
 
     pub(crate) fn dispatch_extension_bridge_message(
@@ -1021,9 +1331,10 @@ impl CefSurface {
         define `__ghostexExtensionBridgeReceive` itself to read it. Surfaces
         without an installed bridge get nothing.
         */
-        if !self.browser.extension_bridge_installed()
-            || !self.browser.extension_bridge_main_frame_matches()
-        {
+        let Some(browser) = self.browser.as_ref() else {
+            return false;
+        };
+        if !browser.extension_bridge_installed() || !browser.extension_bridge_main_frame_matches() {
             return false;
         }
         let Ok(payload) = serde_json::to_string(message) else {
@@ -1032,21 +1343,25 @@ impl CefSurface {
         let Ok(serialized_payload) = serde_json::to_string(&payload) else {
             return false;
         };
-        self.browser.execute_java_script_in_main_frame(&format!(
+        browser.execute_java_script_in_main_frame(&format!(
             "window.__ghostexExtensionBridgeReceive?.({serialized_payload});"
         ))
     }
 
     /// Gives the page a frame before its window first paints; painting places it from then on.
     pub(crate) fn set_initial_bounds(&self, bounds: Bounds<Pixels>, scale_factor: f32) {
-        self.browser.set_bounds(bounds, scale_factor);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.set_bounds(bounds, scale_factor);
+        }
     }
 
     /// Gives a page that is made hidden a frame to lay out and render in; nothing once it is on
     /// screen, where painting places it.
     pub(crate) fn set_background_bounds(&self, bounds: Bounds<Pixels>, scale_factor: f32) {
-        if !self.visible {
-            self.browser.set_bounds(bounds, scale_factor);
+        if !self.visible
+            && let Some(browser) = self.browser.as_ref()
+        {
+            browser.set_bounds(bounds, scale_factor);
         }
     }
 
@@ -1081,48 +1396,61 @@ impl CefSurface {
             foreground
                 .spawn(async move {
                     let _ = weak.update(&mut async_cx, |surface, _| {
-                        surface.browser.end_first_paint_hold()
+                        if let Some(browser) = surface.browser.as_ref() {
+                            browser.end_first_paint_hold();
+                        }
                     });
                 })
                 .detach();
         });
-        surface.read(cx).browser.hold_until_first_paint(painted);
+        if let Some(browser) = surface.read(cx).browser.as_ref() {
+            browser.hold_until_first_paint(painted);
+        }
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool) {
-        if visible && !self.visible && crate::app::panel_motion::view_panel_would_slide_open() {
-            self.browser
-                .set_motion_hidden(true, std::time::Duration::ZERO);
+        self.set_visible_with_keep_awake(visible, false);
+    }
+
+    pub(crate) fn set_visible_with_keep_awake(&mut self, visible: bool, keep_awake: bool) {
+        if visible
+            && !self.visible
+            && crate::app::panel_motion::view_panel_would_slide_open()
+            && let Some(browser) = self.browser.as_ref()
+        {
+            browser.set_motion_hidden(true, std::time::Duration::ZERO);
         }
         if !visible {
             self.stop_page_video();
             self.video_bounds.set(None);
             self.picture.borrow_mut().page_hidden();
         }
-        if visible {
+        if visible || keep_awake {
             self.hidden_since = None;
         } else if self.visible || self.hidden_since.is_none() {
             self.hidden_since = Some(std::time::Instant::now());
         }
         let was_visible = self.visible;
+        let was_keep_awake = self.keep_awake;
         self.visible = visible;
-        if visible != was_visible
+        self.keep_awake = keep_awake;
+        if (visible != was_visible || keep_awake != was_keep_awake)
             && let Some(tx) = &self.frame_wake_tx
         {
             let _ = tx.unbounded_send(FrameWakeSignal::VisibilityChanged);
         }
-        if visible
-            && self.show_when_placed
-            && !self.browser.is_windowless()
-            && !self.browser.is_shown()
-        {
+        let Some(browser) = self.browser.as_ref() else {
+            self.pending_show.set(None);
+            return;
+        };
+        if visible && self.show_when_placed && !browser.is_windowless() && !browser.is_shown() {
             if self.pending_show.get().is_none() {
                 self.pending_show.set(Some(false));
             }
             return;
         }
         self.pending_show.set(None);
-        self.browser.set_visible(visible);
+        browser.set_visible_with_keep_awake(visible, keep_awake);
     }
 
     /// Whether the page is meant to be on screen (`set_visible`).
@@ -1139,13 +1467,29 @@ impl CefSurface {
     fn has_retained_windowless_frames(&self) -> bool {
         self.frame.borrow().has_picture()
             || self.dev_tools_frame.borrow().has_picture()
-            || self.browser.has_retained_offscreen_frames()
+            || self
+                .browser
+                .as_ref()
+                .is_some_and(|browser| browser.has_retained_offscreen_frames())
+    }
+
+    /// As it was last drawn there was nothing of the page to see: it runs, but has not drawn yet, or
+    /// what it drew was let go while it was hidden.
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn lacks_its_picture(&self) -> bool {
+        self.browser.as_ref().is_some_and(|browser| {
+            let drew = browser.offscreen_view().frames().drew_page();
+            browser.is_windowless() && !(drew && self.frame.borrow().has_picture())
+        })
     }
 
     /// Releases retained CPU/GPU frame buffers when this windowless surface has remained hidden
     /// for at least `HIDDEN_FRAME_EVICT_AFTER`.
     fn evict_hidden_windowless_frames(&mut self) -> HiddenEvictOutcome {
-        if !self.browser.is_windowless()
+        let Some(browser) = self.browser.as_ref() else {
+            return HiddenEvictOutcome::NotDue;
+        };
+        if !browser.is_windowless()
             || self.visible
             || self
                 .hidden_for()
@@ -1153,12 +1497,12 @@ impl CefSurface {
         {
             return HiddenEvictOutcome::NotDue;
         }
-        if self.browser.is_shown() {
-            self.browser.set_visible(false);
+        if browser.is_shown() {
+            browser.set_visible(false);
         }
         let mut evicted = self.frame.borrow_mut().evict_picture();
         evicted |= self.dev_tools_frame.borrow_mut().evict_picture();
-        evicted |= self.browser.evict_offscreen_frames();
+        evicted |= browser.evict_offscreen_frames();
         if evicted {
             self.evicted_while_hidden = true;
             HiddenEvictOutcome::Evicted
@@ -1167,22 +1511,37 @@ impl CefSurface {
         }
     }
 
+    /// The address it shows now, as the browser has it (never what the page says of itself).
+    pub(crate) fn address(&self) -> Option<String> {
+        self.browser.as_ref()?.main_frame_address()
+    }
+
     pub(crate) fn typed_in_frame(&self) -> bool {
-        self.browser.typed_in_frame()
+        self.browser
+            .as_ref()
+            .is_some_and(|browser| browser.typed_in_frame())
     }
 
     pub(crate) fn page_keep_awake(&self) -> crate::cef::PageKeepAwake {
-        self.browser.page_keep_awake()
+        self.browser
+            .as_ref()
+            .map_or(crate::cef::PageKeepAwake::Release, |browser| {
+                browser.page_keep_awake()
+            })
     }
 
     pub(crate) fn ask_page_keep_awake(&self) {
-        self.browser.ask_page_keep_awake();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.ask_page_keep_awake();
+        }
     }
 
     /// Puts `script` into every document of this page, the current one included; nothing comes
     /// back from it (cef/shell/page_bridge.rs).
     pub(crate) fn add_page_script(&self, script: &str) -> bool {
-        self.browser.add_page_script(script)
+        self.browser
+            .as_ref()
+            .is_some_and(|browser| browser.add_page_script(script))
     }
 
     /// Puts `script` into every document of this page and hears what it posts with
@@ -1197,7 +1556,8 @@ impl CefSurface {
         let installed = surface
             .read(cx)
             .browser
-            .install_page_bridge_script(script, reader);
+            .as_ref()
+            .is_some_and(|browser| browser.install_page_bridge_script(script, reader));
         support_logs::append_for_scenario(
             support_logs::GpuiSupportLog::SidebarRefresh,
             "native.sidebar.refresh",
@@ -1210,9 +1570,13 @@ impl CefSurface {
         let (sender, messages) = futures::channel::mpsc::unbounded();
         let surface = surface.downgrade();
         let driver = cx.spawn(async move |cx| {
+            let mut retry_delay = PAGE_BRIDGE_RETRY_INITIAL;
             loop {
                 let Ok(Some(answer)) = surface.update(cx, |surface, _| {
-                    surface.browser.wait_for_page_messages(reader)
+                    surface
+                        .browser
+                        .as_ref()
+                        .and_then(|browser| browser.wait_for_page_messages(reader))
                 }) else {
                     return;
                 };
@@ -1231,6 +1595,7 @@ impl CefSurface {
                 );
                 match answer {
                     Ok(Some(text)) => {
+                        retry_delay = PAGE_BRIDGE_RETRY_INITIAL;
                         let batch: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
                         for message in batch {
                             if sender.unbounded_send(message).is_err() {
@@ -1239,7 +1604,10 @@ impl CefSurface {
                         }
                     }
                     // The page navigated and its context went with the question; ask its next one.
-                    Ok(None) => cx.background_executor().timer(PAGE_BRIDGE_RETRY).await,
+                    Ok(None) => {
+                        cx.background_executor().timer(retry_delay).await;
+                        retry_delay = (retry_delay * 2).min(PAGE_BRIDGE_RETRY_MAX);
+                    }
                     // The page is gone.
                     Err(_) => return,
                 }
@@ -1253,11 +1621,15 @@ impl CefSurface {
 
     /// The claude.ai page reader (cef/shell/claude_cloud_page.rs).
     pub(crate) fn ask_claude_cloud_page(&self) {
-        self.browser.ask_claude_cloud_page();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.ask_claude_cloud_page();
+        }
     }
 
     pub(crate) fn take_claude_cloud_page_answer(&self) -> Option<String> {
-        self.browser.take_claude_cloud_page_answer()
+        self.browser
+            .as_ref()
+            .and_then(|browser| browser.take_claude_cloud_page_answer())
     }
 
     pub(crate) fn reparent_native_view(
@@ -1265,33 +1637,45 @@ impl CefSurface {
         parent: *mut std::ffi::c_void,
         from: *mut std::ffi::c_void,
     ) {
-        self.browser.reparent_native_view(parent, from);
+        if let Some(browser) = self.browser.as_ref() {
+            browser.reparent_native_view(parent, from);
+        }
     }
 
     pub(crate) fn order_front(&mut self) {
-        self.browser.order_front();
+        if let Some(browser) = self.browser.as_ref() {
+            browser.order_front();
+        }
     }
 
     /// Changes when the page's compositor hands its view a new surface (macOS); 0 elsewhere.
     pub(crate) fn content_identity(&self) -> u64 {
-        self.browser.content_identity()
+        self.browser
+            .as_ref()
+            .map_or(0, |browser| browser.content_identity())
     }
 }
 
 impl Render for CefSurface {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let Some(browser) = self.browser.clone() else {
+            return crate::app::windowless_switch_back::render_paused_web_page(
+                SharedString::from(format!("{}-paused", self.id)),
+                SharedString::from(format!("{}-paused-restart", self.id)),
+            );
+        };
         // A page drawn in another window than the one holding it moves there live (the side
         // panel's own window, app/side_panel_window/).
         if let Ok(parent) = cef_parent_native_view(window) {
             self.reparent_native_view(parent, std::ptr::null_mut());
         }
         let view = cx.entity().clone();
-        let browser = self.browser.clone();
         let focus_handle = self.focus_handle.clone();
         let id = self.id.clone();
         let site_prompt_row = self.render_site_prompt_row(window, cx);
-        let dev_tools_docked = self.browser.dev_tools_docked();
-        let windowless = self.browser.is_windowless();
+        let dev_tools_docked = browser.dev_tools_docked();
+        let windowless = browser.is_windowless();
+        let pinch_zoom = browser.pinch_zoom();
         let up = self.frame.clone();
 
         let page = div()
@@ -1324,10 +1708,12 @@ impl Render for CefSurface {
                     canvas(
                         move |bounds, window, cx| {
                             view.update(cx, |surface, _| {
-                                if surface.visible {
-                                    place_browser_view(&surface.browser, bounds, window);
-                                } else {
-                                    surface.browser.set_visible(false);
+                                if let Some(browser) = surface.browser.as_ref() {
+                                    if surface.visible {
+                                        place_browser_view(browser, bounds, window);
+                                    } else {
+                                        browser.set_visible(false);
+                                    }
                                 }
                             })
                         },
@@ -1338,7 +1724,7 @@ impl Render for CefSurface {
                 })
             })
             .child(CefElement::new(
-                browser,
+                browser.clone(),
                 view,
                 focus_handle,
                 self.frame.clone(),
@@ -1348,7 +1734,7 @@ impl Render for CefSurface {
             ));
         let page = if windowless {
             let page = page_file_drops(page, &self.frame);
-            if self.browser.pinch_zoom() {
+            if pinch_zoom {
                 page_pinch(page, &self.frame)
             } else {
                 page
@@ -1357,7 +1743,7 @@ impl Render for CefSurface {
             page
         };
         let page = if dev_tools_docked {
-            self.render_docked_dev_tools(page, site_prompt_row.is_some(), cx)
+            self.render_docked_dev_tools(browser, page, site_prompt_row.is_some(), cx)
         } else {
             page.into_any_element()
         };
@@ -1509,10 +1895,7 @@ impl CefElement {
                     crate::app::windowless_switch_back::web_pages_stayed_blank,
                 );
             }
-            crate::cef::shell::watch_for_repeated_losses(
-                cx,
-                crate::app::windowless_switch_back::web_pages_stayed_blank,
-            );
+            crate::app::windowless_switch_back::watch_gpu_losses(cx);
         }
         // CDXC:AppModal 2026-09-15 WHY: App-modal windows have their own corners; the work area card's would round Settings a second time.
         // Elsewhere the page takes the work area card's inner corners where it meets them
@@ -1535,7 +1918,7 @@ impl CefElement {
         if self.frame.borrow_mut().set_frozen(frozen) && shown {
             crate::cef::note_page_view_on_screen(page_id, !frozen);
         }
-        let browser = self.browser.clone();
+        let browser = Rc::downgrade(&self.browser);
         let parent = self.parent.downgrade();
         let surface_id = self.surface_id.clone();
         let on_press: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
@@ -1543,6 +1926,9 @@ impl CefElement {
             CDXC:FocusRouting 2026-12-09 WHY:
             A press in a windowless page focuses the surface's GPUI handle (a CEF key context) and gives the page Chromium's focus, and counts as a press in a page for the popups drawn in this window (popup_dismissal::PagePointerPress). A windowed page's child view takes the press natively instead (`paint` below).
             */
+            let Some(browser) = browser.upgrade() else {
+                return;
+            };
             support_logs::append(
                 support_logs::GpuiSupportLog::TerminalFocus,
                 "gpui.cef.gpuiPointerFocusMatch",
@@ -1628,8 +2014,21 @@ impl Element for CefElement {
             .video_bounds
             .set(Some((gpui::Window::window_handle(window), bounds)));
         if self.browser.is_windowless() {
-            if !self.parent.read(cx).visible {
-                self.browser.set_visible(false);
+            let parent = self.parent.read(cx);
+            if !parent.visible {
+                if parent.keep_awake {
+                    // Size and keep Chromium awake behind the loading skeleton so initial load
+                    // and first workbench paint run un-throttled without exposing hitboxes.
+                    self.browser.set_screen_origin(window.bounds().origin);
+                    if let Some(display) = super::page_frame::host_display(window, cx) {
+                        self.browser.set_host_display(display);
+                    }
+                    self.browser.set_bounds(bounds, window.scale_factor());
+                    self.browser.set_visible_with_keep_awake(false, true);
+                    self.browser.idle_probe();
+                } else {
+                    self.browser.set_visible(false);
+                }
                 return None;
             }
             // Sized first, so the frame Chromium paints when the page comes back on screen is
@@ -1645,7 +2044,13 @@ impl Element for CefElement {
         }
         let parent = self.parent.read(cx);
         if !parent.visible {
-            self.browser.set_visible(false);
+            if parent.keep_awake {
+                // Size the hidden native view to the final pane bounds while VS Code mounts
+                // behind the loading skeleton so nothing jumps or reflows when it appears.
+                self.browser.set_bounds(bounds, window.scale_factor());
+            }
+            self.browser
+                .set_visible_with_keep_awake(false, parent.keep_awake);
             return None;
         }
 

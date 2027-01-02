@@ -835,6 +835,7 @@ fn gxserver_private_paths() -> Vec<String> {
         paths.auth_dir.clone(),
         paths.state_db_file.clone(),
         paths.logs_dir.clone(),
+        crate::accounts::grok_homes::root(&paths),
         paths
             .app_data_dir
             .join(crate::connectors::CONNECTOR_ANSWERS_DIR),
@@ -916,6 +917,14 @@ pub(crate) fn with_api_chat_sandbox(
         }
         _ => None,
     }
+}
+
+/// Whether `command` starts an agent the way a GBot API chat's runs (`with_api_chat_sandbox`, or a
+/// Native host told so). A fork of such a chat keeps that sandbox and has no mark of its own.
+pub(crate) fn starts_in_api_chat_sandbox(command: &str) -> bool {
+    [CODEX_API_PROFILE, crate::acp::GBOT_API_CHAT_FLAG]
+        .iter()
+        .any(|mark| command.contains(mark))
 }
 
 /// The Codex permission profile a GBot API chat runs in.

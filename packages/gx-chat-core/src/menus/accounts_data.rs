@@ -66,6 +66,9 @@ pub struct Account {
     /// The user turned the account off in Settings > Accounts: it is never offered as a switch
     /// target (gxserver's `CDXC:AgentProviders 2026-10-14` on `SavedAccount::user_disabled`).
     pub user_disabled: bool,
+    /// gxserver would refuse to move this chat to the account, because one of the two keeps its
+    /// chats apart (`switchRefusal`, server/src/accounts/apart.rs).
+    pub refuses_chat: bool,
     pub status: Option<String>,
     pub usage: Vec<UsageWindow>,
     /// `resetCredits` as the template string writes it, or absent.
@@ -96,6 +99,7 @@ impl Account {
             email: text("email"),
             registered: truthy(object.and_then(|object| object.get("registered"))),
             user_disabled: truthy(object.and_then(|object| object.get("userDisabled"))),
+            refuses_chat: truthy(object.and_then(|object| object.get("switchRefusal"))),
             status: text("status"),
             usage: object
                 .and_then(|object| object.get("usage"))
@@ -117,6 +121,10 @@ impl Account {
 pub struct AccountSession {
     pub provider: Option<String>,
     pub account_id: Option<String>,
+    /// True when the session's bound saved account was removed from Ghostex (`accountRemoved`).
+    pub account_removed: bool,
+    /// Display name remembered on the removed account, when available (`removedAccountName`).
+    pub removed_account_name: Option<String>,
     /// The session defaults, kept raw so republishing cannot reorder its keys.
     pub policy: Value,
     /// The per-session override, or `null`.
@@ -179,6 +187,11 @@ impl AccountsState {
                 .take()
                 .filter(|mark| mark == "-" || crate::menus::option_pills::is_account_mark(mark));
         }
+        if let Some(session) = self.session.as_mut() {
+            if session.removed_account_name.is_some() {
+                session.removed_account_name = Some("Removed account".to_string());
+            }
+        }
         self
     }
 
@@ -206,6 +219,12 @@ impl AccountsState {
                 account_id: session
                     .get("accountId")
                     .and_then(Value::as_str)
+                    .map(str::to_string),
+                account_removed: truthy(session.get("accountRemoved")),
+                removed_account_name: session
+                    .get("removedAccountName")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
                     .map(str::to_string),
                 policy: session.get("policy").cloned().unwrap_or(Value::Null),
                 policy_override: session.get("override").cloned().unwrap_or(Value::Null),

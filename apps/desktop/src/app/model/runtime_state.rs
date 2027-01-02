@@ -21,6 +21,7 @@ use crate::component_store;
 use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
+use ghostex_paths::lasting_program::LastingChild;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiKeepAwakeRuntimeSource {
@@ -119,7 +120,7 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     pub(crate) machine_id: String,
     /// The tunnel's ssh process, which owns the forward; `None` when the forward lives in the
     /// user's own SSH master (GitHub #496).
-    pub(crate) child: Option<Child>,
+    pub(crate) child: Option<LastingChild>,
     /// The tunnel's forward in the user's SSH master, taken back when this connection ends
     /// (GitHub #496); `None` unless the machine reuses an existing connection.
     pub(crate) forward: Option<crate::app::helpers::GpuiRemoteSharedSshForward>,
@@ -725,6 +726,16 @@ impl ProjectWorkareaRuntimeCefSurface {
         self.page_loaded.load(std::sync::atomic::Ordering::Relaxed)
             || self.created_at.elapsed() >= PROJECT_WORKAREA_PAGE_SKELETON_MAX
     }
+
+    /// Whether an extension's page lost its server a moment ago.
+    ///
+    /// CDXC:Extensions 2026-12-30 WHY:
+    /// An update of the extension ends its server, and a page that loads itself again then showed Chromium's "This site can't be reached" until the page of the new server took its place. The view's skeleton stands there instead. A server that is still away after that ended for another reason, so the error page may say so.
+    pub(crate) fn server_just_gone(&self, cx: &gpui::App) -> bool {
+        let page = self.surface.read(cx).browser();
+        let gone = page.and_then(|page| page.extension_server_gone_for());
+        gone.is_some_and(|gone| gone < PROJECT_WORKAREA_PAGE_SKELETON_MAX)
+    }
 }
 
 impl ProjectWorkareaRuntimeCefSurface {
@@ -824,6 +835,10 @@ impl CodeMachine {
     pub(crate) fn is(&self, remote_machine_id: &str) -> bool {
         self.0.as_deref() == Some(remote_machine_id)
     }
+
+    pub(crate) fn is_local(&self) -> bool {
+        self.0.is_none()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -915,6 +930,10 @@ pub(crate) enum SourceCodeServerRuntimeFailure {
     InstallOther,
     #[cfg(windows)]
     NativeEditorMissing,
+    /// CDXC:CodeEditor 2026-12-30 DECISION:
+    /// User (PR #3424 triage, Q3928): Intel macOS builds do not need VS Code (`code-server`) for now and should just tell the user it is not supported yet.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    IntelMacUnsupported,
     /// CDXC:CodeEditor 2026-09-30 WHY:
     /// A Linux dev build with no sealed manifest and an unbuilt `.dependencies/code-server` has nothing to launch or install; reporting that as a launch timeout sent debugging after a startup problem that did not exist.
     EditorMissing,
@@ -996,6 +1015,8 @@ impl SourceCodeServerRuntimeFailure {
             Self::NativeEditorMissing => {
                 "The native Windows editor is missing from this build. Install a build that includes the Windows editor."
             }
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            Self::IntelMacUnsupported => "VS Code isn’t supported on Intel Macs yet.",
             Self::EditorMissing => "This Ghostex build doesn’t include the VS Code IDE component.",
             Self::RemoteEditorMissing => {
                 "Ghostex on the remote computer doesn’t have the VS Code IDE yet. Open the VS Code view on that computer once to install it, or update Ghostex there, then try again."
@@ -1018,7 +1039,7 @@ impl SourceCodeServerRuntimeFailure {
 pub(crate) struct SharedSourceCodeServerChild(Rc<RefCell<OwnedSourceCodeServerChild>>);
 
 pub(crate) struct OwnedSourceCodeServerChild {
-    child: Child,
+    child: LastingChild,
     /// The tunnel's forward in the user's SSH master, taken back when the process goes (GitHub #496).
     _forward: Option<GpuiRemoteSharedSshForward>,
 }
@@ -1031,7 +1052,7 @@ impl Drop for OwnedSourceCodeServerChild {
 }
 
 impl SharedSourceCodeServerChild {
-    fn new(child: Child, forward: Option<GpuiRemoteSharedSshForward>) -> Self {
+    fn new(child: LastingChild, forward: Option<GpuiRemoteSharedSshForward>) -> Self {
         Self(Rc::new(RefCell::new(OwnedSourceCodeServerChild {
             child,
             _forward: forward,
@@ -1064,6 +1085,8 @@ pub(crate) struct SourceCodeServerRuntimeOwner {
     /// new one), so the Code view says "Updating" rather than "Installing".
     pub(crate) install_is_update: bool,
     pub(crate) started_at: Option<Instant>,
+    /// When the last VS Code pane stopped using this ready local server, for the 10-minute warm keep-alive (Q3941).
+    warm_idle_since: Option<Instant>,
     /// Its own among the runtimes of this app, so an answer finds the one it is for
     /// (`with_code_runtime`).
     pub(crate) generation: u64,
@@ -1095,6 +1118,7 @@ impl SourceCodeServerRuntimeOwner {
             install_progress: None,
             install_is_update: false,
             started_at: None,
+            warm_idle_since: None,
             generation: 0,
             state: SourceCodeServerRuntimeLaunchState::Idle,
             target: None,
@@ -1138,11 +1162,38 @@ impl SourceCodeServerRuntimeOwner {
     /// One editor serves every folder of its computer, and says "the project" of the one it was
     /// last asked for: that is `target` from now on, if it is of the same computer.
     pub(crate) fn work_for(&mut self, target: SourceCodeServerRuntimeTarget) {
+        if self.warm_idle_since.is_some() {
+            // One that ended while it waited starts anew; without this it would say it failed.
+            let _ = self.refresh_child_exit();
+        }
         let same =
             |current: &SourceCodeServerRuntimeTarget| current.can_share_runtime_with(&target);
         if self.target.as_ref().is_some_and(same) {
             self.target = Some(target);
+            self.warm_idle_since = None;
         }
+    }
+
+    pub(crate) fn clear_warm_idle(&mut self) {
+        self.warm_idle_since = None;
+    }
+
+    /// Starts or continues the warm-idle window for a ready local server and returns how much time
+    /// remains before it should stop, or `None` when it should stop now.
+    pub(crate) fn warm_idle_remaining(&mut self, keep_alive: Duration) -> Option<Duration> {
+        let can_keep = self.machine().is_local()
+            && self.state == SourceCodeServerRuntimeLaunchState::Ready
+            && self.child.is_some()
+            && self.prompt_editor_ipc_ready
+            && self.runtime_origin.is_some();
+        if !can_keep {
+            self.warm_idle_since = None;
+            return None;
+        }
+        let since = *self.warm_idle_since.get_or_insert_with(Instant::now);
+        keep_alive
+            .checked_sub(since.elapsed())
+            .filter(|remaining| !remaining.is_zero())
     }
 
     pub(crate) fn queue_remote_prompt_editor_request(
@@ -1274,6 +1325,7 @@ impl SourceCodeServerRuntimeOwner {
         self.target = Some(target);
         self.settings = Some(settings);
         self.started_at = Some(started_at);
+        self.warm_idle_since = None;
         self.runtime_origin = None;
         self.runtime_key = None;
         self.prompt_editor_ipc_ready = false;
@@ -1291,6 +1343,7 @@ impl SourceCodeServerRuntimeOwner {
         self.machine = CodeMachine::of(&target);
         self.target = Some(target);
         self.settings = Some(settings);
+        self.warm_idle_since = None;
         if self.started_at.is_none() {
             self.started_at = Some(Instant::now());
         }
@@ -1300,7 +1353,7 @@ impl SourceCodeServerRuntimeOwner {
         &mut self,
         target: SourceCodeServerRuntimeTarget,
         settings: SourceCodeServerRuntimeSettings,
-        child: Child,
+        child: LastingChild,
         // The tunnel's forward in the user's SSH master, taken back with the process (GitHub #496).
         forward: Option<GpuiRemoteSharedSshForward>,
         started_at: Instant,
@@ -1310,6 +1363,7 @@ impl SourceCodeServerRuntimeOwner {
     ) {
         self.replace_child(child, forward);
         self.started_at = Some(started_at);
+        self.warm_idle_since = None;
         self.runtime_origin = Some(runtime_origin);
         self.runtime_key = runtime_key;
         self.prompt_editor_ipc_ready = prompt_editor_ipc_ready;
@@ -1320,7 +1374,7 @@ impl SourceCodeServerRuntimeOwner {
         &mut self,
         target: SourceCodeServerRuntimeTarget,
         settings: SourceCodeServerRuntimeSettings,
-        child: Option<(Child, Option<GpuiRemoteSharedSshForward>)>,
+        child: Option<(LastingChild, Option<GpuiRemoteSharedSshForward>)>,
         started_at: Option<Instant>,
         failure: SourceCodeServerRuntimeFailure,
     ) {
@@ -1329,6 +1383,7 @@ impl SourceCodeServerRuntimeOwner {
             self.replace_child(child, forward);
         }
         self.started_at = started_at;
+        self.warm_idle_since = None;
         self.waiting_for_shared_launch = false;
         self.state = SourceCodeServerRuntimeLaunchState::Failed;
         self.failure = Some(failure);
@@ -1353,6 +1408,7 @@ impl SourceCodeServerRuntimeOwner {
         self.failure = None;
         self.install_progress = None;
         self.started_at = None;
+        self.warm_idle_since = None;
         self.machine = CodeMachine::of(&target);
         self.target = Some(target);
         self.settings = Some(settings);
@@ -1373,6 +1429,7 @@ impl SourceCodeServerRuntimeOwner {
         self.install_progress = Some(component_store::ComponentStoreProgressPhase::Checking);
         self.install_is_update = false;
         self.started_at = Some(Instant::now());
+        self.warm_idle_since = None;
         self.target = target;
         self.settings = settings;
         self.runtime_origin = None;
@@ -1392,6 +1449,7 @@ impl SourceCodeServerRuntimeOwner {
         self.failure = Some(failure);
         self.install_progress = None;
         self.started_at = None;
+        self.warm_idle_since = None;
         self.target = target;
         self.settings = settings;
         self.runtime_origin = None;
@@ -1403,6 +1461,7 @@ impl SourceCodeServerRuntimeOwner {
         self.pending_remote_prompt_editor_request = None;
         self.waiting_for_shared_launch = false;
         self.started_at = None;
+        self.warm_idle_since = None;
         self.state = SourceCodeServerRuntimeLaunchState::Idle;
         self.failure = None;
         self.install_progress = None;
@@ -1416,7 +1475,7 @@ impl SourceCodeServerRuntimeOwner {
     /// Dropping the previous handle stops its process unless another window still uses it.
     pub(crate) fn replace_child(
         &mut self,
-        child: Child,
+        child: LastingChild,
         forward: Option<GpuiRemoteSharedSshForward>,
     ) {
         self.child = Some(SharedSourceCodeServerChild::new(child, forward));
@@ -1489,12 +1548,22 @@ impl SourceCodeServerRuntimeOwner {
                         "waitError": result.is_err(),
                     }),
                 );
+                let was_warm_idle = self.warm_idle_since.take().is_some();
                 self.pending_remote_prompt_editor_request = None;
                 self.child = None;
                 self.waiting_for_shared_launch = false;
                 self.started_at = None;
-                self.state = SourceCodeServerRuntimeLaunchState::Failed;
-                self.failure = Some(SourceCodeServerRuntimeFailure::Launch);
+                if was_warm_idle {
+                    // No VS Code pane was open while the warm-idle server exited; return to Idle
+                    // so the next open starts fresh instead of showing a stale Retry card.
+                    self.state = SourceCodeServerRuntimeLaunchState::Idle;
+                    self.failure = None;
+                    self.target = None;
+                    self.settings = None;
+                } else {
+                    self.state = SourceCodeServerRuntimeLaunchState::Failed;
+                    self.failure = Some(SourceCodeServerRuntimeFailure::Launch);
+                }
                 self.install_progress = None;
                 self.runtime_origin = None;
                 self.runtime_key = None;
@@ -1515,6 +1584,7 @@ impl SourceCodeServerRuntimeOwner {
         self.next_generation();
         self.pending_remote_prompt_editor_request = None;
         self.started_at = None;
+        self.warm_idle_since = None;
         self.state = SourceCodeServerRuntimeLaunchState::Idle;
         self.failure = None;
         self.port_in_use = None;
@@ -1529,7 +1599,7 @@ impl SourceCodeServerRuntimeOwner {
 }
 
 pub(crate) struct SourceCodeServerRuntimeStartOutput {
-    pub(crate) child: Child,
+    pub(crate) child: LastingChild,
     /// The tunnel's forward in the user's SSH master, taken back with the process (GitHub #496).
     pub(crate) forward: Option<GpuiRemoteSharedSshForward>,
     pub(crate) runtime_origin: String,

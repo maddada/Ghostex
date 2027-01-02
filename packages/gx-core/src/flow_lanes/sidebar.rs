@@ -19,7 +19,7 @@ pub struct FlowScope {
     hidden: bool,
     /// Another Space than Home is picked, so what Home has is not listed.
     away_from_home: bool,
-    /// Home is picked, which has no lanes.
+    /// Home is picked, whose only lanes are the GBots'.
     home: bool,
     /// The Space a new lane goes in.
     pub space: Option<FlowSpaceRef>,
@@ -35,6 +35,11 @@ impl FlowScope {
     /// Whether the chats without a lane show: at Home, and where no Space is picked.
     pub fn has_home(&self) -> bool {
         !self.away_from_home
+    }
+
+    /// Whether the Active projects tile is picked.
+    pub fn is_active_projects(&self) -> bool {
+        self.active
     }
 
     /// Whether Home is picked.
@@ -101,7 +106,7 @@ pub fn flow_scope(
     if scope.space_id == HOME_SPACE_ID {
         let first = row.order.iter().find_map(|id| row.spaces.get(id));
         return FlowScope {
-            spaces: Some(Vec::new()),
+            spaces: Some(indexes(list, |space| space.space.is_home())),
             hidden,
             home: true,
             space: first.map(|space| FlowSpaceRef {
@@ -113,9 +118,14 @@ pub fn flow_scope(
     }
     let (spaces, space) = if scope.space_id == OTHER_SPACE_ID {
         let outside = |space: &FlowSpace| tile_of(&row, &space.space).is_none();
-        (indexes(list, outside), None)
+        (
+            indexes(list, |space| !space.space.is_home() && outside(space)),
+            None,
+        )
     } else {
-        let picked = |space: &FlowSpace| tile_of(&row, &space.space) == Some(&scope.space_id);
+        let picked = |space: &FlowSpace| {
+            !space.space.is_home() && tile_of(&row, &space.space) == Some(&scope.space_id)
+        };
         let space = FlowSpaceRef {
             id: scope.space_id.clone(),
             name: scope.label.clone(),

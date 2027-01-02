@@ -7,10 +7,10 @@ use crate::app::window::notice_modal::{
     NoticeModalItem,
 };
 use crate::app::window::toast::{
-    GPUI_APP_TOAST_DEFAULT_DURATION_MS, GPUI_APP_TOAST_MAX_VISIBLE,
+    BesideSidebar, GPUI_APP_TOAST_DEFAULT_DURATION_MS, GPUI_APP_TOAST_WIDTH,
     GPUI_SWITCH_REQUEST_TOAST_DURATION_MS, GPUI_SWITCH_REQUEST_TOAST_ID, GpuiAppToast,
     GpuiAppToastAction, GpuiAppToastLevel, GpuiAppToastWindow, GpuiChatUndoToast,
-    GpuiSwitchRequestToast, ToastPlacement, gpui_app_toast_from_bridge_message,
+    GpuiSwitchRequestToast, ToastPlacement, ToastTimes, gpui_app_toast_from_bridge_message,
     gpui_app_toast_without_repeats, gpui_normalized_app_toast_description,
     gpui_switch_request_now_ms, switch_request_hotkey_chord,
 };
@@ -18,9 +18,12 @@ use crate::app::window::toast::{
 #[derive(Default)]
 pub(crate) struct WebToasts {
     toasts: Vec<GpuiAppToast>,
+    sidebar_toast_ids: std::collections::HashSet<String>,
     pub(super) view: Option<Entity<GpuiAppToastWindow>>,
+    pub(super) sidebar_view: Option<Entity<GpuiAppToastWindow>>,
     id_counter: u64,
     epoch: u64,
+    times: ToastTimes,
 }
 
 impl GhostexGpuiApp {
@@ -42,13 +45,126 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut Context<Self>,
     ) {
-        let toasts = &mut self.web_host.toasts;
-        toasts.id_counter = toasts.id_counter.wrapping_add(1);
-        let id = format!("gpui-app-toast-{}", toasts.id_counter);
+        self.raise_gpui_workspace_action_toast(None, level, title, description, cx);
+    }
+
+    /// The desktop's twin (modals/modal_messages_and_toasts.rs): it takes the place of the toast
+    /// that says `words` already.
+    pub(crate) fn dispatch_gpui_workspace_action_toast_once(
+        &mut self,
+        words: &str,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut shown = self.web_host.toasts.toasts.iter();
+        let same =
+            shown.find(|toast| toast.title == words || toast.description.as_deref() == Some(words));
+        let id = same.map(|toast| toast.id.clone());
+        self.raise_gpui_workspace_action_toast(id, level, title, description, cx);
+    }
+
+    fn raise_gpui_workspace_action_toast(
+        &mut self,
+        id: Option<String>,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = id.unwrap_or_else(|| {
+            let toasts = &mut self.web_host.toasts;
+            toasts.id_counter = toasts.id_counter.wrapping_add(1);
+            format!("gpui-app-toast-{}", toasts.id_counter)
+        });
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id,
                 copy_text: None,
+                level: GpuiAppToastLevel::from_raw(Some(level)),
+                title: title.to_string(),
+                description: (!description.is_empty()).then(|| description.to_string()),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                action: None,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn dispatch_gpui_sidebar_toast(
+        &mut self,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.raise_gpui_sidebar_toast(None, level, title, description, cx);
+    }
+
+    pub(crate) fn dispatch_gpui_sidebar_toast_once(
+        &mut self,
+        words: &str,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut shown = self.web_host.toasts.toasts.iter();
+        let same =
+            shown.find(|toast| toast.title == words || toast.description.as_deref() == Some(words));
+        let id = same.map(|toast| toast.id.clone());
+        self.raise_gpui_sidebar_toast(id, level, title, description, cx);
+    }
+
+    fn raise_gpui_sidebar_toast(
+        &mut self,
+        id: Option<String>,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = id.unwrap_or_else(|| {
+            let toasts = &mut self.web_host.toasts;
+            toasts.id_counter = toasts.id_counter.wrapping_add(1);
+            format!("gpui-app-toast-{}", toasts.id_counter)
+        });
+        self.upsert_gpui_sidebar_toast(
+            GpuiAppToast {
+                id,
+                copy_text: None,
+                level: GpuiAppToastLevel::from_raw(Some(level)),
+                title: title.to_string(),
+                description: (!description.is_empty()).then(|| description.to_string()),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                action: None,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn dispatch_gpui_sidebar_toast_with_details(
+        &mut self,
+        level: &str,
+        title: &str,
+        description: &str,
+        details: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let toasts = &mut self.web_host.toasts;
+        toasts.id_counter = toasts.id_counter.wrapping_add(1);
+        let id = format!("gpui-app-toast-{}", toasts.id_counter);
+        self.upsert_gpui_sidebar_toast(
+            GpuiAppToast {
+                id,
+                copy_text: (!details.trim().is_empty()).then(|| details.to_string()),
                 level: GpuiAppToastLevel::from_raw(Some(level)),
                 title: title.to_string(),
                 description: (!description.is_empty()).then(|| description.to_string()),
@@ -72,6 +188,19 @@ impl GhostexGpuiApp {
         let generated_id = format!("gpui-app-toast-{}", toasts.id_counter);
         if let Some(toast) = gpui_app_toast_from_bridge_message(message, generated_id) {
             self.upsert_gpui_app_toast(toast, cx);
+        }
+    }
+
+    pub(crate) fn receive_gpui_sidebar_toast_bridge_message(
+        &mut self,
+        message: &serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let toasts = &mut self.web_host.toasts;
+        toasts.id_counter = toasts.id_counter.wrapping_add(1);
+        let generated_id = format!("gpui-app-toast-{}", toasts.id_counter);
+        if let Some(toast) = gpui_app_toast_from_bridge_message(message, generated_id) {
+            self.upsert_gpui_sidebar_toast(toast, cx);
         }
     }
 
@@ -153,6 +282,23 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// Undo toast with an optional line under the title (used by sidebar rail and Library).
+    pub(crate) fn show_undo_notice(
+        &mut self,
+        title: String,
+        description: Option<String>,
+        undo: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_sidebar_undo(
+            serde_json::json!({ "railUndo": true }),
+            title,
+            description,
+            undo,
+            cx,
+        );
+    }
+
     fn show_sidebar_undo(
         &mut self,
         command: serde_json::Value,
@@ -174,8 +320,9 @@ impl GhostexGpuiApp {
             command,
             label: None,
             run: Some(run),
+            clock: Default::default(),
         };
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 id: TOAST_ID.to_string(),
                 copy_text: None,
@@ -192,10 +339,23 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// The desktop's `upsert_gpui_app_toast`: same id replaces in place, at most four shown, auto-dismiss guarded by the epoch.
-    pub(crate) fn upsert_gpui_app_toast(
+    /// The desktop's `upsert_gpui_app_toast`: same id replaces in place, capped per stack, auto-dismiss guarded by the epoch.
+    pub(crate) fn upsert_gpui_app_toast(&mut self, toast: GpuiAppToast, cx: &mut Context<Self>) {
+        self.upsert_gpui_app_toast_inner(toast, false, cx);
+    }
+
+    pub(crate) fn upsert_gpui_sidebar_toast(
+        &mut self,
+        toast: GpuiAppToast,
+        cx: &mut Context<Self>,
+    ) {
+        self.upsert_gpui_app_toast_inner(toast, true, cx);
+    }
+
+    fn upsert_gpui_app_toast_inner(
         &mut self,
         mut toast: GpuiAppToast,
+        sidebar: bool,
         cx: &mut Context<Self>,
     ) {
         toast.description =
@@ -211,8 +371,14 @@ impl GhostexGpuiApp {
             return;
         };
         let toasts = &mut self.web_host.toasts;
+        if sidebar {
+            toasts.sidebar_toast_ids.insert(toast.id.clone());
+        } else {
+            toasts.sidebar_toast_ids.remove(&toast.id);
+        }
         toasts.epoch = toasts.epoch.wrapping_add(1);
         toast.epoch = toasts.epoch;
+        toast.start_undo_clock();
         let auto_dismiss =
             (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.shown_ms()));
         if let Some(existing) = toasts
@@ -220,32 +386,83 @@ impl GhostexGpuiApp {
             .iter_mut()
             .find(|existing| existing.id == toast.id)
         {
-            *existing = toast;
+            toasts.times.replace(existing, toast);
         } else {
-            toasts.toasts.push(toast);
-            while toasts.toasts.len() > GPUI_APP_TOAST_MAX_VISIBLE {
-                toasts.toasts.remove(0);
-            }
+            (toasts.times).insert(&mut toasts.toasts, toast, &toasts.sidebar_toast_ids);
         }
         if let Some((toast_id, epoch, duration_ms)) = auto_dismiss {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(duration_ms))
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    if this
-                        .web_host
-                        .toasts
-                        .toasts
-                        .iter()
-                        .any(|toast| toast.id == toast_id && toast.epoch == epoch)
-                    {
-                        this.remove_gpui_app_toast(&toast_id, cx);
-                    }
-                });
-            })
-            .detach();
+            self.start_web_toast_timer((toast_id, epoch, duration_ms), cx);
         }
+        if self.web_host.toasts.times.is_held() {
+            self.pause_gpui_switch_request_toast(cx);
+        }
+        self.sync_web_toasts(cx);
+    }
+
+    /// The desktop's `schedule_gpui_app_toast_auto_dismiss`.
+    fn start_web_toast_timer(&mut self, timer: (String, u64, u64), cx: &mut Context<Self>) {
+        self.web_host.toasts.times.start(&timer);
+        cx.spawn(async move |this, cx| {
+            let (toast_id, epoch, duration_ms) = timer;
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(duration_ms))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let toasts = &this.web_host.toasts;
+                if (toasts.times).leaves(&toasts.toasts, &toast_id, epoch) {
+                    this.remove_gpui_app_toast(&toast_id, cx);
+                } else {
+                    this.sync_web_toasts(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A toast was opened to its whole text, or closed.
+    pub(crate) fn set_app_toast_open(
+        &mut self,
+        toast_id: &str,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let toasts = &mut self.web_host.toasts;
+        let timer = (toasts.times).set_open(toast_id, open, &mut toasts.toasts, &mut toasts.epoch);
+        if let Some(timer) = timer {
+            self.start_web_toast_timer(timer, cx);
+        }
+        self.sync_web_toasts(cx);
+    }
+
+    /// The desktop's: the pointer came onto the toasts or left them.
+    pub(crate) fn hold_app_toasts(
+        &mut self,
+        stack: gpui::EntityId,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let toasts = &mut self.web_host.toasts;
+        if held {
+            if toasts.times.hold(stack) {
+                self.pause_gpui_switch_request_toast(cx);
+                // The countdowns stand still from here on.
+                self.sync_web_toasts(cx);
+            }
+            return;
+        }
+        let timers = (toasts.times).release(
+            stack,
+            &mut toasts.toasts,
+            &toasts.sidebar_toast_ids,
+            &mut toasts.epoch,
+        );
+        if toasts.times.is_held() {
+            return;
+        }
+        for timer in timers {
+            self.start_web_toast_timer(timer, cx);
+        }
+        self.resume_gpui_switch_request_toast(cx);
         self.sync_web_toasts(cx);
     }
 
@@ -356,14 +573,58 @@ impl GhostexGpuiApp {
             }
         }
         let state = &mut self.web_host.toasts;
-        GpuiAppToastWindow::sync_view(&mut state.view, state.toasts.clone(), cx);
+        state
+            .sidebar_toast_ids
+            .retain(|id| state.toasts.iter().any(|toast| &toast.id == id));
+        let (sidebar, main): (Vec<_>, Vec<_>) = state
+            .toasts
+            .iter()
+            .cloned()
+            .partition(|toast| state.sidebar_toast_ids.contains(&toast.id));
+        let mut sidebar_view = state.sidebar_view.take();
+        let mut main_view = state.view.take();
+        GpuiAppToastWindow::sync_view(&mut sidebar_view, sidebar, cx);
+        GpuiAppToastWindow::sync_view(&mut main_view, main, cx);
+        self.web_host.toasts.sidebar_view = sidebar_view;
+        self.web_host.toasts.view = main_view;
+        let toasts = &mut self.web_host.toasts;
+        let stacks =
+            [&toasts.sidebar_view, &toasts.view].map(|stack| stack.as_ref().map(Entity::entity_id));
+        if let Some(gone) = toasts.times.sync(&toasts.toasts, &stacks) {
+            self.hold_app_toasts(gone, false, cx);
+        }
         self.hand_toasts_to_settings(self.web_host.toasts.view.clone(), cx);
     }
 
+    pub(crate) fn native_sidebar_toast_view(&self) -> Option<Entity<GpuiAppToastWindow>> {
+        (!self.sidebar_toasts_on_rail())
+            .then(|| self.web_host.toasts.sidebar_view.clone())
+            .flatten()
+    }
+
+    pub(crate) fn sidebar_toasts_on_rail(&self) -> bool {
+        self.sidebar_layout_collapsed()
+            && !self.docked_sidebar_sliding()
+            && !self.web_floating_reveal_open()
+    }
+
     /// The page's toasts above the controls of the chat they came from or the open chat, or at
-    /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them).
+    /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them),
+    /// plus sidebar toasts beside the rail while the sidebar is hidden.
     pub(crate) fn render_web_toasts(&self) -> Option<AnyElement> {
-        let view = self.toasts_for_main_window(&self.web_host.toasts.view)?;
+        let main = self.toasts_for_main_window(&self.web_host.toasts.view);
+        let beside = self
+            .sidebar_toasts_on_rail()
+            .then(|| self.web_host.toasts.sidebar_view.clone())
+            .flatten()
+            .map(|view| BesideSidebar {
+                view,
+                edge: self.sidebar_rail_width(),
+                widest: GPUI_APP_TOAST_WIDTH,
+            });
+        if main.is_none() && beside.is_none() {
+            return None;
+        }
         let mut chats = Vec::new();
         if let Some(open) = self.web_visible_session()
             && let Some((_, chat)) = self.native_chats.get(open)
@@ -372,8 +633,8 @@ impl GhostexGpuiApp {
         }
         chats.extend(self.native_chats.values().map(|(_, chat)| chat.clone()));
         ToastPlacement {
-            main: Some(view),
-            beside: None,
+            main,
+            beside,
             chats,
         }
         .into_overlay()
@@ -513,7 +774,7 @@ impl GhostexGpuiApp {
             if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &mut toast.action {
                 if !sr.paused {
                     let elapsed = now.saturating_sub(sr.started_at_ms);
-                    sr.remaining_ms = sr.remaining_ms.saturating_sub(elapsed).max(250);
+                    sr.remaining_ms = sr.remaining_ms.saturating_sub(elapsed).max(3_000);
                     sr.paused = true;
                     toast.epoch = next_epoch;
                     changed = true;
@@ -547,23 +808,7 @@ impl GhostexGpuiApp {
             }
         }
         if let Some((toast_id, epoch, remaining_ms)) = schedule {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(remaining_ms))
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    if this
-                        .web_host
-                        .toasts
-                        .toasts
-                        .iter()
-                        .any(|toast| toast.id == toast_id && toast.epoch == epoch)
-                    {
-                        this.remove_gpui_app_toast(&toast_id, cx);
-                    }
-                });
-            })
-            .detach();
+            self.start_web_toast_timer((toast_id, epoch, remaining_ms), cx);
             self.sync_web_toasts(cx);
         }
     }

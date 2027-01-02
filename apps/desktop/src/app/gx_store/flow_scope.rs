@@ -6,6 +6,7 @@ use ghostex_gx_core::flow_lanes::{
     FlowScope, FlowSpaceRef, FlowSpaceTile, flow_scope, flow_spaces,
 };
 
+use super::flow_lanes::{HomeListed, home_listed};
 use crate::GhostexGpuiApp;
 
 impl GhostexGpuiApp {
@@ -18,10 +19,12 @@ impl GhostexGpuiApp {
         };
         let inputs = &store.sidebar_list.last_inputs;
         let scope = flow_scope(store.core.presentation(), inputs, &list);
-        if store.flow_lanes.scope == scope {
+        let listed = home_listed(store.sidebar_list.view());
+        if store.flow_lanes.scope == scope && store.flow_lanes.home_listed == listed {
             return;
         }
         store.flow_lanes.scope = scope;
+        store.flow_lanes.home_listed = listed;
         match self.islands_sliding(cx) {
             true => self.gx_store.flow_lanes.held = true,
             false => self.islands_follow_lanes(cx),
@@ -31,6 +34,21 @@ impl GhostexGpuiApp {
     /// The strips the Space row has picked.
     pub(crate) fn gx_store_flow_scope(&self) -> &FlowScope {
         &self.gx_store.flow_lanes.scope
+    }
+
+    /// Which of the strips of Home show with it.
+    ///
+    /// CDXC:Islands 2027-01-01 FIX:
+    /// User: "i see ghostex AI here in the overview but its not there in the actual sidebar pls fix". With Active projects picked the strips had Ghostex AI and Chats always, while the sidebar lists each only while something goes on in it (sidebar_view/active_projects.rs).
+    pub(crate) fn gx_store_home_shown(&self) -> HomeListed {
+        let lanes = &self.gx_store.flow_lanes;
+        if lanes.scope.is_active_projects() {
+            return lanes.home_listed;
+        }
+        HomeListed {
+            ghostex_ai: lanes.scope.has_home(),
+            no_project: lanes.scope.has_home(),
+        }
     }
 
     /// The Spaces something can be kept for; empty while Spaces are off.

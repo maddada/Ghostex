@@ -333,6 +333,16 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether this computer keeps several Grok Build accounts (`MenuHost::grok_accounts`).
+    pub(crate) fn gx_store_grok_accounts(&self) -> bool {
+        self.gx_store
+            .runtime_facts
+            .hud
+            .as_deref()
+            .and_then(|hud| hud["agents"].as_array())
+            .is_some_and(|agents| agents.iter().any(|agent| agent["grokAccounts"] == true))
+    }
+
     /// The facts the menus read that are neither the store nor the settings.
     pub(super) fn gx_store_menu_host(&mut self) -> MenuHost {
         self.gx_store_menu_host_generation();
@@ -371,6 +381,7 @@ impl GhostexGpuiApp {
             menu_panels: true,
             gx_air_offered: self.gx_air_offered(),
             flow_offered: true,
+            new_space_offered: self.native_sidebar.space_start.no_space,
             agentbox_locations: self.gx_store.menu_host.agentbox_locations.clone(),
             // No Browser row while the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08
             // in app/workarea/view_visibility.rs).
@@ -538,6 +549,7 @@ fn agents(value: &Value) -> Vec<LauncherAgent> {
                     uses_own_login: agent.get("usesOwnLogin").and_then(Value::as_bool)
                         == Some(true),
                     cli_missing: agent.get("cliMissing").and_then(Value::as_bool) == Some(true),
+                    grok_accounts: agent.get("grokAccounts").and_then(Value::as_bool) == Some(true),
                 })
                 .collect()
         })

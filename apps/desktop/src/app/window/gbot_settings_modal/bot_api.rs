@@ -1,6 +1,5 @@
 //! The Bot API tab: whether an app or script may message this GBot with a key, Turn on (which
-//! asks the user's approval and shows the key once, inside the command to paste), New key, and
-//! Turn off.
+//! shows the key once, inside the command to paste), New key, and Turn off.
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
 //! Coordinator brief (M11), on the user's behalf: GBot Settings has a "Bot API" section "showing the command to paste with the key filled in once", on the desktop, the web build and the phone. The key is shown only in the answer that made it (gxserver keeps its SHA-256 only), so this tab holds it until the window closes; afterwards the command shows a stand-in and New key makes another.
@@ -55,11 +54,11 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// "2026-11-09T00:49:24.943Z" as "9 Nov, 00:49" (UTC as gxserver stores it; the day is what
+/// "2026-11-09T00:49:24.943Z" as "9 Nov, 12:49 AM" (UTC as gxserver stores it; the day is what
 /// matters here).
 fn when(at: &str) -> String {
     let date = at.get(..10).unwrap_or(at);
-    let time = at.get(11..16).unwrap_or("");
+    let time = crate::app::helpers::clock::shown(at.get(11..16).unwrap_or(""));
     let mut parts = date.split('-');
     let (Some(_year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
         return at.to_string();
@@ -263,7 +262,7 @@ impl GpuiGbotSettingsModalWindow {
                 &p,
                 "Bot API",
                 &format!(
-                    "Let an app or script message {name} with a key and get its reply. It stays off until you turn it on, and turning it on asks for your approval."
+                    "Let an app or script message {name} with a key and get its reply. It stays off until you turn it on."
                 ),
             ));
         if let Some(error) = &self.bot_api.error {
@@ -288,10 +287,6 @@ impl GpuiGbotSettingsModalWindow {
         let api = &status["api"];
         let on = api["on"] == true;
         let busy = self.bot_api.busy.is_some();
-        let opening = matches!(
-            self.bot_api.busy,
-            Some("apiOn" | "apiNewKey" | "apiShareMemory")
-        );
         let switch_label = format!("Apps may message {name}");
         let switch_row = h_flex()
             .id("gbot-api-switch")
@@ -354,11 +349,6 @@ impl GpuiGbotSettingsModalWindow {
             ));
         }
         column = column.child(section(&p, "Access", rows));
-        if opening {
-            column = column.child(muted_line(
-                "Waiting for your approval on this computer or your phone…".to_string(),
-            ));
-        }
         if on {
             let command = text(api, "command").to_string();
             let title = if self.bot_api.key.is_some() {

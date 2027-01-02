@@ -45,6 +45,7 @@ use super::{
 use crate::server::{routed_json, AppState, RoutedResponse};
 
 mod coordinator_send;
+mod sidebar_api;
 
 /// Every route of the scoped extension API starts with this.
 pub const EXT_API_ROUTE_PREFIX: &str = "/api/ext/v1/";
@@ -192,17 +193,20 @@ pub(crate) async fn serve_ext_api(
     let route = path.strip_prefix(EXT_API_ROUTE_PREFIX).unwrap_or_default();
     match (&method, route) {
         (&Method::GET, "events") => return events(state, caller, query).await,
-        (&Method::GET, "panel" | "projects" | "sessions")
+        (&Method::GET, "inbox") => return inbox(state, caller, query).await,
+        (&Method::GET, "panel" | "projects" | "sessions" | "spaces" | "usage")
         | (&Method::PUT | &Method::PATCH, "panel")
         | (
             &Method::POST,
             "panelAction" | "agentMessage" | "sessionMessage" | "openView" | "chat/action"
-            | "chat/slotMessage",
+            | "chat/slotMessage" | "sessions/pin" | "sessions/rename" | "sessions/park",
         ) => {}
         (
             _,
-            "panel" | "projects" | "sessions" | "events" | "panelAction" | "agentMessage"
-            | "sessionMessage" | "openView" | "chat/action" | "chat/slotMessage" | "chat/slot",
+            "panel" | "projects" | "sessions" | "spaces" | "inbox" | "usage" | "events"
+            | "panelAction" | "agentMessage" | "sessionMessage" | "openView" | "chat/action"
+            | "chat/slotMessage" | "chat/slot" | "sessions/pin" | "sessions/rename"
+            | "sessions/park",
         ) => {
             return refuse(
                 StatusCode::METHOD_NOT_ALLOWED,
@@ -316,7 +320,7 @@ async fn open_view(
     };
     // Naming another extension is refused by open_view.rs (`extension_open_refusal`).
     let id = text("extension").unwrap_or_else(|| own.clone());
-    let project_id = match (text("session"), text("project")) {
+    let (project_id, session_id) = match (text("session"), text("project")) {
         (Some(session), _) => {
             let (project_id, session_id) = session.split_once(':').ok_or_else(|| {
                 ExtensionError::bad_request("session must be <projectId>:<sessionId>.")
@@ -324,13 +328,13 @@ async fn open_view(
             if crate::switch_requests::lookup_session(state, project_id, session_id).is_none() {
                 return Err(ExtensionError::not_found(format!("No session {session}.")));
             }
-            project_id.to_string()
+            (project_id.to_string(), Some(session_id.to_string()))
         }
         (None, Some(project)) => {
             if crate::switch_requests::lookup_project_name(state, &project).is_none() {
                 return Err(ExtensionError::not_found(format!("No project {project}.")));
             }
-            project
+            (project, None)
         }
         (None, None) => {
             return Err(ExtensionError::bad_request(
@@ -344,6 +348,7 @@ async fn open_view(
         super::open_view::OpenViewRequester::Extension { id: own.clone() },
         &id,
         &project_id,
+        session_id.as_deref(),
         background,
     )
     .await
@@ -441,6 +446,31 @@ fn handle(
                 json!({ "ok": true, "sessions": sessions(&snapshot, project.as_deref(), &forks) }),
                 false,
             ))
+        }
+        (&Method::GET, "spaces") => {
+            only_the_extension(caller, &id)?;
+            require_enabled(&extension)?;
+            Ok((sidebar_api::read_spaces(state, &extension)?, false))
+        }
+        (&Method::GET, "usage") => {
+            only_the_extension(caller, &id)?;
+            require_enabled(&extension)?;
+            Ok((sidebar_api::read_usage(state, &extension)?, false))
+        }
+        (&Method::POST, "sessions/pin") => {
+            only_the_extension(caller, &id)?;
+            require_enabled(&extension)?;
+            Ok((sidebar_api::pin_session(state, &extension, body)?, false))
+        }
+        (&Method::POST, "sessions/rename") => {
+            only_the_extension(caller, &id)?;
+            require_enabled(&extension)?;
+            Ok((sidebar_api::rename_session(state, &extension, body)?, false))
+        }
+        (&Method::POST, "sessions/park") => {
+            only_the_extension(caller, &id)?;
+            require_enabled(&extension)?;
+            Ok((sidebar_api::park_session(state, &extension, body)?, false))
         }
         (&Method::POST, "agentMessage") => {
             let Caller::Agent { session } = caller else {
@@ -881,12 +911,21 @@ fn projects(snapshot: &Value) -> Vec<Value> {
             projects
                 .iter()
                 .map(|project| {
+                    let is_bot = project
+                        .get("gbotsProject")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                        || project
+                            .get("botProfile")
+                            .and_then(Value::as_str)
+                            .is_some_and(|value| !value.trim().is_empty());
                     json!({
                         "projectId": text(project, "projectId"),
                         "title": text(project, "title"),
                         "path": text(project, "path"),
                         "isPinned": project.get("isPinned").and_then(Value::as_bool).unwrap_or(false),
                         "isFavorite": project.get("isFavorite").and_then(Value::as_bool).unwrap_or(false),
+                        "isBot": is_bot,
                     })
                 })
                 .collect()
@@ -1019,6 +1058,8 @@ fn sessions(
                         // The sidebar's own values (session_projection.rs), so the two never disagree.
                         "pendingQuestionCount": session.get("pendingQuestionCount").and_then(Value::as_u64).unwrap_or(0),
                         "awaitingApproval": session.get("awaitingApproval").and_then(Value::as_bool).unwrap_or(false),
+                        "isPinned": session.get("isPinned").and_then(Value::as_bool).unwrap_or(false),
+                        "isParked": session.get("isParked").and_then(Value::as_bool).unwrap_or(false),
                         "lastActiveAt": text(session, "lastActiveAt"),
                         // Its own work items while Work items is on (coordinators/session_work.rs),
                         // for that extension's sidebar list; null for none.
@@ -1033,16 +1074,30 @@ fn sessions(
 /// Tells every client the whole `extensionPanels` map after a panel or a sidebar extension
 /// changed. Inside the presentation sequencer, so it is ordered with the snapshots clients get.
 pub(crate) fn publish_extension_panels(state: &AppState) {
+    publish_extensions(state, false);
+}
+
+/// The same after an extension was installed, updated, removed or switched on or off, which
+/// clients that show one of its pages have to know of.
+pub(super) fn publish_extensions_changed(state: &AppState) {
+    publish_extensions(state, true);
+}
+
+fn publish_extensions(state: &AppState, extensions_changed: bool) {
     let Ok(_sequence) = crate::server::presentation_delta::lock_presentation_event_sequence(state)
     else {
         return;
     };
-    state.event_hub.broadcast(json!({
+    let mut event = json!({
         "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
         "serverId": state.metadata.server_id.clone(),
         "type": ghostex_gx_protocol::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE,
         "extensionPanels": state.extension_registry.extension_panels(),
-    }));
+    });
+    if extensions_changed {
+        event["extensionsChanged"] = Value::Bool(true);
+    }
+    state.event_hub.broadcast(event);
 }
 
 /// Tells clients again when an extension's server stops or crashes on its own, so its badge goes.
@@ -1069,6 +1124,36 @@ pub(crate) fn insert_extension_panels_presentation_payload(snapshot: &mut Value,
         if let Some(snapshot) = snapshot.as_object_mut() {
             snapshot.insert("extensionPanels".to_string(), panels);
         }
+    }
+}
+
+/// `GET /api/ext/v1/inbox`: counts only, gated by `inbox.read`.
+async fn inbox(state: Arc<AppState>, caller: Caller, query: Option<String>) -> RoutedResponse {
+    let id = match target_extension(&caller, query_param(query.as_deref(), "extension")) {
+        Ok(id) => id,
+        Err(error) => return refuse_error(error),
+    };
+    if let Err(error) = only_the_extension(&caller, &id) {
+        return refuse_error(error);
+    }
+    let registry = state.extension_registry.clone();
+    let lookup_id = id.clone();
+    let extension =
+        match tokio::task::spawn_blocking(move || registry.sidebar_extension(&lookup_id)).await {
+            Ok(Ok(extension)) => extension,
+            Ok(Err(error)) => return refuse_error(error),
+            Err(error) => {
+                return refuse_error(ExtensionError::internal(format!(
+                    "Extension API task failed: {error}"
+                )))
+            }
+        };
+    if let Err(error) = require_enabled(&extension) {
+        return refuse_error(error);
+    }
+    match sidebar_api::read_inbox(&state, &extension).await {
+        Ok(result) => answer(StatusCode::OK, result),
+        Err(error) => refuse_error(error),
     }
 }
 
@@ -1102,6 +1187,9 @@ async fn events(state: Arc<AppState>, caller: Caller, query: Option<String>) -> 
         shutdown: state.shutdown_tx.subscribe(),
         projects: BTreeSet::new(),
         sessions: BTreeSet::new(),
+        spaces_changed: false,
+        inbox_changed: false,
+        usage_changed: false,
         pending_since: None,
         greeted: false,
     };
@@ -1136,6 +1224,9 @@ struct EventStream {
     shutdown: broadcast::Receiver<()>,
     projects: BTreeSet<String>,
     sessions: BTreeSet<String>,
+    spaces_changed: bool,
+    inbox_changed: bool,
+    usage_changed: bool,
     pending_since: Option<Instant>,
     greeted: bool,
 }
@@ -1183,6 +1274,9 @@ impl EventStream {
                         // Lost track of what changed: say everything may have.
                         self.projects.insert("*".into());
                         self.sessions.insert("*".into());
+                        self.spaces_changed = true;
+                        self.inbox_changed = true;
+                        self.usage_changed = true;
                         self.pending_since.get_or_insert_with(Instant::now);
                     }
                     Err(broadcast::error::RecvError::Closed) => return None,
@@ -1204,8 +1298,24 @@ impl EventStream {
         if !self.is_extension {
             return;
         }
-        if frame.get("type").and_then(Value::as_str) != Some("presentationDelta") {
-            return;
+        match frame.get("type").and_then(Value::as_str) {
+            Some("sidebarSpacesChanged") => {
+                self.spaces_changed = true;
+                self.pending_since.get_or_insert_with(Instant::now);
+                return;
+            }
+            Some("inboxChanged") => {
+                self.inbox_changed = true;
+                self.pending_since.get_or_insert_with(Instant::now);
+                return;
+            }
+            Some("accountMetersChanged") => {
+                self.usage_changed = true;
+                self.pending_since.get_or_insert_with(Instant::now);
+                return;
+            }
+            Some("presentationDelta") => {}
+            _ => return,
         }
         let Some(delta) = frame.get("delta") else {
             return;
@@ -1257,6 +1367,9 @@ impl EventStream {
         self.pending_since = None;
         let projects = std::mem::take(&mut self.projects);
         let sessions = std::mem::take(&mut self.sessions);
+        let spaces_changed = std::mem::take(&mut self.spaces_changed);
+        let inbox_changed = std::mem::take(&mut self.inbox_changed);
+        let usage_changed = std::mem::take(&mut self.usage_changed);
         if self.grants_read_at.elapsed() > Duration::from_secs(5) {
             let registry = self.state.extension_registry.clone();
             let id = self.id.clone();
@@ -1279,6 +1392,15 @@ impl EventStream {
                 "type": "sessionsChanged",
                 "sessions": sessions.into_iter().filter(|id| id != "*").collect::<Vec<_>>(),
             })));
+        }
+        if spaces_changed && self.grants.contains(&ExtensionPermission::SpacesRead) {
+            chunk.push_str(&sse(&json!({ "type": "spacesChanged" })));
+        }
+        if inbox_changed && self.grants.contains(&ExtensionPermission::InboxRead) {
+            chunk.push_str(&sse(&json!({ "type": "inboxChanged" })));
+        }
+        if usage_changed && self.grants.contains(&ExtensionPermission::UsageRead) {
+            chunk.push_str(&sse(&json!({ "type": "usageChanged" })));
         }
         (!chunk.is_empty()).then_some(chunk)
     }

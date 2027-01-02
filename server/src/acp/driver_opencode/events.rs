@@ -15,7 +15,7 @@ use super::super::host::{
 use super::approvals::{handle_incoming_form, handle_incoming_permission};
 use super::http::{is_auth_error, readable_provider_error_message, OpenCodeHttp};
 use super::mirror::{extract_usage_from_messages, sync_child_mirror, tokens_total};
-use super::state::{extract_model_from_info_or_messages, OpenCodeActivityReporter, OpenCodeState};
+use super::state::{OpenCodeActivityReporter, OpenCodeState};
 use super::{HTTP_TIMEOUT, INTERRUPTED_TEXT_READ_INTERVAL, MIRROR_DELTA_DEBOUNCE};
 use crate::session_chat_opencode::GLOBAL_SESSION;
 
@@ -25,12 +25,11 @@ pub(super) fn reconcile_session(
     activity: &OpenCodeActivityReporter,
     sync_children: bool,
 ) {
-    let Some(sid) = state
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .session_id
-        .clone()
-    else {
+    let (sid, picks_before) = {
+        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+        (s.session_id.clone(), s.model_picks)
+    };
+    let Some(sid) = sid else {
         return;
     };
 
@@ -118,13 +117,7 @@ pub(super) fn reconcile_session(
                 .collect();
             s.running_shells = running_shells;
         }
-        let (detected_model, detected_variant) =
-            extract_model_from_info_or_messages(&s.session_info, &s.messages);
-        if let Some(m) = detected_model {
-            s.current_model = Some(m);
-            s.current_effort = detected_variant;
-            s.update_window_for_current_model();
-        }
+        s.follow_reported_model(picks_before);
         for child in &children_arr {
             if let Some(cid) = child.get("id").and_then(Value::as_str) {
                 s.child_sessions.insert(cid.to_string(), child.clone());

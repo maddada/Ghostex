@@ -176,7 +176,7 @@ fn said(state: &ChatState, action: &UserAction, how: &str) -> String {
     };
     match how {
         "snoozed" => "Snoozed".to_string(),
-        "dismissed" => "Dismissed".to_string(),
+        "dismissed" => "Discarded".to_string(),
         _ => match action.kind {
             ActionKind::RequestPageChanges => "Asked for changes".to_string(),
             ActionKind::InboxStatuses if field("answer") == Some("do") => {
@@ -602,6 +602,7 @@ pub(crate) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<Value> {
         "detail": held.title,
         "undoLabel": "Undo",
         "remainingMs": held.until_ms - now_ms,
+        "endsOnTime": true,
         // `typed` goes back into the Reply box of `row`, which the renderer owns, as its `draft`.
         "command": {
             "type": "inboxCatchUp", "op": "undoHeld", "id": held.id, "typed": typed, "row": held.item, "draft": draft,

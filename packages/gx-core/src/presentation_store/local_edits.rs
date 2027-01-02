@@ -36,6 +36,7 @@ impl PresentationStore {
         if was_visible {
             summary.note_session_removed(key.clone());
             summary.note_session_order_changed(key.project_key());
+            note_subworkers_of_toggled_opener(entry, key, &mut summary);
         }
         summary
     }
@@ -169,6 +170,7 @@ impl PresentationStore {
         {
             summary.note_session_changed(key.clone());
             summary.note_session_order_changed(key.project_key());
+            note_subworkers_of_toggled_opener(entry, key, &mut summary);
         }
         summary
     }
@@ -545,4 +547,32 @@ fn sort_key_with_sidebar_order(session: &PresentationSession, sidebar_order: f64
         "{:0>12}:{active_rank}:{pin_rank}:{timestamp}:{}",
         sidebar_order as i64, session.session_id
     )
+}
+
+/// Invalidates cached rows of any visible subworker whose opener was just hidden or unhidden, so
+/// `sidebar_view::rows::resolve_coordinator_parent` immediately reparents it under the surviving
+/// coordinator (or back under its restored opener) without flashing to top-level.
+fn note_subworkers_of_toggled_opener(
+    entry: &MachinePresentation,
+    opener: &SessionKey,
+    summary: &mut ChangeSummary,
+) {
+    let Some(loaded) = entry.loaded() else {
+        return;
+    };
+    for row in loaded.server_sessions() {
+        if row.is_subworker
+            && row.lead_project_id.as_deref() == Some(opener.project_id.as_str())
+            && row.lead_session_id.as_deref() == Some(opener.session_id.as_str())
+            && !entry.is_session_hidden(&row.project_id, &row.session_id)
+        {
+            let sw_key = SessionKey {
+                machine: opener.machine.clone(),
+                project_id: row.project_id.clone(),
+                session_id: row.session_id.clone(),
+            };
+            summary.note_session_changed(sw_key.clone());
+            summary.note_session_order_changed(sw_key.project_key());
+        }
+    }
 }

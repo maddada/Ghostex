@@ -971,6 +971,7 @@ pub(crate) fn gpui_open_remote_path_in_vscode_remote_ssh_with_command(
     #[cfg(not(windows))]
     {
         let mut command = std::process::Command::new("/usr/bin/env");
+        crate::restore_wayland_display_for_process_command(&mut command);
         command
             .arg(editor_command)
             .arg("--reuse-window")
@@ -1009,6 +1010,7 @@ pub(crate) fn gpui_open_remote_path_in_zed_remote_ssh(
             return Err("Configured editor is not available for GPUI remote IDE open.".to_string());
         }
         let mut command = std::process::Command::new("/usr/bin/env");
+        crate::restore_wayland_display_for_process_command(&mut command);
         command
             .arg(target.command)
             .arg(remote_uri)

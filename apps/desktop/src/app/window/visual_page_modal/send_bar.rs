@@ -1,13 +1,13 @@
-//! A Live page's send bar (its count, or what became of a send), drawn in the window's own row
-//! (`bar_group.rs`). The page is a native view nothing drawn in this window can sit above, so the
-//! page hands over a copy of its bar (`__ghostexHostBar`, send_bar.js) and this draws it; a press
-//! goes back to the page, which presses its own button.
+//! A Live page's bar as the window shows it: the count, or what became of a send, drawn in the
+//! window's own row (`bar_group.rs`). The page is a native view nothing drawn in this window can sit
+//! above, so the page hands over a copy of its bar (`__ghostexHostBar`, send_bar.js) and this draws
+//! it; a press goes back to the page, which presses its own button.
 //!
-//! The user's choice of place, of the order on each side and of Submit floating over the page are
-//! the CDXC:SessionChat 2026-12-23 and 2026-12-24 DECISIONs in
-//! server/src/visual_pages/kit/send_bar.js. The page hands the items over in the order to draw. A
-//! page from an older gxserver (another computer's) still hands over Submit, which is drawn here,
-//! and Skip all and the (i), which are left out.
+//! Send stands in the page's bottom right corner, and the page draws it (the user's CDXC:LivePages
+//! 2026-12-30 DECISION in server/src/visual_pages/kit/send_bar.js): never draw it here as well. The
+//! page hands the items over in the order to draw. A page from a much older gxserver (another
+//! computer's) still hands over Submit, which is drawn here, and Skip all and the (i), which are left
+//! out.
 //! SEE-ALSO: that file's `items` (what the page hands over) and `data-gx-fold` (the same steps by
 //! which a tight row gives way).
 
