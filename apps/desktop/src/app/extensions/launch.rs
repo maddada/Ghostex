@@ -547,7 +547,7 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        if cef::windowless_pages() && cef::gpu_pages_paused() {
+        if (cef::windowless_pages() || self.islands_on()) && cef::gpu_pages_paused() {
             if let Some(state) = self
                 .titlebar_extension_popup
                 .as_mut()
@@ -565,6 +565,15 @@ impl GhostexGpuiApp {
         let mut async_cx = cx.to_async();
         foreground
             .spawn(async move {
+                let flow_frame = app
+                    .update_in(&mut async_cx, |this, window, _| {
+                        let bounds = this.titlebar_extension_popup_bounds(window)?;
+                        // Inside the border.
+                        let inside = bounds.dilate(gpui::px(-1.0));
+                        this.islands_on().then(|| (inside, window.scale_factor()))
+                    })
+                    .ok()
+                    .flatten();
                 let result = GpuiTitlebarExtensionPanel::create_browser(
                     parent_ns_view,
                     id,
@@ -572,6 +581,7 @@ impl GhostexGpuiApp {
                     Some(bridge_surface),
                     Some(event_handler),
                     None,
+                    flow_frame,
                 );
                 let _ = app.update_in(&mut async_cx, |this, _window, cx| {
                     this.attach_titlebar_extension_panel(generation, id, result, cx);
@@ -614,6 +624,7 @@ impl GhostexGpuiApp {
         result: Result<Rc<CefBrowser>, String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let drawn = cef::windowless_pages() || self.islands_on();
         let Some(state) = self
             .titlebar_extension_popup
             .as_mut()
@@ -630,7 +641,7 @@ impl GhostexGpuiApp {
                 panel.update(cx, |panel, cx| panel.set_visible(true, cx));
                 state.panel = Some(panel);
             }
-            Err(_) if cef::windowless_pages() && cef::gpu_pages_paused() => {
+            Err(_) if drawn && cef::gpu_pages_paused() => {
                 state.panel = Some(GpuiTitlebarExtensionPanel::paused(id, cx));
             }
             Err(error) => {

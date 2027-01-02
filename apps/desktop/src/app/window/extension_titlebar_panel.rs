@@ -26,6 +26,7 @@ impl GpuiTitlebarExtensionPanel {
         bridge_surface: Option<cef::ExtensionBridgeSurfaceSpec>,
         bridge_event_handler: Option<cef::ExtensionBridgeEventHandler>,
         popup_handler: Option<cef::BrowserPopupOpenHandler>,
+        flow_frame: Option<cef::NewPageFrame>,
     ) -> Result<Rc<CefBrowser>, String> {
         let id = extension_id.as_str();
         let popup_open_handler: cef::BrowserPopupOpenHandler = popup_handler.unwrap_or_else(|| {
@@ -33,7 +34,13 @@ impl GpuiTitlebarExtensionPanel {
                 let _ = gpui_open_external_http_url(&requested_url);
             })
         });
-        let windowless = cef::windowless_pages();
+        // In Flow the page is drawn like Flow's own pages. As a view of its own it would leave the
+        // screen for anything drawn in the same place, such as a notice in the sidebar behind it.
+        let _drawn = flow_frame.map(|frame| {
+            cef::note_flow_page();
+            cef::CreatingDrawn::start(Some(frame))
+        });
+        let windowless = cef::new_page_is_drawn();
         if windowless && cef::gpu_pages_paused() {
             return Err("Web pages come back after a restart".to_string());
         }

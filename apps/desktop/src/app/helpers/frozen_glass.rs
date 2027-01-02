@@ -522,7 +522,12 @@ fn frozen_backdrop(
             };
             let placed = Bounds {
                 origin,
-                size: frozen.frame.size,
+                // Inside the window the card stays in its middle when the window is resized, and the
+                // blur stretches with it.
+                size: match place {
+                    CardPlace::OwnWindow => frozen.frame.size,
+                    CardPlace::InWindow => window.viewport_size(),
+                },
             };
             let _ = window.paint_image(bounds, placed, radii, picture, 0, false);
             let tint = tint.alpha(1.0 - (1.0 - tint.a) * shown);

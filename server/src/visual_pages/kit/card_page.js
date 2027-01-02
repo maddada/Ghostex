@@ -57,9 +57,11 @@ function cardPages(lend){
     /* No chat is left that could make one. */
     off:function(){return target().canAskForChanges===false;},
     tip:function(){return target().canAskForChanges===false?target().hint||"The chat this page came from is closed.":"Asks "+who()+" to explain this card on a Live page. The question stays open.";},
-    /* How an asked card's line looks: the kind of its dot, and its word. */
+    /* The chat `tip` names, for its chip (kit.rs `showTip`). */
+    named:function(){return target().canAskForChanges===false?"":target().title||"";},
+    /* How an asked card's line looks: the kind of its dot, its words, and the chat they end with. */
     state:function(p){
-      return p.state==="ready"?["finished","Ready"]:p.state==="failed"?["failed","Not sent yet"]:p.late?["sent","No Live page yet"]:[p.state==="working"?"working":"sent","Sent to "+who(p)];
+      return p.state==="ready"?["finished","Ready"]:p.state==="failed"?["failed","Not sent yet"]:p.late?["sent","No Live page yet"]:[p.state==="working"?"working":"sent","Sent to ",p.to||target().title||""];
     },
     /* The page about a card that was sent: only its link. */
     ready:function(fold){var p=at(fold);return p&&p.state==="ready"?p:null;},

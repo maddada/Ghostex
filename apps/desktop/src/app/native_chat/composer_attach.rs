@@ -6,6 +6,7 @@
 //!
 //! CDXC:Clipboard 2026-11-08 WHY: User: "pasting an image like the one i pasted in this message is taking a while now". The pixel work was never the cost (a 1938x642 screenshot is 377 KB; prepare, base64 and gxserver's save take a few ms, all off the UI thread). The tile waited on the chat host thread four more times after the save: `attachmentsFinished`, the view's `attachmentReferences` answer, `insertAttachments`, then `loadImage`, which read the whole picture back from gxserver as base64 and decoded it again, each trip queued behind whatever that one thread was settling (a long transcript under load). The view now writes the references itself with the core's own rule (`insert_path_references` in packages/gx-chat-core/src/composer/references.rs), keeps the bytes it just saved as the tile's picture (`seed_chat_image`), and tells the core only that the upload ended (`attachmentsFinished` with no paths). Drops and the file picker go through the same path, so the held send counts them too.
 
+use super::attachments::UploadError;
 use super::state::NativeChatView;
 use base64::Engine as _;
 use gpui::{Context, EntityInputHandler as _, Focusable as _, Window};
@@ -66,7 +67,7 @@ pub(super) struct FailedUpload {
     pub(super) key: u64,
     pub(super) upload: Upload,
     /// Why the last try failed (the tile's tooltip).
-    pub(super) error: String,
+    pub(super) error: UploadError,
     /// The chat box picture a marked-up copy takes the place of (picture_markup.rs).
     pub(super) replacing: Option<String>,
     /// Its stand-in in the chat box's text, which shows it failed and which a retry lands in.
@@ -244,7 +245,9 @@ async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
         return Attached {
             paths: Vec::new(),
             pictures: Vec::new(),
-            error: Some("Remote gxserver tunnel is not reachable.".to_string()),
+            error: Some(UploadError::Other(
+                "Remote gxserver tunnel is not reachable.".to_string(),
+            )),
         };
     }
     let image = match upload {
@@ -265,7 +268,7 @@ async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
                 Err(error) => Attached {
                     paths: Vec::new(),
                     pictures: Vec::new(),
-                    error: Some(error),
+                    error: Some(UploadError::Other(error)),
                 },
             };
         }
@@ -275,7 +278,7 @@ async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
         Upload::File(path) => {
             let external_paths = vec![path.clone()];
             let params = json!({"paths":external_paths,"projectId":config.project_id,"sessionId":config.session_id});
-            return match super::attachments::import_paths(&config.remote, &params) {
+            return match super::attachments::import_for_composer(&config.remote, &params) {
                 Ok(paths) => {
                     let paths: Vec<String> = paths
                         .as_array()
@@ -302,7 +305,7 @@ async fn upload_once(config: UploadTarget, upload: &Upload) -> Attached {
     let failed = |error: String| Attached {
         paths: Vec::new(),
         pictures: Vec::new(),
-        error: Some(error),
+        error: Some(UploadError::Other(error)),
     };
     let prepared = match crate::app::helpers::clipboard_image::prepare_clipboard_image(
         image.bytes(),
@@ -352,7 +355,7 @@ async fn upload_browser_file(config: UploadTarget, name: &str) -> Attached {
     let failed = |error: String| Attached {
         paths: Vec::new(),
         pictures: Vec::new(),
-        error: Some(error),
+        error: Some(UploadError::Other(error)),
     };
     let bytes = match browser_files::read(name).await {
         Ok(bytes) => bytes,
@@ -395,7 +398,7 @@ async fn upload_browser_file(config: UploadTarget, name: &str) -> Attached {
 struct Attached {
     paths: Vec<String>,
     pictures: Vec<(String, gpui::Image)>,
-    error: Option<String>,
+    error: Option<UploadError>,
 }
 
 impl NativeChatView {
@@ -437,51 +440,6 @@ impl NativeChatView {
             || has_live_failed_upload
             || self.paste_reading()
             || self.carry.in_flight()
-    }
-
-    /// Import answers on a Live page card's menu (page_card.rs): picks the `.json` file an exported
-    /// page gave.
-    #[cfg(not(ghostex_web))]
-    pub(super) fn pick_exported_answers(&mut self, cx: &mut Context<Self>) {
-        use crate::app::helpers::file_dialog::*;
-
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import answers".into()),
-        });
-        cx.spawn(async move |this, cx| match await_file_dialog(paths).await {
-            FileDialogOutcome::Picked(paths) => {
-                let paths = paths
-                    .into_iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect();
-                let _ = this.update(cx, |this, cx| {
-                    if !this.import_exported_answers(paths, cx).is_empty() {
-                        cx.emit(super::state::NativeChatEvent::Host(json!({
-                            "type": "toast",
-                            "level": "warning",
-                            "title": "Answers not imported",
-                            "description": "Choose the .json file that an exported page gave.",
-                        })));
-                    }
-                });
-            }
-            FileDialogOutcome::Cancelled => {}
-            FileDialogOutcome::Unavailable(reason) => {
-                log_file_dialog_unavailable("sessionChat.importAnswers", &reason);
-                let _ = this.update(cx, |_, cx| {
-                    cx.emit(super::state::NativeChatEvent::Host(json!({
-                        "type": "toast",
-                        "level": "warning",
-                        "title": FileDialogKind::File.title(),
-                        "description": "Drop the answers file onto the chat box instead.",
-                    })));
-                });
-            }
-        })
-        .detach();
     }
 
     /// The answers an exported page gave, as a `.json` file dropped, pasted or picked into the chat
@@ -986,15 +944,18 @@ impl NativeChatView {
         // Failed twice: it stays in the chat box, marked failed, and its own words say so; a
         // message that waited for it comes back to the box with the error card (attaching.rs).
         let error = error.map(|reason| {
-            let noun = upload.noun();
+            let message = match &reason {
+                UploadError::Limit(message) => message.clone(),
+                UploadError::Other(message) => upload_failed_message(upload.noun(), message),
+            };
             self.failed_uploads.push(FailedUpload {
                 key: paste,
                 upload,
-                error: reason.clone(),
+                error: reason,
                 replacing: replacing.clone(),
                 token,
             });
-            upload_failed_message(noun, &reason)
+            message
         });
         let error = if sent { error } else { None };
         // The core counts the upload down. The chat box's references are already in; a sent
@@ -1148,13 +1109,14 @@ pub(super) fn local_pictures(
         .zip(imported)
         .filter_map(|(original, imported)| {
             let format = picture_format(original)?;
-            let size = std::fs::metadata(original).ok()?.len();
-            if size == 0
-                || size as usize > crate::app::helpers::clipboard_image::CHAT_IMAGE_MAX_BYTES
-            {
+            let bytes = super::attachments::read_bounded_file(
+                std::path::Path::new(original),
+                crate::app::helpers::clipboard_image::CHAT_IMAGE_MAX_BYTES as u64,
+            )
+            .ok()?;
+            if bytes.is_empty() {
                 return None;
             }
-            let bytes = std::fs::read(original).ok()?;
             Some((imported.clone(), gpui::Image::from_bytes(format, bytes)))
         })
         .collect()

@@ -875,13 +875,10 @@ impl NativeChatView {
                 "command": action.command["command"],
             })));
         } else if action.command["type"] == super::page_card::PAGE_CARD_HOST_COMMAND {
-            // Share link or Export on a Live page card's ⋯ menu (page_card.rs): the app does them.
+            // Share, or the browser's Export, on a Live page card's ⋯ menu (page_card.rs): the app does them.
             cx.emit(super::state::NativeChatEvent::Host(
                 action.command["event"].clone(),
             ));
-        } else if action.command["type"] == super::page_card::PAGE_CARD_IMPORT_COMMAND {
-            #[cfg(not(ghostex_web))]
-            self.pick_exported_answers(cx);
         } else if action.command["type"] == "host" && action.command["action"] == "downloadFile" {
             let path = action.command["path"].as_str().unwrap_or_default();
             self.download_file(path, cx);

@@ -21,6 +21,9 @@ pub(crate) struct Definition {
     pub docs_url: Option<String>,
     pub package_managers: Option<Vec<String>>,
     pub brew_formula: Option<String>,
+    /// The Homebrew package an older major of this CLI came from. `brew_formula` conflicts with it, so an
+    /// update from it swaps the two (`brew_swap`).
+    pub brew_replaces: Option<String>,
     #[serde(default)]
     pub brew_cask: bool,
     pub winget_id: Option<String>,
@@ -373,15 +376,24 @@ pub(crate) fn methods(
                     ))
                 })
                 .unwrap_or(formula);
+            let replaced = installed_formula
+                .as_deref()
+                .filter(|name| definition.brew_replaces.as_deref() == Some(*name));
             let verb = if installed { "upgrade" } else { "install" };
             let cask = if definition.brew_cask { "--cask " } else { "" };
-            let command = format!("brew {verb} {cask}{formula}");
-            let mut method = Method::new(
-                "brew",
-                "Homebrew",
-                command.clone(),
-                note(format!("Runs {command} with Homebrew.")),
-            );
+            let (command, plan) = match replaced {
+                Some(old) => {
+                    let command = brew_swap(old, formula);
+                    let plan = format!("Replaces Homebrew's {old} package with {formula}. If that fails, {old} stays. Runs {command}.");
+                    (command, plan)
+                }
+                None => {
+                    let command = format!("brew {verb} {cask}{formula}");
+                    let plan = format!("Runs {command} with Homebrew.");
+                    (command, plan)
+                }
+            };
+            let mut method = Method::new("brew", "Homebrew", command.clone(), note(plan));
             if let Some(missing) = missing_command("brew", home) {
                 match crate::managed_tools::homebrew::can_install_homebrew() {
                     Ok(()) if !installed => {
@@ -765,6 +777,13 @@ fn mac_git_usable() -> bool {
 fn missing_command(command: &str, home: &Path) -> Option<String> {
     (!crate::agent_hooks::probing::command_exists(command, home))
         .then(|| format!("Install {command} on this computer first."))
+}
+
+/// CDXC:AgentProviders 2027-01-01 FIX:
+/// Issue #3704: OpenCode 1 from Homebrew's `opencode` never updated, because `brew upgrade anomalyco/tap/opencode-v2` answers "not installed" for a package that is not there. Homebrew also refuses to install it beside a linked `opencode` (both bring that command).
+/// WHY: the old package is only unlinked until the new one is in, and linked again when that fails, so a failed download never leaves the computer without the CLI. `opencode upgrade --major` uninstalls it first. The `||` also makes process.rs run this in bash, not in a login shell like fish.
+fn brew_swap(old: &str, new: &str) -> String {
+    format!("brew unlink {old} && {{ brew install {new} || {{ brew link {old}; false; }}; }} && brew uninstall {old}")
 }
 
 fn brew_package(path: &str) -> Option<String> {

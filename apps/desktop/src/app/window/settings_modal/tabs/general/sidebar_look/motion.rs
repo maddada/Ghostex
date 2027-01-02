@@ -59,6 +59,7 @@ pub(super) enum Part {
     DiffStats,
     FileCount,
     LastActive,
+    ShortSessionIds,
     /// Agent icons only while a row is pointed at.
     AgentIconsOnHover,
     QuestionHighlight,
@@ -99,6 +100,7 @@ impl Part {
             Part::DiffStats => "Project git stats",
             Part::FileCount => "Changed-file count",
             Part::LastActive => "Last active time",
+            Part::ShortSessionIds => "Short session IDs",
             Part::AgentIconsOnHover => "Agent icons only on hover",
             Part::QuestionHighlight => "Unanswered question highlight",
             Part::BoldCoordinator => "Bold coordinator title",
@@ -147,6 +149,7 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
             Part::FileCount,
         ],
         "highlightPendingQuestions" => &[Part::QuestionHighlight],
+        "showShortSessionIds" => &[Part::ShortSessionIds],
         "sessionsBoldCoordinatorTitle" => &[Part::BoldCoordinator],
         "showCoordinatorLinks" => &[Part::CoordinatorLinks, Part::CoordinatorLinksLine],
         "sidebarSessionLinks" => &[Part::LinksSelected, Part::LinksOther, Part::LinkBadges],
@@ -212,6 +215,7 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
         (Part::DiffStats, !on("hideProjectHeaderDiffStats")),
         (Part::FileCount, on("showProjectEditorDiffFileCount")),
         (Part::LastActive, !on("hideLastActiveTimeOnSessionCards")),
+        (Part::ShortSessionIds, on("showShortSessionIds")),
         (
             Part::AgentIconsOnHover,
             on("hideSessionAgentIconUntilHover"),

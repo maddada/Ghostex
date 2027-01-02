@@ -45,29 +45,46 @@ fn prompt_editor_backend_is_monaco(saved: Option<&serde_json::Value>) -> bool {
     }) == Some("monaco")
 }
 
-/// Whether a missing editor is worth a warning: Ghostex's editor is picked, and this app comes with
-/// it or the user saved that pick. The Linux packages have no editor, so there the default alone
-/// is no reason to tell someone to reinstall Ghostex.
+/// Whether a missing editor is worth a warning: Ghostex's editor is picked, the terminals can use
+/// it, and this app comes with it or the user saved that pick. The Linux packages have no editor, so
+/// there the default alone is no reason to tell someone to reinstall Ghostex.
 pub(crate) fn gpui_prompt_editor_is_expected() -> bool {
     gpui_prompt_editor_backend_setting_is_monaco()
+        && !terminals_run_in_wsl()
         && (cfg!(not(target_os = "linux"))
             || shared_settings::shared_sidebar_settings_snapshot()
                 .object()
                 .contains_key(PROMPT_EDITOR_BACKEND_KEY))
 }
 
-pub(crate) fn gpui_current_zmx_prompt_editor_attach_mode_is_monaco() -> bool {
-    // CDXC:PromptEditor 2026-09-16 WHY:
-    // WSL's Linux CLI cannot open the native helper's named pipe; preserve its machine-editor capability until that cross-environment bridge exists.
+/// CDXC:PromptEditor 2026-09-16 WHY:
+/// WSL's Linux CLI cannot open the native helper's named pipe; preserve its machine-editor capability until that cross-environment bridge exists.
+fn terminals_run_in_wsl() -> bool {
     #[cfg(windows)]
-    if windows_terminal_backend::current_preference()
-        == windows_terminal_backend::WindowsTerminalBackendPreference::Wsl
     {
-        return false;
+        windows_terminal_backend::current_preference()
+            == windows_terminal_backend::WindowsTerminalBackendPreference::Wsl
     }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Whether the key that is about to go to a terminal opens a window of the machine's own editor.
+/// In WSL the editor runs in the terminal itself.
+#[cfg(target_os = "windows")]
+pub(crate) fn gpui_prompt_editor_opens_machine_editor() -> bool {
+    !terminals_run_in_wsl()
+        && !(gpui_prompt_editor_backend_setting_is_monaco()
+            && gpui_resolved_ghostex_editor_executable().is_some())
+}
+
+pub(crate) fn gpui_current_zmx_prompt_editor_attach_mode_is_monaco() -> bool {
     // An editor that isn't here yet counts: Ctrl+G downloads it before it reaches the terminal
     // (terminal_sync/prompt_editor.rs).
     gpui_prompt_editor_backend_setting_is_monaco()
+        && !terminals_run_in_wsl()
         && (gpui_resolved_ghostex_editor_executable().is_some()
             || crate::app::first_use::obtainable(crate::app::first_use::PROMPT_EDITOR))
 }

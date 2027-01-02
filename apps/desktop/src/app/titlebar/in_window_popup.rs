@@ -192,6 +192,10 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         use crate::app::window::visual_page_modal::frame::shared_frame;
+        // One drawn in this window covers all of it.
+        if self.in_window_modal.is_some() {
+            return true;
+        }
         let main = shared_frame(window);
         let mut place = Bounds::new(
             popup_bounds.origin - window.bounds().origin + main.origin,

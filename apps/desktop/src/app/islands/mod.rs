@@ -94,6 +94,7 @@ mod tabs;
 mod terminal_computer;
 mod terminal_pane;
 mod terminals;
+mod typed_early;
 mod view_menu;
 mod view_pages;
 mod view_pane;

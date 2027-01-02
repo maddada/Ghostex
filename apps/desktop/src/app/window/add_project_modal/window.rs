@@ -78,6 +78,8 @@ pub(crate) struct AddProjectModalConfig {
     pub(crate) active_project_cwd: Option<String>,
     /// This computer's platform in `navigator.platform` spelling, used before a machine is picked.
     pub(crate) client_platform: String,
+    /// Local drive and UNC paths must be converted by WSL before the server can inspect them.
+    pub(crate) local_wsl: bool,
     pub(crate) palette: ModalPalette,
     pub(crate) clone_job_poll_interval: Duration,
     pub(crate) slow_operation_notice: Duration,
@@ -206,6 +208,7 @@ pub(super) struct Derived {
 pub(super) enum Pending {
     Browse {
         seq: u64,
+        wsl: bool,
     },
     /// An ancestor folder's listing for the columns.
     Column {
@@ -287,6 +290,7 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) machines: Vec<AddProjectMachineOption>,
     pub(super) active_project_cwd: Option<String>,
     pub(super) client_platform: String,
+    local_wsl: bool,
     /// The computer being browsed.
     pub(super) machine_id: Option<String>,
     pub(super) sheet: Option<Sheet>,
@@ -369,7 +373,6 @@ pub(crate) struct GpuiAddProjectModalWindow {
     pub(super) clone_job_poll_interval: Duration,
     pub(super) background_clone: bool,
     slow_operation_notice: Duration,
-    next_request_id: u64,
     pending: HashMap<u64, Pending>,
     browse_seq: u64,
     browse_key: Option<String>,
@@ -522,6 +525,7 @@ impl GpuiAddProjectModalWindow {
             machines: config.machines,
             active_project_cwd: config.active_project_cwd,
             client_platform: config.client_platform,
+            local_wsl: config.local_wsl,
             machine_id,
             sheet: None,
             suggested_mode: false,
@@ -583,7 +587,6 @@ impl GpuiAddProjectModalWindow {
             clone_job_poll_interval: config.clone_job_poll_interval,
             background_clone: config.background_clone,
             slow_operation_notice: config.slow_operation_notice,
-            next_request_id: 0,
             pending: HashMap::new(),
             browse_seq: 0,
             browse_key: None,
@@ -739,13 +742,18 @@ impl GpuiAddProjectModalWindow {
                 if let Some(cwd) = &self.active_project_cwd {
                     params.insert("cwd".to_string(), serde_json::json!(cwd));
                 }
-                self.request(
-                    "browse",
-                    &machine_id,
-                    serde_json::Value::Object(params),
-                    Pending::Browse { seq },
-                    cx,
-                );
+                let params = serde_json::Value::Object(params);
+                if self.needs_wsl_path() {
+                    self.schedule_wsl_browse(seq, params, cx);
+                } else {
+                    self.request(
+                        "browse",
+                        &machine_id,
+                        params,
+                        Pending::Browse { seq, wsl: false },
+                        cx,
+                    );
+                }
             } else {
                 self.is_browse_pending = false;
                 self.browse_result = None;
@@ -822,6 +830,41 @@ impl GpuiAddProjectModalWindow {
         false
     }
 
+    pub(super) fn needs_wsl_path(&self) -> bool {
+        self.local_wsl
+            && self.machine_id.as_deref() == Some(LOCAL_MACHINE_ID)
+            && is_windows_absolute_path(&self.query)
+    }
+
+    fn schedule_wsl_browse(&mut self, seq: u64, params: serde_json::Value, cx: &mut Context<Self>) {
+        // One cold start per picker. While it runs, receive_response will pick up
+        // the newest path. Before it starts, let a burst of typing settle.
+        if self
+            .pending
+            .values()
+            .any(|request| matches!(request, Pending::Browse { wsl: true, .. }))
+        {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if seq == this.browse_seq && this.needs_wsl_path() {
+                    this.request(
+                        "browse",
+                        LOCAL_MACHINE_ID,
+                        params,
+                        Pending::Browse { seq, wsl: true },
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
     /// True when `result` lists the folder `directory` names (`~/dev/` against `/Users/me/dev`).
     fn is_listing_of(&self, result: &AddProjectBrowseResult, directory: &str) -> bool {
         let home = self.current_home();
@@ -861,8 +904,10 @@ impl GpuiAddProjectModalWindow {
         pending: Pending,
         cx: &mut Context<Self>,
     ) {
-        self.next_request_id += 1;
-        let request_id = self.next_request_id;
+        // The host routes answers to the open picker. A slow reply from a closed
+        // picker must never match the first request in the next one.
+        static NEXT_REQUEST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let request_id = NEXT_REQUEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.pending.insert(request_id, pending);
         (self.host)(
             AddProjectModalCommand::Request {
@@ -916,8 +961,12 @@ impl GpuiAddProjectModalWindow {
             return;
         };
         match pending {
-            Pending::Browse { seq } => {
+            Pending::Browse { seq, wsl } => {
                 if seq != self.browse_seq {
+                    if wsl && self.is_browse_pending && self.needs_wsl_path() {
+                        self.browse_key = None;
+                        self.settle(window, cx);
+                    }
                     return;
                 }
                 self.is_browse_pending = false;

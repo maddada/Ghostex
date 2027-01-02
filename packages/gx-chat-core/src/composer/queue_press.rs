@@ -15,6 +15,15 @@ use crate::state::{ChatContext, ChatState, PendingSend};
 pub const PAUSED_WAIT_REASON: &str = "This stays at the bottom of the queue until you resume it.";
 pub const PAUSED_WAIT_LABEL: &str = "Paused";
 
+/// The same for a message held back by an earlier one that was not sent (`held_behind_failed` there).
+pub const BEHIND_FAILED_WAIT_REASON: &str =
+    "An earlier message wasn’t sent. Retry or remove it to send this one.";
+pub const BEHIND_FAILED_WAIT_LABEL: &str = "Held back";
+
+/// The labels of a message that only waits for the turn to end (server/src/session_chat_queue_runtime/wait_reason.rs).
+pub const WORKING_WAIT_LABEL: &str = "Agent working";
+pub const SETTLING_WAIT_LABEL: &str = "Finishing reply";
+
 /// A queue call on its way to gxserver.
 ///
 /// Every one answers with the whole authoritative queue, so the answer replaces the strip rather

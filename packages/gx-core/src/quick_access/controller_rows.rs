@@ -540,6 +540,10 @@ impl QuickAccessController {
             return false;
         }
         if id == "chat:preview" {
+            if self.search.lost_choice {
+                self.search.hold_order();
+                self.search.previewed.insert(key.to_string());
+            }
             self.selected_key = key.to_string();
             self.search.preview.on = !self.search.preview.on;
             return false;
@@ -643,13 +647,15 @@ impl QuickAccessController {
             .map(|(key, _)| key.as_str())
     }
 
-    /// The snapshot the window paints now. Also moves the selection to the first row when the
-    /// selected one is gone, which is what the TypeScript did while building it.
+    /// A vanished ID selection must not fall through to the first row, even when
+    /// its preview was kept by name after the setting changed.
     pub(crate) fn snapshot(&mut self, context: &mut QuickAccessContext<'_>) -> QuickAccessSnapshot {
         let data = context.data;
         let clock = context.clock;
         let platform = data.platform();
         let searching = !js_trim(&self.query).is_empty();
+        let had_ids = !self.search.exact.is_empty();
+        let held_preview = self.search.previewed.contains(&self.selected_key);
         let armed = self.armed_command_key(clock).map(str::to_string);
         let groups: Vec<QuickAccessGroup> = match self.tab {
             QuickAccessTab::All if !searching => command_groups("", data, armed.as_deref()),
@@ -694,7 +700,16 @@ impl QuickAccessController {
             .iter()
             .flat_map(|group| group.rows.iter())
             .any(|row| row.key() == self.selected_key);
-        if !has_selected || !self.row_chosen {
+        if self.row_chosen
+            && !has_selected
+            && !self.selected_key.is_empty()
+            && (held_preview || had_ids || !self.search.exact.is_empty())
+        {
+            self.search.lost_choice = true;
+        }
+        if self.search.lost_choice {
+            self.selected_key.clear();
+        } else if !has_selected || !self.row_chosen {
             self.selected_key = groups
                 .iter()
                 .flat_map(|group| group.rows.iter())

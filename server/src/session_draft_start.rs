@@ -118,7 +118,7 @@ pub(crate) fn draft_saved(state: &AppState, body: &Value) {
 
 /// BLOCKING. A Native chat of this computer whose agent was stopped and has a conversation to
 /// resume, while memory is not short and nothing else changes the chat.
-fn sleeping_native_chat(state: &AppState, key: &Key) -> bool {
+pub(crate) fn sleeping_native_chat(state: &AppState, key: &(String, String)) -> bool {
     // Its account's sign-in is being checked, and a Claude started now would hold that up (as in
     // session_chat_send/send_http.rs).
     if crate::acp::channel::is_switching(&key.0, &key.1)
