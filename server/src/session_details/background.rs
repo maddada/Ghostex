@@ -733,9 +733,47 @@ mod native_job_tests {
             assert!(!found.contains_key("bround1") && found.contains_key("bround3"));
         }
         assert_eq!(next.reads.get(), 1);
+
         for job in [&mut second, &mut third] {
             job.kill().expect("kill");
             job.wait().expect("wait");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_that_left_the_tree_no_longer_counts_even_with_its_output_open() {
+        let folder = tempfile::tempdir().expect("folder");
+        let tasks = folder.path().join("tasks");
+        std::fs::create_dir(&tasks).expect("tasks");
+        let output = tasks.join("bround4.output");
+        // The pipe keeps cat alive after the shell exits, until this test drops it.
+        let mut shell = std::process::Command::new("sh")
+            .args(["-c", r#"cat > "$0"; :"#])
+            .arg(&output)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("shell");
+        let _pipe = shell.stdin.take().expect("pipe");
+        let root = i64::from(shell.id());
+        let started = Instant::now();
+        while !find_task_output_paths(root).contains_key("bround4") {
+            assert!(started.elapsed() < Duration::from_secs(5), "not started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let round = RoundProcessList::default();
+        let listed = [task("bround4")];
+        let check = || find_task_output_paths_in_round(root, &listed, &round, None).expect("scan");
+        assert!(check().contains_key("bround4"));
+        let (rows, _) = round.tree_rows_below(root, false).expect("tree");
+        let child = rows
+            .iter()
+            .find(|row| row.ppid() == root)
+            .expect("cat")
+            .pid();
+        shell.kill().expect("kill");
+        shell.wait().expect("wait");
+        assert!(crate::zmx::process_open_file_paths(child).contains(&output));
+        assert!(!check().contains_key("bround4"));
     }
 }

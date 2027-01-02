@@ -135,7 +135,22 @@ impl RoundProcessList {
             .as_ref()
             .filter(|s| !refresh && s.entries().contains_key(&pid))
         {
-            return Some((platform::walk_rows(snapshot, &[root]), false));
+            // A child may still hold the output after its shell exits. Verify each
+            // link before walking the tree, including PID reuse under the same parent.
+            let mut rows = platform::walk_rows(snapshot, &[root]);
+            rows.retain(|row| {
+                if row.pid() == root {
+                    return true;
+                }
+                let Ok(pid) = u32::try_from(row.pid()) else {
+                    return false;
+                };
+                crate::proc_snapshot_linux::read_proc_stat(pid).is_some_and(|stat| {
+                    stat.ppid == row.ppid()
+                        && stat.start_ticks == snapshot.entries()[&pid].stat.start_ticks
+                })
+            });
+            return Some((rows, false));
         }
         #[cfg(test)]
         self.reads.set(self.reads.get() + 1);
