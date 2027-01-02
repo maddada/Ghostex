@@ -5545,6 +5545,8 @@
   "Let me try a level before it saves": "保存する前にレベルを試す",
   "Let one more device connect through Easy Connect": "さらに1台のデバイスに Easy Connect での接続を許可する",
   "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your computers have Share the clipboard.": "スマートフォンとこのコンピューターの間でコピーと貼り付けをできるようにします。スマートフォンはテキストを表示し、毎回確認します。コンピューター同士には「クリップボードを共有」があります。",
+  "Let Autopilot approve leaving Plan mode to edit files. With Skip permissions, Claude can then run commands without asking, even pushes, merges, releases and posts that Autopilot would block.": "ファイルを編集するためにプランモードを終了するリクエストを Autopilot が承認できるようにします。「権限をスキップ」が有効な場合、以降は Autopilot が通常ブロックするプッシュ、マージ、リリース、投稿も含め、Claude が確認なしでコマンドを実行できます。",
+  "Off by default. Let Autopilot approve leaving Plan mode to edit files. With Skip permissions, Claude can then run commands without asking, even pushes, merges, releases and posts that Autopilot would block.": "既定ではオフです。ファイルを編集するためにプランモードを終了するリクエストを Autopilot が承認できるようにします。「権限をスキップ」が有効な場合、以降は Autopilot が通常ブロックするプッシュ、マージ、リリース、投稿も含め、Claude が確認なしでコマンドを実行できます。",
   "Let read-only helper threads leave plan mode": "読み取り専用のヘルパースレッドがプランモードを抜けられるようにする",
   "Let read-only threads leave plan mode": "読み取り専用スレッドがプランモードを抜けられるようにする",
   "Let the agents on {name} link with this computer": "{name} のエージェントにこのコンピューターとのリンクを許可しました",

@@ -25,9 +25,11 @@ allowed folders and read-only threads are in Settings > Agent Permissions.
                                            Put a project (and its worktrees) in or out
   ghostex autopilot session <project-id> <session-id> on|off
                                            Put one session in or out
-  ghostex autopilot read-only-plan on|off  Let read-only threads leave plan mode (off by
-                                           default): approve their plan and their edits like
-                                           any session's, instead of keeping them planning
+  ghostex autopilot read-only-plan on|off  Let Autopilot approve leaving Plan mode to edit
+                                           files (off by default). With Skip permissions,
+                                           Claude can then run commands without asking,
+                                           even pushes, merges, releases and posts that
+                                           Autopilot would block.
   ghostex autopilot flagged-removals leave|supervisor
                                            Removals Claude flags as dangerous: leave them for
                                            you (the default), or approve one only after the

@@ -42,6 +42,9 @@ USAGE
                               [--from <R12>] [--parent <W10>] [--target "<device|dest>"]
                               [--done-when "<outcome>"] [--link <url|path>]...
                               [--coordinator <ref>] [--json]
+    With --read-only, Codex uses a read-only sandbox. Claude and OpenClaude
+    start in Plan mode. Native Claude uses Ask, so even a Bash lookup can
+    prompt. An allowed shell command can still change files.
   ghostex coordinator page add "<page title>" [--ask "<the user's words>"] [--json]
   ghostex coordinator page list [--json]
   ghostex coordinator page drop <id> [--json]
@@ -350,17 +353,26 @@ THREADS
   pinned account. --account is never capped.
   The receipt's "splitHint" says the user's request looked like a huge job that may
   have gone whole to this one thread: read ghostex coordinator guide wide.
-  --read-only starts the thread's agent in its read-only mode, for a reviewer
-  or a researcher that should not change anything: Codex in its read-only
-  sandbox (Read Only), which refuses writes; Claude in Plan mode, which blocks
-  its file edits but can still run shell commands while it plans (ones Claude's
-  auto-mode check or the user's own allow rules approve), so a command can
-  still change files. Tell a Claude thread in its brief not to change
-  anything. Accept-all is taken off its command, and every
-  later start of the session (a restart, a wake) keeps the mode. If it asks to
-  leave the mode, that is an approval card for the user, never for you. An
-  agent with no read-only mode is refused, and so is another computer whose
-  Ghostex is too old to start one (nothing is left running there).
+  --read-only is for reviews and research. Codex uses a read-only sandbox
+  and can ask to run a command outside it. Claude and OpenClaude start in
+  Plan mode. While planning, Claude blocks direct edits. Allowed shell
+  commands can still change files, so also say "change nothing" in the brief.
+  Native Claude starts at Ask. Even a lookup or a ghostex command run
+  through Bash can ask for approval. Prefer built-in file and search tools.
+  When the user in the app or Autopilot approves leaving Plan mode,
+  Native Claude can resume Skip permissions for this run if the project
+  or computer uses it and no stricter setting applies. That allows edits
+  and shell commands, including pushes, merges, releases and posts that
+  Autopilot would otherwise block. The usual delete checks still apply.
+  Autopilot can answer a request to leave Plan mode. By default it keeps
+  the thread planning. The user can let it approve leaving in Settings >
+  Agent Permissions. Each thread gets up to 30 Autopilot answers in
+  a rolling hour. Questions, forms and approvals share this limit.
+  Further requests can reach the user. Never answer a thread's approval
+  for them.
+  Ghostex removes accept-all and reapplies the mode on restart or wake.
+  It refuses other agent families, cloud boxes and remote computers too
+  old to start a read-only thread.
   --chrome is accepted and changes nothing: every Claude Code thread gets
   Claude in Chrome browser tools unless it is turned off in Settings > Agents >
   Claude Code. Refused for non-Claude agents.

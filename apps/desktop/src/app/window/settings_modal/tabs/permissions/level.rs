@@ -314,7 +314,7 @@ impl PermissionsTab {
         let read_only = RowSpec::new("Let read-only helper threads leave plan mode")
             .hint("Counts while Autopilot answers for you")
             .description(
-                "Approve a read-only helper's request to stop planning and start changing files.",
+                "Let Autopilot approve leaving Plan mode to edit files. With Skip permissions, Claude can then run commands without asking, even pushes, merges, releases and posts that Autopilot would block.",
             );
         let waits = self.waits(Asked::ReadAutopilot);
         let on = self.autopilot_config()["readOnlyLeavePlan"].as_bool();

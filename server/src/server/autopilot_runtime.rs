@@ -1358,9 +1358,15 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             finish(&memory, &key, None, now, |_| {});
             return;
         }
-        Act::Answer { params, did } => answer(&state, &key, params)
+        Act::Answer { params, did } => answer_with_outcome(&state, &key, params)
             .await
-            .map(|()| did.clone())
+            .map(|restored_skip| {
+                if restored_skip {
+                    super::autopilot_answers::PLAN_SKIP_DID.to_string()
+                } else {
+                    did.clone()
+                }
+            })
             .inspect(|_| mark_prompt_done(&memory, &key)),
         Act::Decline {
             params,
@@ -1687,6 +1693,15 @@ pub(super) async fn answer(
     key: &SessionKey,
     params: &Value,
 ) -> std::result::Result<(), String> {
+    answer_with_outcome(state, key, params).await.map(|_| ())
+}
+
+/// Whether this answer actually restored Skip permissions in Claude.
+async fn answer_with_outcome(
+    state: &AppState,
+    key: &SessionKey,
+    params: &Value,
+) -> std::result::Result<bool, String> {
     let mut params = params.clone();
     params["projectId"] = json!(key.0);
     params["sessionId"] = json!(key.1);
@@ -1699,7 +1714,16 @@ pub(super) async fn answer(
     )
     .await;
     let result = if routed.response.status().is_success() {
-        Ok(())
+        let restored = if params["promptTool"] == "ExitPlanMode" {
+            let bytes = to_bytes(routed.response.into_body(), 64 * 1024)
+                .await
+                .unwrap_or_default();
+            serde_json::from_slice::<Value>(&bytes)
+                .is_ok_and(|response| response["result"]["restoredSkipAfterPlan"] == true)
+        } else {
+            false
+        };
+        Ok(restored)
     } else {
         let bytes = to_bytes(routed.response.into_body(), 64 * 1024)
             .await

@@ -5,6 +5,8 @@
 //! `acp-host` stays alive inside `zmx`, reconnects automatically, and resumes answering
 //! commands without dropping the agent turn or pending approval requests.
 
+pub(crate) mod plan_exit;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
@@ -826,6 +828,7 @@ pub(crate) async fn answer_permission(
     option_id: Option<&str>,
     tool_use_id: Option<&str>,
     declined_by: Option<&str>,
+    approved_plan: Option<&AppState>,
 ) -> Result<Value, DomainStateError> {
     if live(project_id, session_id, "approve").is_none() {
         return Err(DomainStateError {
@@ -833,6 +836,19 @@ pub(crate) async fn answer_permission(
             message: "The agent is not connected to receive this approval.".to_string(),
         });
     }
+    let mut _level_guard = None;
+    let restore_skip = if let Some(state) = approved_plan {
+        _level_guard = Some(approval_lock(project_id, session_id).lock_owned().await);
+        let (state, project, session) =
+            (state.clone(), project_id.to_owned(), session_id.to_owned());
+        tokio::task::spawn_blocking(move || plan_exit::restore(&state, &project, &session))
+            .await
+            .ok()
+            .flatten()
+            == Some(true)
+    } else {
+        false
+    };
     request(
         project_id,
         session_id,
@@ -842,6 +858,7 @@ pub(crate) async fn answer_permission(
             "optionId": option_id,
             "toolUseId": tool_use_id,
             "declinedBy": declined_by,
+            "restoreSkipAfterPlan": restore_skip,
         }),
         Duration::from_secs(15),
     )
