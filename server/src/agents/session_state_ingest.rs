@@ -706,6 +706,8 @@ pub(crate) fn ingest_terminal_title_event_with_home_and_presence(
     // (CDXC:Notifications 2026-11-30 in agents/idle_compaction.rs).
     let compaction_turn_end =
         super::idle_compaction::quiet_compaction_turn_end(&session, &mut activity_update);
+    let recovered = !compaction_turn_end
+        && crate::accounts::api_errors::turn_recovers_failure(&session, &activity_update);
     let quiet_turn_end = !compaction_turn_end
         && crate::coordinators::quiet_turn_end(repository, &session, &mut activity_update);
     let quiet_answer = quiet_turn_end
@@ -718,6 +720,9 @@ pub(crate) fn ingest_terminal_title_event_with_home_and_presence(
     let should_update_activity = should_persist_activity_update(&session, &activity_update);
     if should_update_activity {
         let mut runtime_settings = object_field(&session, "runtimeSettings");
+        if recovered {
+            crate::accounts::api_errors::clear_recovered_failure(&mut runtime_settings);
+        }
         crate::coordinators::follow_unread_answer(&mut runtime_settings, &activity_update);
         runtime_settings.insert(
             "agentActivity".to_string(),
