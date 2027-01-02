@@ -27,6 +27,14 @@ CODE_SIGN_IDENTITY="${GHOSTEX_GPUI_SIGN_IDENTITY:--}"
 CODE_SIGN_TIMESTAMP_FLAG="${GHOSTEX_GPUI_SIGN_TIMESTAMP_FLAG:---timestamp}"
 HELPER_APP_GLOB="${GHOSTEX_GPUI_HELPER_APP_GLOB:-Ghostex Helper*.app}"
 LID_SLEEP_HELPER_LABEL="${GHOSTEX_GPUI_LID_SLEEP_HELPER_LABEL:-}"
+# Code-signing page size: 16 KB for arm64 (CDXC:Release 2026-10-23 on `codesign_retrying_timestamp`)
+# and 4 KB for an Intel build. macOS 15 on an Intel Mac refuses to load a framework signed with
+# 16 KB pages (dlopen errno 85, "code signature invalid") although `codesign --verify` passes, so
+# an Intel build signed that way starts with no web runtime.
+case "${GHOSTEX_MACOS_ARCH:-$(uname -m)}" in
+	x86_64) CODE_SIGN_PAGE_SIZE=4096 ;;
+	*) CODE_SIGN_PAGE_SIZE=16384 ;;
+esac
 
 if [[ -z "$SIGN_TARGET" ]]; then
 	echo "Usage: $0 /path/to/Ghostex.app | $0 --cef-framework /path/to/Chromium\\ Embedded\\ Framework.framework | $0 --part /path/to/folder" >&2
@@ -62,7 +70,7 @@ if [[ "$CODE_SIGN_IDENTITY" == "-" ]]; then
 		echo "GHOSTEX_SCREEN_PROVISIONING_PROFILE needs a Developer ID signing identity, not ad hoc signing (see CDXC:RemoteScreen on prepare_screen_persistent_capture)." >&2
 		exit 1
 	fi
-	codesign --force --deep --pagesize 16384 --sign - "$SIGN_TARGET"
+	codesign --force --deep --pagesize "$CODE_SIGN_PAGE_SIZE" --sign - "$SIGN_TARGET"
 	codesign --verify --deep --strict --verbose=2 "$SIGN_TARGET"
 	exit 0
 fi
@@ -110,7 +118,7 @@ if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 	if [[ -n "${GHOSTEX_SCREEN_PROVISIONING_PROFILE:-}" && -f "$GHOSTEX_SCREEN_PROVISIONING_PROFILE" ]]; then
 		screen_profile_digest="$(shasum -a 256 "$GHOSTEX_SCREEN_PROVISIONING_PROFILE" | cut -d ' ' -f 1)"
 	fi
-	SIGNATURE_RECIPE="$( { cat "${BASH_SOURCE[0]}"; printf '%s\0' "$CODE_SIGN_IDENTITY" "$CODE_SIGN_TIMESTAMP_FLAG" "$screen_profile_digest"; } | shasum -a 256 | cut -d ' ' -f 1)"
+	SIGNATURE_RECIPE="$( { cat "${BASH_SOURCE[0]}"; printf '%s\0' "$CODE_SIGN_IDENTITY" "$CODE_SIGN_TIMESTAMP_FLAG" "$CODE_SIGN_PAGE_SIZE" "$screen_profile_digest"; } | shasum -a 256 | cut -d ' ' -f 1)"
 fi
 
 signature_stamp_path() {
@@ -138,7 +146,7 @@ codesign_retrying_timestamp() {
 	local attempt output status
 	for attempt in 1 2 3; do
 		status=0
-		output="$(codesign --pagesize 16384 "$@" 2>&1)" || status=$?
+		output="$(codesign --pagesize "$CODE_SIGN_PAGE_SIZE" "$@" 2>&1)" || status=$?
 		[[ -z "$output" ]] || printf '%s\n' "$output" >&2
 		[[ "$status" != 0 ]] || return 0
 		if [[ "$attempt" == 3 || "$output" != *"The timestamp service is not available"* ]]; then
