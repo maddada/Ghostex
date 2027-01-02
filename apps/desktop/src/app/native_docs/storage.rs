@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
-    RecordRead, RecordStore, read_preference_value, read_record_raw, remove_record,
+    RecordRead, RecordStore, RecordWrite, read_preference_value, read_record_raw, remove_record,
     write_client_document_value, write_record,
 };
 
@@ -74,6 +74,30 @@ fn read_raw(store: RecordStore, key: &str) -> Result<Option<String>, &'static st
     }
 }
 
+/// Preserve malformed payloads in the same store before allowing normal writes
+/// to resume. Reopening an unchanged bad row must not keep making more copies.
+/// Database failures (including a refused backup) still stop the restore.
+fn read_saved_json<T: serde::de::DeserializeOwned + Default>(
+    store: RecordStore,
+    key: &str,
+) -> Result<T, &'static str> {
+    use sha2::{Digest, Sha256};
+    let Some(raw) = read_raw(store, key)? else {
+        return Ok(T::default());
+    };
+    if let Ok(value) = serde_json::from_str(&raw) {
+        return Ok(value);
+    }
+    let recovery = format!(
+        "{key}.recovery.{}",
+        hex::encode(Sha256::digest(raw.as_bytes()))
+    );
+    match write_record(store, &recovery, &raw, now_ms())? {
+        RecordWrite::Stored | RecordWrite::Unchanged => Ok(T::default()),
+        RecordWrite::Refused(reason) => Err(reason),
+    }
+}
+
 /// A stored file path as Files addresses it now: an outside file saved under its old
 /// `.ghostex-chat-file/<id>/` address becomes its real path, or `None` once its grant is gone.
 ///
@@ -89,15 +113,12 @@ fn stored_address(project_id: &str, path: String) -> Option<String> {
 /// `readStoredManageOpenFiles`: the stored list, without review documents (which have no file).
 fn read_open_files(project_id: &str) -> Result<Vec<String>, &'static str> {
     let mut open: Vec<String> = Vec::new();
-    for path in read_raw(OPEN_FILES, &format!("{OPEN_FILES_PREFIX}{project_id}"))?
-        .map(|raw| serde_json::from_str::<Vec<Value>>(&raw))
-        .transpose()
-        .map_err(|_| "open files")?
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|path| path.as_str().map(str::to_string))
-        .filter_map(|path| stored_address(project_id, path))
-        .filter(|path| !path.is_empty() && !path.starts_with(".ghostex-review"))
+    for path in
+        read_saved_json::<Vec<Value>>(OPEN_FILES, &format!("{OPEN_FILES_PREFIX}{project_id}"))?
+            .into_iter()
+            .filter_map(|path| path.as_str().map(str::to_string))
+            .filter_map(|path| stored_address(project_id, path))
+            .filter(|path| !path.is_empty() && !path.starts_with(".ghostex-review"))
     {
         // A file saved under both spellings of its path is one open file.
         if !open.contains(&path) {
@@ -123,11 +144,8 @@ fn read_active_file(project_id: &str, open: &[String]) -> Result<Option<String>,
 /// `savedContent`), so restoring it opened a blank, dirty document that one save would wipe. An
 /// empty draft over a non-empty file is never kept.
 fn read_drafts(project_id: &str) -> Result<BTreeMap<String, DocsDraft>, &'static str> {
-    let Some(raw) = read_raw(DRAFTS, &format!("{DRAFTS_PREFIX}{project_id}"))? else {
-        return Ok(BTreeMap::new());
-    };
     let stored: serde_json::Map<String, Value> =
-        serde_json::from_str(&raw).map_err(|_| "drafts")?;
+        read_saved_json(DRAFTS, &format!("{DRAFTS_PREFIX}{project_id}"))?;
     Ok(stored
         .into_iter()
         .filter_map(|(path, value)| {
@@ -330,7 +348,12 @@ impl GhostexGpuiApp {
                     this.native_docs_notify(cx);
                     return;
                 };
+                let edited_before_restore = !state.drafts.is_empty();
                 let reads = state.restore_tabs(drafts, open, active);
+                if edited_before_restore {
+                    this.native_docs.draft_write = None;
+                    this.native_docs_write_drafts(cx);
+                }
                 for path in reads {
                     this.native_docs_read(&path, cx);
                 }

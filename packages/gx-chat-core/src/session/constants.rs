@@ -3,6 +3,42 @@
 //! Each one is carried over verbatim from the TypeScript named beside it. Changing one here
 //! changes behaviour, so they are constants rather than literals scattered through the port.
 
+use std::time::Duration;
+
+/// CDXC:SessionChat 2026-10-31 WHY:
+/// gxserver answers a send once it has typed it, and a send to a mid-turn agent waits up to five minutes for each of its three attempts to show on screen (session_chat_send/busy_input_wait.rs). This call used to give up after 60 s of silence: the message left the thread and went back to the chat box with a socket error while gxserver went on typing it, so the agent could still take a message the user then sent again, and the real answer minutes later had nobody listening (GitHub #374). The wait is the send's; only a daemon that has stopped answering should end it.
+const SEND_RPC_TIMEOUT: Duration = Duration::from_secs(16 * 60);
+/// CDXC:SessionChat 2026-12-29 WHY:
+/// GitHub #3118: rewinding a stopped Native chat runs wake + host rewind in a detached task while
+/// the HTTP request waits up to 55 s before returning an in-progress answer; matching the phone's
+/// 75 s RPC timeout gives network/proxy overhead room so the desktop receives that answer cleanly.
+const REWIND_RPC_TIMEOUT: Duration = Duration::from_secs(75);
+
+/// The desktop and browser must wait for the same final answer from gxserver.
+pub fn request_timeout(endpoint: &str) -> Duration {
+    match endpoint {
+        "/api/sendSessionChatMessage" => SEND_RPC_TIMEOUT,
+        "/api/rewindSessionChat" => REWIND_RPC_TIMEOUT,
+        _ => Duration::from_secs(60),
+    }
+}
+
+#[test]
+fn chat_requests_wait_for_the_daemons_send_and_rewind_deadlines() {
+    assert_eq!(
+        request_timeout("/api/sendSessionChatMessage"),
+        Duration::from_secs(960)
+    );
+    assert_eq!(
+        request_timeout("/api/rewindSessionChat"),
+        Duration::from_secs(75)
+    );
+    assert_eq!(
+        request_timeout("/api/readSessionChat"),
+        Duration::from_secs(60)
+    );
+}
+
 /// The first read's window. `packages/core-ui/chat/session-chat-pagination.ts`.
 pub const INITIAL_LIMIT: u32 = 300;
 /// How much one "Load earlier" adds.
@@ -74,7 +110,7 @@ pub const READ_TIMEOUT_MS: u64 = 30_000;
 /// When the seed or the resync read is given up for good. The state machine settles then, whatever
 /// the host does: a read that never resolves would otherwise pin the resync flight and freeze
 /// every later gap verdict. Past the 60 s of silence after which the desktop ends the request
-/// itself (`request_timeout` in apps/desktop/src/app/native_chat/rpc.rs).
+/// itself ([`request_timeout`]).
 ///
 /// CDXC:SessionChat 2026-12-29 WHY: both were given up after 30 s and asked again, although the
 /// request itself was still open. A computer that needed 40 s for a chat got a second request for

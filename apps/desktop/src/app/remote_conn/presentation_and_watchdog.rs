@@ -11,6 +11,7 @@ use crate::app::helpers::remote::browser_tunnel::*;
 use crate::app::helpers::remote::easy_connect_forward::*;
 use crate::app::helpers::remote::link_log::*;
 use crate::app::helpers::remote::tunnel_liveness::*;
+use crate::app::helpers::remote::tunnel_stop;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::model::runtime_state::*;
@@ -458,11 +459,7 @@ impl GhostexGpuiApp {
             if let Some(cancel) = connection.presentation_stream_cancel.as_ref() {
                 cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
-            let _ = std::thread::Builder::new()
-                .name("ghostex-remote-stop".into())
-                .spawn(move || {
-                    connection.terminate();
-                });
+            tunnel_stop::stop_in_background(remote_machine_id, move || connection.terminate());
             self.unregister_connected_computer(remote_machine_id, holder_id);
         }
         // Its sidebar meters stop counting its accounts' last state (CDXC:AgentProviders 2026-11-19
@@ -508,7 +505,7 @@ impl GhostexGpuiApp {
             connections,
             // The Easy Connect forwarders are process-wide, shared with another open window's
             // connection to the same machine (app/workspace_windows/).
-            easy_connect: self.is_last_workspace_window(),
+            last_window: self.is_last_workspace_window(),
         }
     }
 }
@@ -518,7 +515,7 @@ impl GhostexGpuiApp {
 pub(crate) struct RemoteLinksToClose {
     tunnels: Vec<Arc<RemoteBrowserTunnel>>,
     connections: Vec<GpuiRemoteGxserverConnection>,
-    easy_connect: bool,
+    last_window: bool,
 }
 
 impl RemoteLinksToClose {
@@ -528,12 +525,18 @@ impl RemoteLinksToClose {
 
     fn close(&mut self) {
         for tunnel in self.tunnels.drain(..) {
-            crate::app::remote_browser::release_remote_browser_tunnel(tunnel);
+            // Another window may still use this tunnel. The last window must
+            // stop it even when a temporary background reference is still held.
+            if self.last_window || !tunnel.is_alive() {
+                tunnel.stop();
+            }
+            // Otherwise the last owner's Drop stops it synchronously.
         }
         for mut connection in self.connections.drain(..) {
             connection.terminate();
         }
-        if std::mem::take(&mut self.easy_connect) {
+        if std::mem::take(&mut self.last_window) {
+            tunnel_stop::wait_for_stops(None);
             gpui_stop_all_easy_connect_forwards();
         }
     }

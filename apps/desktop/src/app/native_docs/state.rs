@@ -607,8 +607,8 @@ pub(crate) struct NativeDocsState {
     pub(crate) file_operation: Option<(String, String)>,
     /// Folders whose listing is on its way, and the ones that failed with why.
     pub(crate) folders_loading: BTreeSet<String>,
-    /// Folders with an active list RPC so the 5 s refresh timer does not stack duplicate requests.
-    pub(crate) folders_in_flight: BTreeSet<String>,
+    /// Each listing's identity and whether another refresh arrived while it ran.
+    pub(crate) folders_in_flight: BTreeMap<String, (std::sync::Arc<()>, bool)>,
     pub(crate) folder_errors: BTreeMap<String, String>,
     /// The tree row keyboard focus is on (by path), for arrow-key navigation.
     pub(crate) tree_focus: Option<String>,

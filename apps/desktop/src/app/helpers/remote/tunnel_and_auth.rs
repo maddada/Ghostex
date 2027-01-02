@@ -80,6 +80,7 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
     token: &str,
     code_server_component_platform: Option<String>,
 ) -> Result<GpuiRemoteGxserverConnection, String> {
+    super::tunnel_stop::wait_for_stops(Some(&config.remote_machine_id));
     let mut candidates = gpui_remote_gxserver_candidate_ports();
     if let Some(kept) = gpui_remote_gxserver_kept_port(&config.remote_machine_id) {
         candidates.retain(|port| *port != kept);
