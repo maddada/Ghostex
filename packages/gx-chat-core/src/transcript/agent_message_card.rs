@@ -38,20 +38,25 @@ pub(crate) fn agent_icon(agent_id: &str, agent_name: &str) -> Value {
         .map_or(Value::Null, Value::from)
 }
 
-/// The artwork id of a listed session: its agent's, else the one its row draws.
+/// The artwork id of a session: its agent's when that is one of Ghostex's own, else `row_icon`, the
+/// one its row in the session list draws. The name and the id of an agent of the user's own say what
+/// the user called it, not what it is made of (a Codex agent can be "Claude reviewer"), so they only
+/// count when no icon is known.
+fn icon_with_row(agent_id: &str, agent_name: &str, row_icon: &str) -> Value {
+    default_agent_by_id(Some(agent_id))
+        .map(|(icon, _)| Value::from(icon))
+        .or_else(|| Some(agent_icon(row_icon, "")).filter(|icon| !icon.is_null()))
+        .unwrap_or_else(|| agent_icon(agent_id, agent_name))
+}
+
+/// The artwork id of a listed session.
 pub(crate) fn session_icon(session: &crate::event::KnownSession) -> Value {
-    match agent_icon(&session.agent_id, &session.agent_name) {
-        Value::Null => agent_icon(&session.agent_icon, ""),
-        icon => icon,
-    }
+    icon_with_row(&session.agent_id, &session.agent_name, &session.agent_icon)
 }
 
 /// The artwork id of the other session of a message, `agentIcon` being what the session list draws.
 fn icon_of(other: &Value, agent_name: &str) -> Value {
-    match agent_icon(text(other, "agentId"), agent_name) {
-        Value::Null => agent_icon(text(other, "agentIcon"), ""),
-        icon => icon,
-    }
+    icon_with_row(text(other, "agentId"), agent_name, text(other, "agentIcon"))
 }
 
 /// An agent's name as the app writes it (`claude` is "Claude"), or the name as given.
@@ -732,6 +737,15 @@ fn add_preview(sent: &mut Value) {
 #[cfg(test)]
 mod pill_logo_tests {
     use super::*;
+
+    /// The id and name of an agent of the user's own can name another agent than the one it runs.
+    #[test]
+    fn an_own_agents_known_icon_goes_before_its_name() {
+        let (id, name) = ("custom-claude-reviewer-k3x9", "Claude reviewer");
+        assert_eq!(icon_with_row(id, name, "codex"), json!("codex"));
+        assert_eq!(icon_with_row(id, name, ""), json!("claude"));
+        assert_eq!(icon_with_row("claude", "Claude", "codex"), json!("claude"));
+    }
 
     /// One message sent to two sessions: the row has no pill (it names a count), and each listed
     /// recipient's pill sits beside that recipient's own tile, so none draws the logo again.

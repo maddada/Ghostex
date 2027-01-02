@@ -53,8 +53,9 @@ pub fn default_agent_by_id(agent_id: Option<&str>) -> Option<(&'static str, &'st
         .map(|(_, icon, name)| (*icon, *name))
 }
 
-/// The artwork of `id` when it is an icon's own id, or the id of an agent of the user's own
-/// (`custom-<base>-<n>-<random>`), which shows the one it is made of.
+/// The artwork of `id` when it is an icon's own id, or a guess for an agent of the user's own: its
+/// id is made from the name the user gave it (`custom-<name>-<random>`), which mostly starts with
+/// the agent it is made of. Only for when its icon isn't known.
 pub(crate) fn base_agent_icon(id: &str) -> Option<&'static str> {
     let id = crate::extras::agent_tasks::js_trim(id).to_lowercase();
     if let Some((_, icon, _)) = AGENTS.iter().find(|(_, icon, _)| *icon == id) {
