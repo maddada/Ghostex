@@ -545,6 +545,10 @@ impl ControlPanel {
             && let Some(Overtaken { list, was, text }) = self.changed_rows.pop_front()
         {
             self.open_row(list, Some(was), text, window, cx);
+            // Theirs to decide also when only its time was changed and its words are still the same.
+            if let Some(edit) = &mut self.edit {
+                edit.changed = true;
+            }
             self.keep_typed(cx);
         }
     }
@@ -1808,7 +1812,9 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let rule = json!({ "id": "r1", "when": "always", "text": "Ask first", "confirmed": true });
-        for act in ["remove", "move", "type, then move"] {
+        let acts = ["remove", "move", "type, then move"];
+        let elsewhere = [("text", "Never ask"), ("when", "after-approval")];
+        for (act, (key, value)) in acts.iter().flat_map(|act| elsewhere.map(|it| (*act, it))) {
             let mut data = with_a_suggestion();
             data["pending"] = json!({});
             data["draft"]["standingRules"] = json!([rule]);
@@ -1834,7 +1840,7 @@ mod tests {
                 assert_eq!(first["draft"]["standingRules"], json!([]), "{act}");
                 let mut latest = panel.data.clone();
                 latest["revision"] = json!("r2");
-                latest["draft"]["standingRules"][0]["text"] = json!("Never ask");
+                latest["draft"]["standingRules"][0][key] = json!(value);
                 let there = latest["draft"].clone();
                 panel.take_latest(latest, cx);
                 let (second, sent) = panel.save_request(None).expect("the goal");
@@ -1856,6 +1862,13 @@ mod tests {
                     let edit = panel.edit.as_ref().expect("what was typed");
                     assert!(edit.changed && edit.list == "standingRules");
                     assert_eq!(edit.input.read(cx).value().as_ref(), "Ask twice");
+                    panel.leave(PanelAction::Close, cx);
+                    assert!(panel.undecided() && panel.closing.is_none() && !panel.unsaved());
+                    panel.keep_mine(cx);
+                    let mut both = there["standingRules"][0].clone();
+                    both["text"] = json!("Ask twice");
+                    assert_eq!(panel.draft["standingRules"], json!([both]));
+                    assert_eq!(panel.draft["sharedStandingRules"], json!([]));
                 } else {
                     assert!(panel.error == CHANGED && !panel.undecided(), "{act}");
                     // Once more, and it is done.
