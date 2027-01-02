@@ -116,7 +116,7 @@ fn add_item(
 }
 
 /// Whether a thread was itself started on another provider than the work.
-pub(crate) fn checked_only(session: &Value) -> bool {
+pub fn checked_only(session: &Value) -> bool {
     session["runtimeSettings"][THREAD_MODELS_KEY][NOT_BY].is_array()
 }
 
