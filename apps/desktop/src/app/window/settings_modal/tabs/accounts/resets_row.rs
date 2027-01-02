@@ -304,7 +304,14 @@ impl AccountsTab {
             return vec![settings_list_item_wrapped(
                 p,
                 title,
-                div().children(notice.or(last)).into_any_element(),
+                // The last use can name a chat or a phone.
+                div()
+                    .children(
+                        notice
+                            .or(last)
+                            .map(crate::app::screenshot_mode::masked_string),
+                    )
+                    .into_any_element(),
                 None,
             )];
         }

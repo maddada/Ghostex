@@ -415,6 +415,7 @@ impl AccountsTab {
         };
         if !matches!(&self.pane, Some(Pane::Account(shown)) if shown == id) {
             self.pending_reconnect = None;
+            self.pending_anyway = false;
             return;
         }
         let client = self.client.read(cx);
