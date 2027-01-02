@@ -375,7 +375,10 @@ pub(crate) fn discover(home: &Path, provider: Provider) -> Result<Vec<Discovered
         .get("accounts")
         .and_then(Value::as_array)
         .ok_or(COULD_NOT_READ_ACCOUNTS)?;
-    if provider == Provider::Codex && data["usageBatchVersion"] == 1 {
+    if provider == Provider::Codex
+        && data["usageBatchVersion"] == 1
+        && super::helper_tools::supports_codex_usage_batch(home)
+    {
         return Ok(codex_batch::discover(home, rows));
     }
     // CDXC:AgentProviders 2026-10-01 WHY:

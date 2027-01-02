@@ -22,10 +22,10 @@ pub(super) fn discover(home: &Path, rows: &[Value]) -> Vec<DiscoveredAccount> {
 fn discover_with(
     home: &Path,
     rows: &[Value],
-    fetch: impl FnOnce(Vec<u8>) -> Result<Value, String>,
+    fetch: impl Fn(Vec<u8>) -> Result<Value, String> + Sync,
 ) -> Vec<DiscoveredAccount> {
     let mut accounts = Vec::new();
-    let mut selected = BTreeMap::new();
+    let mut selected: BTreeMap<String, Option<&str>> = BTreeMap::new();
     for row in rows {
         let Some(mut account) = discover_row(home, Provider::Codex, row, false) else {
             continue;
@@ -33,7 +33,11 @@ fn discover_with(
         if account.status == "ready" {
             account.usage_error = Some(message("unavailable"));
             if let Some(key) = row["usageKey"].as_str().filter(|key| !key.is_empty()) {
-                selected.insert(account.selector.clone(), key);
+                // Do not attribute one reading to two different owners of a repeated slot.
+                selected
+                    .entry(account.selector.clone())
+                    .and_modify(|key| *key = None)
+                    .or_insert(Some(key));
             }
         }
         accounts.push(account);
@@ -41,17 +45,46 @@ fn discover_with(
     if selected.is_empty() {
         return accounts;
     }
+    // xswap 0.3.10 stops starting requests after 32 seconds. Four workers
+    // can each start four 10-second reads by then. Separate larger groups
+    // so the same logins at the end don't miss every poll on slow networks.
+    const GROUP: usize = 16;
+    let mut ready: Vec<_> = accounts
+        .iter_mut()
+        .filter_map(|account| {
+            let key = selected.remove(&account.selector)??;
+            (account.status == "ready").then_some((account, key))
+        })
+        .collect();
+    if ready.len() <= GROUP {
+        read_group(&mut ready, &fetch);
+    } else {
+        std::thread::scope(|scope| {
+            let fetch = &fetch;
+            for group in ready.chunks_mut(GROUP) {
+                // Rows already carry the unavailable error if a worker cannot start.
+                let _ = std::thread::Builder::new()
+                    .name("gx-codex-usage".into())
+                    .spawn_scoped(scope, move || read_group(group, fetch));
+            }
+        });
+    }
+    accounts
+}
+
+fn read_group(
+    group: &mut [(&mut DiscoveredAccount, &str)],
+    fetch: &impl Fn(Vec<u8>) -> Result<Value, String>,
+) {
+    let selected: BTreeMap<_, _> = group
+        .iter()
+        .map(|(account, key)| (&account.selector, key))
+        .collect();
     let input = serde_json::to_vec(&selected).expect("slot and owner keys are strings");
     let Ok(reply) = fetch(input) else {
-        return accounts;
+        return;
     };
-    for account in &mut accounts {
-        if account.status != "ready" {
-            continue;
-        }
-        let Some(key) = selected.get(&account.selector) else {
-            continue;
-        };
+    for (account, key) in group {
         let Some(row) = matching_row(&reply, &account.selector, key) else {
             continue;
         };
@@ -78,7 +111,6 @@ fn discover_with(
             fetched_at.to_rfc3339(),
         );
     }
-    accounts
 }
 
 fn matching_row<'a>(reply: &'a Value, selector: &str, key: &str) -> Option<&'a Value> {
@@ -114,6 +146,34 @@ mod tests {
         assert_eq!(matching_row(&reply, "1", "member-a"), Some(&row));
         assert!(matching_row(&reply, "1", "member-b").is_none());
         assert!(matching_row(&json!({"accounts":[row,row]}), "1", "member-a").is_none());
+    }
+
+    #[test]
+    fn slow_first_accounts_cannot_starve_the_end_of_the_list() {
+        let rows: Vec<_> = (1..=20)
+            .map(|n| {
+                json!({
+                    "number":n, "accountId":"shared", "userId":format!("member-{n}"),
+                    "usageKey":format!("owner-{n}"), "loginStatus":"present"
+                })
+            })
+            .collect();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let result = discover_with(Path::new("stand-in"), &rows, |input| {
+            let slots: BTreeMap<u32, String> = serde_json::from_slice(&input).unwrap();
+            assert!(slots.len() <= 16);
+            seen.lock().unwrap().extend(slots.keys().copied());
+            Err("offline".into())
+        });
+        let mut seen = seen.into_inner().unwrap();
+        seen.sort_unstable();
+        assert_eq!(seen, (1..=20).collect::<Vec<_>>());
+        assert_eq!(result.len(), 20);
+        let repeated = [rows[0].clone(), rows[0].clone()];
+        let ambiguous = discover_with(Path::new("stand-in"), &repeated, |_| {
+            panic!("ambiguous slot")
+        });
+        assert!(ambiguous.iter().all(|row| row.usage_error.is_some()));
     }
 
     #[test]
