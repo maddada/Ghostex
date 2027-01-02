@@ -1,4 +1,4 @@
-//! Share link's "Keep a copy online": a locked copy of a Live page on the user's own GitHub Pages,
+//! GitHub in the Share window (a switch "Keep a copy online" until 2027-01-01): a locked copy of a Live page on the user's own GitHub Pages,
 //! which opens while this computer is off (lock.rs how it is locked, site.rs the repository).
 //!
 //! CDXC:Sharing 2026-12-28 DECISION:

@@ -385,8 +385,8 @@ fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value>
         .collect()
 }
 
-/// Puts Find in page, Export as PDF and Reload under More where the open page's own menu has them
-/// (`page_menu::more`).
+/// Puts Find in page and Reload under More where the open page's own menu has them
+/// (`page_menu::more`), and lets Share print the page.
 fn add_page_on_screen_rows(mut rows: Vec<Value>, finds: bool) -> Vec<Value> {
     let entry = |action: PageAction, op: &str| {
         json!({
@@ -396,6 +396,11 @@ fn add_page_on_screen_rows(mut rows: Vec<Value>, finds: bool) -> Vec<Value> {
             "command": { "type": "inboxMenu", "op": op },
         })
     };
+    for row in &mut rows {
+        if row["command"]["action"] == PageAction::ShareLink.name() {
+            row["command"]["onScreen"] = json!(true);
+        }
+    }
     let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
     if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
         let mut find = entry(PageAction::Find, "findInPage");
@@ -405,27 +410,19 @@ fn add_page_on_screen_rows(mut rows: Vec<Value>, finds: bool) -> Vec<Value> {
         if finds {
             more.insert(0, find);
         }
-        let export = (more.iter()).position(|row| row["label"] == PageAction::Export.label());
-        let at = export.map_or(more.len(), |at| at + 1);
-        more.insert(at, entry(PageAction::ExportPdf, "exportPagePdf"));
         more.push(entry(PageAction::Reload, "reloadPage"));
     }
     rows
 }
 
-/// Share link, Send to Claude, Import answers, Find in page, Export as PDF and Reload need the app. A browser's
+/// Share, Find in page and Reload need the app, whose Share window has Export page's file. A browser's
 /// own find bar already finds in the page.
 pub(crate) fn on_this_client(action: PageAction) -> bool {
-    !cfg!(ghostex_web)
-        || !matches!(
-            action,
-            PageAction::ShareLink
-                | PageAction::SendToClaude
-                | PageAction::Import
-                | PageAction::Find
-                | PageAction::ExportPdf
-                | PageAction::Reload
-        )
+    match action {
+        PageAction::Export => cfg!(ghostex_web),
+        PageAction::ShareLink | PageAction::Find | PageAction::Reload => !cfg!(ghostex_web),
+        _ => true,
+    }
 }
 
 /// Leaves out a heading with nothing under it, and the only one there is.
@@ -846,12 +843,6 @@ impl GhostexGpuiApp {
                         inbox.find_in_live_page(cx);
                     });
                 }
-            }
-            #[cfg(not(ghostex_web))]
-            "exportPagePdf" => {
-                let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
-                let surface = inbox.and_then(|inbox| inbox.read(cx).live_page_on_screen());
-                self.export_page_as_pdf(surface, cx);
             }
             "restore" => self.inbox_run_restore(text(command, "key"), cx),
             "pageMenu" => self.run_inbox_page_action(machine, command, cx),

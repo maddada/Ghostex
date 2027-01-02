@@ -2,6 +2,7 @@
 
 mod answer_box;
 mod blocklist;
+mod claude_page;
 pub(crate) mod config;
 pub(crate) mod http;
 pub(crate) mod links;
