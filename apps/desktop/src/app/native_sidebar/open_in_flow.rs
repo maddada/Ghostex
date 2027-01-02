@@ -19,8 +19,6 @@ pub(crate) struct OpenInFlow {
     pub(crate) rows: HashSet<String>,
     /// The coordinators above them, which stand in for them while folded.
     pub(crate) above: HashSet<String>,
-    /// The projects they are in, which stand in for them while folded.
-    pub(crate) projects: HashSet<String>,
 }
 
 impl OpenInFlow {
@@ -38,11 +36,13 @@ impl GhostexGpuiApp {
                 && open.above.contains(&session.session_id)
     }
 
-    /// Whether a folded project hides a chat that has a pane.
-    pub(crate) fn sidebar_project_hides_open(&self, group: &NativeSidebarGroup) -> bool {
+    /// CDXC:Islands 2027-01-02 DECISION:
+    /// Keep the Flow pane dot on chats and folded chat groups, never beside a project icon.
+    pub(crate) fn sidebar_group_hides_open(&self, group: &NativeSidebarGroup) -> bool {
         let open = &self.native_sidebar.open_in_flow;
-        let holds = open.projects.contains(&group.group_id);
-        group.collapsed && (holds || group.sessions.iter().any(|row| open.has(&row.session_id)))
+        group.collapsed
+            && (group.owner_group_id.is_some() || group.lane.is_some())
+            && group.sessions.iter().any(|row| open.has(&row.session_id))
     }
 }
 
