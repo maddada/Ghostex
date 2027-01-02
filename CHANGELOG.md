@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-### 🌊 Ghostex Flow and the browser
-
+- **See every limit reset you have.** In **Settings > Accounts**, an account's "2 resets left" opens to one line for each: what it clears, when it expires, and its own **Use…**. Under them stands when one was last used and by whom, when that was in Ghostex.
+- **An account's sign-ins are one line.** It says until when nothing needs you; when a sign-in ended or is about to, the same line says so and has the button. **Manage** shows each computer with its end date, and **Sign in there** starts a sign-in on another computer. The account's number and Remove moved there too.
+- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
 - **Everything about a Space is in one window.** Right-click a Space > **Edit Space**: beside its name, icon and color are now **Accounts**, **Connectors** and **Browser**. Its chats can use all of them until you turn on **Only some Claude accounts**, **Only some Codex accounts** or **Only some connectors** and pick. Home has the same pages under right-click > **Accounts and connectors**.
 
 ## 15.2.0 - 2027-01-01

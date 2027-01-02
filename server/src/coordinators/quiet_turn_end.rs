@@ -50,7 +50,7 @@ use serde_json::Value;
 
 use super::records::{read_coordinator, SessionKey};
 use super::workers_run::{
-    a_report_is_due, a_worker_is_held_up, all_done_is_owed, owe_all_done, workers_run,
+    a_report_is_due, all_done_is_owed, owe_all_done, worker_hold, workers_run,
 };
 use crate::domain::DomainRepository;
 use crate::session_status::{
@@ -168,11 +168,13 @@ pub(crate) fn quiet_coordinator_turn_end(
     } else if !ack {
         let users = turn_of(session) != TurnOf::Others;
         let owed = all_done_is_owed(db, &key);
-        let held_up = a_worker_is_held_up(repository, &key);
-        let says_finished = (users || (owed && !held_up)) && !its_ask_rang(db, &key, session);
+        let hold = worker_hold(repository, &key);
+        let says_finished =
+            (users || (owed && !hold.held_up && !hold.failed)) && !its_ask_rang(db, &key, session);
         // Still to be said: a worker that is held up may go on, and one that ended during the user's
         // turn has yet to report.
-        let still_owed = (owed && held_up) || (users && a_report_is_due(db, &key));
+        let still_owed =
+            hold.failed || (owed && hold.held_up) || (users && a_report_is_due(db, &key));
         owe_all_done(db, &key, still_owed);
         if says_finished {
             return false;

@@ -1,4 +1,4 @@
-//! A page's copy online and Send to Claude take the user's own click only: the desktop app's owner
+//! A page's copy online, its page on claude.ai and Send to Claude take the user's own click only: the desktop app's owner
 //! session, which is a door session, gets in; the token file agents can read doesn't.
 
 use super::connected_computers_routes::{post, temp_state};
@@ -25,6 +25,10 @@ async fn only_the_apps_door_session_puts_a_page_online_or_sends_it_to_claude() {
         (
             crate::visual_pages::SEND_PAGE_TO_CLAUDE_ENDPOINT,
             json!({ "pageId": page }),
+        ),
+        (
+            crate::sharing::SHARING_ENDPOINT,
+            json!({ "op": "claudeRead", "pageId": page }),
         ),
     ];
     let refused = |status| matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN);

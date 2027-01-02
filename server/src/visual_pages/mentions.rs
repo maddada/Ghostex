@@ -186,6 +186,7 @@ fn build_mentions(state: &AppState, page_id: &str) -> MentionsResult {
                 "working": choice.working,
                 "coordinator": choice.coordinator,
                 "mainCoordinator": choice.main_coordinator,
+                "logo": choice.agent_icon.as_deref().map(super::user_actions::agent_logo),
                 "token": choice_mention(&choice),
             })
         })

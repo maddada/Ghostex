@@ -410,7 +410,7 @@ impl GhostexGpuiApp {
 
     /// A dialog other than Settings and Docs, which live in a slot of their own, is open.
     fn dialog_open(&self) -> bool {
-        self.native_app_modal.is_some() || self.app_modal_window.is_some()
+        self.has_open_app_modal()
     }
 
     /// Whether the keyboard is in a page in the sessions column's place (the Agents Hub, Media Gen)
@@ -461,6 +461,10 @@ impl GhostexGpuiApp {
         let Some(pending) = self.pending_keyboard_handoff else {
             return;
         };
+        // This window is the dialog's own: nobody goes back to it past the dialog.
+        if self.in_window_modal.is_some() {
+            return;
+        }
         // CDXC:FocusRouting 2026-09-25 WHY:
         // An open dialog owns the keyboard. A handoff asked for before it opened (a new browser tab
         // whose page was still being created, a pane still mounting) used to land when its surface
@@ -863,7 +867,8 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let another_modal_open = app.read_with(cx, |app, _| {
-                app.native_app_modal.is_some() || app.app_modal_window.is_some()
+                // One inside the main window has its keyboard only while that window is active.
+                app.in_window_modal.is_none() && app.has_open_app_modal()
             });
             if another_modal_open.unwrap_or(true)
                 || !cfg!(target_os = "macos")

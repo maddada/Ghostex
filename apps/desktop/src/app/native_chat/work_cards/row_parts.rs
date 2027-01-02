@@ -185,8 +185,8 @@ fn page_action(entry: &Value, page: &Value) -> Option<Option<Value>> {
             "type": "shareVisualPage",
             "pageId": page["id"],
             "title": page["title"],
+            "url": url,
         })),
-        PageAction::Import => host(json!({ "type": "importPageAnswers" })),
         PageAction::OpenInBrowser if cfg!(ghostex_web) => {
             json!({ "type": "openMarkdownLink", "href": url, "external": true })
         }
@@ -198,8 +198,6 @@ fn page_action(entry: &Value, page: &Value) -> Option<Option<Value>> {
         PageAction::Export if cfg!(ghostex_web) => {
             json!({ "type": "openMarkdownLink", "href": exported_page_url(&url), "external": true })
         }
-        PageAction::Export => host(json!({ "type": "exportVisualPage", "url": url })),
-        PageAction::SendToClaude => host(json!({ "type": "sendVisualPageToClaude", "url": url })),
         _ => return Some(None),
     };
     Some(Some(item))

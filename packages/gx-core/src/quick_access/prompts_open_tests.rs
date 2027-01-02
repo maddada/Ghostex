@@ -196,3 +196,75 @@ fn a_session_with_nothing_saved_falls_back_to_every_prompt() {
     assert_eq!(rows(&settled), 2);
     assert!(scope_label(&settled).contains("All projects"));
 }
+
+#[test]
+fn a_prompts_tag_is_set_after_a_found_chats_menu_was_closed() {
+    let mut window = Window::new();
+    window.data.hud = json!({ "settings": { "showShortSessionIds": true } });
+    let open = json!({ "type": "open", "tab": "all" });
+    let effects = window.context(|controller, context| controller.command(&open, context));
+    let request = |kind: &str| {
+        effects
+            .iter()
+            .find_map(|effect| match effect {
+                QuickAccessEffect::Post(message) if message["type"] == kind => {
+                    Some(message["requestId"].clone())
+                }
+                _ => None,
+            })
+            .expect(kind)
+    };
+    let mut saved = prompt("a", "G1");
+    saved["content"] = json!("Ask G4k2p for the recipe");
+    for answer in [
+        json!({
+            "type": "searchNamesResult",
+            "requestId": request("requestSearchNames"),
+            "chats": {
+                "revision": "1",
+                "rows": [["P1", "G4k2p", "Lemon tart", "2026-11-02T10:00:00.000Z", "claude", "Cakes", 0, ""]],
+            },
+        }),
+        json!({
+            "type": "stashedPromptsResult",
+            "requestId": request("requestStashedPrompts"),
+            "prompts": [saved],
+            "tags": [{ "tagId": "T1", "name": "Later", "color": "blue" }],
+        }),
+    ] {
+        window.context(|controller, context| controller.receive(&answer, context));
+    }
+    let query = json!({ "type": "query", "query": "G4k2p" });
+    window.context(|controller, context| controller.command(&query, context));
+    let snapshot = window.snapshot();
+    let keys: Vec<&str> = snapshot
+        .groups
+        .iter()
+        .flat_map(|group| group.rows.iter().map(|row| row.key()))
+        .collect();
+    let row = |part: &str| {
+        let key = keys.iter().find(|key| key.contains(part));
+        key.unwrap_or_else(|| panic!("no {part} in {keys:?}"))
+            .to_string()
+    };
+    let (chat, prompt) = (row("G4k2p"), row("prompt"));
+
+    // The window closes the chat's menu by itself; the controller is not told.
+    let menu = json!({ "type": "secondary", "key": chat });
+    window.context(|controller, context| controller.command(&menu, context));
+    assert_eq!(window.controller.short_id_menu_target(), Some(chat));
+
+    let hotkey = json!({ "type": "actionHotkey", "key": prompt, "hotkey": "cmd+t" });
+    window.context(|controller, context| controller.command(&hotkey, context));
+    let target = window.controller.short_id_menu_target();
+    let pick = json!({ "type": "menuItem", "id": "tag:T1" });
+    let effects = window
+        .context(|controller, context| controller.command_from_window(&pick, target, context));
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            QuickAccessEffect::Post(message) if message["type"] == "setStashedPromptTags"
+        )),
+        "the tag is set on the prompt"
+    );
+}
