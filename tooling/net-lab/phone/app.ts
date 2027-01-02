@@ -39,15 +39,25 @@ process.env.EXPO_OS = 'android';
 process.env.NODE_ENV = 'production';
 
 /** React Native's WebSocket: headers come as a third argument, and Android's adds the origin (WebSocketModule.kt). */
+const sockets = new Set<{ close(): void }>();
+let hungUp = false;
+/** Every socket of the app is closed with a goodbye, and it gets no new one: nobody is left on this phone. */
+export function hangUp(): void {
+  hungUp = true;
+  for (const socket of sockets) socket.close();
+}
 g.WebSocket = class extends bun.WebSocket {
   constructor(url: string, protocols?: string | string[], options?: { headers?: Record<string, string> }) {
-    super(url, {
+    // Port 9 takes nobody.
+    super(hungUp ? 'ws://127.0.0.1:9/' : url, {
       ...(protocols !== undefined && { protocols }),
       headers: { origin: new bun.URL(url).origin.replace(/^ws/, 'http'), ...options?.headers },
     } as unknown as string[]);
     // For whoever reads phone.log: when a socket was asked for and was there, its first three messages and every large one.
     const { pathname, searchParams } = new bun.URL(url);
     const name = `socket ${searchParams.get('stream') ?? pathname.split('/').at(-1)}`;
+    sockets.add(this);
+    this.addEventListener('close', () => sockets.delete(this));
     const asked = performance.now();
     const after = () => `after ${Math.round(performance.now() - asked)} ms`;
     let count = 0;
@@ -58,6 +68,14 @@ g.WebSocket = class extends bun.WebSocket {
       if (++count <= 3 || size > 20_000) trace(`${name} message ${count} ${after()}: ${size} bytes`);
     });
     this.addEventListener('close', () => trace(`${name} ended ${after()}`));
+    // Which chat is followed, up to how many rows, and when it no longer is.
+    const real = this.send.bind(this);
+    this.send = (data) => {
+      const { type, sessionId, limit } =
+        typeof data === 'string' && /"(un)?subscribe/.test(data) ? JSON.parse(data) : {};
+      if (type !== undefined) trace(`${name} sends ${type} for ${sessionId}${limit ? `, limit ${limit}` : ''}`);
+      real(data);
+    };
   }
 };
 

@@ -596,10 +596,22 @@ const listAfter = (ms: number, route: keyof typeof OVER): Case => ({
   },
 });
 
-const ALSO = {
+/** What happened to the long chat before the tap. Without it nobody ever had it open. */
+const BEFORE = {
+  secondsAgo: ', which another phone had open a few seconds ago, with nothing new in it since',
+  minuteAgo: ', which another phone had open more than a minute ago, with nothing new in it since',
+};
+/** What happens after the tap. */
+const THEN = {
   writes: ', and a message sent as soon as its newest one is there',
-  openedBefore: ', which another phone had open a few seconds ago, with nothing new in it since',
-  openedLongBefore: ', which another phone had open more than a minute ago, with nothing new in it since',
+  writesMeanwhile: ', and a message sent 3 s after the tap, while it loads',
+  dies: ', and the connection goes silent 3 s after the tap, in the middle of its rows',
+  diesEarly: ', and the connection goes silent 0.5 s after the tap',
+};
+type LongChat = {
+  line?: { title: string; set: (lab: Lab) => void };
+  before?: keyof typeof BEFORE;
+  then?: keyof typeof THEN;
 };
 /** All of the chat tapped at `tap` is there when no more rows have come for 4 s; its rows, each time they grew. */
 async function allRows(phone: Phone, tap: number, fresh: number | null): Promise<{ at: number; count: number }[]> {
@@ -618,12 +630,16 @@ async function allRows(phone: Phone, tap: number, fresh: number | null): Promise
  * rows are. `away` 0: the first chat after a start, 1 s after the list; otherwise 3 s after coming back from so long away,
  * with the connection kept. Wants chats as large as the longest people have: --text pages.
  */
-const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', also?: keyof typeof ALSO): Case => ({
-  title: `${GOOD_MOBILE}: a long chat this phone never had, tapped ${
+const newLongChat = (
+  away: number,
+  route: keyof typeof OVER | 'tailscale',
+  { line = { title: GOOD_MOBILE, set: goodMobileData }, before, then }: LongChat = {}
+): Case => ({
+  title: `${line.title}: a long chat this phone never had, tapped ${
     away === 0
       ? 'as the first one 1 s after the list of a cold start'
       : `3 s after coming back from ${lasted(away)} away, connection kept`
-  }${also === undefined ? '' : ALSO[also]}; ${route === 'tailscale' ? 'over Tailscale' : OVER[route]}`,
+  }${before === undefined ? '' : BEFORE[before]}${then === undefined ? '' : THEN[then]}; ${route === 'tailscale' ? 'over Tailscale' : OVER[route]}`,
   route,
   async run(lab, phone, sent) {
     goodMobileData(lab);
@@ -634,19 +650,23 @@ const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', also?
       return { chat, answer };
     };
     let made = away === 0 ? await make() : undefined;
-    if (also === 'openedBefore' || also === 'openedLongBefore') {
+    if (before !== undefined) {
       // The first time a chat is open anywhere, the server numbers its messages and then sends all of it again.
       phone.tell('start');
       await phone.event('list.fresh', LIMIT);
       phone.tell('open', { chat: made!.chat, marker: made!.answer });
       const { at } = await phone.event('chat.open', 10);
       await allRows(phone, at, await after(phone, 'chat.live', at));
+      // It hangs up first: a phone that only falls silent counts as there for 120 s more (PHONE_SILENT_LIMIT,
+      // server/src/server/phone_link_log.rs). After the last one left the server follows a chat for another 60 s
+      // (FOLLOWER_LINGER_MS, server/src/session_chat_follower/registry.rs).
+      phone.tell('leave');
+      await phone.event('chat.left', 10);
+      await Bun.sleep(before === 'minuteAgo' ? 65_000 : 2000);
       await phone.stop();
-      // The server follows a chat for 60 s more (FOLLOWER_LINGER_MS, server/src/session_chat_follower/registry.rs).
-      if (also === 'openedLongBefore') await Bun.sleep(65_000);
       phone = phone.next = await lab.phone(route);
-      goodMobileData(lab);
     }
+    line.set(lab);
     phone.tell('watch', { title: lab.change().title });
     phone.tell('start');
     let { at: from } = await phone.event('app.start', 30);
@@ -664,6 +684,15 @@ const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', also?
     const { chat, answer } = made!;
     phone.tell('open', { chat, marker: answer });
     const { at: tap } = await phone.event('chat.open', 10, from);
+    const dies = then === 'dies' ? 3000 : then === 'diesEarly' ? 500 : 0;
+    if (dies > 0) {
+      await Bun.sleep(Math.max(0, tap + dies - Date.now()));
+      if (phone.reports.some(({ event, at }) => event === 'chat.live' && at >= tap))
+        throw new Error('The chat was there before its connection could go silent.');
+      lab.connectionDies();
+    }
+    const silentAt = Date.now();
+    const meanwhile = then === 'writesMeanwhile' ? Bun.sleep(3000).then(() => send(lab, phone, sent)) : undefined;
     const [chatSaved, chatFresh] = await Promise.all([
       after(phone, 'chat.painted', tap),
       after(phone, 'chat.live', tap),
@@ -671,14 +700,21 @@ const newLongChat = (away: number, route: keyof typeof OVER | 'tailscale', also?
     if (phone.reports.some(({ event, at, by }) => event === 'chat.painted' && at >= tap && by === 'saved rows'))
       phone.faults.push('the phone had rows of this chat before the tap');
     // While the rest of it may still be on its way.
-    const early = also === 'writes' ? await send(lab, phone, sent) : undefined;
+    const early = then === 'writes' ? await send(lab, phone, sent) : await meanwhile;
     // The message sent meanwhile and its answer are up to three more.
     const rows = await allRows(phone, tap, chatFresh);
     const all = rows.at(-1)?.count ?? Infinity;
     const chatWhole = (rows.find(({ count }) => count >= all - 3)?.at ?? NaN) - tap || null;
     if (away > 0) listFresh = await after(phone, 'list.fresh', from);
     const sendAccepted = early === undefined ? await send(lab, phone, sent) : early;
-    return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, chatWhole, sendAccepted };
+    return {
+      ...noticed(phone, dies > 0 ? silentAt : from),
+      listFresh,
+      chatSaved,
+      chatFresh,
+      chatWhole,
+      sendAccepted,
+    };
   },
 });
 
@@ -948,6 +984,11 @@ const slowWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.4 
 const slowerWay = (lab: Lab) => lab.network.cable('wifi', { delay: 137, mbit: 0.2 });
 /** Where the size of its try decides whether an app reads chats ahead. */
 const middlingWay = (lab: Lab) => lab.network.cable('wifi', { delay: 37, mbit: 1.2 });
+const SLOW = { title: '400 kbit/s and 300 ms', set: slowWay };
+const MIDDLING = {
+  title: '1.5 Mbit/s and 100 ms',
+  set: (lab: Lab) => lab.network.cable('wifi', { delay: 37, mbit: 1.5 }),
+};
 /** Just above the speed from which an app reads chats ahead (src/chat/rust/lineSpeed.ts: about 2.7 Mbit/s). */
 const fairWay = (lab: Lab) => lab.network.cable('wifi', { delay: 37, mbit: 3 });
 
@@ -1583,9 +1624,17 @@ const cases: Record<string, Case> = {
   '25b': listAfter(1_200_000, 'easyConnectOnly'),
   '25c': newLongChat(0, 'easyConnectOnly'),
   '25d': newLongChat(3_600_000, 'easyConnectOnly'),
-  '25e': newLongChat(0, 'easyConnectOnly', 'writes'),
-  '25f': newLongChat(0, 'easyConnectOnly', 'openedBefore'),
-  '25g': newLongChat(0, 'easyConnectOnly', 'openedLongBefore'),
+  '25e': newLongChat(0, 'easyConnectOnly', { then: 'writes' }),
+  '25f': newLongChat(0, 'easyConnectOnly', { before: 'secondsAgo' }),
+  '25g': newLongChat(0, 'easyConnectOnly', { before: 'minuteAgo' }),
+  // Whether the long chat loads once or twice where that costs seconds.
+  '26a': newLongChat(0, 'easyConnectOnly', { line: SLOW, before: 'secondsAgo' }),
+  '26b': newLongChat(0, 'easyConnectOnly', { line: SLOW, before: 'minuteAgo' }),
+  '26c': newLongChat(0, 'easyConnectOnly', { line: MIDDLING, before: 'secondsAgo' }),
+  '26d': newLongChat(0, 'easyConnectOnly', { line: MIDDLING, before: 'minuteAgo' }),
+  '26e': newLongChat(0, 'easyConnectOnly', { line: SLOW, before: 'minuteAgo', then: 'writesMeanwhile' }),
+  '26f': newLongChat(0, 'easyConnectOnly', { line: SLOW, before: 'minuteAgo', then: 'dies' }),
+  '26g': newLongChat(0, 'easyConnectOnly', { line: SLOW, before: 'minuteAgo', then: 'diesEarly' }),
   '25at': listAfter(75_000, 'threeComputers'),
   '25bt': listAfter(1_200_000, 'threeComputers'),
   '25ct': newLongChat(0, 'tailscale'),

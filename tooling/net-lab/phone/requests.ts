@@ -48,7 +48,7 @@ class NativeResponse {
   } | null = null;
   error: Error | null = null;
   /** Hears how many bytes the answer had once it is there as a whole, unpacked. */
-  came?: (size: number) => void;
+  came?: (size: number, head: string) => void;
 
   addListener(name: string, listener: Listener) {
     this.listeners.set(name, (this.listeners.get(name) ?? new Set()).add(listener));
@@ -144,8 +144,10 @@ class NativeResponse {
     };
     this.state = 'received';
     let size = 0;
+    /** The beginning of it, for the log. */
+    let head = '';
     const done = () => {
-      this.came?.(size);
+      this.came?.(size, head);
       if (this.now === 'streaming') this.tell('didComplete');
       this.state = 'completed';
       this.tell('readyForJSFinalization');
@@ -155,6 +157,7 @@ class NativeResponse {
       body!.read().then(
         ({ done: over, value }) => {
           size += value?.length ?? 0;
+          if (value !== undefined && size < 10_000) head += Buffer.from(value).toString();
           if (over || !['received', 'streaming', 'streaming cancelled'].includes(this.now)) return done();
           if (this.now === 'received') this.parts.push(value);
           else if (this.now === 'streaming') this.tell('didReceiveResponseData', value);
@@ -226,8 +229,13 @@ class NativeRequest {
             if (this.isCancelled) return;
             said(`answered ${answer.status} after ${Math.round(performance.now() - from)} ms`);
             const packed = `${answer.headers.get('content-length') ?? '?'} ${answer.headers.get('content-encoding') ?? 'plain'}`;
-            response.came = (size) =>
-              said(`is there after ${Math.round(performance.now() - from)} ms: ${size} bytes, on the line ${packed}`);
+            // Epoch 0: the computer follows this chat for nobody.
+            const place = (head: string) =>
+              read?.limit === '1' ? `, epoch ${/"epoch":(\d+)/.exec(head)?.[1] ?? '?'}` : '';
+            response.came = (size, head) =>
+              said(
+                `is there after ${Math.round(performance.now() - from)} ms: ${size} bytes, on the line ${packed}${place(head)}`
+              );
             response.received(answer);
           },
           (error: Error & { code?: string }) => {

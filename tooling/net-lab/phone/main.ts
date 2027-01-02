@@ -6,7 +6,7 @@
 import { own as bun } from './environment';
 import './system';
 // The app's surroundings are complete from here on.
-import { failures, loadApp, setAppState, startApp, traceChatBox } from './app';
+import { failures, hangUp, loadApp, setAppState, startApp, traceChatBox } from './app';
 import { navigation } from './navigation';
 import { GhostexNative, lab, prepareNative, startNative } from './native';
 import { leaving } from './requests';
@@ -66,7 +66,7 @@ function lookAtList(): void {
     once('list.fresh');
 }
 
-let open: { chat: Chat; host: any; marker: string | null } | null = null;
+let open: { chat: Chat; host: any; marker: string | null; release: () => void } | null = null;
 /** The most rows the open chat had so far. */
 let most = 0;
 const sending = new Map<string, number>();
@@ -345,13 +345,24 @@ const commands: Record<string, (args: any) => unknown> = {
       machineId: machine.id,
       title: chat.title,
     });
-    const { host } = app.acquireRustChatHost({ machine, projectId: chat.projectId, sessionId: chat.sessionId });
+    const { host, release } = app.acquireRustChatHost({
+      machine,
+      projectId: chat.projectId,
+      sessionId: chat.sessionId,
+    });
     if (open?.host !== host) traceChatBox(host, (text) => say('returned', { text }));
-    open = { chat, host, marker: marker ?? null };
+    open = { chat, host, marker: marker ?? null, release };
     most = 0;
     host.subscribe(lookAtChat);
     host.subscribe(lookAtQueue);
     lookAtChat();
+  },
+  /** The chat's screen closes, and the phone is gone for the computer. */
+  leave() {
+    open!.release();
+    open = null;
+    hangUp();
+    say('chat.left');
   },
   /** What somebody has typed so far; the app saves it as a draft. */
   type({ text }: { text: string }) {
