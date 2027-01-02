@@ -533,6 +533,12 @@ pub(crate) struct NativeDocsState {
     pub(crate) active: Option<String>,
     /// Per-pane Back/Forward trail of visited files and their scroll positions (`history.rs`).
     pub(crate) history: super::history::DocsHistory,
+    /// App-wide saved Docs UI toggles (`sidebar_pinned`, `format_bar_collapsed`, `word_wrap`)
+    /// have finished loading off the UI thread.
+    pub(crate) prefs_loaded: bool,
+    pub(crate) sidebar_pinned_touched: bool,
+    pub(crate) format_bar_collapsed_touched: bool,
+    pub(crate) word_wrap_touched: bool,
     /// The persisted intent: the files list is pinned (docked on a wide view) or hidden.
     pub(crate) sidebar_pinned: bool,
     /// A drawer or a peek showing the list over the document.
@@ -557,6 +563,18 @@ pub(crate) struct NativeDocsState {
     /// The poll that watches the open file and the files list.
     pub(crate) watch_task: Option<Task<()>>,
     pub(crate) stat_in_flight: bool,
+    /// Whether async open-file restoration from client storage has finished for this project.
+    /// `native_docs_persist_open_files` defers until this is true so an early tab open cannot
+    /// overwrite previously saved tabs before they are merged.
+    pub(crate) open_files_restored: bool,
+    pub(crate) restore_in_flight: bool,
+    /// An open-files persist was requested while async restoration was still running.
+    pub(crate) open_files_persist_pending: bool,
+    /// File tabs can be opened from a link before their stored drafts arrive.
+    pub(crate) deferred_reads: BTreeSet<String>,
+    pub(crate) closed_before_restore: BTreeSet<String>,
+    /// Orders writes and reads across project switches without holding the UI thread.
+    pub(crate) storage_tail: Option<futures::channel::oneshot::Receiver<()>>,
     /// The agent session the next opened file or reply came from (a chat link or Reply by
     /// Annotating); taken by that open.
     pub(crate) pending_origin: Option<ghostex_gx_core::SessionKey>,
@@ -589,6 +607,8 @@ pub(crate) struct NativeDocsState {
     pub(crate) file_operation: Option<(String, String)>,
     /// Folders whose listing is on its way, and the ones that failed with why.
     pub(crate) folders_loading: BTreeSet<String>,
+    /// Each listing's identity and whether another refresh arrived while it ran.
+    pub(crate) folders_in_flight: BTreeMap<String, (std::sync::Arc<()>, bool)>,
     pub(crate) folder_errors: BTreeMap<String, String>,
     /// The tree row keyboard focus is on (by path), for arrow-key navigation.
     pub(crate) tree_focus: Option<String>,
@@ -731,6 +751,9 @@ impl NativeDocsState {
         self.drawer_focus = None;
         self.browser_area_key = None;
         self.stat_in_flight = false;
+        self.restore_in_flight = false;
+        self.folders_in_flight.clear();
+        self.folders_loading.clear();
     }
 
     /// The search box, the focus handle, the palette, the windows, the watch, the pinned intent
@@ -743,6 +766,11 @@ impl NativeDocsState {
         self.open_files_focus_handle = from.open_files_focus_handle.take();
         self.palette = from.palette.take();
         self.appearance_signature = from.appearance_signature;
+        self.storage_tail = from.storage_tail.take();
+        self.prefs_loaded = from.prefs_loaded;
+        self.sidebar_pinned_touched = from.sidebar_pinned_touched;
+        self.format_bar_collapsed_touched = from.format_bar_collapsed_touched;
+        self.word_wrap_touched = from.word_wrap_touched;
         self.sidebar_pinned = from.sidebar_pinned;
         self.format_bar_collapsed = from.format_bar_collapsed;
         self.blocks = from.blocks.clone();

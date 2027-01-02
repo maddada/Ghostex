@@ -183,10 +183,11 @@ impl GhostexGpuiApp {
     ) -> bool {
         if self.native_docs.focus.is_none() {
             self.native_docs.focus = Some(cx.focus_handle());
-            super::storage::import_browser_state_once();
-            self.native_docs.sidebar_pinned = super::storage::read_sidebar_pinned();
-            self.native_docs.format_bar_collapsed = super::storage::read_format_bar_collapsed();
-            self.native_docs.word_wrap = super::storage::read_word_wrap();
+            // Start with defaults on the render thread and load persisted preferences + legacy
+            // browser-era LevelDB state on the background executor inside the deferred block below.
+            self.native_docs.sidebar_pinned = true;
+            self.native_docs.format_bar_collapsed = false;
+            self.native_docs.word_wrap = false;
             self.native_docs.line_numbers = true;
             self.native_docs.git_changes = true;
             // Docs starts with the full content width, as the former React Docs page did.
@@ -195,6 +196,10 @@ impl GhostexGpuiApp {
         self.native_docs_ensure_search(window, cx);
         if self.native_docs.project.as_ref() == Some(project) {
             return false;
+        }
+        // Switching projects can drop a pending debounce timer before its draft reaches disk.
+        if self.native_docs.draft_write.take().is_some() {
+            self.native_docs_write_drafts(cx);
         }
         let parked = self
             .native_docs
@@ -226,13 +231,15 @@ impl GhostexGpuiApp {
         }
         let generation = self.native_docs.generation;
         cx.defer_in(window, move |this, _window, cx| {
+            if !this.native_docs.prefs_loaded {
+                this.native_docs_load_preferences(cx);
+            }
             if this.native_docs.generation != generation {
                 return;
             }
             if restored {
                 this.native_docs_resume_parked(cx);
             } else {
-                this.native_docs_restore_open_files(cx);
                 this.native_docs_load_notes(cx);
             }
             if let Some(path) = this.native_docs.pending_open.take() {
@@ -296,6 +303,10 @@ impl GhostexGpuiApp {
     /// Re-lists the project's top level and every open folder. The rows already drawn stay until
     /// the answers replace them; a folder whose listing did not change is left as it is.
     pub(crate) fn native_docs_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.native_docs.open_files_restored {
+            self.native_docs_restore_open_files(cx);
+            return;
+        }
         if self.native_docs.entries.is_empty() {
             self.native_docs.load_state = Some(DocsLoadState::Loading);
         }
@@ -317,6 +328,14 @@ impl GhostexGpuiApp {
     /// CDXC:Docs 2026-09-27 DECISION:
     /// User: the Files view lists the whole project, so it loads one folder at a time when it is opened ("to keep the file list more performant") instead of walking the project up front.
     pub(crate) fn native_docs_list_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        if let Some((_, again)) = self.native_docs.folders_in_flight.get_mut(folder) {
+            *again = true;
+            return;
+        }
+        let listing = std::sync::Arc::new(());
+        self.native_docs
+            .folders_in_flight
+            .insert(folder.to_owned(), (listing.clone(), false));
         let generation = self.native_docs.generation;
         let revision = self
             .native_docs
@@ -337,54 +356,75 @@ impl GhostexGpuiApp {
             if this.native_docs.generation != generation {
                 return;
             }
-            let was_loading = this.native_docs.folders_loading.remove(&folder);
-            if let Some(error) = response["error"].as_str() {
-                if folder.is_empty() {
-                    this.native_docs.load_state = Some(DocsLoadState::Error);
-                    this.native_docs.error = Some(error.to_string());
-                } else {
-                    // The row shows "!" with the error (`Folder could not load`). Listing its
-                    // parent again drops the row when the folder went away (renamed, deleted).
-                    this.native_docs
-                        .folder_errors
-                        .insert(folder.clone(), error.to_string());
-                    this.native_docs.loaded_folders.remove(&folder);
-                    let parent = parent_path(&folder).to_string();
-                    this.native_docs_list_folder(&parent, cx);
-                }
-                this.native_docs_notify(cx);
+            // A forgotten or parked folder can have a newer request at the same path.
+            let Some((current, again)) = this.native_docs.folders_in_flight.get(&folder) else {
+                return;
+            };
+            if !std::sync::Arc::ptr_eq(current, &listing) {
                 return;
             }
-            let cleared_error = this.native_docs.folder_errors.remove(&folder).is_some();
-            if let Some(revision) = response["revision"].as_str() {
-                this.native_docs
-                    .folder_revisions
-                    .insert(folder.clone(), revision.to_string());
+            let again = *again;
+            this.native_docs.folders_in_flight.remove(&folder);
+            this.native_docs_receive_folder(&folder, response, cx);
+            if again {
+                this.native_docs_list_folder(&folder, cx);
             }
-            let newly_loaded = this.native_docs.loaded_folders.insert(folder.clone());
-            let mut state_changed = was_loading || cleared_error || newly_loaded;
-            if folder.is_empty() {
-                if this.native_docs.load_state != Some(DocsLoadState::Ready)
-                    || this.native_docs.error.is_some()
-                {
-                    state_changed = true;
-                }
-                this.native_docs.load_state = Some(DocsLoadState::Ready);
-                this.native_docs.error = None;
-            }
-            if response["unchanged"].as_bool() == Some(true) {
-                if state_changed {
-                    this.native_docs_notify(cx);
-                }
-                return;
-            }
-            let children: Vec<DocsEntry> = response["entries"]
-                .as_array()
-                .map(|entries| entries.iter().filter_map(entry_from_json).collect())
-                .unwrap_or_default();
-            this.native_docs_apply_folder_listing(&folder, children);
-            this.native_docs_notify(cx);
         });
+    }
+
+    fn native_docs_receive_folder(
+        &mut self,
+        folder: &str,
+        response: Value,
+        cx: &mut Context<Self>,
+    ) {
+        let was_loading = self.native_docs.folders_loading.remove(folder);
+        if let Some(error) = response["error"].as_str() {
+            if folder.is_empty() {
+                self.native_docs.load_state = Some(DocsLoadState::Error);
+                self.native_docs.error = Some(error.to_string());
+            } else {
+                // The row shows "!" with the error (`Folder could not load`). Listing its
+                // parent again drops the row when the folder went away (renamed, deleted).
+                self.native_docs
+                    .folder_errors
+                    .insert(folder.to_owned(), error.to_string());
+                self.native_docs.loaded_folders.remove(folder);
+                let parent = parent_path(folder).to_string();
+                self.native_docs_list_folder(&parent, cx);
+            }
+            self.native_docs_notify(cx);
+            return;
+        }
+        let cleared_error = self.native_docs.folder_errors.remove(folder).is_some();
+        if let Some(revision) = response["revision"].as_str() {
+            self.native_docs
+                .folder_revisions
+                .insert(folder.to_owned(), revision.to_string());
+        }
+        let newly_loaded = self.native_docs.loaded_folders.insert(folder.to_owned());
+        let mut state_changed = was_loading || cleared_error || newly_loaded;
+        if folder.is_empty() {
+            if self.native_docs.load_state != Some(DocsLoadState::Ready)
+                || self.native_docs.error.is_some()
+            {
+                state_changed = true;
+            }
+            self.native_docs.load_state = Some(DocsLoadState::Ready);
+            self.native_docs.error = None;
+        }
+        if response["unchanged"].as_bool() == Some(true) {
+            if state_changed {
+                self.native_docs_notify(cx);
+            }
+            return;
+        }
+        let children: Vec<DocsEntry> = response["entries"]
+            .as_array()
+            .map(|entries| entries.iter().filter_map(entry_from_json).collect())
+            .unwrap_or_default();
+        self.native_docs_apply_folder_listing(folder, children);
+        self.native_docs_notify(cx);
     }
 
     /// Replaces `folder`'s direct children with `children`. A child folder that is gone takes
@@ -426,6 +466,7 @@ impl GhostexGpuiApp {
         state.folder_revisions.retain(|path, _| !under(path));
         state.folder_errors.retain(|path, _| !under(path));
         state.folders_loading.retain(|path| !under(path));
+        state.folders_in_flight.retain(|path, _| !under(path));
     }
 
     /// Runs the project-wide search for the search box's text a moment after typing stops.

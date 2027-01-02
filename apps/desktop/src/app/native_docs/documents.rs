@@ -58,6 +58,11 @@ impl GhostexGpuiApp {
     /// Reads a file from disk into its document. Images, HTML and drawings are not read as text,
     /// and a SQLite database is read a page at a time.
     pub(crate) fn native_docs_read(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.native_docs.open_files_restored && self.native_docs.project.is_some() {
+            // Never create an editable buffer from disk before checking for an unsaved draft.
+            self.native_docs.deferred_reads.insert(path.to_owned());
+            return;
+        }
         let Some(kind) = self
             .native_docs
             .document(path)
@@ -611,6 +616,11 @@ impl GhostexGpuiApp {
             return;
         };
         self.native_docs.documents.remove(index);
+        if self.native_docs.deferred_reads.remove(path) {
+            self.native_docs
+                .closed_before_restore
+                .insert(path.to_owned());
+        }
         self.native_docs.sqlite.remove(path);
         self.native_docs_clear_draft(path, cx);
         if self.native_docs.active.as_deref() == Some(path) {

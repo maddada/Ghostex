@@ -63,6 +63,11 @@ pub(crate) enum DaemonEvent {
         window_id: WindowId,
         body: String,
     },
+    HostMessage {
+        window_id: WindowId,
+        request_id: String,
+        detail: Value,
+    },
     SaveAllAndExit,
     EnsureWarm,
 }

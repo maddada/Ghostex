@@ -11,7 +11,6 @@ mod app_icon_badge;
 #[cfg(any(target_os = "linux", test))]
 mod appimage_signature;
 mod assets;
-#[cfg(any(target_os = "macos", windows, all(test, unix)))]
 mod bounded_command;
 mod browser_history;
 mod cef;

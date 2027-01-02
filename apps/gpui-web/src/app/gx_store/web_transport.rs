@@ -1,5 +1,6 @@
 //! The browser's gxserver transport: `fetch` for RPC and one `WebSocket` for the event stream, in place of the native client's `ureq` and `tungstenite` thread (`packages/gx-client`). Everything arrives on the page's one thread, so events go into a channel the GPUI task drains.
 use futures::channel::mpsc::UnboundedSender;
+use ghostex_gx_chat_core::session::constants::request_timeout;
 use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
@@ -40,8 +41,32 @@ fn js_error(error: JsValue) -> String {
         .unwrap_or_else(|| "unknown JavaScript error".to_string())
 }
 
-async fn post_envelope(url: &str, token: Option<&str>, body: &Value) -> Result<Value, String> {
-    post_envelope_with(url, token, None, body, None).await
+async fn post_envelope_timed(
+    url: &str,
+    token: Option<&str>,
+    bootstrap_secret: Option<&str>,
+    body: &Value,
+    timeout: std::time::Duration,
+) -> Result<Value, String> {
+    use futures::future::{Either, select};
+    let controller = web_sys::AbortController::new()
+        .map_err(|_| "Unable to start a timed request.".to_string())?;
+    let signal = controller.signal();
+    let request = std::pin::pin!(post_envelope_with(
+        url,
+        token,
+        bootstrap_secret,
+        body,
+        Some(&signal),
+    ));
+    let deadline = std::pin::pin!(sleep_ms(timeout.as_millis().min(i32::MAX as u128) as i32));
+    match select(request, deadline).await {
+        Either::Left((result, _)) => result,
+        Either::Right(_) => {
+            controller.abort();
+            Err("The request timed out and may have completed. Check the result before trying again.".to_string())
+        }
+    }
 }
 
 async fn post_envelope_with(
@@ -108,19 +133,6 @@ async fn post_envelope_with(
         .map_err(|_| "Ghostex's answer couldn't be read. Try again.".to_string())
 }
 
-async fn post_json(url: &str, token: Option<&str>, body: &Value) -> Result<Value, String> {
-    let envelope = post_envelope(url, token, body).await?;
-    if envelope["ok"] == true {
-        Ok(envelope["result"].clone())
-    } else {
-        Err(envelope["message"]
-            .as_str()
-            .or_else(|| envelope["error"].as_str())
-            .unwrap_or("request failed")
-            .to_string())
-    }
-}
-
 /// The per-run key `ghostex web` put in the page's address (`#bootstrap=…`). It is kept in this
 /// tab's sessionStorage so a reload still connects, and taken out of the address bar.
 fn bootstrap_secret() -> Option<String> {
@@ -177,8 +189,14 @@ pub(crate) async fn bootstrap() -> Result<GxserverEndpoint, String> {
     let secret = bootstrap_secret().ok_or(
         "Open Ghostex Web with the link `ghostex web` printed; it carries this run's key.",
     )?;
-    let envelope =
-        post_envelope_with("/api/webBootstrap", None, Some(&secret), &json!({}), None).await?;
+    let envelope = post_envelope_timed(
+        "/api/webBootstrap",
+        None,
+        Some(&secret),
+        &json!({}),
+        std::time::Duration::from_secs(30),
+    )
+    .await?;
     if envelope["ok"] != true {
         return Err(envelope["message"]
             .as_str()
@@ -233,12 +251,23 @@ pub(crate) async fn rpc(
     path: &str,
     params: Value,
 ) -> Result<Value, String> {
-    post_json(
+    let envelope = post_envelope_timed(
         &format!("{}{path}", endpoint.base_url),
         Some(&endpoint.auth_token),
+        None,
         &json!({"params": params, "protocolVersion": PROTOCOL_VERSION}),
+        request_timeout(path),
     )
-    .await
+    .await?;
+    if envelope["ok"] == true {
+        Ok(envelope["result"].clone())
+    } else {
+        Err(envelope["message"]
+            .as_str()
+            .or_else(|| envelope["error"].as_str())
+            .unwrap_or("request failed")
+            .to_string())
+    }
 }
 
 /// One gxserver RPC for callers that need the daemon's error CODE as well as its message (the chat composer branches on `composerNotReady` and `sendCancelled`).
@@ -247,7 +276,7 @@ pub(crate) async fn rpc_envelope(
     path: &str,
     params: Value,
 ) -> Result<Value, Value> {
-    rpc_envelope_inner(endpoint, path, params, None).await
+    rpc_envelope_with_timeout(endpoint, path, params, request_timeout(path)).await
 }
 
 /// The deadline covers the whole exchange including startup retries and response.text().
@@ -282,7 +311,17 @@ pub(crate) async fn rpc_envelope_with_timeout(
                     "The request timed out and may have completed. Check the result before trying again."
                 }
             };
-            Err(json!({"code":"requestTimeout","message":message}))
+            // As on desktop, keep the original request id after an unanswered send.
+            // An editable "Not sent" row could send a second copy while gxserver is typing.
+            let code = if matches!(
+                path,
+                "/api/sendSessionChatMessage" | "/api/queueSessionChatPrompt"
+            ) {
+                "sendInProgress"
+            } else {
+                "requestTimeout"
+            };
+            Err(json!({"code":code,"message":message}))
         }
     }
 }

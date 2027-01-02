@@ -51,6 +51,9 @@ impl ScreenLink {
             .http_status_as_error(false)
             // A loopback address: the person's proxy has no part in it.
             .proxy(None)
+            // Only bound connection setup here. The calls below set their own deadlines
+            // except file transfers, where zipping and streaming can each take minutes.
+            .timeout_connect(Some(Duration::from_secs(10)))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),

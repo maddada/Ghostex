@@ -4,7 +4,7 @@ use std::{
     hash::Hasher as _,
     io,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, RwLock, TryLockError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -16,6 +16,32 @@ use serde_json::{Map, Value};
 
 static SHARED_SIDEBAR_SETTINGS_SERVICE: OnceLock<Mutex<SharedSidebarSettingsService>> =
     OnceLock::new();
+static SHARED_SIDEBAR_SETTINGS_SNAPSHOT_CACHE: OnceLock<
+    RwLock<Option<(SharedSidebarSettingsSnapshot, Instant)>>,
+> = OnceLock::new();
+
+fn snapshot_cache() -> &'static RwLock<Option<(SharedSidebarSettingsSnapshot, Instant)>> {
+    SHARED_SIDEBAR_SETTINGS_SNAPSHOT_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn publish_snapshot_cache(snapshot: &SharedSidebarSettingsSnapshot) {
+    if snapshot.revision > 0 {
+        if let Ok(mut cache) = snapshot_cache().write() {
+            if cache
+                .as_ref()
+                .is_none_or(|(previous, _)| snapshot.revision >= previous.revision)
+            {
+                *cache = Some((snapshot.clone(), Instant::now()));
+            }
+        }
+    }
+}
+
+fn clear_snapshot_cache() {
+    if let Ok(mut cache) = snapshot_cache().write() {
+        *cache = None;
+    }
+}
 
 /// Change key for the settings file used to skip re-reading it: mtime plus
 /// length from `fs::metadata`. A stat is orders of magnitude cheaper than the
@@ -262,17 +288,51 @@ impl SharedSidebarSettingsService {
 }
 
 pub fn shared_sidebar_settings_snapshot() -> SharedSidebarSettingsSnapshot {
-    let mut service = shared_sidebar_settings_service()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    service.read_snapshot()
+    if let Ok(cache) = snapshot_cache().read() {
+        if let Some((snapshot, checked_at)) = cache.as_ref() {
+            if checked_at.elapsed() < SETTINGS_FILE_RECHECK_INTERVAL {
+                return snapshot.clone();
+            }
+        }
+    }
+    let service_mutex = shared_sidebar_settings_service();
+    match service_mutex.try_lock() {
+        Ok(mut service) => {
+            let snapshot = service.read_snapshot();
+            publish_snapshot_cache(&snapshot);
+            snapshot
+        }
+        Err(TryLockError::WouldBlock) => {
+            if let Ok(cache) = snapshot_cache().read() {
+                if let Some((snapshot, _)) = cache.as_ref() {
+                    return snapshot.clone();
+                }
+            }
+            let mut service = service_mutex
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let snapshot = service.read_snapshot();
+            publish_snapshot_cache(&snapshot);
+            snapshot
+        }
+        Err(TryLockError::Poisoned(poisoned)) => {
+            let mut service = poisoned.into_inner();
+            let snapshot = service.read_snapshot();
+            publish_snapshot_cache(&snapshot);
+            snapshot
+        }
+    }
 }
 
 pub(crate) fn startup_settings_schema_version_is_current(expected: u64) -> bool {
     let mut service = shared_sidebar_settings_service()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    service.check_startup_schema_version(expected)
+    let current = service.check_startup_schema_version(expected);
+    if current {
+        publish_snapshot_cache(&service.snapshot);
+    }
+    current
 }
 
 pub(crate) fn invalidate_shared_sidebar_settings_cache() {
@@ -281,6 +341,9 @@ pub(crate) fn invalidate_shared_sidebar_settings_cache() {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         service.invalidate_read_cache();
+        clear_snapshot_cache();
+    } else {
+        clear_snapshot_cache();
     }
 }
 
@@ -288,10 +351,16 @@ pub(crate) fn invalidate_shared_sidebar_settings_cache() {
 pub fn write_shared_sidebar_settings_payload(
     payload: &str,
 ) -> Result<SharedSidebarSettingsWriteResult, SharedSidebarSettingsWriteError> {
-    let result = shared_sidebar_settings_service()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .write_json_object_payload(payload);
+    let result = {
+        let mut service = shared_sidebar_settings_service()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = service.write_json_object_payload(payload);
+        if let Ok(written) = &result {
+            publish_snapshot_cache(&written.snapshot);
+        }
+        result
+    };
     notify_settings_saved(&result);
     result
 }
@@ -299,10 +368,16 @@ pub fn write_shared_sidebar_settings_payload(
 pub fn write_shared_sidebar_settings_object(
     object: Map<String, Value>,
 ) -> Result<SharedSidebarSettingsWriteResult, SharedSidebarSettingsWriteError> {
-    let result = shared_sidebar_settings_service()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .write_json_object(object);
+    let result = {
+        let mut service = shared_sidebar_settings_service()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = service.write_json_object(object);
+        if let Ok(written) = &result {
+            publish_snapshot_cache(&written.snapshot);
+        }
+        result
+    };
     notify_settings_saved(&result);
     result
 }

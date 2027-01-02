@@ -58,17 +58,46 @@ pub(super) fn prepare_code(rows: &ghostex_gx_chat_core::ItemsSplice) {
 /// a change there shows at once (CDXC:TimeFormat 2026-12-31 in packages/i18n/src/clock.rs).
 pub(crate) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
     static CACHE: Mutex<Option<(Instant, ghostex_gx_chat_core::ClockFormat)>> = Mutex::new(None);
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+    let cached = {
+        let cache = CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *cache
+    };
+    struct RefreshGuard(&'static AtomicBool);
+    impl Drop for RefreshGuard {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    if let Some((read_at, format)) = cached {
+        if read_at.elapsed() >= Duration::from_secs(60) && !REFRESHING.swap(true, Ordering::AcqRel)
+        {
+            if std::thread::Builder::new()
+                .name("ghostex-clock-format".into())
+                .spawn(|| {
+                    let _guard = RefreshGuard(&REFRESHING);
+                    let next = os_clock_format().unwrap_or_default();
+                    let mut cache = CACHE
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    *cache = Some((Instant::now(), next));
+                })
+                .is_err()
+            {
+                REFRESHING.store(false, Ordering::Release);
+            }
+        }
+        return format.with_time_from_settings();
+    }
+    let format = os_clock_format().unwrap_or_default();
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((read_at, format)) = *cache {
-        if read_at.elapsed() < Duration::from_secs(60) {
-            return format.with_time_from_settings();
-        }
-    }
-    let format = os_clock_format().unwrap_or_default();
     *cache = Some((Instant::now(), format));
     format.with_time_from_settings()
 }
@@ -132,13 +161,14 @@ fn os_clock_format() -> Option<ghostex_gx_chat_core::ClockFormat> {
     if matches!(name.as_str(), "C" | "POSIX") || name.starts_with("C.") {
         return None;
     }
-    let output = std::process::Command::new("locale")
-        .args(["d_fmt", "t_fmt"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())?;
+    let output = crate::bounded_command::timed(
+        std::process::Command::new("locale").args(["d_fmt", "t_fmt"]),
+        None,
+        std::time::Duration::from_secs(2),
+        4096,
+    )
+    .ok()
+    .filter(|output| output.status.success())?;
     let text = String::from_utf8_lossy(&output.stdout);
     let mut lines = text.lines();
     let (date, time) = (

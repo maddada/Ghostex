@@ -45,6 +45,7 @@ pub(crate) mod token_keychain_save;
 pub(crate) mod tunnel_and_auth;
 pub(crate) mod tunnel_liveness;
 pub(crate) mod tunnel_registry;
+pub(crate) mod tunnel_stop;
 pub(crate) mod types;
 pub(crate) mod websocket_presentation;
 pub(crate) mod windows;

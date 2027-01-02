@@ -182,9 +182,16 @@ fn open_passed_on_ports(machine_id: &str, tunnel: &Arc<RemoteBrowserTunnel>, cx:
 
 /// Lets go of this window's hold on a computer's tunnel: it stops only when no other window holds
 /// it, or now when it already died.
-pub(crate) fn release_remote_browser_tunnel(tunnel: Arc<RemoteBrowserTunnel>) {
-    if !tunnel.is_alive() || Arc::strong_count(&tunnel) == 1 {
-        tunnel.stop();
+fn release_remote_browser_tunnel(machine_id: &str, tunnel: Arc<RemoteBrowserTunnel>) {
+    use crate::app::helpers::remote::tunnel_stop::stop_in_background;
+    // Take sole ownership before scheduling teardown so a reconnect cannot
+    // upgrade the registry's weak reference to a tunnel about to close.
+    if tunnel.is_alive() {
+        if let Some(last) = Arc::into_inner(tunnel) {
+            stop_in_background(machine_id, move || drop(last));
+        }
+    } else {
+        stop_in_background(machine_id, move || tunnel.stop());
     }
 }
 
@@ -612,7 +619,7 @@ impl GhostexGpuiApp {
                                 {
                                     shared.use_gxserver_route(&target);
                                 }
-                                release_remote_browser_tunnel(tunnel);
+                                release_remote_browser_tunnel(&machine_id, tunnel);
                                 shared
                             }
                             None => {
@@ -671,7 +678,7 @@ impl GhostexGpuiApp {
 
     pub(crate) fn stop_remote_browser_tunnel(&mut self, machine_id: &str) {
         if let Some(tunnel) = self.remote_browser.tunnels.remove(machine_id) {
-            release_remote_browser_tunnel(tunnel);
+            release_remote_browser_tunnel(machine_id, tunnel);
         }
         self.remote_browser.pending.remove(machine_id);
         self.remote_browser.errors.remove(machine_id);

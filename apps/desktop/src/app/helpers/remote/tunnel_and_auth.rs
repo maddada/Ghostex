@@ -149,6 +149,9 @@ impl Drop for GpuiRemoteStartedTunnel {
 /// The ports a tunnel to the computer may listen on here, the ones it had before first.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn gpui_remote_gxserver_tunnel_ports(remote_machine_id: &str) -> Vec<u16> {
+    // Both the early tunnel and the post-sign-in attempt must let a pending
+    // disconnect release its listener before trying the remembered ports.
+    super::tunnel_stop::wait_for_stops(Some(remote_machine_id));
     let mut candidates = gpui_remote_gxserver_kept_ports(remote_machine_id);
     let others = gpui_remote_gxserver_candidate_ports();
     candidates.extend(

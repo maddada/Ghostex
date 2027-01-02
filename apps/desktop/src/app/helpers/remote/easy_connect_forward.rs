@@ -239,12 +239,11 @@ fn log_easy_connect_forward_event(remote_machine_id: &str, event: ForwardEvent) 
 pub(crate) fn gpui_stop_easy_connect_forward(remote_machine_id: &str) {
     if let Some(forward) = with_registry(|registry| registry.running.remove(remote_machine_id)) {
         /*
-        Waiting makes the port free by the time this returns, so an immediate reconnect can bind
-        the same preferred port instead of moving to a new one and stranding attach terminals that
-        poll the old one, and no tailcat client outlives the app (one does not exit by itself
-        while its tunnel link stays up).
+        Release the listener port synchronously so an immediate reconnect can bind the same
+        preferred port without stranding attach terminals, while reaping the supervisor thread off
+        the UI thread so an in-flight 40 s `easy_connect_link_key` HTTP call never freezes GPUI.
         */
-        forward.forward.stop_and_wait();
+        forward.forward.stop_releasing_port();
     }
 }
 
