@@ -527,8 +527,8 @@ fn sentence(piece: &Piece, defaults: &Value) -> String {
                 .iter()
                 .find(|section| section["id"].as_str() == Some(&piece.id))
                 .and_then(|section| section["label"].as_str())
-                .unwrap_or("Playbook");
-            changed(label)
+                .unwrap_or("A section");
+            changed(&format!("Playbook: {label}"))
         }
         "/config/extraRules" => changed("Extra rules"),
         "/config/customPrompt" => changed("Your own playbook"),
@@ -549,18 +549,18 @@ fn work_sentence(piece: &Piece) -> String {
     let only = row["only"] == true;
     let first = |kind: &Value| said(&kind["models"][0]);
     if only && from.is_null() {
-        format!("{name} added")
+        format!("Kind of work added: {name}")
     } else if only && to.is_null() {
-        format!("{name} removed")
+        format!("Kind of work removed: {name}")
     } else if to.is_null() {
         format!("{name} as in Settings again")
     } else if to["unused"] == true {
         format!("{name} is not used here")
     } else if !to["models"][0].is_null() && first(from) != first(to) {
         let model = super::copy_from::pick_label(&to["models"][0]);
-        format!("{name} starts with {model}")
+        format!("{name} now starts with {model}")
     } else {
-        format!("{name} changed")
+        format!("Kind of work changed: {name}")
     }
 }
 

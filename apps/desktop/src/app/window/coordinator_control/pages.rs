@@ -245,7 +245,7 @@ impl ControlPanel {
             .map(|part| {
                 (
                     format!("/config/sections/{}", text(&part["id"])),
-                    text(&part["label"]),
+                    ghostex_i18n::tr_sent(&text(&part["label"])),
                 )
             })
             .collect();
@@ -253,7 +253,7 @@ impl ControlPanel {
             ("extraRules", "Extra rules"),
             ("workerRules", "What every thread is told"),
         ] {
-            parts.push((format!("/config/{key}"), label.into()));
+            parts.push((format!("/config/{key}"), ghostex_i18n::tr(label).to_string()));
         }
         parts
     }

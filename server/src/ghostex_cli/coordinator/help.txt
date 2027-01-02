@@ -207,7 +207,7 @@ CONTROL PANEL
     follow-up-reminders, reply-length-check, keep-work-in-threads (you may only turn
     these three on; they check you, so only the user turns them off)
   panel set work-items off changes one. The user sees who changed what and when
-  in Control panel > Tools & checks > Recent changes, with Undo. panel changes prints
+  in Control panel > Overview > Latest changes, with Undo. panel changes prints
   the same list and panel undo takes back your last one. A switch the user turned back
   stays theirs. You can only change your own panel. A waiting proposal for the same change is cleared.
   For a kind of work the user asks about, setup kind "<name>" --here puts one card in front of
@@ -831,10 +831,10 @@ COORDINATOR PLAYBOOK
   Ghostex's playbook. --reset removes one copy without saving it, --off keeps
   it but stops using it, --on uses it again (--project-id <id> or
   --this-project for a project's copy).
-  In the app: Settings > Coordinators > Customize coordinator, and
-  Coordinator > Playbook Overrides… on a coordinator's sidebar menu. View
-  Playbook (Coordinator > View Playbook on that menu, its chat's More actions
-  menu and Settings) shows what guide prints.
+  In the app: Settings > Coordinators > Customize coordinator for every
+  coordinator, and Control panel > Playbook for one of them (Coordinator >
+  Control Panel… on its sidebar menu, or the crown in its chat). Read it all
+  there, and View Playbook in Settings, show what guide prints.
 
 STATES
   waiting   a question, an approval or another prompt needs an answer

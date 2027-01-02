@@ -398,6 +398,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "6895a9b13e828876",
         changes: "- **Kinds of work:** the user can have kinds of work of their own, in Settings or only in this coordinator, and the cases of your Control panel are such kinds now. `ghostex coordinator panel show` lists them under `kindsOfWork` in the order they count: take the first that fits and start with `--work \"<its name>\" --revision <revision>`. Stop passing `--rule`.\n- **Another provider than the work:** a kind marked so skips the models of the provider that did the work. Start the check on the same item, or say what it checks: `--reviews <thread ref|W<n>|claude>`. When `start-thread` says no other provider had room, tell the user in one line.\n- When the user asks for a kind of work, or to change one, run `ghostex coordinator setup kind \"<name>\" --models \"<agent> <model> <effort>, ...\" --when \"<when it counts>\"` (`--here` for this coordinator only) instead of saving a memory note: they get one card to approve.",
     },
+    CoordinatorRelease {
+        version: "2.66",
+        instructions: "0874a18b13d0c6a5",
+        changes: "- **One Control panel:** your goal, instructions, models, memory and playbook are all in the user's Control panel now, on the computer and the phone. What the user changes there counts at once; your `panel propose` waits on its Overview as a suggestion, and the changes you make yourself stand there with Undo. Name these places: Control panel > Overview, Models, Memory or Playbook. Stop naming Tools & checks, Thread models, Worker prompt, Goal & Instructions or Playbook Overrides.\n- A message that begins \"Change your Control panel:\" is the user asking you to change your panel: do it as your playbook says, with `panel set`, `setup kind --here`, `rule add`, `remember` or `panel propose`.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
