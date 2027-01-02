@@ -367,6 +367,18 @@ pub(crate) fn session_uses_own_login(provider: Provider, session: &Value) -> boo
 /// What an account kept apart (apart.rs) runs with instead of `--share-history`.
 pub(super) const OWN_HISTORY: &str = "--no-share-history";
 
+pub(crate) const REQUIRE_SESSION: &str = "--require-session";
+
+/// The default-login shortcut ignores --no-share-history. Require a private profile
+/// even if the default changes between Ghostex's check and the helper starting.
+pub(crate) fn claude_history_flags(apart: bool) -> &'static [&'static str] {
+    if apart {
+        &[OWN_HISTORY, REQUIRE_SESSION]
+    } else {
+        &["--share-history"]
+    }
+}
+
 pub(super) fn history_flag(keep_apart: bool) -> &'static str {
     if keep_apart {
         OWN_HISTORY
@@ -399,7 +411,11 @@ pub(crate) fn command(home: &Path, account: &SavedAccount) -> Result<String, Dom
         "{invoke}{} run {} {} --",
         quote_shell_arg(&executable.to_string_lossy()),
         quote_shell_arg(&account.selector),
-        history_flag(account.keep_apart)
+        if account.provider == Provider::Claude {
+            claude_history_flags(account.keep_apart).join(" ")
+        } else {
+            history_flag(account.keep_apart).to_string()
+        }
     ))
 }
 /// The program and arguments that run `claude` on a saved Claude account (`cswap run <slot>
@@ -451,9 +467,13 @@ pub(crate) fn claude_argv(
         executable.to_string_lossy().into_owned(),
         "run".to_string(),
         account.selector.clone(),
-        history_flag(account.keep_apart).to_string(),
-        "--".to_string(),
     ]);
+    argv.extend(
+        claude_history_flags(account.keep_apart)
+            .iter()
+            .map(|flag| flag.to_string()),
+    );
+    argv.push("--".into());
     Ok(argv)
 }
 

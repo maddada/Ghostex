@@ -295,6 +295,7 @@ fn quote_acp_launch_arg(value: &str, windows: bool) -> String {
 pub struct AcpAccountWrapper {
     pub bin: String,
     pub slot: String,
+    pub require_session: bool,
 }
 
 /// Server-generated structured launch profile for `ghostex acp-host`. Native launches of the
@@ -452,6 +453,9 @@ fn build_acp_host_launch_command_for_platform(
         if is_valid_account_wrapper(family, wrapper) {
             parts.push("--account-wrapper-slot".to_string());
             parts.push(quote_acp_launch_arg(&wrapper.slot, windows));
+            if family == "claude" && wrapper.require_session {
+                parts.push("--account-require-session".into());
+            }
         }
     }
     if let Some(hub_id) = profile
@@ -853,7 +857,7 @@ pub(crate) fn resolve_account_wrapper_executable(family: &str) -> Option<String>
 }
 
 /// How many leading words of a command are Ghostex's own account wrapper for the family
-/// (`<path/>cswap|xswap run <slot> [--share-history|--no-share-history] --`, as accounts/launch.rs writes an
+/// (`<path/>cswap|xswap run <slot> [--share-history|--no-share-history [--require-session]] --`, as accounts/launch.rs writes an
 /// account's command); 0 when the command does not start with one.
 ///
 /// CDXC:NativeApprovals 2026-12-10 WHY:
@@ -879,6 +883,12 @@ pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) ->
     }
     let mut at = 3;
     if matches!(word(at), Some("--share-history" | "--no-share-history")) {
+        at += 1;
+    }
+    if family == "claude"
+        && word(at - 1) == Some("--no-share-history")
+        && word(at) == Some("--require-session")
+    {
         at += 1;
     }
     if word(at) != Some("--") {
@@ -926,17 +936,23 @@ pub(crate) fn account_wrapper_from_ghostex_account(
             let slot = runtime.get("accountSlot")?.as_str()?.trim();
             return is_valid_account_wrapper_slot(slot).then(|| AcpAccountWrapper {
                 bin: "grok".to_string(),
+                require_session: false,
                 slot: slot.to_string(),
             });
         }
         _ => return None,
     };
+    let mut require_session = false;
     let slot_from_cmd = account_command
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|cmd| {
             let tokens = tokenize_cli_command(cmd);
             let (_, base_tokens) = split_leading_env_assignments(tokens);
+            let base_tokens = match base_tokens.as_slice() {
+                [first, rest @ ..] if first == "&" => rest,
+                words => words,
+            };
             let first = base_tokens.first()?;
             let base = first
                 .rsplit(['/', '\\'])
@@ -949,6 +965,10 @@ pub(crate) fn account_wrapper_from_ghostex_account(
                 return None;
             }
             let slot = base_tokens.get(2)?.trim();
+            require_session = family == "claude"
+                && base_tokens
+                    .get(3)
+                    .is_some_and(|word| word == "--no-share-history");
             is_valid_account_wrapper_slot(slot).then(|| slot.to_string())
         });
     let slot = slot_from_cmd.or_else(|| {
@@ -960,7 +980,11 @@ pub(crate) fn account_wrapper_from_ghostex_account(
             .map(str::to_string)
     })?;
     let bin = resolve_account_wrapper_executable(family)?;
-    Some(AcpAccountWrapper { bin, slot })
+    Some(AcpAccountWrapper {
+        bin,
+        slot,
+        require_session,
+    })
 }
 
 fn is_safe_model_or_effort_token(value: &str) -> bool {
@@ -1334,6 +1358,7 @@ pub fn build_acp_server_argv(
             Some(AcpAccountWrapper {
                 bin,
                 slot: w.slot.clone(),
+                require_session: w.require_session,
             })
         });
 
@@ -1376,7 +1401,11 @@ pub fn build_acp_server_argv(
         }
         let mut args = vec!["run".to_string(), wrapper.slot];
         if spec.family == "claude" {
-            args.push("--share-history".to_string());
+            args.extend(
+                crate::accounts::launch::claude_history_flags(wrapper.require_session)
+                    .iter()
+                    .map(|flag| flag.to_string()),
+            );
         }
         args.push("--".to_string());
         args.extend(acp_args.iter().map(|s| (*s).to_string()));
@@ -1737,6 +1766,7 @@ pub fn build_cli_switch_argv_with_options(
             Some(AcpAccountWrapper {
                 bin,
                 slot: w.slot.clone(),
+                require_session: w.require_session,
             })
         });
 
@@ -2157,7 +2187,11 @@ pub fn build_cli_switch_argv_with_options(
     if let Some(wrapper) = wrapper {
         let mut args = vec!["run".to_string(), wrapper.slot];
         if spec.family == "claude" {
-            args.push("--share-history".to_string());
+            args.extend(
+                crate::accounts::launch::claude_history_flags(wrapper.require_session)
+                    .iter()
+                    .map(|flag| flag.to_string()),
+            );
         }
         if !inner_args.is_empty() {
             args.push("--".to_string());
@@ -2181,6 +2215,34 @@ pub fn build_cli_switch_argv_with_options(
 #[cfg(test)]
 mod claude_conversation_tests {
     use super::*;
+
+    #[test]
+    fn a_private_claude_wrapper_keeps_its_profile_on_a_terminal_switch() {
+        let command = "cswap run 2 --no-share-history --require-session --";
+        assert_eq!(
+            account_wrapper_width("claude", &tokenize_cli_command(command)),
+            6
+        );
+        let profile = AcpLaunchProfile {
+            account_wrapper: account_wrapper_from_ghostex_account("claude", None, Some(command)),
+            ..Default::default()
+        };
+        let (_, _, args) = build_cli_switch_argv_with_options(
+            spec_for_family("claude").unwrap(),
+            None,
+            None,
+            crate::acp::AcpApprovalLevel::Ask,
+            false,
+            &profile,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            &args[..4],
+            ["run", "2", "--no-share-history", "--require-session"]
+        );
+    }
 
     fn switch_args(id: &str) -> Vec<String> {
         build_cli_switch_argv_with_options(
