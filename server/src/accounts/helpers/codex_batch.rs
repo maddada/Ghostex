@@ -30,20 +30,18 @@ fn discover_with(
         let Some(mut account) = discover_row(home, Provider::Codex, row, false) else {
             continue;
         };
-        if account.status == "ready" {
+        let key = if account.status == "ready" {
             account.usage_error = Some(message("unavailable"));
-            if let Some(key) = row["usageKey"].as_str().filter(|key| !key.is_empty()) {
-                // Do not attribute one reading to two different owners of a repeated slot.
-                selected
-                    .entry(account.selector.clone())
-                    .and_modify(|key| *key = None)
-                    .or_insert(Some(key));
-            }
-        }
+            row["usageKey"].as_str().filter(|key| !key.is_empty())
+        } else {
+            None
+        };
+        // A repeated slot is ambiguous even if only one row has a usable key.
+        selected
+            .entry(account.selector.clone())
+            .and_modify(|key| *key = None)
+            .or_insert(key);
         accounts.push(account);
-    }
-    if selected.is_empty() {
-        return accounts;
     }
     // xswap 0.3.10 stops starting requests after 32 seconds. Four workers
     // can each start four 10-second reads by then. Separate larger groups
@@ -53,9 +51,12 @@ fn discover_with(
         .iter_mut()
         .filter_map(|account| {
             let key = selected.remove(&account.selector)??;
-            (account.status == "ready").then_some((account, key))
+            Some((account, key))
         })
         .collect();
+    if ready.is_empty() {
+        return accounts;
+    }
     if ready.len() <= GROUP {
         read_group(&mut ready, &fetch);
     } else {
@@ -169,11 +170,31 @@ mod tests {
         seen.sort_unstable();
         assert_eq!(seen, (1..=20).collect::<Vec<_>>());
         assert_eq!(result.len(), 20);
-        let repeated = [rows[0].clone(), rows[0].clone()];
+    }
+
+    #[test]
+    fn repeated_slots_never_start_an_empty_or_ambiguous_batch() {
+        let row = json!({"number":1,"accountId":"shared","userId":"a","usageKey":"owner-a","loginStatus":"present"});
+        let repeated = [row.clone(), row.clone()];
         let ambiguous = discover_with(Path::new("stand-in"), &repeated, |_| {
             panic!("ambiguous slot")
         });
         assert!(ambiguous.iter().all(|row| row.usage_error.is_some()));
+
+        let mut missing_key = row.clone();
+        missing_key["usageKey"] = Value::Null;
+        let mut other = row.clone();
+        other["number"] = json!(2);
+        other["usageKey"] = json!("owner-b");
+        other["userId"] = json!("b");
+        let mixed = discover_with(Path::new("stand-in"), &[row, missing_key, other], |input| {
+            assert_eq!(
+                serde_json::from_slice::<Value>(&input).unwrap(),
+                json!({"2":"owner-b"})
+            );
+            Ok(json!({"accounts":[{"number":2,"usageKey":"owner-b","error":"limited"}]}))
+        });
+        assert_eq!(mixed[2].usage_error, Some(message("limited")));
     }
 
     #[test]
