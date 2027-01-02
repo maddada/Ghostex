@@ -338,6 +338,17 @@ pub(crate) fn page_answered(gxserver_state_dir: &Path, id: &str) -> bool {
     super::gone::record_or_note(gxserver_state_dir, id).is_some_and(|record| answered_in(&record))
 }
 
+/// Whether the page still stands in the user's Inbox: one with questions until it is answered, one
+/// that asks nothing until it is marked Seen (which also sets `answeredAt`).
+pub(crate) fn page_waits(gxserver_state_dir: &Path, id: &str) -> bool {
+    super::store::read_record_shared(gxserver_state_dir, id).is_some_and(|record| {
+        !answered_in(&record)
+            && record.get("retiredAt").is_none()
+            && (record["awaitsSeen"] == true
+                || !stored_page_tags(gxserver_state_dir, id).is_empty())
+    })
+}
+
 /// [`page_answered`] of a record already read.
 pub(crate) fn answered_in(record: &serde_json::Value) -> bool {
     record.get("answeredAt").is_some_and(|at| !at.is_null())

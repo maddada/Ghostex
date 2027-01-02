@@ -398,6 +398,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "30fab31a0906c4e2",
         changes: "- Never split a question between a Live page and a separate `needs-you add` or `item ask` card. Update the page with `--replaces` if needed. `ghostex show` keeps pictures, drawings, explained choices and extra text with the question on a Live page. Only a bare question with 2–4 short choices becomes buttons. Ask once.",
     },
+    CoordinatorRelease {
+        version: "2.66",
+        instructions: "282fcf26b30cf2e8",
+        changes: "- **An old Live page in Pings:** when the user asks for a page they already had, link it in the `--detail` of a `needs-you add` card without choices. The card says the answer and gets an Open Live page button. Stop putting the link in the chat. A card with choices still never links a page.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

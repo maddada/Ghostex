@@ -488,6 +488,11 @@ pub(crate) fn handle_needs_you_request_with_window(
                 screen_target: resolved_window,
             }
             .checked()?;
+            if let Some(refusal) =
+                crate::coordinators::waiting_page_refusal(&state.paths.root_dir, &new.detail)
+            {
+                return Err(bad(refusal));
+            }
             add_checked(state, db, repository, &key, thread, new)
         }
         "status" => {

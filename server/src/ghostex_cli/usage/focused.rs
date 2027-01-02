@@ -1127,6 +1127,8 @@ refused until --detail holds a ``` block, a link or `code`, or --command is set.
 Keep the question, pictures, explained choices and extra text on one Live page.
 Never ask separately with needs-you add or item ask. If the pictures are already on a page,
 add the question there with `ghostex show --replaces <page-id> <page.json>`.
+Only to show the user a page they already had, link it in --detail of a to-do without choices
+(`[Open Live page](<page url>)` on a line of its own): its card gets a button that opens the page.
 For a short standalone decision, --answer (repeated) puts each choice on its own button instead of a single
 Done ("Keep jump", "No jump"; "Works", "Something's off"), and --recommended "<label>" stars the
 one you recommend. Use --answer-detail "<label>=<short hint>" (repeatable, up to 200 characters)

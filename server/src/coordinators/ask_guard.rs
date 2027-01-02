@@ -12,6 +12,8 @@
 //! server/src/ghostex_cli/visual.rs (`report_question_form`),
 //! server/src/coordinators/playbook.md ("Asking the user").
 
+use std::path::Path;
+
 use super::user_handoff::unquoted;
 use super::work::{parse_answers, WorkAsk, WorkItem};
 
@@ -241,19 +243,28 @@ fn explicit_live_page_pointer_phrase(text: &str) -> Option<String> {
 
 /// A Live page link in any field, even in a block offered for copying.
 fn links_live_page(text: &str) -> bool {
-    text.to_ascii_lowercase()
+    live_page_ids(text).next().is_some()
+}
+
+/// The ids of the Live pages `text` links.
+fn live_page_ids(text: &str) -> impl Iterator<Item = String> {
+    let text = text.to_ascii_lowercase();
+    let ids: Vec<String> = text
         .split("/visual/")
         .skip(1)
-        .any(|tail| {
+        .filter_map(|tail| {
             let id_len = tail.bytes().take_while(u8::is_ascii_hexdigit).count();
             let suffix = &tail.as_bytes()[id_len..];
             // Ignore file extensions, but allow sentence punctuation after a page link.
-            (16..=64).contains(&id_len)
+            ((16..=64).contains(&id_len)
                 && !matches!(suffix, [b'.', next, ..] if next.is_ascii_alphanumeric())
                 && suffix
                     .first()
-                    .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-'))
+                    .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-')))
+            .then(|| tail[..id_len].to_string())
         })
+        .collect();
+    ids.into_iter()
 }
 
 /// Refuses a `needs-you add` ping (including worker threads) that points at a Ghostex Live page
@@ -270,12 +281,29 @@ fn links_live_page(text: &str) -> bool {
 ///
 /// CDXC:Coordinators 2027-01-02 DECISION:
 /// User (Q4323): "JUST SEND ME A LIFE PAGE". Keep pictures, explanations, the question and its choices on one Live page. A separate question must not point there from any field.
+/// A card that asks nothing may link one: [`shows_live_page`].
 pub(crate) fn live_page_pointer_refusal<'a>(
     fields: impl IntoIterator<Item = &'a str>,
 ) -> Option<String> {
     fields
         .into_iter()
         .find_map(|text| pointer_refusal(text, explicit_live_page_pointer_phrase))
+}
+
+/// Whether a card only shows the user a Live page: it asks nothing and links the page in its
+/// detail, where the apps make the Open Live page button of it.
+///
+/// CDXC:Coordinators 2027-01-02 DECISION:
+/// User, after asking for an old page in Pings and getting its link in the chat, because every card with a Live page link was refused: "just want coordinator to be able to mention live page in the inbox", then, of a question card that linked its own page: "yes allow a card to link to a live page but 100% not how you just did this!!". So a card with choices, or one answered in words, still never links a page ([`live_page_pointer_refusal`]), and neither does any card while the page itself waits in the Inbox ([`waiting_page_refusal`]).
+pub(crate) fn shows_live_page(detail: &str, asks: bool) -> bool {
+    !asks && links_live_page(detail)
+}
+
+/// Refuses a card that links a Live page the user still has in the Inbox, to answer or to look at.
+pub(crate) fn waiting_page_refusal(gxserver_state_dir: &Path, detail: &str) -> Option<String> {
+    live_page_ids(detail)
+        .any(|id| crate::visual_pages::page_waits(gxserver_state_dir, &id))
+        .then(|| "That Live page already waits in the user's Inbox, so a card about it would be a second one. Add nothing: say in one short line that it is there. Something new to ask or say goes on the page itself with `ghostex show --replaces <page-id> <page.json>`.".to_string())
 }
 
 /// "Look at a Live page" directs the reader elsewhere only as an instruction.
@@ -306,7 +334,7 @@ fn directs_to_live_page(text: &str) -> bool {
 
 fn pointer_refusal(text: &str, phrase: fn(&str) -> Option<String>) -> Option<String> {
     if links_live_page(text) || phrase(text).is_some() || directs_to_live_page(text) {
-        return Some("Do not send a separate question pointing to a Live page or form. Put the question, choices, pictures and explanations together on one Live page with `ghostex show`. If the page already exists, update it with `--replaces`.".to_string());
+        return Some("Do not send a separate question pointing to a Live page or form. Put the question, choices, pictures and explanations together on one Live page with `ghostex show`. If the page already exists, update it with `--replaces`. Only to show the user a page they already had: `ghostex needs-you add` without choices, with the page's link in --detail.".to_string());
     }
     None
 }

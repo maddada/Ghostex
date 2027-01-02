@@ -163,7 +163,7 @@ pub(crate) use publish::{
 };
 pub(crate) use question_numbers::{number_opened_page, number_stored_page};
 pub(crate) use questions::{
-    page_answered, page_overview, page_question_counts, page_questions, page_title,
+    page_answered, page_overview, page_question_counts, page_questions, page_title, page_waits,
     stored_page_tags, written_questions, PageQuestion,
 };
 #[cfg(test)]

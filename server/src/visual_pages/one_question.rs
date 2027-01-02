@@ -636,6 +636,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_card_that_asks_nothing_may_show_a_page() {
+        let link = "From real use.\n\n[Open Live page](http://127.0.0.1:58900/visual/0123456789abcdef0123456789abcdef)";
+        let card = || NewItem {
+            title: "Agent 37 is cheaper than Instabox".into(),
+            detail: link.into(),
+            ..NewItem::default()
+        };
+        assert!(card().checked().is_ok());
+        let answers = vec!["Keep it".into(), "Drop it".into()];
+        assert!(NewItem { answers, ..card() }.checked().is_err());
+        assert!(NewItem {
+            free_text: true,
+            ..card()
+        }
+        .checked()
+        .is_err());
+    }
+
+    #[test]
     fn a_separate_card_cannot_send_the_reader_to_a_page_for_pictures() {
         let url = "http://127.0.0.1:58900/visual/0123456789abcdef0123456789abcdef";
         let ask = || NewItem {
