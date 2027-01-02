@@ -109,6 +109,7 @@ mod space_tint;
 pub(crate) mod state;
 pub(crate) mod status;
 pub(crate) mod status_tooltips;
+mod sticky;
 pub(crate) mod threads;
 mod unsend_card;
 // The Unified store builds the Project sidebar's "N older threads" row for its cards (gx_store/unified_sidebar.rs).
