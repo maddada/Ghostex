@@ -1,7 +1,6 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Stdio,
 };
 
 use anyhow::{bail, Context, Result};
@@ -80,15 +79,21 @@ fn run_genkey(binary_path: &Path, key_file: &Path, region_arg: &str) -> Result<O
             .with_context(|| "create the tailcat state directory".to_string())?;
         set_dir_mode_0700(parent)?;
     }
-    let output = crate::platform::process::background_command(binary_path)
+    let mut command = crate::platform::process::background_command(binary_path);
+    command
         .arg("genkey")
         .arg(format!("--key={}", key_file.display()))
-        .arg(region_arg)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .with_context(|| "run tailcat genkey")?;
+        .arg(region_arg);
+    let output = crate::platform::process::run_bounded(
+        command,
+        crate::platform::process::RunLimits {
+            timeout: std::time::Duration::from_secs(30),
+            stdin: None,
+            stdout: crate::platform::process::Keep::Head(64 * 1024),
+            stderr: crate::platform::process::Keep::Head(64 * 1024),
+        },
+    )
+    .map_err(|error| anyhow::anyhow!("tailcat genkey did not finish: {error:?}"))?;
     if !output.status.success() {
         bail!(
             "tailcat genkey exited with {}: {}",

@@ -97,18 +97,18 @@ impl Reader {
 }
 
 fn run(program: &str, args: &[&str]) -> Option<String> {
-    let mut command = std::process::Command::new(program);
-    command
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW
-        command.creation_flags(0x0800_0000);
-    }
-    let output = command.output().ok()?;
+    let mut command = crate::platform::process::background_command(program);
+    command.args(args);
+    let output = crate::platform::process::run_bounded(
+        command,
+        crate::platform::process::RunLimits {
+            timeout: Duration::from_secs(5),
+            stdin: None,
+            stdout: crate::platform::process::Keep::Head(1024 * 1024),
+            stderr: crate::platform::process::Keep::Head(0),
+        },
+    )
+    .ok()?;
     output
         .status
         .success()
