@@ -1,5 +1,5 @@
 //! A queued message's popup: the to-do panel's floating window (dock_ask_modal.rs), opened by a
-//! click on the message's row in the queue above the chat box (queue.rs), showing the whole
+//! click on the message's row in the queue (queue.rs), showing the whole
 //! message and its pictures as the chat box's own tiles, or the suggestions of an entry of them, and
 //! the row's own buttons in the foot.
 //! The decision is on `ghostex_gx_chat_core::composer::queue::queue_row_pictures`.

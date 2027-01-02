@@ -410,8 +410,9 @@ pub(crate) struct NativeChatView {
     /// Redraws the view when an app modal opens or closes over the window (`AppModalOverChat`).
     _app_modal_subscription: Subscription,
     pub(crate) send_hold_task: Option<gpui::Task<()>>,
-    /// The queue's rows are shown while there are enough of them to fold (queue.rs `queue_folds`).
-    pub(crate) queue_open: bool,
+    /// The queue's button stands on the next message's line, in a box without its row of pills
+    /// (queue.rs `render_next_queued`).
+    pub(super) queue_pill_in_line: bool,
     pub(crate) send_hold_fired: bool,
     pub(crate) stop_cooldown_task: Option<gpui::Task<()>>,
     /// How far the status line under the composer is scrolled sideways (context_meter.rs).
@@ -1165,7 +1166,7 @@ impl NativeChatView {
                     cx.notify()
                 }),
             send_hold_task: None,
-            queue_open: false,
+            queue_pill_in_line: false,
             send_hold_fired: false,
             stop_cooldown_task: None,
             composer_measurements: None,

@@ -30,6 +30,7 @@ use super::picker_menus::{QUICK_ACCESS_PICKERS, project_select, tag_select, view
 use super::preview::{preview_width, quick_access_preview, stand_at_found};
 use super::rows::{RowCallbacks, quick_access_row};
 use crate::app::window::native_modal_kit::MODAL_UI_FONT;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListScrollEvent, ListState,
@@ -61,7 +62,8 @@ enum QuickAccessListItem {
     Note(usize),
 }
 
-pub(crate) type QuickAccessHost = Rc<dyn Fn(serde_json::Value, &mut App)>;
+pub(crate) type QuickAccessHost =
+    Rc<dyn Fn((Option<(usize, String)>, serde_json::Value), &mut App)>;
 
 /// A scroller aims with the place its last frame had, so one that was just added, or that widened,
 /// is aimed once more after it was laid out.
@@ -69,10 +71,17 @@ const PREVIEW_SETTLE_FRAMES: u8 = 2;
 
 pub(crate) struct GpuiQuickAccessWindow {
     host: QuickAccessHost,
+    opening: usize,
+    pub(crate) id_hits: Arc<std::collections::BTreeSet<String>>,
     pub(crate) snapshot: Option<Arc<QuickAccessSnapshot>>,
     pub(super) search: Entity<InputState>,
     pub(super) query: String,
     applied_query_revision: u64,
+    pressed_selection: Option<String>,
+    scrolling: bool,
+    gesture_active: bool,
+    scroll_epoch: u64,
+    pending_results: Option<QuickAccessSnapshot>,
     hovered: Option<String>,
     /// Counts the `select` commands this window sent, so a snapshot built before the newest one is recognisable.
     selection_seq: u64,
@@ -138,6 +147,9 @@ impl GpuiQuickAccessWindow {
                         return;
                     }
                     this.query = value.clone();
+                    this.pending_results = None;
+                    this.scrolling = false;
+                    this.gesture_active = false;
                     this.row_chosen = false;
                     this.typed_pointer = window.mouse_position();
                     this.post(json!({ "type": "query", "query": value }), cx);
@@ -194,10 +206,17 @@ impl GpuiQuickAccessWindow {
         ));
         Self {
             host,
+            opening: 0,
+            id_hits: Default::default(),
             snapshot: None,
             search,
             query: String::new(),
             applied_query_revision: 0,
+            pressed_selection: None,
+            scrolling: false,
+            gesture_active: false,
+            scroll_epoch: 0,
+            pending_results: None,
             hovered: None,
             selection_seq: 0,
             list: list_state,
@@ -238,7 +257,31 @@ impl GpuiQuickAccessWindow {
     }
 
     pub(crate) fn post(&self, command: serde_json::Value, cx: &mut App) {
-        (self.host)(command, cx);
+        let target = match command["type"].as_str() {
+            Some("preview") => self.snapshot.as_ref().map(|s| s.selected_key.as_str()),
+            Some("menuItem") => self
+                .context_menu
+                .as_ref()
+                .and_then(|menu| menu.target.as_deref()),
+            _ => command["key"].as_str(),
+        };
+        let origin = target
+            .filter(|key| self.id_hits.contains(*key))
+            .map(|key| (self.opening, key.to_owned()));
+        (self.host)((origin, command), cx);
+    }
+
+    pub(crate) fn begin_opening(&mut self, opening: usize) {
+        if self.opening != opening {
+            self.opening = opening;
+            self.menu_request = None;
+            self.context_menu = None;
+            self.pending_results = None;
+            self.pressed_selection = None;
+            self.gesture_active = false;
+            self.scrolling = false;
+            self.scroll_epoch += 1;
+        }
     }
 
     pub(crate) fn tab(&self) -> QuickAccessTabId {
@@ -248,12 +291,100 @@ impl GpuiQuickAccessWindow {
             .unwrap_or_default()
     }
 
+    fn searching_ids(&self) -> bool {
+        matches!(
+            self.tab(),
+            QuickAccessTabId::All | QuickAccessTabId::RecentSessions
+        ) && !self.query.is_empty()
+            && crate::shared_settings::shared_sidebar_settings_snapshot()
+                .object()
+                .get("showShortSessionIds")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            && ghostex_gx_core::text_search::raw_terms(&self.query)
+                .iter()
+                .any(|w| ghostex_gx_core::SessionKey::short_id_word(w).is_some())
+    }
+
+    // A stationary finger is not a release. At lift give momentum the next frame to
+    // take over; the next event invalidates the previous release, including a new swipe.
+    fn scroll_input(
+        &mut self,
+        event: &gpui::ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(not(ghostex_web))]
+        let phases = crate::cef::current_scroll_wheel_phases();
+        #[cfg(ghostex_web)]
+        let phases: Option<(u32, u32)> = None;
+        let end = match phases {
+            Some((0, 0)) => true,
+            Some((finger, momentum)) => {
+                let phase = if momentum != 0 { momentum } else { finger };
+                phase & (8 | 16) != 0
+            }
+            None => match event.touch_phase {
+                gpui::TouchPhase::Started => false,
+                gpui::TouchPhase::Ended => true,
+                // Multiple unphased steps can arrive before the first release frame.
+                _ => !self.gesture_active,
+            },
+        };
+        self.scroll_epoch += 1;
+        self.gesture_active = !end;
+        self.scrolling = true;
+        if end {
+            let epoch = self.scroll_epoch;
+            let view = cx.weak_entity();
+            window.on_next_frame(move |window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if this.scroll_epoch == epoch {
+                        this.scrolling = false;
+                        this.release_results(window, cx);
+                    }
+                });
+            });
+            window.request_animation_frame();
+        }
+    }
+
+    fn release_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pressed_selection.is_none() && !self.scrolling {
+            // The switch can turn off before the controller publishes its new rows.
+            if let Some(snapshot) = self.pending_results.take()
+                && self.searching_ids()
+            {
+                self.apply_snapshot(snapshot, window, cx);
+            }
+        }
+    }
+
+    fn target_available(&self, key: &str) -> bool {
+        self.pending_results.as_ref().is_none_or(|next| {
+            next.rows()
+                .any(|row| row.key() == key && row.is_activatable())
+        })
+    }
+
     pub(crate) fn apply_snapshot(
         &mut self,
         snapshot: QuickAccessSnapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if (self.pressed_selection.is_some() || self.scrolling)
+            && self.searching_ids()
+            && self.query == snapshot.query
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.query == snapshot.query && s.tab == snapshot.tab)
+        {
+            self.pending_results = Some(snapshot);
+            return;
+        }
+        self.pending_results = None;
         if snapshot.query_revision != self.applied_query_revision {
             self.applied_query_revision = snapshot.query_revision;
             self.query = snapshot.query.clone();
@@ -459,7 +590,9 @@ impl GpuiQuickAccessWindow {
     fn row_callbacks(&self) -> RowCallbacks<Self> {
         RowCallbacks {
             on_activate: Rc::new(|this: &mut Self, key, _window, cx| {
-                this.post(json!({ "type": "activate", "key": key }), cx);
+                if this.target_available(&key) {
+                    this.post(json!({ "type": "activate", "key": key }), cx);
+                }
             }),
             on_hover: Rc::new(|this: &mut Self, key, window, cx| {
                 this.row_chosen |= window.mouse_position() != this.typed_pointer;
@@ -805,7 +938,7 @@ impl GpuiQuickAccessWindow {
                     .filter(|row| row.is_activatable())
                     .map(|row| row.key().to_string())
             });
-        let Some(key) = selected else {
+        let Some(key) = selected.filter(|key| self.target_available(key)) else {
             return false;
         };
         self.post(
@@ -907,7 +1040,7 @@ impl Render for GpuiQuickAccessWindow {
             .unwrap_or_default();
         let actions_open = self.actions_panel_open();
         div()
-            .id("quick-access-window")
+            .id(("quick-access-window", self.opening))
             .size_full()
             .overflow_hidden()
             .bg(hsla(p.window))
@@ -916,6 +1049,22 @@ impl Render for GpuiQuickAccessWindow {
             .line_height(px(18.0))
             .text_color(hsla(p.item))
             .track_focus(&self.focus_handle)
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| {
+                this.pressed_selection = this.searching_ids().then(|| this.selected_key());
+            }))
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|_, _, window, cx| {
+                let view = cx.weak_entity();
+                window.defer(cx, move |window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.pressed_selection = None;
+                        this.release_results(window, cx);
+                    });
+                });
+            }))
+            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| {
+                this.pressed_selection = None;
+                this.release_results(window, cx);
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.handle_key(event, window, cx);
             }))
@@ -980,7 +1129,9 @@ impl Render for GpuiQuickAccessWindow {
                             }
                         },
                         |this: &mut Self, _window, cx| {
-                            this.activate_selected(false, cx);
+                            if this.pressed_selection.as_ref().is_none_or(|key| *key == this.selected_key()) {
+                                this.activate_selected(false, cx);
+                            }
                         },
                         |this: &mut Self, window, cx| {
                             this.open_actions_panel(window, cx);
@@ -1271,6 +1422,7 @@ impl GpuiQuickAccessWindow {
     ) -> AnyElement {
         let p = *p;
         let callbacks = self.row_callbacks();
+        let view = cx.entity();
         let rows_list = list(
             self.list.clone(),
             cx.processor(move |this, index, _window, cx| {
@@ -1293,6 +1445,28 @@ impl GpuiQuickAccessWindow {
             .min_h_0()
             .w_full()
             .child(rows_list)
+            .when(self.searching_ids() || self.scrolling, |area| {
+                area.child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            window.on_mouse_event(
+                                move |event: &gpui::ScrollEvent, phase, window, cx| {
+                                    if phase == gpui::DispatchPhase::Capture {
+                                        view.update(cx, |this, cx| {
+                                            if this.scrolling || bounds.contains(&event.position) {
+                                                this.scroll_input(event, window, cx);
+                                            }
+                                        });
+                                    }
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .child(
                 crate::app::window::native_modal_kit::app_vertical_scrollbar(&self.list)
                     .id("quick-access-list-scrollbar"),

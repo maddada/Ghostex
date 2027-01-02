@@ -241,7 +241,10 @@ impl GhostexGpuiApp {
     ///
     /// The column has the pointer itself, and is there to be pressed (native_sidebar/narrow_column.rs).
     pub(crate) fn floating_reveal_edge_strip_visible(&self) -> bool {
-        self.sidebar_layout_collapsed() && !self.sidebar_closes_to_column()
+        self.sidebar_layout_collapsed()
+            && !self.sidebar_closes_to_column()
+            // A dialog drawn in the window covers its edge too.
+            && self.in_window_modal.is_none()
     }
 
     /// Where the strip starts: the window's left edge, or right of the rail when it shows.
@@ -308,6 +311,14 @@ impl GhostexGpuiApp {
         };
         self.update_floating_reveal(true, false, cx);
         self.schedule_floating_reveal_focus(cx);
+    }
+
+    /// After a click on a row. One that is kept until its computer is connected has nothing to show
+    /// yet (app/row_wait.rs reveals it then).
+    pub(crate) fn reveal_opened_session(&mut self, row_id: &str, cx: &mut gpui::Context<Self>) {
+        if self.row_waiting_for_its_computer() != Some(row_id) {
+            self.reveal_floating_sessions(cx);
+        }
     }
 
     /// What is folded away and could float back.

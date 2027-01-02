@@ -1370,7 +1370,11 @@ pub(crate) fn max_work_item_number(
         .unwrap_or(0);
     let archived = super::work_requests::max_archived_item_number(db, key);
     let floor = read_work_number_floor(db, key);
-    Ok(work.max(board).max(archived).max(floor))
+    let noted = super::active_pipeline::outcome_numbers(db, key)?
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    Ok(work.max(board).max(archived).max(floor).max(noted))
 }
 
 pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64, DomainStateError> {
@@ -3015,7 +3019,7 @@ fn overdue_wait(item: &WorkItem, now: DateTime<Utc>) -> Option<(i64, String)> {
 
 /// An `--until` that is a date or time strictly ahead of today/now: the wait is expected later,
 /// not forgotten. Today counts as due (`until_due_days == Some(0)`), never ahead.
-fn until_ahead(until: &str, now: DateTime<Utc>) -> bool {
+pub(super) fn until_ahead(until: &str, now: DateTime<Utc>) -> bool {
     is_valid_until(until) && until_due_days(until, now).is_none()
 }
 

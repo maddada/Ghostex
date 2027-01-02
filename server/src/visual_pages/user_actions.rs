@@ -426,6 +426,8 @@ pub(crate) struct PageTargetInfo {
     /// Plain-language line for the note box header (no internal IDs).
     pub(crate) hint: String,
     pub(crate) computer_name: Option<String>,
+    /// The chat's logo on the page (`chat_logo`); null where nobody can say which agent it is.
+    pub(crate) logo: Value,
     pub(crate) can_ask_for_changes: bool,
     pub(crate) is_thread_direct: bool,
     pub(crate) is_lead: bool,
@@ -439,6 +441,7 @@ impl PageTargetInfo {
             "state": self.state,
             "hint": self.hint,
             "computerName": self.computer_name,
+            "logo": self.logo,
             "canAskForChanges": self.can_ask_for_changes,
         })
     }
@@ -453,6 +456,7 @@ impl PageTargetInfo {
             state: "closed".to_string(),
             hint: "The original chat is closed.".to_string(),
             computer_name: None,
+            logo: Value::Null,
             can_ask_for_changes: false,
             is_thread_direct: false,
             is_lead: false,
@@ -508,6 +512,44 @@ fn session_title(session: &Value) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or("the agent")
         .to_string()
+}
+
+/// How a page draws the chat's logo: the artwork as a mask, and the agent's own colour. White
+/// artwork takes the page's text colour instead (`color` null), as in the chat. A coordinator has
+/// the crown, and an agent without artwork the robot's face.
+fn chat_logo(
+    db: &rusqlite::Connection,
+    repo: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+) -> Value {
+    use ghostex_gx_core::{colored_agent_logo, encode_uri_component};
+    let coordinator = crate::coordinators::read_coordinator(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some();
+    if coordinator {
+        let crown =
+            include_str!("../../../apps/desktop/assets/titlebar/coordinator-crown-points.svg");
+        let url = format!("data:image/svg+xml,{}", encode_uri_component(crown.trim()));
+        return json!({ "url": url, "color": null });
+    }
+    let project = repo.get_project(project_id).ok().flatten();
+    let icon = crate::presentation::session_agent_icon(project.as_ref(), session)
+        .filter(|icon| colored_agent_logo(icon).is_some())
+        .unwrap_or_else(|| "acp".to_string());
+    agent_logo(&icon)
+}
+
+/// The logo of the agent with this artwork id; null without artwork.
+pub(super) fn agent_logo(icon: &str) -> Value {
+    use ghostex_gx_core::{agent_logo_color, colored_agent_logo};
+    let Some(url) = colored_agent_logo(icon) else {
+        return Value::Null;
+    };
+    let color = agent_logo_color(icon).filter(|color| !matches!(*color, "#ffffff" | "#edecec"));
+    json!({ "url": url, "color": color })
 }
 
 fn local_session_hint(title: &str, state: &str) -> String {
@@ -576,6 +618,7 @@ pub(crate) fn resolve_page_target(
             state,
             hint,
             computer_name: Some(comp_name),
+            logo: Value::Null,
             can_ask_for_changes: true,
             is_thread_direct: false,
             is_lead: false,
@@ -614,6 +657,7 @@ pub(crate) fn resolve_page_target(
             let title = session_title(&session);
             let live = session_live_state(&session);
             let hint = local_session_hint(&title, live);
+            let logo = chat_logo(db, &repo, &project_id, &session_id, &session);
             return Some(PageTargetInfo {
                 server_id: local_server_id.to_string(),
                 project_id,
@@ -622,6 +666,7 @@ pub(crate) fn resolve_page_target(
                 state: live.to_string(),
                 hint,
                 computer_name: None,
+                logo,
                 can_ask_for_changes: true,
                 is_thread_direct: is_worker_page && parent_coordinator.is_some(),
                 is_lead: lead_link.is_some() && thread_record.is_none(),
@@ -636,6 +681,7 @@ pub(crate) fn resolve_page_target(
         if let Ok(Some(coord_session)) = repo.get_session(&coord_p, &coord_s) {
             if crate::work_mode::cleaned_thread_wake_refusal(&coord_session).is_none() {
                 let title = session_title(&coord_session);
+                let logo = chat_logo(db, &repo, &coord_p, &coord_s, &coord_session);
                 return Some(PageTargetInfo {
                     server_id: local_server_id.to_string(),
                     project_id: coord_p,
@@ -644,6 +690,7 @@ pub(crate) fn resolve_page_target(
                     state: "coordinator_fallback".to_string(),
                     hint: format!("goes to {title}, which picks this thread up again"),
                     computer_name: None,
+                    logo,
                     can_ask_for_changes: true,
                     is_thread_direct: false,
                     is_lead: false,

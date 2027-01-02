@@ -36,6 +36,8 @@ const FRESH_ROLLOUT: Duration = Duration::from_secs(20);
 const MAX_READ: u64 = 4 * 1024 * 1024;
 const BASELINE_READ: u64 = 256 * 1024;
 const CODEX_FAMILY: &str = "codex";
+/// The observer still sends Stop for a completed turn, but a failed retry leaves its error open.
+pub(crate) const CODEX_TURN_FAILED_PARAM: &str = "codexTurnFailed";
 
 fn is_codex_session(session: &Value) -> bool {
     crate::session_chat_composer::session_chat_composer_agent_id(session).as_deref()
@@ -325,6 +327,12 @@ impl CodexObserver {
                             "reason"
                         },
                         json!(detail),
+                    );
+                }
+                if name == "Stop" && !value["payload"]["error"].is_null() {
+                    event = event.with(
+                        super::agent_drive::HOOK_PARAMS,
+                        json!({ CODEX_TURN_FAILED_PARAM: true }),
                     );
                 }
                 events.push(event);

@@ -461,11 +461,22 @@ pub(crate) const GPUI_REMOTE_GXSERVER_TUNNEL_PORT_MAX: u16 = 58_999;
 pub(crate) const GPUI_REMOTE_GXSERVER_TUNNEL_ATTEMPTS: usize = 8;
 pub(crate) const GPUI_REMOTE_GXSERVER_PARAMS_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_ATTEMPTS: usize = 4;
+// How a tunnel waits for a gxserver that went away behind it: a restart takes a second or two,
+// after three the app starts it (as its connect did after four), and after the patience the link
+// counts as lost.
+pub(crate) const GPUI_REMOTE_GXSERVER_RETURN_SAID_AFTER: Duration = Duration::from_secs(3);
+pub(crate) const GPUI_REMOTE_GXSERVER_RETURN_PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const GPUI_REMOTE_GXSERVER_RETURN_FIRST_PAUSE: Duration = Duration::from_millis(50);
+pub(crate) const GPUI_REMOTE_GXSERVER_RETURN_LONGEST_PAUSE: Duration = Duration::from_millis(250);
 pub(crate) const GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_FRAME_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_HANDSHAKE_TIMEOUT: Duration =
     Duration::from_secs(8);
 pub(crate) const GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_READ_TIMEOUT: Duration =
     Duration::from_millis(900);
+// How often a quiet tunnel is asked for a sign of life, in place of the keepalive ssh sends when
+// nothing was heard for as long, and how long it may take before another is opened beside it.
+pub(crate) const GPUI_REMOTE_GXSERVER_PULSE_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const GPUI_REMOTE_GXSERVER_PULSE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const GPUI_REMOTE_GXSERVER_PRESENTATION_HEALTH_INTERVAL: Duration =
     Duration::from_secs(15);
 pub(crate) const GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_RECONNECT_DELAY: Duration =

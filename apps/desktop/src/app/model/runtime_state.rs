@@ -132,6 +132,10 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     /// The way back for the machine's agents to reach this computer (helpers/remote/reverse_tunnel.rs),
     /// opened after connecting (remote_conn/connected_computers.rs).
     pub(crate) reverse_tunnel: Option<crate::app::helpers::GpuiRemoteReverseTunnel>,
+    /// Nothing comes through the tunnel at the moment (remote_conn/beside.rs).
+    pub(crate) silent: bool,
+    /// The addresses of the tunnels this one replaced, leading here (helpers/remote/kept_port.rs).
+    pub(crate) kept_ports: Option<crate::app::helpers::remote::kept_port::GpuiRemoteKeptPorts>,
     /// Process-wide reservation of `local_port`, kept after `child`/`forward` so drop releases the
     /// port only after the tunnel listener is gone.
     pub(crate) port_guard: Option<crate::app::helpers::GpuiRemoteTunnelPortGuard>,
@@ -154,6 +158,7 @@ impl GpuiRemoteGxserverConnection {
             cancel.store(true, Ordering::SeqCst);
         }
         crate::app::helpers::gpui_remote_drop_kept_connections(self.local_port);
+        self.kept_ports = None;
         if let Some(mut child) = self.child.take() {
             gpui_forget_remote_tunnel(child.id());
             let _ = child.kill();
@@ -190,6 +195,12 @@ pub(crate) struct GpuiRemoteGxserverRequestTarget {
 /// the tunnel's liveness check: its failure is what tears a dead tunnel down.
 pub(crate) enum GpuiRemoteGxserverPresentationStreamMessage {
     Failed,
+    /// The tunnel works, but no gxserver has answered behind it for a while.
+    ServerStaysAway,
+    /// Nothing comes through the tunnel at the moment.
+    Silent,
+    /// Something came through it again.
+    Answers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -835,6 +846,10 @@ impl CodeMachine {
     pub(crate) fn is(&self, remote_machine_id: &str) -> bool {
         self.0.as_deref() == Some(remote_machine_id)
     }
+
+    pub(crate) fn is_local(&self) -> bool {
+        self.0.is_none()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1081,6 +1096,8 @@ pub(crate) struct SourceCodeServerRuntimeOwner {
     /// new one), so the Code view says "Updating" rather than "Installing".
     pub(crate) install_is_update: bool,
     pub(crate) started_at: Option<Instant>,
+    /// When the last VS Code pane stopped using this ready local server, for the 10-minute warm keep-alive (Q3941).
+    warm_idle_since: Option<Instant>,
     /// Its own among the runtimes of this app, so an answer finds the one it is for
     /// (`with_code_runtime`).
     pub(crate) generation: u64,
@@ -1112,6 +1129,7 @@ impl SourceCodeServerRuntimeOwner {
             install_progress: None,
             install_is_update: false,
             started_at: None,
+            warm_idle_since: None,
             generation: 0,
             state: SourceCodeServerRuntimeLaunchState::Idle,
             target: None,
@@ -1155,11 +1173,38 @@ impl SourceCodeServerRuntimeOwner {
     /// One editor serves every folder of its computer, and says "the project" of the one it was
     /// last asked for: that is `target` from now on, if it is of the same computer.
     pub(crate) fn work_for(&mut self, target: SourceCodeServerRuntimeTarget) {
+        if self.warm_idle_since.is_some() {
+            // One that ended while it waited starts anew; without this it would say it failed.
+            let _ = self.refresh_child_exit();
+        }
         let same =
             |current: &SourceCodeServerRuntimeTarget| current.can_share_runtime_with(&target);
         if self.target.as_ref().is_some_and(same) {
             self.target = Some(target);
+            self.warm_idle_since = None;
         }
+    }
+
+    pub(crate) fn clear_warm_idle(&mut self) {
+        self.warm_idle_since = None;
+    }
+
+    /// Starts or continues the warm-idle window for a ready local server and returns how much time
+    /// remains before it should stop, or `None` when it should stop now.
+    pub(crate) fn warm_idle_remaining(&mut self, keep_alive: Duration) -> Option<Duration> {
+        let can_keep = self.machine().is_local()
+            && self.state == SourceCodeServerRuntimeLaunchState::Ready
+            && self.child.is_some()
+            && self.prompt_editor_ipc_ready
+            && self.runtime_origin.is_some();
+        if !can_keep {
+            self.warm_idle_since = None;
+            return None;
+        }
+        let since = *self.warm_idle_since.get_or_insert_with(Instant::now);
+        keep_alive
+            .checked_sub(since.elapsed())
+            .filter(|remaining| !remaining.is_zero())
     }
 
     pub(crate) fn queue_remote_prompt_editor_request(
@@ -1291,6 +1336,7 @@ impl SourceCodeServerRuntimeOwner {
         self.target = Some(target);
         self.settings = Some(settings);
         self.started_at = Some(started_at);
+        self.warm_idle_since = None;
         self.runtime_origin = None;
         self.runtime_key = None;
         self.prompt_editor_ipc_ready = false;
@@ -1308,6 +1354,7 @@ impl SourceCodeServerRuntimeOwner {
         self.machine = CodeMachine::of(&target);
         self.target = Some(target);
         self.settings = Some(settings);
+        self.warm_idle_since = None;
         if self.started_at.is_none() {
             self.started_at = Some(Instant::now());
         }
@@ -1327,6 +1374,7 @@ impl SourceCodeServerRuntimeOwner {
     ) {
         self.replace_child(child, forward);
         self.started_at = Some(started_at);
+        self.warm_idle_since = None;
         self.runtime_origin = Some(runtime_origin);
         self.runtime_key = runtime_key;
         self.prompt_editor_ipc_ready = prompt_editor_ipc_ready;
@@ -1346,6 +1394,7 @@ impl SourceCodeServerRuntimeOwner {
             self.replace_child(child, forward);
         }
         self.started_at = started_at;
+        self.warm_idle_since = None;
         self.waiting_for_shared_launch = false;
         self.state = SourceCodeServerRuntimeLaunchState::Failed;
         self.failure = Some(failure);
@@ -1370,6 +1419,7 @@ impl SourceCodeServerRuntimeOwner {
         self.failure = None;
         self.install_progress = None;
         self.started_at = None;
+        self.warm_idle_since = None;
         self.machine = CodeMachine::of(&target);
         self.target = Some(target);
         self.settings = Some(settings);
@@ -1390,6 +1440,7 @@ impl SourceCodeServerRuntimeOwner {
         self.install_progress = Some(component_store::ComponentStoreProgressPhase::Checking);
         self.install_is_update = false;
         self.started_at = Some(Instant::now());
+        self.warm_idle_since = None;
         self.target = target;
         self.settings = settings;
         self.runtime_origin = None;
@@ -1409,6 +1460,7 @@ impl SourceCodeServerRuntimeOwner {
         self.failure = Some(failure);
         self.install_progress = None;
         self.started_at = None;
+        self.warm_idle_since = None;
         self.target = target;
         self.settings = settings;
         self.runtime_origin = None;
@@ -1420,6 +1472,7 @@ impl SourceCodeServerRuntimeOwner {
         self.pending_remote_prompt_editor_request = None;
         self.waiting_for_shared_launch = false;
         self.started_at = None;
+        self.warm_idle_since = None;
         self.state = SourceCodeServerRuntimeLaunchState::Idle;
         self.failure = None;
         self.install_progress = None;
@@ -1506,12 +1559,22 @@ impl SourceCodeServerRuntimeOwner {
                         "waitError": result.is_err(),
                     }),
                 );
+                let was_warm_idle = self.warm_idle_since.take().is_some();
                 self.pending_remote_prompt_editor_request = None;
                 self.child = None;
                 self.waiting_for_shared_launch = false;
                 self.started_at = None;
-                self.state = SourceCodeServerRuntimeLaunchState::Failed;
-                self.failure = Some(SourceCodeServerRuntimeFailure::Launch);
+                if was_warm_idle {
+                    // No VS Code pane was open while the warm-idle server exited; return to Idle
+                    // so the next open starts fresh instead of showing a stale Retry card.
+                    self.state = SourceCodeServerRuntimeLaunchState::Idle;
+                    self.failure = None;
+                    self.target = None;
+                    self.settings = None;
+                } else {
+                    self.state = SourceCodeServerRuntimeLaunchState::Failed;
+                    self.failure = Some(SourceCodeServerRuntimeFailure::Launch);
+                }
                 self.install_progress = None;
                 self.runtime_origin = None;
                 self.runtime_key = None;
@@ -1532,6 +1595,7 @@ impl SourceCodeServerRuntimeOwner {
         self.next_generation();
         self.pending_remote_prompt_editor_request = None;
         self.started_at = None;
+        self.warm_idle_since = None;
         self.state = SourceCodeServerRuntimeLaunchState::Idle;
         self.failure = None;
         self.port_in_use = None;

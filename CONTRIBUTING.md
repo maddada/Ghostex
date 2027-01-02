@@ -26,7 +26,7 @@ folder you cloned. It says what is new, and does nothing when you already have t
   follows the one that runs, and Ctrl+C stops it until Ghostex is being replaced.
 - A failed build leaves your Ghostex as it is. Before an install it copies your database (two copies stay) and the installed app
   (one stays). `cargo up --back` puts that app back.
-- It limits itself to the free memory (`CARGO_BUILD_JOBS` overrides that) and checks for free disk space first. Build output it
+- It uses all cores, fewer only when memory is short (`CARGO_BUILD_JOBS` overrides that), and checks for free disk space first. Build output it
   made itself is cleared above 20 GB; output that was there before stays.
 - `--force` builds the newest again, `--build-only` installs nothing.
 
