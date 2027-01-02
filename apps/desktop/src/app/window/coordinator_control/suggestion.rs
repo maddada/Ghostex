@@ -400,7 +400,8 @@ fn raw(from: &Value, to: &Value, at: &str) -> Vec<String> {
         return Vec::new();
     }
     let all = keys(from, to);
-    if all.is_empty() {
+    let plain = |side: &Value| !(side.is_object() || side.is_array() || side.is_null());
+    if all.is_empty() || plain(from) || plain(to) {
         let plain = |value: &Value| match value {
             Value::Null => "–".to_string(),
             Value::String(words) => words.clone(),
@@ -562,14 +563,20 @@ mod tests {
         // From before Settings' rows were in the panel.
         let mut next = draft.clone();
         next["config"]["rules"] = json!([{ "agent": "codex" }]);
+        next["config"]["fallback"] = json!({ "agent": "claude" });
         let mut data = older(draft, next);
         data["shared"] = Value::Null;
+        let found = said(&data);
+        for words in ["rules 0 agent: – → codex", "fallback agent: – → claude"] {
+            let wanted = ("Control panel changed".to_string(), words.to_string());
+            assert!(found.contains(&wanted), "{wanted:?} in {found:?}");
+        }
+        assert_eq!(found.len(), 2, "{found:?}");
+
+        // A group that becomes a text says both.
         assert_eq!(
-            said(&data),
-            [(
-                "Control panel changed".to_string(),
-                "rules 0 agent: – → codex".to_string()
-            )]
+            raw(&json!({ "agent": "codex" }), &json!("codex"), "fallback"),
+            [r#"fallback: {"agent":"codex"} → codex"#]
         );
     }
 }

@@ -966,15 +966,23 @@ impl ControlPanel {
                 }
             })
             .collect();
-        all.extend(
-            own.iter()
-                .filter(|kind| kind["only"] == true)
-                .map(|kind| KindRow {
-                    kind: kind.clone(),
-                    only: true,
-                    ..KindRow::default()
-                }),
-        );
+        // One without models of its own starts the focused work's, as its threads do.
+        let focused = all
+            .iter()
+            .find(|row| row.kind["id"] == "hard")
+            .map(|row| row.kind["models"].clone())
+            .unwrap_or_default();
+        for kind in own.iter().filter(|kind| kind["only"] == true) {
+            let mut kind = kind.clone();
+            if rows(&kind["models"]).is_empty() {
+                kind["models"] = focused.clone();
+            }
+            all.push(KindRow {
+                kind,
+                only: true,
+                ..KindRow::default()
+            });
+        }
         all
     }
     fn own_switch(

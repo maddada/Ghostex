@@ -147,6 +147,13 @@ fn same_rule<'a>(list: &'a [Value], item: &Value) -> Option<&'a Value> {
     list.iter().find(|other| rule_key(other) == Some(key))
 }
 
+/// Whether a list is one choice with its order, as the models of a kind of work are: its rows have
+/// no ids to go by.
+fn one_choice(list: &[Value]) -> bool {
+    list.iter()
+        .any(|item| item.is_object() && item.get("id").is_none())
+}
+
 /// `draft` with what changed from `old` to `new` taken over wherever the user had not edited it.
 fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     if let (Some(edited), Some(latest)) = (draft.as_object(), new.as_object()) {
@@ -168,6 +175,7 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
     // A list both changed: the user's, without what was taken out meanwhile and with what was added.
     if let (Some(was), Some(mine), Some(latest)) =
         (old.as_array(), draft.as_array(), new.as_array())
+        && ![was, mine, latest].into_iter().any(|list| one_choice(list))
     {
         let kept = mine
             .iter()
@@ -1378,7 +1386,19 @@ impl ControlPanel {
                     .find(|base| base["id"] == kind["id"]);
                 let follows =
                     kind["only"] != true && base.is_some_and(|base| same_kind(kind, &base));
-                (text(&kind["id"]), (!follows).then(|| kind.clone()))
+                let mut next = kind.clone();
+                // One that follows others' models goes on doing so until its own are picked.
+                let was = pick(&self.draft["config"]["work"], "id", &kind["id"]);
+                let shown = self.kind_rows().into_iter().map(|row| row.kind);
+                if was.is_object()
+                    && rows(&was["models"]).is_empty()
+                    && shown
+                        .filter(|shown| shown["id"] == kind["id"])
+                        .any(|shown| same_models(&shown, kind))
+                {
+                    next["models"] = json!([]);
+                }
+                (text(&kind["id"]), (!follows).then_some(next))
             }
             WorkKindsEvent::Remove(id) | WorkKindsEvent::UseSettings(id) => (id.clone(), None),
             WorkKindsEvent::Page(_) => return,
@@ -1897,6 +1917,57 @@ mod tests {
             assert!(panel.busy && panel.closing.is_some() && panel.unsaved());
             let (_, sent) = panel.save_request(None).expect("the rest");
             assert_eq!(sent["goal"], "Typed more");
+        };
+        window.update(cx, test).expect("the panel");
+    }
+
+    #[test]
+    fn the_models_of_a_kind_of_work_are_one_choice() {
+        let of = |first: &str, most_left: bool| {
+            let models: Vec<Value> = [first, "b", "c", "d", "e", "f"]
+                .iter()
+                .map(|model| json!({ "agent": "claude", "model": model, "effort": "" }))
+                .collect();
+            json!({ "config": { "work": [{ "id": "hard", "models": models, "mostLeft": most_left }] } })
+        };
+        let both = rebase(&of("a", false), &of("mine", false), &of("theirs", true));
+        assert_eq!(both, of("mine", true));
+        let theirs = rebase(&of("a", false), &of("a", true), &of("theirs", false));
+        assert_eq!(theirs, of("theirs", true));
+    }
+
+    #[gpui::test]
+    fn an_own_kind_without_models_follows_the_focused_work(cx: &mut TestAppContext) {
+        let model = |id: &str| json!({ "agent": "claude", "model": id, "effort": "" });
+        let mut data = with_a_suggestion();
+        data["pending"] = json!({});
+        data["shared"] = json!({ "allKinds": [
+            { "id": "large", "name": "", "when": "", "models": [model("large")] },
+            { "id": "hard", "name": "", "when": "", "models": [model("focused"), model("next")] },
+        ] });
+        // As a case from before kinds of work comes over.
+        let case =
+            json!({ "id": "case-1", "name": "Shop texts", "when": "", "models": [], "only": true });
+        data["draft"]["config"]["work"] = json!([case]);
+        let window = open(data, cx);
+        let test = |panel: &mut ControlPanel, _: &mut Window, cx: &mut Context<ControlPanel>| {
+            let shown = |panel: &ControlPanel| {
+                let row = panel.kind_rows().into_iter().find(|row| row.only);
+                row.expect("the case").kind
+            };
+            let mut kind = shown(panel);
+            assert_eq!(kind["models"], json!([model("focused"), model("next")]));
+            let put = |panel: &mut ControlPanel, kind: &Value, cx: &mut Context<ControlPanel>| {
+                let kind = kind.clone();
+                panel.change_kinds(&WorkKindsEvent::Put { kind, work: None }, cx);
+            };
+            kind["when"] = json!("Texts of the shop");
+            put(panel, &kind, cx);
+            let own = panel.draft["config"]["work"][0].clone();
+            assert!(own["when"] == kind["when"] && own["models"] == json!([]));
+            kind["models"] = json!([model("next")]);
+            put(panel, &kind, cx);
+            assert_eq!(panel.draft["config"]["work"][0]["models"], kind["models"]);
         };
         window.update(cx, test).expect("the panel");
     }
