@@ -109,18 +109,18 @@ the paint-over settles it:
 - `src/convert.rs` `scale_bgrx_rows`: sums rows, then columns, on four threads; the same pixels in
   about a fifth of the time.
 
-## Encoding on an NVIDIA card (Linux, and Windows when asked)
+## Encoding on an NVIDIA card (Linux and Windows)
 
 - `src/nvenc/nvenc_shim.c`: H.264 through NVENC, with the calls `src/encoder.rs` makes to x264. The
-  driver's `libcuda.so.1` and `libnvidia-encode.so.1` are opened at run time, so the helper needs
-  neither to build nor to start. `nvEncodeAPI.h` is NVIDIA's MIT-licensed header from
+  helper opens the driver libraries at run time (`libcuda.so.1` and `libnvidia-encode.so.1` on Linux,
+  `nvcuda.dll` and `nvEncodeAPI64.dll` on Windows). It can build and start without them.
+  `nvEncodeAPI.h` is NVIDIA's MIT-licensed header from
   FFmpeg/nv-codec-headers n11.1.5.3 (driver 470 or newer).
 - `--encoder=auto` (the default) uses the card and falls back to x264 when it can't open (no NVIDIA
   card, its memory is full, a picture wider than 4096) or stops in the middle of a stream. On a Mac it
   uses VideoToolbox the same way. `--encoder=software` always uses x264, and so does a picture split
   into stripes.
-- Windows builds have the same encoder (`nvcuda.dll`, `nvEncodeAPI64.dll`), used only with
-  `--encoder=hardware`: nobody has run it on a Windows computer yet.
+- `--encoder=hardware` behaves like `--encoder=auto` on all three platforms.
 - `leave()` in `src/lib.rs` ends the helper without the libraries' exit handlers: NVIDIA's never
   returns while the encoder is open.
 - The card has no CRF, so `--crf` and the paint-over CRF are the lowest QP it may use. The average QP it

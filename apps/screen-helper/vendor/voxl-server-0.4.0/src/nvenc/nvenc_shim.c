@@ -8,7 +8,7 @@
  */
 #ifdef _WIN32
 #include <windows.h>
-#define dlopen(name, how) ((void *)LoadLibraryA(name))
+#define dlopen(name, how) ((void *)LoadLibraryExA(name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32))
 #define dlsym(library, name) ((void *)GetProcAddress((HMODULE)(library), name))
 #define dlclose(library) FreeLibrary((HMODULE)(library))
 #define CUDA_LIBRARY "nvcuda.dll"

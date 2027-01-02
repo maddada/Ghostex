@@ -81,10 +81,13 @@ impl VideoCodec {
 /// Which encoder to use (`--encoder=auto|hardware|software`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EncoderPreference {
-    /// The graphics chip where it can (VideoToolbox on a Mac, an NVIDIA card on Linux), else x264.
+    /// VideoToolbox on a Mac or NVENC on Linux and Windows, with x264 as the fallback.
+    ///
+    /// CDXC:RemoteScreen 2027-01-02 DECISION:
+    /// Use the existing NVIDIA encoder by default on Windows when available.
     #[default]
     Auto,
-    /// The same, with an NVIDIA card on Windows too: only when asked, until someone has tried it there.
+    /// Kept for callers that explicitly request hardware. Behaves like Auto.
     Hardware,
     X264,
 }
@@ -423,9 +426,7 @@ impl Encoder {
             }
         }
         #[cfg(any(target_os = "linux", target_os = "windows"))]
-        if cfg.preference == EncoderPreference::Hardware
-            || (cfg.preference == EncoderPreference::Auto && cfg!(target_os = "linux"))
-        {
+        if cfg.preference != EncoderPreference::X264 {
             match nvenc::NvencEncoder::new(cfg) {
                 Ok(card) => {
                     log::info!("encoding on the NVIDIA card");
