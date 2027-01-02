@@ -45,6 +45,9 @@ use crate::{
 /// can never grow the state database without limit.
 pub const SESSION_CHAT_QUEUE_MAX_PROMPTS: usize = 200;
 
+/// `queuedReason` of a message that goes in right behind its sender's earlier ones.
+pub const BEHIND_EARLIER: &str = "behindEarlier";
+
 pub const SESSION_CHAT_QUEUE_STATE_QUEUED: &str = "queued";
 pub const SESSION_CHAT_QUEUE_STATE_SENDING: &str = "sending";
 pub const SESSION_CHAT_QUEUE_STATE_FAILED: &str = "failed";

@@ -1471,10 +1471,7 @@ fn queue_startup_send_inner(
     // person may mean to send the same words twice.
     // An agent can intentionally send the same words again after another message.
     // The send ledger already deduplicates retries carrying the same request id.
-    let identified_agent_send = params
-        .get("sendRequestId")
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.is_empty())
+    let identified_agent_send = crate::session_chat_send_requests::client_named_send()
         && crate::coordinators::split_agent_message(text).is_some();
     if !identified_agent_send && params.get("draftVersion").is_none_or(Value::is_null) {
         if let Some(held) = held_startup_send_with_text(state, target, text) {

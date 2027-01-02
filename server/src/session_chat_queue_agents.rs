@@ -34,9 +34,6 @@ pub(crate) fn agent_message<'a>(
         .then_some((parts.reply_to, parts.body.trim()))
 }
 
-/// `queuedReason` of a message that goes in right behind its sender's earlier ones.
-pub(crate) const BEHIND_EARLIER: &str = "behindEarlier";
-
 /// Called inside the transaction appending a normal send. If that insert fails, the
 /// sender's earlier messages keep waiting for the end of the turn.
 pub(crate) fn release_earlier_from_sender(

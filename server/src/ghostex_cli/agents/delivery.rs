@@ -49,7 +49,7 @@ pub(super) fn print_send_receipt(result: &Value, full: bool, body_file: Option<&
         compact["heldUntil"] = json!(until);
     }
     if text(result, "mode") == "queue"
-        || (text(result, "queuedReason") == crate::session_chat_queue_agents::BEHIND_EARLIER
+        || (text(result, "queuedReason") == crate::session_chat_queue::BEHIND_EARLIER
             && text(result, "status") == "pending")
     {
         compact["note"] = result["note"].clone();
@@ -373,7 +373,7 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
                 "pending",
                 "Waiting for the recipient's account to be ready again. Do not send it again.",
             ),
-            Some(crate::session_chat_queue_agents::BEHIND_EARLIER) => (
+            Some(crate::session_chat_queue::BEHIND_EARLIER) => (
                 "pending",
                 "Waiting behind your earlier messages. Check ghostex agents held before retrying.",
             ),
@@ -455,13 +455,25 @@ const HELD_REASON_WINDOW: Duration = Duration::from_secs(4);
 /// older one, or no answer in time.
 fn held_state(recipient: &Value, result: &Value, flags: &Flags) -> Option<String> {
     let prompt_id = result.pointer("/prompt/id")?.as_str()?;
-    let started = Instant::now();
+    let deadline = Instant::now() + HELD_REASON_WINDOW;
+    let mut diagnostic = flags.clone();
+    let limit = flags
+        .number("timeout")
+        .or_else(|| flags.number("timeoutMs"))
+        .unwrap_or(HELD_REASON_WINDOW.as_millis() as f64);
     loop {
+        let remaining = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis();
+        if remaining == 0 {
+            return None;
+        }
+        diagnostic.insert_text("timeout", &limit.min(remaining as f64).to_string());
         let listed = call_gxserver_rpc(
             crate::session_chat_send::HELD_WITH_NEXT_ENDPOINT,
             &json!({ "action": "list", "globalRef": recipient["globalRef"],
                 "projectId": recipient["projectId"], "sessionId": recipient["sessionId"] }),
-            flags,
+            &diagnostic,
         )
         .ok()?;
         // A missing row can also mean failure or removal. Only a transcript proves delivery.
@@ -475,10 +487,9 @@ fn held_state(recipient: &Value, result: &Value, flags: &Flags) -> Option<String
         {
             return Some(until.to_string());
         }
-        if started.elapsed() >= HELD_REASON_WINDOW {
-            return None;
-        }
-        std::thread::sleep(DELIVERY_CONFIRM_POLL);
+        std::thread::sleep(
+            DELIVERY_CONFIRM_POLL.min(deadline.saturating_duration_since(Instant::now())),
+        );
     }
 }
 

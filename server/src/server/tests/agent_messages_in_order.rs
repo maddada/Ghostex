@@ -237,6 +237,9 @@ async fn only_a_retry_of_the_same_request_is_a_duplicate() {
     queues(&chat, &first, false);
     let second = from("G1", "different");
     chat.agent_writes(&second).await;
+    // A legacy client has no id to repeat. It gets the same waiting message back.
+    let retry = chat.agent_writes(&second).await;
+    assert_eq!(retry["alreadyHeld"], true, "{retry}");
     for _ in 0..2 {
         let body = json!({ "params": { "projectId": chat.project, "sessionId": chat.session,
             "text": first, "sendRequestId": "another-message" } });

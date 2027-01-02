@@ -929,14 +929,27 @@ async fn send_message_attempt(
                         agent_message(&db, project, session, &prompt.text)
                             .is_some_and(|(from, _)| from == sender)
                     }) {
-                        return Ok((true, Some(crate::session_chat_queue_agents::BEHIND_EARLIER)));
+                        return Ok((true, Some(crate::session_chat_queue::BEHIND_EARLIER)));
                     }
                 }
                 Ok((startup, None))
             });
         let (startup, reason) = match waiting {
             Ok(waiting) => waiting,
-            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+            // Nothing has been submitted. The ledger must allow a retry with this id.
+            Err(error) => {
+                return domain_error_response(
+                    endpoint_path,
+                    request_id,
+                    DomainStateError {
+                        code: "dependencyUnavailable",
+                        message: format!(
+                            "Could not check earlier messages. Try sending again. {}",
+                            error.message
+                        ),
+                    },
+                )
+            }
         };
         // Release the older messages only in the transaction that adds this one.
         if startup {
