@@ -330,11 +330,12 @@ async fn direct_live_page_negotiates_gzip_preserves_headers_cache_and_fallbacks(
 
     // 6. Binary split picture asset on the same Live page is NOT compressed.
     let raw_html = String::from_utf8(raw_bytes.to_vec()).unwrap();
-    let asset_prefix = format!("/visual/{id}/asset/");
+    let asset_needle = format!("src=\"/visual/{id}/asset/");
     let asset_start = raw_html
-        .find(&asset_prefix)
-        .expect("split asset path in HTML");
-    let asset_end = asset_start + asset_prefix.len() + 32;
+        .find(&asset_needle)
+        .expect("split asset path in HTML")
+        + "src=\"".len();
+    let asset_end = asset_start + format!("/visual/{id}/asset/").len() + 32;
     let asset_path = &raw_html[asset_start..asset_end];
     let asset_resp = handle_http_request(
         state.clone(),
@@ -406,6 +407,8 @@ async fn direct_live_page_negotiates_gzip_preserves_headers_cache_and_fallbacks(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn relayed_live_page_compresses_both_legs_without_double_compression_or_breaking_access() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
     // Peer B hosts the Live page on its peer listener; local A relays `/linked/<B>/visual/<id>`.
     let temp_a = tempfile::tempdir().expect("temp A");
     let temp_b = tempfile::tempdir().expect("temp B");
@@ -457,6 +460,7 @@ async fn relayed_live_page_compresses_both_legs_without_double_compression_or_br
                     "serverId": "S6A",
                     "name": "Local A",
                     "agentAccess": true,
+                    "rotate": false,
                 }
             }),
         ),
@@ -464,7 +468,7 @@ async fn relayed_live_page_compresses_both_legs_without_double_compression_or_br
     )
     .await;
     assert_eq!(grant_resp.response.status(), StatusCode::OK);
-    let peer_token = response_json(grant_resp.response).await["result"]["token"]
+    let peer_token = response_json(grant_resp.response).await["result"]["peerToken"]
         .as_str()
         .expect("peer token")
         .to_string();
@@ -588,9 +592,11 @@ async fn relayed_live_page_compresses_both_legs_without_double_compression_or_br
     // 2d. Relayed binary image asset stays uncompressed.
     let raw_html = String::from_utf8(raw_body.clone()).unwrap();
     let asset_prefix = format!("/linked/S6B/visual/{page_id}/asset/");
+    let asset_needle = format!("src=\"{asset_prefix}");
     let asset_start = raw_html
-        .find(&asset_prefix)
-        .expect("relayed split asset path in HTML");
+        .find(&asset_needle)
+        .expect("relayed split asset path in HTML")
+        + "src=\"".len();
     let asset_path = &raw_html[asset_start..asset_start + asset_prefix.len() + 32];
     let (asset_status, asset_hdrs, asset_body) = raw_http_get(
         local_port,
