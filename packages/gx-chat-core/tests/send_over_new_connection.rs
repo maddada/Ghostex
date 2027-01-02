@@ -1306,6 +1306,9 @@ fn a_returned_message_whose_cancel_never_arrived_is_taken_off_later() {
     phone.lost(Unhold);
     assert_eq!(phone.boxed, ["hello"]);
     phone.wait(6_000.0);
+    // Its own computer cannot rule out delivery. Keep the original id on a retry.
+    assert_eq!(phone.ids(Ask), ["id-1"]);
+    phone.says_of_it(json!({ "sent": false, "waiting": false, "unknown": true }));
     assert_eq!(phone.called(Unhold), 2);
     phone.answer(
         Unhold,
@@ -3297,7 +3300,23 @@ fn a_compact_a_side_question_or_pictures_do_not_go_on_under_another_pairing() {
             for _ in 0..20 {
                 phone.wait(5_000.0);
             }
-            assert_eq!(phone.calls.len(), before, "{what}: {:?}", phone.calls);
+            // A picture that left before the connection broke can still be asked
+            // about by id. No draft, words or paths may leave with the question.
+            let after = &phone.calls[before..];
+            if saved && text.is_empty() {
+                assert_eq!(
+                    after,
+                    &[(
+                        Ask,
+                        json!({
+                            "op": "check", "holdId": "unsend-id-1", "sendRequestId": "id-1"
+                        })
+                    )],
+                    "{what}"
+                );
+            } else {
+                assert!(after.is_empty(), "{what}: {after:?}");
+            }
             let unsent = &phone.core.state().composer.unsent;
             if text.is_empty() {
                 assert!(phone.boxed.is_empty(), "{what}: {:?}", phone.boxed);
@@ -3352,6 +3371,8 @@ fn a_message_that_goes_again_gets_back_in_front_of_a_later_one() {
     phone.ok(Save);
     phone.wait(10.0);
     phone.send("second", "id-2");
+    // The first call breaks off just as its retry window ends, before the next tick.
+    phone.now_ms += ALONE_MS;
     phone.slow_disk = true;
     phone.lost(Send);
     phone.refused(Hold, "noHoldComputer");
