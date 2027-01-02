@@ -53,7 +53,7 @@ impl Render for FloatingRevealWindow {
             // the viewport, unlike the window's live bounds, keeps the full width and nothing
             // reflows.
             // Opening from the narrow column they are pinned left instead, where the column was.
-            let offset = if app.floating_reveal_closed_width() > 0.0 {
+            let offset = if app.floating_reveal_opens_from_left() {
                 0.0
             } else {
                 window.viewport_size().width.as_f32() - width
@@ -62,7 +62,9 @@ impl Render for FloatingRevealWindow {
             let joins_rail = app.floating_panel_joins_rail(content);
             // Joined to the rail, the panel's last point is the work area card's edge, which the
             // content leaves to the edge line drawn below.
-            let edge_line = if joins_rail {
+            let edge_line = if content.rail && !content.agents_column {
+                FLOATING_RAIL_PANEL_EDGE
+            } else if joins_rail || content.rail {
                 WORK_AREA_FRAME_BORDER
             } else {
                 0.0
@@ -70,12 +72,18 @@ impl Render for FloatingRevealWindow {
             let sidebar_width = app.sidebar_width;
             // Being pinned, the sidebar is drawn at the docked one's place in the main window, frame
             // by frame with it (pin.rs).
-            let docked_place = app.floating_sidebar_drawn_docked().then(|| {
-                window.request_animation_frame();
+            let docked_place = (content.rail || app.floating_sidebar_drawn_docked()).then(|| {
+                if app.floating_sidebar_drawn_docked() {
+                    window.request_animation_frame();
+                }
                 let window_height = app.main_window_bounds.size.height.as_f32();
+                let (top, edge) = match content.rail {
+                    true => (0.0, app.main_window_edge),
+                    false => (app.floating_reveal_top(content), 0.0),
+                };
                 (
-                    WORK_AREA_FRAME_MARGIN - app.floating_reveal_top(content),
-                    window_height - WORK_AREA_FRAME_MARGIN,
+                    WORK_AREA_FRAME_MARGIN - top,
+                    window_height - 2.0 * edge - WORK_AREA_FRAME_MARGIN,
                 )
             });
             sync_overlay_window_glass(
@@ -106,6 +114,22 @@ impl Render for FloatingRevealWindow {
                         app.run_floating_reveal_hotkey(action, window, cx)
                     },
                 ))
+                // The window's own ground beside and above the rail and the sidebar.
+                .when(content.rail, |this| {
+                    if !window_glass_active() {
+                        return this.bg(work_area_frame_gutter_fill());
+                    }
+                    let gutter = || div().absolute().right_0().bg(sidebar_glass_tint());
+                    this.child(gutter().top_0().left_0().h(px(WORK_AREA_FRAME_MARGIN)))
+                        .when(!content.agents_column, |this| {
+                            this.child(
+                                gutter()
+                                    .top(px(WORK_AREA_FRAME_MARGIN))
+                                    .bottom_0()
+                                    .w(px(edge_line)),
+                            )
+                        })
+                })
                 .child(
                     h_flex()
                         .w(px(width - edge_line))
@@ -113,6 +137,18 @@ impl Render for FloatingRevealWindow {
                         .ml(px(offset))
                         .overflow_hidden()
                         .items_start()
+                        .when_some(
+                            docked_place.filter(|_| content.rail),
+                            |this, (top, height)| {
+                                this.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .mt(px(top))
+                                        .h(px(height))
+                                        .child(app.render_sidebar_rail_in_reveal(window, cx)),
+                                )
+                            },
+                        )
                         .when(content.sidebar, |this| {
                             this.child(
                                 div()
@@ -213,6 +249,18 @@ impl Render for FloatingRevealWindow {
                             .bg(work_area_frame_border_color()),
                     )
                 })
+                // Beside the rail it ends as the docked sidebar does, on the card's line.
+                .when(content.rail, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .top(px(WORK_AREA_FRAME_MARGIN))
+                            .bottom_0()
+                            .right_0()
+                            .w(px(WORK_AREA_FRAME_BORDER))
+                            .bg(work_area_frame_border_color()),
+                    )
+                })
                 .into_any_element()
         })
     }
@@ -228,6 +276,10 @@ impl GhostexGpuiApp {
         let content = self.floating_reveal_content();
         let top = self.floating_reveal_top(content);
         let bottom = self.floating_reveal_card_inset(content);
+        let bottom = match content.rail {
+            true => self.main_window_edge,
+            false => bottom,
+        };
         let height = (self.main_window_bounds.size.height.as_f32() - top - bottom).max(1.0);
         Bounds::new(
             self.main_window_bounds.origin + point(px(self.floating_reveal_left_inset()), px(top)),
@@ -280,6 +332,14 @@ impl GhostexGpuiApp {
         self.sync_floating_reveal_native_edge();
         self.release_held_reveal(window);
         self.finish_pinning_sidebar(cx);
+        self.finish_pinning_rail(cx);
+        self.floating_reveal.edge_since = match self.floating_reveal.edge_hovered {
+            true => self
+                .floating_reveal
+                .edge_since
+                .or_else(|| Some(std::time::Instant::now())),
+            false => None,
+        };
         if !self.floating_reveal_eligible() {
             self.close_floating_reveal(cx);
             return false;
@@ -435,6 +495,9 @@ impl GhostexGpuiApp {
                 // other backends start the window at a sliver and grow it.
                 let opening_width = if sticky || cfg!(target_os = "macos") {
                     width
+                } else if content.rail {
+                    // The docked sidebar's, so the first frame changes nothing.
+                    this.floating_reveal_closed_width().max(1.0)
                 } else {
                     1.0
                 };
@@ -468,10 +531,11 @@ impl GhostexGpuiApp {
                 )
             };
             let observed = app.clone();
+            let square = cfg!(target_os = "macos") || content.rail;
             let result = cx.open_window(options, move |window, cx| {
                 // On macOS the native host shapes all four corners itself, per corner
                 // (`floating_panel_corner_radii` in host_macos.rs), so GPUI draws square ones.
-                window.set_background_corner_radius(gpui::px(if cfg!(target_os = "macos") {
+                window.set_background_corner_radius(gpui::px(if square {
                     0.0
                 } else {
                     FLOATING_PANEL_CORNER_RADIUS
@@ -632,6 +696,15 @@ impl GhostexGpuiApp {
         };
         self.floating_reveal.closed_at = Some(std::time::Instant::now());
         let hosted_agents_column = panel.content.agents_column;
+        if panel.content.rail {
+            self.sidebar_rail_panel_closed();
+        }
+        self.floating_reveal.rail_staying = false;
+        self.floating_reveal.docked_covered = false;
+        #[cfg(target_os = "macos")]
+        {
+            self.floating_reveal.out_since = None;
+        }
         set_floating_reveal_glass_window(None);
         self.dispose_floating_reveal_host(&panel);
         let handle = panel.window;

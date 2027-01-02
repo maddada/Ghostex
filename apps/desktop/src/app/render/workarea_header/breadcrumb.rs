@@ -121,7 +121,6 @@ impl GhostexGpuiApp {
         let leading_inset = match self.work_area_card_notch() {
             Some(notch) => (mac_lights_tab_button_x()
                 - self.sidebar_rail_width()
-                - self.work_area_frame_left_gutter(false)
                 - self.work_area_card_notch_full_width())
             .max(WORKAREA_HEADER_EDGE_PADDING + WORK_AREA_FRAME_BORDER - notch.width)
             .max(0.0),

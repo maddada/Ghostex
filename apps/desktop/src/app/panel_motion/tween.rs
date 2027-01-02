@@ -221,6 +221,12 @@ impl PanelMotion {
         self.frame
     }
 
+    /// The last frame, or `None` before the first one.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn sampled(&self) -> Option<PanelFrame> {
+        self.open.map(|_| self.frame)
+    }
+
     /// Stops where it goes, for a layout change the panel should not animate (a dock moving to
     /// the other side, a maximised view).
     pub(crate) fn reset(&mut self) {

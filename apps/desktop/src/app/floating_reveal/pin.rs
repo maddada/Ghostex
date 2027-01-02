@@ -45,12 +45,22 @@ impl GhostexGpuiApp {
     /// Toggle sidebar has just closed the sidebar. It goes once, and the left edge and the rail
     /// float nothing until the pointer has left its place.
     pub(crate) fn sidebar_closed_by_toggle(&mut self) {
-        if std::mem::take(&mut self.floating_reveal.pinning) {
+        // The panel with the rail shows the docked sidebar, and goes with it.
+        if std::mem::take(&mut self.floating_reveal.pinning) || self.floating_rail_out() {
             self.floating_reveal.leaving = true;
         }
+        self.hold_floating_reveal_until_left();
+    }
+
+    /// Nothing floats out until the pointer has left the place of what has just gone.
+    pub(crate) fn hold_floating_reveal_until_left(&mut self) {
+        let rail = match self.floating_reveal_available().rail {
+            true => crate::app::sidebar_rail::RAIL_WIDTH,
+            false => self.sidebar_rail_width(),
+        };
         self.floating_reveal.edge_hovered = false;
         self.floating_reveal.held = Some(RevealHeld {
-            edge: self.sidebar_rail_width() + self.sidebar_width,
+            edge: rail + self.sidebar_width,
             outside: 0,
         });
     }
@@ -72,7 +82,10 @@ impl GhostexGpuiApp {
     /// work area's edge.
     pub(crate) fn pinned_sidebar_rows_drop(&self, docked_top_row: f32) -> f32 {
         let floating_top_row = self.floating_reveal.top_row.get();
-        if !self.floating_sidebar_drawn_docked() || floating_top_row == 0.0 {
+        if !self.floating_sidebar_drawn_docked()
+            || floating_top_row == 0.0
+            || self.floating_rail_out()
+        {
             return 0.0;
         }
         let open = !self.sidebar_layout_collapsed();
@@ -121,10 +134,36 @@ impl GhostexGpuiApp {
         }
         self.floating_reveal.pinning = false;
         self.floating_reveal.docked_drawn = false;
+        // With a rail that is still hidden the panel leaves with the pointer, and the sidebar
+        // moves back into its place.
+        if self.floating_rail_out() && !self.floating_reveal.rail_staying {
+            return;
+        }
         self.floating_reveal.want.sidebar = false;
         if !self.floating_reveal_content().agents_column {
             self.close_floating_reveal(cx);
         }
+    }
+
+    /// Ends the rail's pinning as `finish_pinning_sidebar` ends the sidebar's. Over a hidden sidebar
+    /// the panel stays until the pointer leaves it.
+    pub(super) fn finish_pinning_rail(&mut self, cx: &mut gpui::Context<Self>) {
+        if !self.floating_reveal.rail_staying {
+            return;
+        }
+        if !crate::app::sidebar_rail::sidebar_rail_kept_open() {
+            self.floating_reveal.rail_staying = false;
+            return;
+        }
+        if self.sidebar_layout_collapsed() || self.floating_reveal.pinning {
+            return;
+        }
+        let rail = &self.panel_motion.rail;
+        let drawn = !rail.turns(true) && !rail.frame().animating;
+        if !std::mem::replace(&mut self.floating_reveal.docked_drawn, drawn) || !drawn {
+            return;
+        }
+        self.close_floating_reveal(cx);
     }
 
     #[cfg(not(target_os = "macos"))]

@@ -39,6 +39,30 @@ impl GhostexGpuiApp {
         FloatingRevealContent {
             sidebar: top_half || !split,
             agents_column: !top_half && split,
+            rail: false,
+        }
+    }
+
+    /// Whether the pointer has been on the edge long enough for what it brings: the rail waits a
+    /// moment, everything else comes at once.
+    pub(super) fn floating_reveal_edge_rested(&self) -> bool {
+        !self.floating_reveal_content().rail
+            || self
+                .floating_reveal
+                .edge_since
+                .is_some_and(|since| since.elapsed() >= super::model::RAIL_EDGE_REST)
+    }
+
+    /// The panel is all the way out: the docked sidebar under it has nothing to draw.
+    pub(super) fn cover_docked_sidebar(&mut self, cx: &mut gpui::Context<Self>) {
+        let covered = self.floating_rail_out()
+            && !self.sidebar_layout_collapsed()
+            && !self.floating_reveal.pinning
+            && !self.floating_reveal.rail_staying
+            && !self.floating_reveal.leaving;
+        if self.floating_reveal.docked_covered != covered {
+            self.floating_reveal.docked_covered = covered;
+            cx.notify();
         }
     }
 

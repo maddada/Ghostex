@@ -26,6 +26,11 @@ fn block_space(content: &NativeSidebarSnapshot, group: &NativeSidebarGroup, next
     }
 }
 
+/// Whether the sidebar being drawn is the floating panel's.
+pub(super) fn drawn_in_reveal() -> bool {
+    IN_FLOATING_REVEAL.with(std::cell::Cell::get)
+}
+
 impl GhostexGpuiApp {
     /// The sidebar in the floating reveal (the sidebar that slides over the work area while the
     /// docked one is hidden), which draws its own fill: the Floating sidebar layout's card is the
@@ -58,6 +63,16 @@ impl GhostexGpuiApp {
         !self.sidebar_layout_collapsed()
             || (self.docked_sidebar_sliding() && !IN_FLOATING_REVEAL.with(std::cell::Cell::get))
             || self.floating_sidebar_drawn_docked()
+            || self.floating_sidebar_beside_its_rail()
+    }
+
+    /// Whether the sidebar being drawn is the floating panel's, with the rail left of it: it is
+    /// laid out as the docked one then (sidebar_rail/pinned_open.rs).
+    fn floating_sidebar_beside_its_rail(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        return drawn_in_reveal() && self.floating_rail_out();
+        #[cfg(ghostex_web)]
+        return false;
     }
 
     /// How much lower than at rest the docked sidebar's rows start in this frame, its top row

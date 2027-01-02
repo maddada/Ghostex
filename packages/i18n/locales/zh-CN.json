@@ -1,4 +1,7 @@
 {
+  "Keep the icon rail open": "保持图标栏打开",
+  "Hide the icon rail": "隐藏图标栏",
+  "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.": "窗口左边缘的一列图标。关闭后它会隐藏，触碰左边缘时会滑出到侧边栏旁边，直到指针离开。也可使用侧边栏顶部的图钉。",
   "Send right away with a shortcut": "用快捷键立即发送",
   "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "开启后，在聊天框中按 Cmd+Enter（Windows 和 Linux 上为 Ctrl+Shift+Enter）会立即发送消息，不等待撤回时间。仍在等待的消息会先发送。Enter 仍会等待。默认关闭，仅在撤回发送已开启且发送键为 Enter 时显示。",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "显卡尚未就绪，Ghostex 无法打开窗口。\n\n请关闭其他占用大量显存的程序，或重启电脑，然后再次打开 Ghostex。你的聊天会继续运行。",
