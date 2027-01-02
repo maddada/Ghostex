@@ -1,7 +1,7 @@
 //! Chief's row under the Spaces bar: the flower, "Chief", its status dot, and with computers
 //! combined a "+N" that unfolds the other computers' Chief rows. A click opens its chat (on first
-//! open it asks which agent runs it), and its menu has New Chat, Change Agent, Goal & Instructions,
-//! Memory and Disable Extension.
+//! open it asks which agent runs it), and its menu has New Chat, Change Agent, Control Panel…
+//! and Disable Extension.
 //!
 //! CDXC:Chief 2026-11-08 DECISION:
 //! User (Q1734, Q1735, Q1740, Q1743, Q1747): "own row but under spaces bar please (stays static while switching space)", with the Ghostex flower; "ask which agent on first open"; the menu's Close is "Disable Extension", which turns the extension off (hides the row, stops the agent, keeps its chat and memory); with computers combined "this computer's row plus a count", whose "+N" unfolds the other computers' Chief rows the way a coordinator's threads fold.
