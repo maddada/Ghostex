@@ -34,9 +34,7 @@ use super::rows::{session_row, RowContext};
 use super::spaces::SpacesState;
 use super::tags::{tag_label, TagCatalog};
 use super::threads::{coordinator_titles, tally_threads};
-use super::view::{
-    GroupCore, GroupView, MachineSummary, RemoteMachineView, SessionRow, SidebarView, ThreadTally,
-};
+use super::view::{GroupCore, GroupView, RemoteMachineView, SessionRow, SidebarView, ThreadTally};
 
 /// The inputs of one group, so a group that nothing touched is kept as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]

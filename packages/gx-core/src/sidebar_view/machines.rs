@@ -16,16 +16,13 @@ use std::sync::Arc;
 
 use ghostex_gx_protocol::PresentationSession;
 
-use crate::keys::{MachineId, ProjectKey, SessionKey};
+use crate::keys::{MachineId, SessionKey};
 use crate::presentation_store::{MachinePresentation, PresentationStore};
 
-use super::collections::CollectionsState;
 use super::groups::GroupPlan;
-use super::inputs::{SidebarHostInputs, SidebarUiState, LOCAL_MACHINE_ID};
-use super::membership::project_members;
-use super::rows::side_chat_needs;
+use super::inputs::SidebarHostInputs;
 use super::threads::with_ancestors;
-use super::view::{tile_status, with_crew, MachineSummary, TileStatus};
+use super::view::{tile_status, TileStatus};
 
 /// Whether `machine`'s rows are held while its stream is not live, so they draw faded. Never this
 /// computer.

@@ -136,7 +136,7 @@ fn refresh_recent_projects(host: &mut SidebarHostInputs, hud: Option<&Value>) {
     // (`createGpuiRemotePresentationProjectId`, helpers/recent-projects.ts), and the raw daemon id
     // the store keys its rows by is nowhere else in the row, so it has to be parsed back out.
     // Inserting the id as published put strings of the form `remote:<m>:project:<raw>` into a set
-    // that both readers compare against RAW ids (`build_project_meta`, `machine_tab_summary`), so
+    // that is compared against RAW ids (`build_project_meta`), so
     // the set matched nothing and every project the user had parked on a remote machine came back
     // as a sidebar group the moment that machine connected.
     host.remote_recent_project_ids.clear();

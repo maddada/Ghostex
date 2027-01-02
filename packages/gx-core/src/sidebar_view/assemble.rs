@@ -30,7 +30,7 @@ use super::view::{
     CollectionView, EmptyState, GroupSummary, GroupView, MachineSummary, OrderItem, OrderKind,
     SessionRow, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon, SpaceView,
 };
-use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey};
+use crate::keys::{parse_workspace_subgroup_id, ProjectKey};
 
 /// Everything the top level reads.
 pub(crate) struct AssembleInput<'a> {
@@ -1382,15 +1382,6 @@ fn mark_inactive_projects(groups: &mut [GroupView]) {
             core.summary.inactive = inactive;
             group.core = std::sync::Arc::new(core);
         }
-    }
-}
-
-/// The store's key for a machine tab id.
-fn machine_key(machine_id: &str) -> MachineId {
-    if machine_id == LOCAL_MACHINE_ID {
-        MachineId::Local
-    } else {
-        MachineId::Remote(machine_id.to_string())
     }
 }
 

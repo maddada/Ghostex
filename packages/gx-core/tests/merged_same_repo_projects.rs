@@ -691,7 +691,7 @@ fn copies_on_other_computers_are_found_without_the_merged_list() {
     let copies = |core: &Core, project| {
         ghostex_gx_core::copies_on_other_computers(core.presentation(), &project)
     };
-    let mut connection = |core: &mut Core, update| {
+    let connection = |core: &mut Core, update| {
         let machine = remote.clone();
         core.handle(Event::Connection { machine, update }, NOW_MS);
     };

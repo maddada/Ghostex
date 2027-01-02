@@ -21,7 +21,6 @@ use ghostex_gx_protocol::presentation::PresentationGbotsBot;
 use crate::keys::{ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
 
-use super::inputs::{SidebarInputs, LOCAL_MACHINE_ID};
 use super::projects::normalize_worktree;
 use super::text::parse_iso_ms;
 use super::view::SessionRow;
