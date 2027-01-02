@@ -98,25 +98,10 @@ impl GhostexGpuiApp {
                     .into_iter()
                     .flat_map(|row| [gap(SIDEBAR_SPACES_ROW_GAP).into_any_element(), row]),
             )
-            .children(self.render_space_panel_here(appearance, window, cx))
             .children(self.render_space_suggestion_here(appearance, cx))
             .child(gap(SIDEBAR_TOP_LIST_GAP))
             .children(self.render_native_sidebar_chief(snapshot, appearance, false, cx))
             .into_any_element()
-    }
-
-    /// What the picked Space holds, hanging from the Space row (flow/space_panel_view.rs).
-    pub(super) fn render_space_panel_here(
-        &self,
-        _appearance: &SidebarAppearance,
-        _window: &gpui::Window,
-        _cx: &mut gpui::Context<Self>,
-    ) -> Option<gpui::Div> {
-        #[cfg(not(ghostex_web))]
-        if let Some(panel) = self.render_flow_space_panel(_appearance, _window, _cx) {
-            return Some(div().relative().child(panel));
-        }
-        None
     }
 
     /// The card that suggests Spaces to someone who has none (space_start/card.rs).
@@ -981,9 +966,10 @@ impl GhostexGpuiApp {
         if space_id != "other" && space_id != ghostex_gx_core::HOME_SPACE_ID {
             items.push(json!({"label": "Edit Space", "icon": "pencil", "command": {"type": "editSpace", "spaceId": space_id}}));
         }
+        // Every other Space has them in Edit Space (CDXC:Spaces in window/space_editor_holds.rs).
         #[cfg(not(ghostex_web))]
-        if self.flow_space_has_panel(space_id) {
-            items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "spaceHolds", "space": space_id}}));
+        if space_id == ghostex_gx_core::HOME_SPACE_ID && self.flow_space_can_hold(space_id) {
+            items.push(json!({"label": "Accounts and connectors", "icon": "key", "command": {"type": "homeHolds"}}));
         }
         items.push(json!({"label": "New Space", "icon": "plus", "command": {"type": "editSpace"}}));
         if let Some(muted) = self.gx_store_space_muted(space_id) {

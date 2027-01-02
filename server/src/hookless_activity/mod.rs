@@ -19,6 +19,7 @@ mod process_starts;
 mod surfaces;
 mod task;
 
+pub(crate) use codex::CODEX_TURN_FAILED_PARAM;
 pub(crate) use comparison::{note_session_closed, note_session_slept};
 pub(crate) use drive::{hook_superseded, OBSERVER_MARK};
 pub(crate) use hook::observe_hook_event;

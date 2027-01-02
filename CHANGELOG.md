@@ -6,10 +6,14 @@
 - **Review by another provider.** For a kind such as Review, turn on **Another provider than the work** to prefer a different provider from the one that did the work.
 - **Choose which model starts.** Each kind defaults to **First with room**. Choose **Most left to use** to start with the model that would lose the most unused capacity at its next reset.
 - **Settings for one coordinator.** The crown in a coordinator’s chat now opens the **Control panel** for everyone. A row follows Settings until you change it here. Choose **Use Settings** to follow the shared choices again. You can also add or disable a kind for just this coordinator. Existing cases become kinds of work here.
+- **Windows: what you write in Notepad after Ctrl+G reaches the agent.** The agent took its text back as soon as Notepad opened, so your changes were lost. It now waits until you close Notepad or its tab, and asks you first when your text there isn't saved.
+- **Windows: Ctrl+G brings Notepad to the front** when a terminal uses this computer's own editor. It opened behind Ghostex before.
+- **Windows: Ctrl+G in a WSL terminal no longer downloads Ghostex's prompt editor,** which can't open there.
 - **See every limit reset you have.** In **Settings > Accounts**, an account's "2 resets left" opens to one line for each: what it clears, when it expires, and its own **Use…**. Under them stands when one was last used and by whom, when that was in Ghostex.
 - **An account's sign-ins are one line.** It says until when nothing needs you; when a sign-in ended or is about to, the same line says so and has the button. **Manage** shows each computer with its end date, and **Sign in there** starts a sign-in on another computer. The account's number and Remove moved there too.
-- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
 - **A tidier Thread models list.** In **Settings > Agents > Coordinators**, each kind of work has a full-width list with **Add model** beside the heading. Hover over a model to reorder or remove it. Models with no room appear in grey, with the reset time when available.
+- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
+- **Everything about a Space is in one window.** Right-click a Space > **Edit Space**: beside its name, icon and color are now **Accounts**, **Connectors** and **Browser**. Its chats can use all of them until you turn on **Only some Claude accounts**, **Only some Codex accounts** or **Only some connectors** and pick. Home has the same pages under right-click > **Accounts and connectors**.
 
 ## 15.2.0 - 2027-01-01
 
