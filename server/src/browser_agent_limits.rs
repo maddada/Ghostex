@@ -67,8 +67,36 @@ pub(crate) fn agent_navigation_refusal(url: &str) -> Option<String> {
     }
 }
 
+/// Whether `value` is a local file path written without a web scheme (`/a/b.html`, `~/b.html`,
+/// `./b.html`, `C:\b.html`), which the app would otherwise turn into `https:///…`.
+fn is_local_path_address(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.starts_with('/')
+        || trimmed.starts_with("./")
+        || trimmed.starts_with("../")
+        || trimmed.starts_with("~/")
+        || trimmed == "~"
+        || trimmed.starts_with(".\\")
+        || trimmed.starts_with("..\\")
+        || trimmed.starts_with("~\\")
+    {
+        return true;
+    }
+    let bytes = trimmed.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
 /// Why an agent may not open `url` in the Browser (as the app would normalise it), or `None`.
 pub(crate) fn agent_open_refusal(url: &str) -> Option<String> {
+    if is_local_path_address(url) {
+        return Some(
+            "To open a file on this computer, use `ghostex open <path>` instead of `ghostex browser open`."
+                .to_string(),
+        );
+    }
     let address = normalized_browser_address(url)?;
     agent_navigation_refusal(&address)
 }
@@ -209,6 +237,25 @@ mod tests {
         ] {
             assert_eq!(agent_open_refusal(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn agents_are_sent_to_ghostex_open_for_a_local_path() {
+        for path in [
+            "/tmp/report.html",
+            "/Users/me/report.html",
+            "~/report.html",
+            "./report.html",
+            "../report.html",
+            "C:\\tmp\\report.html",
+        ] {
+            let refusal = agent_open_refusal(path).expect(path);
+            assert!(refusal_names_ghostex_open(&refusal), "{path}: {refusal}");
+        }
+    }
+
+    fn refusal_names_ghostex_open(refusal: &str) -> bool {
+        refusal.contains("`ghostex open <path>`")
     }
 
     #[test]

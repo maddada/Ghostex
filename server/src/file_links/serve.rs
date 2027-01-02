@@ -97,26 +97,40 @@ fn resolve(path: &str) -> Option<PathBuf> {
     let (token, relative) = path.strip_prefix(FILE_LINK_ROUTE_PREFIX)?.split_once('/')?;
     let grant = super::registry::grant_for_token(token)?;
     let relative = crate::extensions::serve::decode_relative_path(relative).ok()?;
+    resolve_grant(grant, &relative)
+}
+
+/// The file one grant answers for `relative`, after the checks every request runs: hidden names
+/// and protected places are refused on the real path, a folder grant stays inside its root, and
+/// a one-file grant answers its own name only.
+pub(super) fn resolve_grant(grant: super::registry::Grant, relative: &Path) -> Option<PathBuf> {
     match grant {
         super::registry::Grant::Folder(root) => {
-            if super::protected::names_hidden_entry(&relative) {
+            if super::protected::names_hidden_entry(relative) {
                 return None;
             }
-            let file = fs::canonicalize(root.join(relative)).ok()?;
+            let file = ghostex_paths::chat_link::plain_windows_path(
+                fs::canonicalize(root.join(relative)).ok()?,
+            );
             // Checked again on the real path: a link inside the folder may point at `.env` or
             // `.git/config` beside it.
             let inside = file.strip_prefix(&root).ok()?;
             (!super::protected::names_hidden_entry(inside)
                 && file.is_file()
-                && !super::protected::is_protected(&file))
+                && !super::is_protected_place(&file))
             .then_some(file)
         }
-        // A one-file link answers its own name only.
+        // A one-file link answers its own name only, at the real file the grant was made for:
+        // a symlink swapped into its place leads somewhere else and is refused.
         super::registry::Grant::File(file) => {
             let named = file
                 .file_name()
                 .is_some_and(|name| relative.as_os_str() == name);
-            (named && file.is_file() && !super::protected::is_protected(&file)).then_some(file)
+            if !named {
+                return None;
+            }
+            let real = ghostex_paths::chat_link::plain_windows_path(fs::canonicalize(&file).ok()?);
+            (real == file && real.is_file() && !super::is_protected_place(&real)).then_some(real)
         }
     }
 }
