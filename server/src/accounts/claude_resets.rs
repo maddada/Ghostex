@@ -80,7 +80,7 @@ impl ClaudeSlot {
         &self.email
     }
 
-    /// Whether the default login's `~/.claude.json` names this slot's account, which is when `cswap run` starts plain `claude` on it.
+    /// Whether the default login's `~/.claude.json` names this slot. Claude Swap 1.9 also checks the live credential.
     pub(crate) fn names_default_login(&self, home: &Path) -> bool {
         default_login_matches(home, &self.email, &self.organization)
     }
@@ -515,7 +515,7 @@ fn parse(block: &Value, now: chrono::DateTime<chrono::Utc>) -> Status {
 }
 
 /// CDXC:AgentProviders 2026-12-15 DECISION:
-/// GitHub #1656: Claude offers resets that clear every limit and resets that clear only Fable's weekly limit, and Ghostex listed both the same way, so a Fable-only reset was offered to unblock an account at its all-usage weekly limit. User: a reset that only covers Fable shows just "Fable", and a reset that covers all usage shows nothing at all, in Settings > Accounts, the CLI and the reset confirmation, on the desktop and the phone. A reset is a model's own when every limit it clears is that model's weekly limit (`seven_day_overage_included` is Fable's, `seven_day_<model>` another model's); anything else, or a grant that names nothing, counts as all usage.
+/// GitHub #1656: Claude offers resets that clear every limit and resets that clear only Fable's weekly limit, and Ghostex listed both the same way, so a Fable-only reset was offered to unblock an account at its all-usage weekly limit. User: a reset that only covers Fable shows just "Fable", and a reset that covers all usage shows nothing at all, in Settings > Accounts, the CLI and the reset confirmation, on the desktop and the phone. A reset is a model's own when every limit it clears is that model's weekly limit (`seven_day_overage_included` is Fable's, `seven_day_<model>` another model's); anything else, or a grant that names nothing, counts as all usage. Since 2027-01-01 (Q4165) Settings > Accounts writes out what each reset clears instead (resets_row.rs), also for one that covers all usage.
 pub(crate) fn scope(clears: &[String]) -> Option<String> {
     let mut models = clears
         .iter()

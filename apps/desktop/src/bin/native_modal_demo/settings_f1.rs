@@ -22,6 +22,8 @@
 //! `accounts`,
 //! `accounts-editor` (an account's pane), `accounts-advanced` (its Advanced open),
 //! `accounts-fable-reset` (an account's pane with a Fable-only reset; `-confirm` asks to use it),
+//! `accounts-resets` (the same with its resets listed), `accounts-sign-ins` (the page Manage opens),
+//! `accounts-line` (its sign-ins line with nothing to do), `-ending`, `-ended`, `-synced`, `-year`,
 //! `accounts-editor-actions` (scrolled to its buttons), `accounts-remove` (the Remove
 //! confirmation), `accounts-needs-sign-in` (an account whose login stopped working),
 //! `accounts-antigravity` (the Antigravity entry's pane), `accounts-antigravity-signed-out` (the
@@ -365,7 +367,7 @@ pub(super) fn studio_accounts() -> Value {
 }
 
 /// Kubuntu VM's accounts in the `machines-computers` preview: Work (`claude-1`) signed out there and
-/// marked Not used until Use here again clears it.
+/// marked Not used until Sign in there clears it.
 pub(super) fn computers_remote_accounts(params: &Value) -> Value {
     use std::sync::atomic::{AtomicBool, Ordering};
     static NOT_USED: AtomicBool = AtomicBool::new(true);
@@ -377,6 +379,30 @@ pub(super) fn computers_remote_accounts(params: &Value) -> Value {
         for account in accounts.iter_mut().filter(|a| a["id"] == "claude-1") {
             account["status"] = json!("loginRequired");
             account["signInIgnored"] = json!(NOT_USED.load(Ordering::SeqCst));
+        }
+    }
+    data
+}
+
+/// Work on one of the computers of `machines-computers-many`.
+pub(super) fn one_of_many(machine: &str) -> Value {
+    let at = |days: i64| (chrono::Utc::now() + chrono::Duration::hours(days * 24 + 2)).to_rfc3339();
+    let mut data = fixture_accounts();
+    if let Some(work) = data["accounts"]
+        .as_array_mut()
+        .and_then(|accounts| accounts.iter_mut().find(|a| a["id"] == "claude-1"))
+    {
+        match machine {
+            "remote-1" => work["status"] = json!("loginRequired"),
+            "remote-2" => {
+                work["signInEndsAt"] = json!(at(3));
+                work["signInEndsSoon"] = json!(true);
+            }
+            "remote-3" => work["signInEndsAt"] = json!(at(16)),
+            _ => {
+                work["status"] = json!("loginRequired");
+                work["signInIgnored"] = json!(true);
+            }
         }
     }
     data
@@ -554,7 +580,7 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
     }
     // Sign-ins with an end day: Work's in four weeks, the next Claude account's in three days
     // (gxserver's `signInEndsAt` and `signInEndsSoon`).
-    if state == "accounts-sign-in-ends"
+    if matches!(state, "accounts-sign-in-ends" | "accounts-sign-ins")
         && let Some(accounts) = data["accounts"].as_array_mut()
     {
         let at =
@@ -567,9 +593,38 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
             account["signInEndsSoon"] = json!(days <= 7);
         }
     }
+    if (state.starts_with("accounts-line") || state == "machines-computers-many")
+        && let Some(work) = data["accounts"]
+            .as_array_mut()
+            .and_then(|accounts| accounts.iter_mut().find(|a| a["id"] == "claude-1"))
+    {
+        let at =
+            |days: i64| (chrono::Utc::now() + chrono::Duration::hours(days * 24 + 2)).to_rfc3339();
+        match state {
+            "accounts-line-ending" => {
+                work["signInEndsAt"] = json!(at(3));
+                work["signInEndsSoon"] = json!(true);
+            }
+            "accounts-line-ended" => work["status"] = json!("loginRequired"),
+            "accounts-line-synced" => {
+                work["status"] = json!("unavailable");
+                work["syncedFrom"] = json!("Studio Mac");
+            }
+            "accounts-line-year" => {
+                work["longToken"] = json!({
+                    "endsAt": at(306), "endsSoon": false, "from": null,
+                    "nightCover": { "since": at(-2), "signInEndedAt": at(-2) },
+                });
+            }
+            "accounts-line-year-ending" => {
+                work["longToken"] = json!({ "endsAt": at(20), "endsSoon": true, "from": "Desk" });
+            }
+            _ => work["signInEndsAt"] = json!(at(20)),
+        }
+    }
     // GitHub #1656: Work has a reset that only covers Fable (gxserver's `scope`) and, expiring
     // later, one that covers all usage.
-    if state.starts_with("accounts-fable-reset")
+    if (state.starts_with("accounts-fable-reset") || state == "accounts-resets")
         && let Some(work) = data["accounts"]
             .as_array_mut()
             .and_then(|accounts| accounts.iter_mut().find(|a| a["id"] == "claude-1"))
@@ -578,8 +633,9 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
         work["resetCredits"] = json!(2);
         work["resetCreditDetails"] = json!([
             {"id": "grant_fable", "expiresAt": at(52), "clears": ["seven_day_overage_included"], "scope": "Fable"},
-            {"id": "grant_all", "expiresAt": at(124), "clears": ["five_hour", "seven_day", "seven_day_overage_included"]},
+            {"id": "grant_all", "expiresAt": at(1240), "clears": ["five_hour", "seven_day", "seven_day_overage_included"], "note": "Only works once you reach a usage limit."},
         ]);
+        work["lastReset"] = json!({"at": at(-400), "by": "agent", "chat": "Fix the login page"});
     }
     if state == "accounts-swap-missing" {
         data["helperTools"] = json!([

@@ -2,9 +2,9 @@
 //! Spaces bar instead of in its project's list (`PresentationSession::listed_in_sidebar`).
 //!
 //! CDXC:Chief 2026-11-08 DECISION:
-//! User (Q1734, Q1741, Q1747): Chief is "its own row but under spaces bar (stays static while switching space)", one per computer. With computers combined the row shows this computer's Chief with a "+N" that unfolds the other computers' Chief rows under it, the way a coordinator's threads fold; with Separate by machine on, each computer's tab shows its own computer's Chief.
+//! User (Q1734, Q1741, Q1747): Chief is "its own row but under spaces bar (stays static while switching space)", one per computer. With computers combined the row shows this computer's Chief with a "+N" that unfolds the other computers' Chief rows under it, the way a coordinator's threads fold.
 //! CDXC:Chief 2026-11-08 DECISION:
-//! User (Q1911, Q1993): Main Hub's row is the header of the home project (the project at the home folder, server/src/chief/home.rs), with the home's loose sessions under it like a project's. With computers combined it is "one list with a small computer chip on each chat instead of one header per computer (keep the Main Hub row as the header)": every computer's home is merged into this computer's entry (merged.rs, `identity_of`), each other computer's chat carrying its chip and its own Main Hub chat listed there too. Separate by machine keeps one computer's home per tab. A computer with a Chief but no home project (an older gxserver) still gets the plain row under the Spaces bar. Supersedes one header per computer (Q1913).
+//! User (Q1911, Q1993): Main Hub's row is the header of the home project (the project at the home folder, server/src/chief/home.rs), with the home's loose sessions under it like a project's. With computers combined it is "one list with a small computer chip on each chat instead of one header per computer (keep the Main Hub row as the header)": every computer's home is merged into this computer's entry (merged.rs, `identity_of`), each other computer's chat carrying its chip and its own Main Hub chat listed there too. A computer with a Chief but no home project (an older gxserver) still gets the plain row under the Spaces bar. Supersedes one header per computer (Q1913).
 //! SEE-ALSO: apps/desktop/src/app/native_sidebar/chief.rs (the renderer), apps/mobile/app (the phone's row).
 
 use crate::keys::{MachineId, SessionKey};
@@ -108,7 +108,7 @@ pub(crate) fn home_headers(
             let machine_id = machine.remote_id().unwrap_or(LOCAL_MACHINE_ID).to_string();
             let machine_label = machine_label(inputs, &machine_id);
             let chief = chief_row_for(store, inputs, &machine, focus, context);
-            let combined = inputs.host.merge_machines && !inputs.settings.separate_by_machine;
+            let combined = inputs.host.merge_machines;
             let elsewhere_dot = (combined && chief.is_none())
                 .then(|| {
                     let tabs = inputs.host.machines.iter();
@@ -540,7 +540,7 @@ fn ghostex_ai_machine(
     focus: &FocusKey,
     home: &MachineId,
 ) -> MachineId {
-    if !inputs.host.merge_machines || inputs.settings.separate_by_machine {
+    if !inputs.host.merge_machines {
         return home.clone();
     }
     // The list has no rows of a computer that dropped out while such computers are hidden
@@ -637,7 +637,7 @@ pub(crate) fn one_ghostex_ai_row(
         }
         let own = machine_of(&plans[home]);
         let shown = ghostex_ai_machine(store, inputs, focus, &own);
-        let combined = inputs.host.merge_machines && !inputs.settings.separate_by_machine;
+        let combined = inputs.host.merge_machines;
         let chats = plans
             .iter()
             .position(|plan| is_chats(plan) && machine_of(plan) == own)

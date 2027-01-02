@@ -10,7 +10,7 @@
 //! After a restart what the transcript still lacks goes out again, oldest first and once:
 //! - The transcript is read after the old process has ended, so nothing it recorded is repeated. A
 //!   Claude that does not keep the uuid is matched by the message's text.
-//! - Stop's own message is left out: the user stopped it. gxserver offers it as Not sent.
+//! - After Stop, gxserver recovers any missing messages paused. The host must not also replay them.
 //! - Slash commands are left out: Claude runs them itself, and `/compact` twice compacts twice.
 //! - An idle Claude that has not recorded a message after `GIVEN_UP_AFTER` never will. It is
 //!   forgotten here, which `unrecordedMessages` tells gxserver, so that its Not sent row and a later
@@ -30,7 +30,7 @@ pub(super) struct SentMessage {
     /// Claude's transcript, and its length, when the message went out.
     transcript: Option<PathBuf>,
     offset: u64,
-    resent: bool,
+    can_replay: bool,
 }
 
 #[derive(Default)]
@@ -73,10 +73,17 @@ impl UnrecordedMessages {
                 text: text.to_string(),
                 offset: length_of(transcript.as_deref()),
                 transcript,
-                resent: false,
+                can_replay: true,
             });
         }
         uuid
+    }
+
+    /// Keep tracking until Claude records the message or lets it go, even on a clean interrupt.
+    pub(super) fn prevent_replay(&mut self) {
+        for sent in &mut self.sent {
+            sent.can_replay = false;
+        }
     }
 
     pub(super) fn forget(&mut self, uuid: &str) {
@@ -201,12 +208,12 @@ pub(super) fn resend(
         let native = s.native_session_id.clone();
         s.unrecorded.drop_recorded(native.as_deref());
         // Once: a message lost twice is the user's to look at.
-        s.unrecorded.sent.retain(|sent| !sent.resent);
+        s.unrecorded.sent.retain(|sent| sent.can_replay);
         s.unrecorded.idle_since = None;
         let transcript = transcript_of(native.as_deref());
         let offset = length_of(transcript.as_deref());
         for sent in &mut s.unrecorded.sent {
-            sent.resent = true;
+            sent.can_replay = false;
             sent.transcript = transcript.clone();
             sent.offset = offset;
             if let Some(native) = native.as_deref() {

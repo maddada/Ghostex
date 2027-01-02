@@ -33,8 +33,9 @@
 //!   button of a message sent to a working agent, and the spinner once it has waited a moment.
 //!
 //! What still gives its text back to the chat box: Escape (the user's own cancel), a compact, a
-//! handoff to the terminal, a picture that could not be saved, and a message held for another
-//! computer that was returned. Supersedes the 2026-10-07 rule on `start_or_wait` that one failed
+//! handoff to the terminal, a picture that could not be saved, and a message another computer held
+//! for its day and returned. One whose computer can't be reached and that nothing could hold is a
+//! row like the others (`keep_away`). Supersedes the 2026-10-07 rule on `start_or_wait` that one failed
 //! send takes the sends behind it back to the composer: they are their own messages and go on.
 //! SEE-ALSO: `tests/send_delivery.rs` (each rule, driven as a host drives the core),
 //! apps/desktop/src/app/native_chat/send_watch.rs (the box's half), startup_delivery.rs and
@@ -45,6 +46,7 @@ use std::sync::Arc;
 use ghostex_gx_protocol::StartupDelivery;
 use serde::{Deserialize, Serialize};
 
+use crate::composer::arrived::Wish;
 use crate::composer::send::SendPhase;
 use crate::composer::submission::SubmissionMode;
 use crate::effect::Effect;
@@ -127,6 +129,9 @@ pub fn retry_later(state: &mut ChatState, context: &ChatContext, code: Option<&s
     let Some(words) = waits_for(code) else {
         return false;
     };
+    let words = crate::session::computer::waiting_words(state, code).unwrap_or(words);
+    let away = crate::session::computer::holds_refusal(state, code);
+    let at_once = crate::session::computer::broke_off(state) && away;
     let Some(submission) = state.composer.submitting.as_mut() else {
         return false;
     };
@@ -134,15 +139,27 @@ pub fn retry_later(state: &mut ChatState, context: &ChatContext, code: Option<&s
     if submission.cancelled || !delivering(submission) {
         return false;
     }
-    let attempts = submission.retry.as_ref().map_or(0, |retry| retry.attempts) + 1;
+    // A Side chat's question has no id: asked again after a lost answer, it starts a second one.
+    if away
+        && submission.phases.first() == Some(&SendPhase::SendText)
+        && crate::composer::side_chat::side_chat_question(&submission.text).is_some()
+    {
+        return false;
+    }
+    let (attempts, delay) = if at_once {
+        (0, 0)
+    } else {
+        let attempts = submission.retry.as_ref().map_or(0, |retry| retry.attempts) + 1;
+        let delay = unreachable_retry_delay_ms(attempts - 1).min(SEND_RETRY_MAX_DELAY_MS);
+        (attempts, delay)
+    };
     submission.request = None;
     submission.slow = false;
     submission.retry = Some(SendRetry { attempts, words });
-    state.core.timers.arm(
-        SEND_RETRY_TIMER,
-        context.now_ms,
-        unreachable_retry_delay_ms(attempts - 1).min(SEND_RETRY_MAX_DELAY_MS) as f64,
-    );
+    state
+        .core
+        .timers
+        .arm(SEND_RETRY_TIMER, context.now_ms, delay as f64);
     state.core.timers.cancel(SEND_SLOW_TIMER);
     // The row says it; the error line and its Retry are for what the row cannot say.
     state.core.refusal_claimed = true;
@@ -218,6 +235,22 @@ pub fn keep_unsent(
         return false;
     };
     crate::composer::attaching::release(state, submission.attaching.as_ref());
+    let mut unsent = unsent_of(state, context, &submission);
+    // This refusal is the computer's answer about it.
+    unsent.uncertain = false;
+    push_failed_unsent_row(state, unsent, message, code);
+    state.core.timers.cancel(SEND_SLOW_TIMER);
+    state.core.refusal_claimed = true;
+    state.core.clear_error();
+    true
+}
+
+/// The message of a submission that is over without being sent, as the row it becomes.
+pub(super) fn unsent_of(
+    state: &mut ChatState,
+    context: &ChatContext,
+    submission: &Submission,
+) -> UnsentSend {
     // The echo drawn at Enter becomes the row, under its own id; a queue had none.
     let drawn = submission.pending_id.as_deref().and_then(|pending_id| {
         let at = state
@@ -246,28 +279,34 @@ pub fn keep_unsent(
             state.pending.sends.remove(at)
         }
     };
-    let paused = crate::composer::queue_early::paused(state, submission.send_request_id.as_deref())
-        || (submission.start_paused && submission.send_request_id.is_none());
-    push_failed_unsent_row(
-        state,
-        UnsentSend {
-            echo,
-            paused,
-            uncertain: None,
-            typed: submission.typed_text().to_string(),
-            text: submission.text.clone(),
-            mode: submission.mode,
-            image_paths: submission.image_paths.clone(),
-            send_request_id: submission.send_request_id.clone(),
-            interrupt: submission.interrupt,
-        },
-        message,
-        code,
-    );
-    state.core.timers.cancel(SEND_SLOW_TIMER);
-    state.core.refusal_claimed = true;
-    state.core.clear_error();
-    true
+    UnsentSend {
+        echo,
+        typed: submission.typed_text().to_string(),
+        text: submission.text.clone(),
+        mode: submission.mode,
+        image_paths: submission.image_paths.clone(),
+        send_request_id: submission.send_request_id.clone(),
+        interrupt: submission.interrupt,
+        away: false,
+        uncertain: submission.tried,
+        interrupted: None,
+        paused: crate::composer::queue_early::is_paused(state, submission),
+    }
+}
+
+/// The session's computer could not be reached in time and nothing could hold the message for it:
+/// it stays in the chat, in the order it was sent.
+///
+/// CDXC:SessionChat 2026-12-31 WHY:
+/// The row waits for its Retry also once the computer is back, and a new message goes past it: the
+/// person saw "Not sent", so nothing goes out that nobody pressed. This is the one place that
+/// decides it. Should such a message go out by itself one day, it is resent from here (`resend`,
+/// once `composer/arrived.rs` knows that it did not arrive), ahead of anything newer.
+pub(crate) fn keep_away(state: &mut ChatState, mut unsent: UnsentSend, reason: &str) {
+    unsent.away = true;
+    push_failed_unsent_row(state, unsent, reason, None);
+    let unsent = &mut state.composer.unsent;
+    unsent.sort_by_key(|unsent| unsent.echo.sent_at_ms);
 }
 
 /// Moves a permanently refused combined answer resend into `state.composer.unsent` so its sibling
@@ -296,8 +335,10 @@ pub(crate) fn keep_failed_combined_send(
             image_paths: Vec::new(),
             send_request_id,
             interrupt: false,
+            away: false,
+            uncertain: false,
+            interrupted: None,
             paused: false,
-            uncertain: None,
         },
         message,
         code,
@@ -328,7 +369,7 @@ pub(super) fn uncertain(state: &ChatState, prompt_id: &str) -> Option<Uncertain>
         .unsent
         .iter()
         .find(|row| row.echo.id == id)?
-        .uncertain
+        .interrupted
 }
 
 /// A safety copy was being delivered when its server stopped. Leave a visible
@@ -361,7 +402,9 @@ pub(super) fn keep_uncertain(
             send_request_id: None,
             interrupt: false,
             paused,
-            uncertain: Some(status),
+            away: false,
+            uncertain: false,
+            interrupted: Some(status),
         },
         status.sentence(),
         Some("sendOutcomeUnknown"),
@@ -396,7 +439,7 @@ fn push_failed_unsent_row(
     // gxserver could not say what became of that attempt, so the id can never be sent again.
     if code == Some("sendOutcomeUnknown") {
         unsent.send_request_id = None;
-        unsent.uncertain.get_or_insert(Uncertain::Whole);
+        unsent.interrupted.get_or_insert(Uncertain::Whole);
     }
     state.composer.unsent.push(unsent);
     state.messages.new_composition_identity();
@@ -421,9 +464,13 @@ pub(crate) struct KeptUnsent {
     #[serde(default)]
     interrupt: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    paused: bool,
+    away: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    uncertain: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    uncertain: Option<Uncertain>,
+    interrupted: Option<Uncertain>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paused: bool,
     /// The row's own words for why.
     error: String,
 }
@@ -444,7 +491,9 @@ impl KeptUnsent {
                 send_request_id: None,
                 interrupt: false,
                 paused: unsent.paused,
-                uncertain: Some(Uncertain::Masked),
+                away: false,
+                uncertain: false,
+                interrupted: Some(Uncertain::Masked),
                 error: Uncertain::Masked.sentence().to_string(),
             };
         }
@@ -455,8 +504,10 @@ impl KeptUnsent {
             image_paths: unsent.image_paths.clone(),
             send_request_id: unsent.send_request_id.clone(),
             interrupt: unsent.interrupt,
-            paused: unsent.paused,
+            away: unsent.away,
             uncertain: unsent.uncertain,
+            interrupted: unsent.interrupted,
+            paused: unsent.paused,
             error: unsent
                 .echo
                 .startup_delivery
@@ -496,8 +547,10 @@ pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: Str
         image_paths: kept.image_paths,
         send_request_id: kept.send_request_id,
         interrupt: kept.interrupt,
-        paused: kept.paused,
+        away: kept.away,
         uncertain: kept.uncertain,
+        interrupted: kept.interrupted,
+        paused: kept.paused,
     });
     state.messages.new_composition_identity();
     state.core.request_publish();
@@ -532,35 +585,63 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
                 image_paths: echo.image_paths.clone(),
                 send_request_id: None,
                 interrupt: false,
+                away: false,
+                uncertain: false,
+                interrupted: None,
                 paused: false,
-                uncertain: None,
                 echo,
             }
         }
     };
+    crate::composer::arrived::forget(state, unsent.send_request_id.as_deref());
     state.messages.new_composition_identity();
     state.core.request_publish();
     Some(unsent)
 }
 
 /// Retry on a row that was not sent: the same message goes again, under its first id when
-/// gxserver can still take that once, as the row it is.
+/// gxserver can still take that once, as the row it is. Where only the connection was missing, the
+/// ones sent before it that miss it too go first, so no message overtakes an earlier one.
 pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &str) -> Vec<Effect> {
     if uncertain(state, prompt_id) == Some(Uncertain::Masked) {
         return Vec::new();
     }
-    let Some(unsent) = take_unsent(state, prompt_id) else {
-        return Vec::new();
-    };
+    let id = prompt_id.strip_prefix(UNSENT_PROMPT_PREFIX);
+    let unsent = &state.composer.unsent;
+    let pressed = unsent
+        .iter()
+        .position(|unsent| unsent.away && Some(unsent.echo.id.as_str()) == id);
+    let mut rows: Vec<String> = unsent[..pressed.unwrap_or(0)]
+        .iter()
+        .filter(|unsent| unsent.away && unsent.send_request_id.is_some())
+        .map(|unsent| format!("{UNSENT_PROMPT_PREFIX}{}", unsent.echo.id))
+        .collect();
+    rows.push(prompt_id.to_string());
+    let mut effects = Vec::new();
+    if pressed.is_some() {
+        effects.extend(crate::session::computer::reconnect(state));
+    }
+    for row in rows {
+        if let Some(unsent) = take_unsent(state, &row) {
+            effects.extend(resend(state, context, unsent, false));
+        }
+    }
+    effects
+}
+
+/// The message of a row goes again.
+pub(crate) fn resend(
+    state: &mut ChatState,
+    context: &ChatContext,
+    unsent: UnsentSend,
+    past_held: bool,
+) -> Vec<Effect> {
     let send_request_id = unsent
         .send_request_id
         .clone()
         .or_else(|| (context.random_ids[0] != 0).then(|| context.random_id(0)));
-    // Retry can get a new delivery id. Put the press on that id before the queue call is built.
-    if unsent.paused {
-        if let Some(name) = send_request_id.as_deref() {
-            crate::composer::queue_early::pause_waiting(state, name);
-        }
+    if let (true, Some(id)) = (unsent.paused, send_request_id.as_deref()) {
+        crate::composer::queue_early::pause_waiting(state, id);
     }
     let (phase, pending_id) = match unsent.mode {
         SubmissionMode::Queue => (SendPhase::QueueText, None),
@@ -597,6 +678,9 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
         attaching: None,
         retry: None,
         slow: false,
+        unanswered_since: crate::session::computer::count_from_now(state, context),
+        tried: unsent.uncertain,
+        past_held,
         resend: true,
         unsend: None,
         start_paused: unsent.paused,
@@ -606,21 +690,46 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
     effects
 }
 
-/// Edit on a row that was not sent: the row goes and its words are the chat box's again.
-pub fn edit_unsent(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
-    match take_unsent(state, prompt_id) {
-        Some(unsent) => vec![crate::composer::send::submission_failed(
-            unsent.mode,
-            &crate::extras::reply_cards::for_editing(state, unsent.typed),
-        )],
-        None => Vec::new(),
+/// Edit on a row that was not sent: the row goes and its words are the chat box's again. One that
+/// may have arrived is asked about first (`composer/arrived.rs`).
+pub fn edit_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &str) -> Vec<Effect> {
+    crate::composer::arrived::ask_first(state, context, prompt_id, Wish::Edit)
+        .unwrap_or_else(|| give_to_box(state, prompt_id))
+}
+
+pub(super) fn give_to_box(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
+    let Some(unsent) = take_unsent(state, prompt_id) else {
+        return Vec::new();
+    };
+    let mut effects =
+        crate::session::computer::revoke_hold(state, unsent.send_request_id.as_deref());
+    if unsent.away {
+        // Sent again unchanged, it is the same message to the computer.
+        state.composer.failed_send =
+            unsent
+                .send_request_id
+                .map(|send_request_id| crate::state::FailedSend {
+                    text: unsent.text,
+                    mode: unsent.mode,
+                    send_request_id,
+                });
     }
+    effects.push(crate::composer::send::submission_failed(
+        unsent.mode,
+        &crate::extras::reply_cards::for_editing(state, unsent.typed),
+    ));
+    effects
 }
 
 /// Remove on a row that was not sent.
-pub fn remove_unsent(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
-    take_unsent(state, prompt_id);
-    Vec::new()
+pub fn remove_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &str) -> Vec<Effect> {
+    crate::composer::arrived::ask_first(state, context, prompt_id, Wish::Remove)
+        .unwrap_or_else(|| drop_unsent(state, prompt_id))
+}
+
+pub(super) fn drop_unsent(state: &mut ChatState, prompt_id: &str) -> Vec<Effect> {
+    let id = take_unsent(state, prompt_id).and_then(|unsent| unsent.send_request_id);
+    crate::session::computer::revoke_hold(state, id.as_deref())
 }
 
 /// The rows of the messages that were not sent, oldest first, for the composition.

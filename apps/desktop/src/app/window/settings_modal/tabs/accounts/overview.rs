@@ -327,7 +327,7 @@ impl AccountsTab {
     pub(crate) fn render_focused(
         &mut self,
         p: &SettingsPalette,
-        back: Option<(&'static str, Pane)>,
+        back: Option<(SharedString, Pane)>,
         body: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -347,7 +347,7 @@ impl AccountsTab {
         );
         let (label, target) = match back {
             Some((label, pane)) => (label, Some(pane)),
-            None => ("Back to accounts", None),
+            None => ("Back to accounts".into(), None),
         };
         // Before the first answer nothing else on the page could say it.
         let unread = (self.never_read(cx))
@@ -396,7 +396,7 @@ impl AccountsTab {
     /// Back to accounts: the page the user was on, with the focused pane closed. A sign-in that is
     /// still waiting in the browser keeps going and stands in Needs you to resume.
     pub(crate) fn leave_focused(&mut self, cx: &mut Context<Self>) {
-        if let Some(Pane::Account(id)) = self.pane.clone() {
+        if let Some(Pane::Account(id) | Pane::SignIns(id)) = self.pane.clone() {
             self.commit_editor(&id, cx);
             self.editors.remove(&id);
         }
@@ -418,21 +418,20 @@ impl AccountsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut back: Option<(&'static str, Pane)> = None;
+        let mut back: Option<(SharedString, Pane)> = None;
         let body = match &pane {
             Pane::Account(id) => match data.accounts().into_iter().find(|a| a.id() == *id) {
                 Some(account) if account.usage_only() => {
                     self.render_usage_account_detail(p, &account, window, cx)
                 }
                 Some(account) => {
-                    let accounts = data.registered(&account.provider());
                     let year = self
                         .connected
                         .as_ref()
                         .is_some_and(|(shown, _)| shown == id)
                         .then(|| self.render_year_card_after_sign_in(p, &account, data, cx))
                         .flatten();
-                    let detail = self.render_account_detail(p, &account, &accounts, window, cx);
+                    let detail = self.render_account_detail(p, &account, window, cx);
                     match year {
                         Some(year) => v_flex()
                             .w_full()
@@ -451,13 +450,25 @@ impl AccountsTab {
             },
             Pane::Add(provider) => {
                 if self.add_wizard_step_two {
-                    back = Some(("Back", Pane::AddWizard));
+                    back = Some(("Back".into(), Pane::AddWizard));
                 }
                 self.render_add_step(p, provider, data, window, cx)
             }
+            Pane::SignIns(id) => match data.accounts().into_iter().find(|a| a.id() == *id) {
+                Some(account) => {
+                    let name = account_text(&account.shown_name(), self.hide_emails(cx));
+                    back = Some((
+                        tr_args("Back to {page}", &[("page", &name)]).into(),
+                        Pane::Account(id.clone()),
+                    ));
+                    let accounts = data.registered(&account.provider());
+                    self.render_sign_ins_pane(p, &account, &accounts, window, cx)
+                }
+                None => div().into_any_element(),
+            },
             Pane::Token(id) => match data.accounts().into_iter().find(|a| a.id() == *id) {
                 Some(account) => {
-                    back = Some(("Back to the account", Pane::Account(id.clone())));
+                    back = Some(("Back to sign-ins".into(), Pane::SignIns(id.clone())));
                     self.render_token_pane(p, &account, window, cx)
                 }
                 None => div().into_any_element(),
@@ -465,19 +476,19 @@ impl AccountsTab {
             Pane::AddWizard => self.render_add_wizard_pane(p, data, cx),
             Pane::AddUsage(provider) => {
                 if self.add_wizard_step_two {
-                    back = Some(("Back", Pane::AddWizard));
+                    back = Some(("Back".into(), Pane::AddWizard));
                 }
                 self.render_cli_login_step(p, provider, window, cx)
             }
             Pane::AddHub => {
                 if self.hub_wizard_step_two {
-                    back = Some(("Back", Pane::HubWizard));
+                    back = Some(("Back".into(), Pane::HubWizard));
                 }
                 self.render_add_hub_pane(p, window, cx)
             }
             Pane::SetUpHub => {
                 if self.hub_wizard_step_two {
-                    back = Some(("Back", Pane::HubWizard));
+                    back = Some(("Back".into(), Pane::HubWizard));
                 }
                 self.render_hub_setup_pane(p, window, cx)
             }
@@ -489,7 +500,7 @@ impl AccountsTab {
             },
             Pane::HubAccount(id) => match data.hub_account(id) {
                 Some((hub, account)) => {
-                    back = Some(("Back to the hub", Pane::Hub(hub.id())));
+                    back = Some(("Back to the hub".into(), Pane::Hub(hub.id())));
                     self.render_hub_account_pane(p, &hub, &account, window, cx)
                 }
                 None => div().into_any_element(),

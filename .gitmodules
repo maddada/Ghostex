@@ -37,10 +37,11 @@
 	path = .dependencies/wmx
 	url = https://github.com/maddada/wmx.git
 # CDXC:AgentProviders 2026-11-07 DECISION: User (Q1680, Q1681): our build on top of claude-swap 1.0.0, on every OS for now; "i dont want to fork cswap". The fork's `ghostex` branch is upstream 1.0.0 plus realiti4/claude-swap#448, #563 and (since 1.0.0.post2, Q1863) #711, and gxserver installs its release wheel on macOS, Linux and Windows (server/src/accounts/claude_swap_build.rs). Remove this submodule once an upstream release carries these PRs. Supersedes the Windows-only build of 2026-10-16.
+# See server/src/accounts/claude_swap_build.rs for the 1.9.0 patch list and when to retire this fork.
 [submodule ".dependencies/claude-swap"]
 	path = .dependencies/claude-swap
 	url = https://github.com/maddada/claude-swap.git
-	branch = ghostex
+	branch = ghostex-1.9.0
 # CDXC:Browser 2026-11-07 DECISION: User (after a Discord tester said Annotate attaches no screenshot): "for g pls just fork agentation and add screenshot capturing but keep same tool and bundle it". Annotate runs Ghostex's fork of Agentation (`ghostex` branch, screenshot capture added), pinned here; `cargo xtask build-agentation` builds it into apps/desktop/vendor/agentation/agentation.generated.js, which the app bundles instead of loading Agentation from esm.sh.
 [submodule ".dependencies/agentation"]
 	path = .dependencies/agentation

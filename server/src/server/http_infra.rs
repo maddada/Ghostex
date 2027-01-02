@@ -120,6 +120,8 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
     } else if endpoint_path == "/api/setProjectIcon" {
         // A picture of up to 8 MB, base64; what is stored of it is a few kilobytes.
         12 * 1024 * 1024
+    } else if endpoint_path == crate::phone_net_log::ENDPOINT {
+        crate::phone_net_log::BODY_LIMIT_BYTES
     } else if endpoint_path == "/api/runProjectDocsAction" {
         3 * 1024 * 1024
     } else if endpoint_path == crate::theme::THEME_SUBMIT_ENDPOINT {
@@ -394,17 +396,20 @@ pub(crate) fn is_loopback_web_origin(origin: &str) -> bool {
 }
 
 pub(crate) fn append_vary_header(response: &mut Response<Body>, value: &str) {
-    let existing = response
-        .headers()
-        .get(header::VARY)
-        .and_then(|header| header.to_str().ok())
-        .unwrap_or("");
-    let mut values = existing
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect::<Vec<_>>();
+    let mut values = Vec::new();
+    for existing in response.headers().get_all(header::VARY) {
+        let Ok(text) = existing.to_str() else {
+            continue;
+        };
+        for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            if !values
+                .iter()
+                .any(|seen: &String| seen.eq_ignore_ascii_case(part))
+            {
+                values.push(part.to_string());
+            }
+        }
+    }
     if !values
         .iter()
         .any(|existing| existing.eq_ignore_ascii_case(value))

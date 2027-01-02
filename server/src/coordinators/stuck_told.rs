@@ -12,12 +12,11 @@ use serde_json::{json, Value};
 use super::live::classify_thread_live;
 use super::playbook::{read_metadata, write_metadata};
 use super::records::{list_threads_for, read_coordinator, SessionKey};
-use super::remote_stall::any_remote_stuck;
 use super::remote_threads::{list_remote_threads_for, RemoteThreadKey};
-use super::stall::{any_session_stuck, quiet_round_ms, thread_stuck_since};
-use super::state::{ThreadProgress, ThreadState};
+use super::stall::{quiet_round_ms, thread_stuck_since};
+use super::state::{worker_failure_since, ThreadProgress, ThreadState};
 use super::work::{list_work_items, WorkItem, WorkThread};
-use super::workers_run::remote_thread_stuck_since;
+use super::workers_run::{remote_thread_stuck_since, worker_failed, worker_failure_is_open};
 use crate::domain::DomainRepository;
 
 /// A stuck worker; the server is empty for this computer.
@@ -25,11 +24,7 @@ use crate::domain::DomainRepository;
 pub(crate) struct StuckWorker {
     pub(crate) key: RemoteThreadKey,
     pub(crate) title: String,
-}
-
-/// Whether any thread, here or on another computer, is stuck: asked before a database is opened.
-pub(crate) fn anything_is_stuck() -> bool {
-    any_remote_stuck() || any_session_stuck()
+    pub(crate) failed: bool,
 }
 
 fn told_key(coordinator: &SessionKey) -> String {
@@ -50,6 +45,7 @@ pub(crate) fn stuck_workers_to_tell(
         return Vec::new();
     }
     let mut stuck: Vec<(StuckWorker, i64)> = Vec::new();
+    let items = list_work_items(db, coordinator).unwrap_or_default();
     if !crate::worker_alerts::worker_alerts().rows() {
         let now = super::records::now_iso();
         for thread in list_threads_for(db, &coordinator.0, &coordinator.1).unwrap_or_default() {
@@ -59,17 +55,44 @@ pub(crate) fn stuck_workers_to_tell(
             {
                 continue;
             }
-            let Some(since) = thread_stuck_since(&thread.project_id, &thread.session_id) else {
-                continue;
-            };
             let Ok(Some(session)) = repository.get_session(&thread.project_id, &thread.session_id)
             else {
                 continue;
             };
             let state = classify_thread_live(Some(&session), ThreadProgress::of(&thread), &now);
-            if state == ThreadState::Waiting {
-                continue;
-            }
+            let failed = worker_failed(&session, state);
+            let since = if failed {
+                // Self-heal announces exhausted restarts and an account failure can already be
+                // the user's to fix. Those notices have their own alert.
+                if crate::session_self_heal::attention_detail(
+                    &thread.project_id,
+                    &thread.session_id,
+                )
+                .is_some()
+                    || session
+                        .pointer("/runtimeSettings/accountRecovery/trigger")
+                        .and_then(Value::as_str)
+                        == Some("accountDisabled")
+                    || !worker_failure_is_open("", &thread.project_id, &thread.session_id, &items)
+                {
+                    continue;
+                }
+                let Some(since) = worker_failure_since(&session)
+                    .as_deref()
+                    .and_then(crate::session_status::parse_iso_ms)
+                else {
+                    continue;
+                };
+                since
+            } else {
+                if state == ThreadState::Waiting {
+                    continue;
+                }
+                let Some(since) = thread_stuck_since(&thread.project_id, &thread.session_id) else {
+                    continue;
+                };
+                since + quiet_round_ms()
+            };
             let title = session["title"].as_str().unwrap_or_default().trim();
             let title = if title.is_empty() {
                 thread.task.trim()
@@ -84,6 +107,7 @@ pub(crate) fn stuck_workers_to_tell(
                         thread.session_id.clone(),
                     ),
                     title: title.to_string(),
+                    failed,
                 },
                 since,
             ));
@@ -93,7 +117,28 @@ pub(crate) fn stuck_workers_to_tell(
         if thread.resolved_at.is_some() {
             continue;
         }
-        if let Some(since) = remote_thread_stuck_since(&thread) {
+        let since_failed = (thread.last_state.as_deref() == Some("waiting"))
+            .then(|| super::remote_thread_read(&thread.key()))
+            .flatten()
+            .and_then(|read| {
+                if read["failureAlreadyAlerts"] == true
+                    || !worker_failure_is_open(
+                        &thread.server_id,
+                        &thread.project_id,
+                        &thread.session_id,
+                        &items,
+                    )
+                {
+                    return None;
+                }
+                read["failedSince"]
+                    .as_str()
+                    .and_then(crate::session_status::parse_iso_ms)
+            });
+        let failed = since_failed.is_some();
+        let since = since_failed
+            .or_else(|| remote_thread_stuck_since(&thread).map(|since| since + quiet_round_ms()));
+        if let Some(since) = since {
             let title = if thread.title.trim().is_empty() {
                 &thread.task
             } else {
@@ -103,6 +148,7 @@ pub(crate) fn stuck_workers_to_tell(
                 StuckWorker {
                     key: thread.key(),
                     title: title.trim().to_string(),
+                    failed,
                 },
                 since,
             ));
@@ -112,13 +158,10 @@ pub(crate) fn stuck_workers_to_tell(
         return Vec::new();
     }
     let told = read_told(db, coordinator);
-    let items = list_work_items(db, coordinator).unwrap_or_default();
     stuck
         .into_iter()
         .filter(|(worker, since)| {
-            !told.contains(&json!(worker.key))
-                // The coordinator first hears of it one round after the last output.
-                && !asked_about(&items, &worker.key, since + quiet_round_ms())
+            !told.contains(&json!(worker.key)) && !asked_about(&items, &worker.key, *since)
         })
         .map(|(worker, _)| worker)
         .collect()

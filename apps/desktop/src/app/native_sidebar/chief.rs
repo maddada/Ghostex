@@ -132,8 +132,7 @@ impl GhostexGpuiApp {
             return None;
         }
         let scale = appearance.scale;
-        // The selected computer's Chief is the main row (this computer's with computers combined,
-        // the tab's own with Separate by machine); the others fold under it.
+        // The selected computer's Chief is the main row (this computer's); the others fold under it.
         let selected = snapshot.selected_machine_id.as_str();
         let local = snapshot
             .chiefs

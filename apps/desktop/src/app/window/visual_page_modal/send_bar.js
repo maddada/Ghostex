@@ -15,7 +15,7 @@
     value: (state) => post({ type: 'sendBar', state: JSON.parse(state) }),
   });
   Object.defineProperty(window, '__ghostexHostButton', {
-    // `fit`: this window has the size button too.
-    value: Object.assign((id) => post({ type: 'windowButton', id: String(id) }), { fit: true }),
+    // `fit` and `share`: this window has those buttons too.
+    value: Object.assign((id) => post({ type: 'windowButton', id: String(id) }), { fit: true, share: true }),
   });
 })();

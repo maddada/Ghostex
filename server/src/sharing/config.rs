@@ -85,6 +85,12 @@ pub(crate) struct SharingConfig {
     /// Passcode off by default for both pages and ports.
     #[serde(default)]
     pub(crate) default_passcode: bool,
+    /// Where the Share window's last link went (`computer`, `github` or `claude`), which it opens on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) place: Option<String>,
+    /// The Claude account picked there last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) claude_account: Option<String>,
 }
 
 fn default_enabled() -> bool {
@@ -103,6 +109,8 @@ impl Default for SharingConfig {
             relay_url: String::new(),
             default_expiry: ShareExpiry::TwentyFourHours,
             default_passcode: false,
+            place: None,
+            claude_account: None,
         }
     }
 }
@@ -116,6 +124,7 @@ impl SharingConfig {
             "effectiveRelayUrl": self.effective_relay_url(),
             "defaultExpiry": self.default_expiry.as_str(),
             "defaultPasscode": self.default_passcode,
+            "place": self.place,
         })
     }
 

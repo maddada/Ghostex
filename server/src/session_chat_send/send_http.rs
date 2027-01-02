@@ -395,7 +395,7 @@ async fn send_message_attempt(
                     // Record the user interrupt BEFORE awaiting ACP abort so any idle/stop event
                     // posted while the driver unwinds never races ahead and enters `attention`.
                     record_session_chat_interrupt(state, &target, &request_id);
-                    match crate::acp::channel::abort(&target.project_id, &target.session_id).await {
+                    match crate::acp::channel::abort(state, &target, true).await {
                         Ok(()) => {
                             if antigravity_was_active {
                                 record_antigravity_user_interrupt(state, &target);
@@ -1435,7 +1435,8 @@ pub(crate) async fn handle_interrupt_session_chat_http(
                 Err(error) => domain_error_response(endpoint_path, request_id, error),
             };
         }
-        return match crate::acp::channel::abort(&target.project_id, &target.session_id).await {
+        let stop = !params.get("sendRequestId").is_some_and(Value::is_string);
+        return match crate::acp::channel::abort(state, &target, stop).await {
             Ok(()) => {
                 if antigravity_was_active {
                     record_antigravity_user_interrupt(state, &target);

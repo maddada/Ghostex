@@ -676,7 +676,7 @@ fn keep_owed_copies(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     effects
 }
 
-fn hold_id(id: &str) -> String {
+pub(super) fn hold_id(id: &str) -> String {
     format!("unsend-{id}")
 }
 
@@ -1388,7 +1388,7 @@ fn cancel_call(request_id: u64, name: &str) -> Effect {
 }
 
 /// No answer from Ghostex's service: it is away, or still starting.
-fn unanswered(code: Option<&str>) -> bool {
+pub(crate) fn unanswered(code: Option<&str>) -> bool {
     code.is_none()
         || crate::session::reads::is_unreachable(code)
         || matches!(code, Some("serverStarting" | "computerUnreachable"))
@@ -1467,7 +1467,12 @@ fn settle_rpc(
         .position(|left| left.request == Some(request_id))
     {
         state.core.claim_refusal();
-        if matches!(outcome, RpcOutcome::Ok { result } if result["unknown"] == true) {
+        // A live Unsend copy can have fired while the app was away. Never turn an
+        // interrupted hold into a fresh draft. Ordinary sends keep their original id below.
+        let kept = &unsend.left_over[at].kept;
+        if (kept.until_ms != 0 || kept.paused)
+            && matches!(outcome, RpcOutcome::Ok { result } if result["unknown"] == true)
+        {
             let left = unsend.left_over.remove(at).kept;
             if let Some(echo) = &left.echo {
                 sends::drop_send(state, echo);
@@ -1517,7 +1522,21 @@ fn settle_rpc(
             if let Some(echo) = &left.echo {
                 sends::drop_send(state, echo);
             }
-            return give_back(state, "", left.text);
+            // Sent again unchanged, it is the same message to the computer, which may have it after
+            // all: a restart there cut it off, or it is still on its way.
+            state.composer.failed_send = Some(crate::state::FailedSend {
+                text: left.text.clone(),
+                mode: SubmissionMode::Send,
+                send_request_id: left.id,
+            });
+            let mut effects = give_back(state, "", left.text);
+            if matches!(outcome, RpcOutcome::Ok { result } if result["unknown"] == true) {
+                effects.push(Effect::Toast {
+                    level: "error".to_string(),
+                    message: crate::composer::arrived::MAY_HAVE_IT.to_string(),
+                });
+            }
+            return effects;
         }
         // Answers from the chat box went after the app closed: what the reader was writing before
         // them still waits to come back.
@@ -1660,28 +1679,30 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                 text,
                 version: submission.version.clone(),
                 echo: submission.pending_id.clone(),
-                paused: crate::composer::queue_early::paused(state, Some(id)),
+                paused: crate::composer::queue_early::is_paused(state, submission),
                 until_ms: active.as_ref().map_or(0, |(_, until)| *until),
                 copy: active.map(|(name, _)| name),
                 unsent: None,
                 moved: None,
             })
         });
-    let not_sent = composer.unsent.iter().map(|unsent| {
+    // One another computer is being asked to hold is nowhere else until that answers.
+    let holding = crate::session::computer::holding(state);
+    let not_sent = composer.unsent.iter().chain(holding).map(|unsent| {
         let text = masked(&unsent.typed);
         // A Retry must send what was typed, so words that are kept masked come back into the
         // chat box instead, for the reader to put right.
         let whole = text == unsent.typed
             && masked(&unsent.text) == unsent.text
             && masked(&unsent.echo.text) == unsent.echo.text;
-        let row = (whole || unsent.uncertain.is_some())
+        let row = (whole || unsent.interrupted.is_some())
             .then(|| KeptUnsent::of(unsent, (!whole).then_some(text.as_str())));
         Kept {
             id: unsent
                 .send_request_id
                 .clone()
                 .unwrap_or_else(|| unsent.echo.id.clone()),
-            text_masked: Some(!whole || unsent.uncertain == Some(Uncertain::Masked)),
+            text_masked: Some(!whole || unsent.interrupted == Some(Uncertain::Masked)),
             text,
             version: None,
             echo: None,
@@ -1750,6 +1771,7 @@ fn sync_record(state: &mut ChatState) -> Vec<Effect> {
         && composer.submitting.is_none()
         && composer.waiting.is_empty()
         && composer.unsent.is_empty()
+        && crate::session::computer::holding(state).next().is_none()
     {
         return Vec::new();
     }
@@ -1920,7 +1942,7 @@ fn check_left_over(state: &mut ChatState, _context: &ChatContext) -> Vec<Effect>
             request_id,
             method: ChatRpcMethod::HoldSessionChatAnswer,
             params: Box::new(json!({
-                "op": "check",
+                "op": "check", "handlesUnknown": true,
                 "holdId": left.kept.copy.clone().unwrap_or_else(|| hold_id(&left.kept.id)),
                 "sendRequestId": left.kept.id,
             })),

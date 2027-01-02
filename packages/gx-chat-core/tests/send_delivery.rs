@@ -151,7 +151,7 @@ impl Host {
                                     !sent && at.is_some_and(|at| self.copies[at].1.is_some());
                                 response = RpcOutcome::Ok {
                                     result: if self.interrupted {
-                                        json!({"waiting":true,"sent":false,"unknown":true})
+                                        json!({"waiting":params["handlesUnknown"] != true,"sent":false,"unknown":true})
                                     } else {
                                         json!({"waiting":waiting,"sent":sent})
                                     },

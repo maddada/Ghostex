@@ -781,26 +781,8 @@ impl GhostexGpuiApp {
     ) {
         let selected = self.gx_store.sidebar_ui.selected_machine_id();
         // The one-list sidebar shows every machine from this computer's list (gx-core
-        // `sidebar_view/merged.rs`), so a remote tab left selected from Separate by machine goes.
-        let merged = self.gx_store.sidebar_list.last_inputs.host.merge_machines;
-        if selected == ghostex_gx_core::LOCAL_MACHINE_ID
-            || !self.gx_store.sidebar_ui.restored()
-            || (!merged
-                && (!self
-                    .gx_store
-                    .remote
-                    .tabs
-                    .iter()
-                    .any(|machine| machine.machine_id == selected)
-                    || self
-                        .gx_store
-                        .sidebar_list
-                        .last_inputs
-                        .host
-                        .machines
-                        .iter()
-                        .any(|machine| machine.machine_id == selected)))
-        {
+        // `sidebar_view/merged.rs`), so a remote computer an older version left selected goes.
+        if selected == ghostex_gx_core::LOCAL_MACHINE_ID || !self.gx_store.sidebar_ui.restored() {
             return;
         }
         self.gx_store_apply_sidebar_ui_intent(

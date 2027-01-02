@@ -161,7 +161,7 @@ function sendBar(root,bar,send,label,count,status,panels){
   var windowKeys=null;
   if(host&&typeof window.__ghostexHostButton==="function"){
     windowKeys=el("div","gx-window-keys");windowKeys.setAttribute("role","group");windowKeys.setAttribute("aria-label","Window");
-    [["more","More"],["pin","Keep open"],["hide","Hide"],["fit","Maximize or center"],["close","Close"]].forEach(function(k){if(k[0]==="fit"&&!window.__ghostexHostButton.fit)return;var b=el("button",null,k[1]);b.type="button";b.setAttribute("data-gx-window",k[0]);b.addEventListener("click",function(){window.__ghostexHostButton(k[0]);});windowKeys.append(b);});
+    [["more","More"],["share","Share"],["pin","Keep open"],["hide","Hide"],["fit","Maximize or center"],["close","Close"]].forEach(function(k){if((k[0]==="fit"||k[0]==="share")&&!window.__ghostexHostButton[k[0]])return;var b=el("button",null,k[1]);b.type="button";b.setAttribute("data-gx-window",k[0]);b.addEventListener("click",function(){window.__ghostexHostButton(k[0]);});windowKeys.append(b);});
     windowKeys.addEventListener("focusin",function(){tell();});windowKeys.addEventListener("focusout",function(){setTimeout(tell,0);});
   }
   function tell(){if(!host)return;var f=document.activeElement,s=JSON.stringify({items:items(),button:windowKeys&&windowKeys.contains(f)?f.getAttribute("data-gx-window"):""});if(s!==told){told=s;host(s);}}

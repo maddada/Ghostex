@@ -18,7 +18,9 @@
 //! `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names (each a `cargo xtask test-server` env.sh), through
 //! `ghostex session-chat-rpc agentAccounts`.
 //! `machines-computers` (Accounts on this computer, scripted): Kubuntu VM's Work account is
-//! signed out and marked Not used, so Work's Computers list offers Use here again there.
+//! signed out and marked Not used, so the page Work's Manage opens offers Sign in there.
+//! `machines-computers-many` opens Work with six computers: two signed in, one ending, one signed out
+//! and two Not used.
 //! `machines-extensions` (Extensions, Kubuntu VM picked) and `machines-extensions-open` (Extensions
 //! on this computer with the picker open) send Kubuntu VM's `/api/machineExtensions` to the real test
 //! gxserver `GHOSTEX_NATIVE_MODAL_DEMO_REMOTE_ENV` names, with its token file, as the app's tunnel
@@ -53,6 +55,21 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
                 ]),
             );
         }
+        return;
+    }
+    if state == "machines-computers-many" {
+        let names = [
+            "Old laptop",
+            "MacBook",
+            "Office tower",
+            "Kitchen laptop",
+            "Render box",
+        ];
+        let machines: Vec<Value> = (1..)
+            .zip(names)
+            .map(|(n, name)| json!({ "id": format!("remote-{n}"), "name": name, "sshHost": format!("host-{n}"), "sshUser": "sam" }))
+            .collect();
+        settings.insert("remoteMachines".into(), json!(machines));
         return;
     }
     settings.insert(
@@ -116,6 +133,9 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
             json!({ "initialTab": "agents", "initialMachineId": "remote-1" })
         }
         "machines-computers" => json!({ "initialTab": "accounts" }),
+        "machines-computers-many" => {
+            json!({ "initialTab": "accounts", "initialAccountsAccount": "claude-1" })
+        }
         "machines-accounts-unreachable" => {
             json!({ "initialTab": "accounts", "initialMachineId": "remote-2" })
         }
@@ -127,18 +147,33 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
 }
 
 /// The app's answer to the picker asking for connection states.
-pub(super) fn answers(message: &Value) -> Vec<Value> {
+pub(super) fn answers(state: &str, message: &Value) -> Vec<Value> {
+    let many = state == "machines-computers-many";
     if message.get("type").and_then(Value::as_str) != Some("requestRemoteMachineConnectStates") {
         return Vec::new();
     }
     vec![json!({
         "type": "remoteMachineConnectStates",
-        "states": { "remote-1": "connected", "remote-2": "sshFailed", "remote-3": "connected" },
+        "states": {
+            "remote-1": "connected",
+            "remote-2": if many { "connected" } else { "sshFailed" },
+            "remote-3": "connected",
+            "remote-4": "connected",
+            "remote-5": "connected",
+        },
     })]
 }
 
 /// Kubuntu VM's scripted gxserver; the `machines-windows*` states answer as a Windows machine.
-pub(super) fn remote_rpc(state: &str, path: &str, params: &Value) -> Result<Value, String> {
+pub(super) fn remote_rpc(
+    state: &str,
+    machine: &str,
+    path: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    if state == "machines-computers-many" && path == "/api/agentAccounts" {
+        return Ok(super::settings_f1::one_of_many(machine));
+    }
     if which(state) && path == "/api/agentAccounts" {
         return Ok(super::settings_f1::studio_accounts());
     }

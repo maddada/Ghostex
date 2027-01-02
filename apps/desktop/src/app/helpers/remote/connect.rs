@@ -290,6 +290,51 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
             );
         }
     }
+    // Its ssh signs in while the steps below run, so that the tunnel is up when they are done.
+    let started = gpui_remote_tunnel_target_before_sign_in(&config, &target_fingerprint)
+        .and_then(|target| gpui_start_remote_gxserver_tunnel(&config, &target));
+    let signed_in = match gpui_remote_sign_in(
+        config.clone(),
+        target_fingerprint,
+        install_approved,
+        progress_tx,
+    ) {
+        Ok(signed_in) => signed_in,
+        Err(failure) => return failure,
+    };
+    let connection = gpui_open_remote_gxserver_tunnel(
+        &config,
+        &signed_in.execution_target,
+        signed_in.token.as_str(),
+        signed_in.code_server_component_platform,
+        started,
+    );
+    gpui_remote_connect_result(
+        connection,
+        signed_in.this_computer,
+        signed_in.local_instance_seen,
+    )
+}
+
+/// What a computer's sign-in found out: everything a tunnel to its gxserver needs.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) struct GpuiRemoteSignedIn {
+    execution_target: GpuiRemoteExecutionTarget,
+    token: String,
+    code_server_component_platform: Option<String>,
+    this_computer: bool,
+    local_instance_seen: Option<GpuiRemoteGxserverInstance>,
+}
+
+/// Signs in to the computer, starts its gxserver when it doesn't run, installs or updates the
+/// package Ghostex put there, and reads its token.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_remote_sign_in(
+    config: GpuiRemoteMachineConfig,
+    target_fingerprint: ExecutionTargetFingerprint,
+    install_approved: bool,
+    progress_tx: Option<mpsc::UnboundedSender<GpuiRemoteGxserverConnectProgress>>,
+) -> Result<GpuiRemoteSignedIn, GpuiRemoteGxserverConnectResult> {
     // Every command below rides this one login; it closes when the connect returns.
     let ssh_share = match GpuiRemoteSshConnectionShare::open(&config) {
         Ok(ssh_share) => ssh_share,
@@ -302,14 +347,14 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                     "stderrCategory": gpui_remote_process_stderr_category(&login_result),
                 }),
             );
-            return GpuiRemoteGxserverConnectResult::without_connection(
+            return Err(GpuiRemoteGxserverConnectResult::without_connection(
                 gpui_remote_ssh_failure_state(&login_result),
                 gpui_remote_sanitized_process_failure(
                     "Remote gxserver SSH setup failed.",
                     &login_result,
                 )
                 .as_str(),
-            );
+            ));
         }
     };
     support_logs::append(
@@ -359,14 +404,14 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
             GPUI_REMOTE_GXSERVER_CONNECT_TIMEOUT,
         );
         if gpui_remote_process_failure_is_authentication(&cached_result) {
-            return GpuiRemoteGxserverConnectResult::without_connection(
+            return Err(GpuiRemoteGxserverConnectResult::without_connection(
                 GpuiRemoteGxserverConnectState::AuthFailed,
                 gpui_remote_sanitized_process_failure(
                     "Remote gxserver SSH setup failed.",
                     &cached_result,
                 )
                 .as_str(),
-            );
+            ));
         }
         if cached_result.exit_code == 0 {
             execution_target = cached_target;
@@ -452,10 +497,10 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                                 ),
                             },
                             Err(_) => {
-                                return GpuiRemoteGxserverConnectResult::without_connection(
+                                return Err(GpuiRemoteGxserverConnectResult::without_connection(
                                     GpuiRemoteGxserverConnectState::TokenUnavailable,
                                     "This machine is this computer, and this computer's gxserver token could not be read.",
-                                );
+                                ));
                             }
                         };
                     } else {
@@ -472,20 +517,20 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                     }
                 }
                 Err(GpuiRemoteExecutionTargetProbeError::Ssh(probe_result)) => {
-                    return GpuiRemoteGxserverConnectResult::without_connection(
+                    return Err(GpuiRemoteGxserverConnectResult::without_connection(
                         gpui_remote_ssh_failure_state(&probe_result),
                         gpui_remote_sanitized_process_failure(
                             "Remote gxserver SSH setup failed.",
                             &probe_result,
                         )
                         .as_str(),
-                    );
+                    ));
                 }
                 Err(GpuiRemoteExecutionTargetProbeError::Unsupported(message)) => {
-                    return GpuiRemoteGxserverConnectResult::without_connection(
+                    return Err(GpuiRemoteGxserverConnectResult::without_connection(
                         GpuiRemoteGxserverConnectState::UnsupportedRemotePlatform,
                         message.as_str(),
-                    );
+                    ));
                 }
             }
         }
@@ -509,11 +554,11 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
         );
         if gpui_remote_process_failure_is_authentication(&probe) {
             // The login itself was refused: probing the platform would only be another failed login.
-            return GpuiRemoteGxserverConnectResult::without_connection(
+            return Err(GpuiRemoteGxserverConnectResult::without_connection(
                 GpuiRemoteGxserverConnectState::AuthFailed,
                 gpui_remote_sanitized_process_failure("Remote gxserver SSH setup failed.", &probe)
                     .as_str(),
-            );
+            ));
         }
         let local_after = gpui_local_gxserver_instance();
         let remote_identity = gpui_remote_identity_instance(&probe.stdout);
@@ -545,10 +590,10 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                     ),
                 },
                 Err(_) => {
-                    return GpuiRemoteGxserverConnectResult::without_connection(
+                    return Err(GpuiRemoteGxserverConnectResult::without_connection(
                         GpuiRemoteGxserverConnectState::TokenUnavailable,
                         "This machine is this computer, and this computer's gxserver token could not be read.",
-                    );
+                    ));
                 }
             }
         } else if probe.stdout.contains("__GHOSTEX_REMOTE_SELF_SKIPPED__") {
@@ -569,14 +614,14 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
         };
 
         if gpui_remote_process_failure_is_authentication(&token_result) {
-            return GpuiRemoteGxserverConnectResult::without_connection(
+            return Err(GpuiRemoteGxserverConnectResult::without_connection(
                 GpuiRemoteGxserverConnectState::AuthFailed,
                 gpui_remote_sanitized_process_failure(
                     "Remote gxserver SSH setup failed.",
                     &token_result,
                 )
                 .as_str(),
-            );
+            ));
         }
         if token_result.exit_code == 0 || combined_posix_probe {
             remember_execution_target(
@@ -626,39 +671,39 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                     );
                 }
                 Err(GpuiRemoteExecutionTargetProbeError::Ssh(probe_result)) => {
-                    return GpuiRemoteGxserverConnectResult::without_connection(
+                    return Err(GpuiRemoteGxserverConnectResult::without_connection(
                         gpui_remote_ssh_failure_state(&probe_result),
                         gpui_remote_sanitized_process_failure(
                             "Remote gxserver SSH setup failed.",
                             &probe_result,
                         )
                         .as_str(),
-                    );
+                    ));
                 }
                 Err(GpuiRemoteExecutionTargetProbeError::Unsupported(message)) => {
                     if gpui_remote_process_failure_is_ssh_transport(&token_result) {
-                        return GpuiRemoteGxserverConnectResult::without_connection(
+                        return Err(GpuiRemoteGxserverConnectResult::without_connection(
                             gpui_remote_ssh_failure_state(&token_result),
                             gpui_remote_sanitized_process_failure(
                                 "Remote gxserver SSH setup failed.",
                                 &token_result,
                             )
                             .as_str(),
-                        );
+                        ));
                     }
-                    return GpuiRemoteGxserverConnectResult::without_connection(
+                    return Err(GpuiRemoteGxserverConnectResult::without_connection(
                         GpuiRemoteGxserverConnectState::UnsupportedRemotePlatform,
                         message.as_str(),
-                    );
+                    ));
                 }
             }
         }
     }
     if this_computer && config.reinstall_package {
-        return GpuiRemoteGxserverConnectResult::without_connection(
+        return Err(GpuiRemoteGxserverConnectResult::without_connection(
             GpuiRemoteGxserverConnectState::Unsupported,
             "This is the computer you're on. Its gxserver is the one this app runs, so it is not updated from here.",
-        );
+        ));
     }
     let installed_managed_package_update = if !this_computer
         && (token_result.exit_code == 0
@@ -679,7 +724,7 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
             Ok(update) => update,
             // Nothing is installed yet: fall through to the install approval flow instead of reporting an unsupported update.
             Err(_) if token_result.exit_code == 127 => None,
-            Err(failure) => return failure,
+            Err(failure) => return Err(failure),
         }
     } else {
         None
@@ -703,6 +748,12 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
         (GitHub #360: gxserver answered and the machine read connected, and every new session
         failed because `bin/zmx` was a dangling link).
         */
+        if let Some(progress_tx) = progress_tx.as_ref() {
+            let _ = progress_tx.unbounded_send(GpuiRemoteGxserverConnectProgress {
+                state: GpuiRemoteGxserverConnectState::Connecting,
+                installs: true,
+            });
+        }
         match gpui_install_bundled_remote_gxserver_and_read_token(
             &config,
             &execution_target,
@@ -710,14 +761,14 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
         ) {
             Ok(install_result) => {
                 if install_result.exit_code != 0 {
-                    return GpuiRemoteGxserverConnectResult::without_connection(
+                    return Err(GpuiRemoteGxserverConnectResult::without_connection(
                         GpuiRemoteGxserverConnectState::InstallFailed,
                         gpui_remote_sanitized_process_failure(
                             "Remote gxserver install failed.",
                             &install_result,
                         )
                         .as_str(),
-                    );
+                    ));
                 }
                 token_result = install_result;
             }
@@ -727,16 +778,16 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
                 if installed_managed_package_update
                     == Some(GpuiRemoteManagedPackageUpdate::BrokenRuntime) =>
             {
-                return GpuiRemoteGxserverConnectResult::without_connection(
+                return Err(GpuiRemoteGxserverConnectResult::without_connection(
                     GpuiRemoteGxserverConnectState::InstallFailed,
                     format!(
                         "{GPUI_REMOTE_RUNTIME_BROKEN_MESSAGE} This Ghostex could not replace it: {}",
                         result.message
                     )
                     .as_str(),
-                );
+                ));
             }
-            Err(result) => return result,
+            Err(result) => return Err(result),
         }
     }
     if let Some(state) =
@@ -748,18 +799,18 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
             }
             state => state,
         };
-        return GpuiRemoteGxserverConnectResult::without_connection(
+        return Err(GpuiRemoteGxserverConnectResult::without_connection(
             state,
             gpui_remote_token_read_failure_message(state, &token_result).as_str(),
-        );
+        ));
     }
 
     let token = gpui_extract_remote_gxserver_token(token_result.stdout.as_str());
     if !gpui_is_valid_remote_gxserver_token(token.as_deref().unwrap_or_default()) {
-        return GpuiRemoteGxserverConnectResult::without_connection(
+        return Err(GpuiRemoteGxserverConnectResult::without_connection(
             GpuiRemoteGxserverConnectState::TokenUnavailable,
             "Remote gxserver token was not readable after SSH start.",
-        );
+        ));
     }
     let token = token.unwrap_or_default();
     if matches!(
@@ -779,12 +830,54 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
     let code_server_component_platform = preprobed_platform
         .as_ref()
         .and_then(gpui_remote_code_server_component_platform_from_install_target);
-    match gpui_open_remote_gxserver_tunnel(
-        &config,
-        &execution_target,
-        token.as_str(),
+    Ok(GpuiRemoteSignedIn {
+        execution_target,
+        token,
         code_server_component_platform,
-    ) {
+        this_computer,
+        local_instance_seen,
+    })
+}
+
+/// The sign-in alone, for a computer whose tunnel is up.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn gpui_sign_in_beside_remote_link(config: GpuiRemoteMachineConfig) {
+    let target_fingerprint = ExecutionTargetFingerprint::from_config(&config);
+    if let Ok(config) = gpui_remote_machine_config_with_easy_connect_forward(config) {
+        let _ = gpui_remote_sign_in(config, target_fingerprint, false, None);
+    }
+}
+
+/// The target a tunnel can already be started for while the sign-in runs, or `None` when that
+/// would only be a wasted login: where the port isn't known yet, or where a refused password would
+/// be sent twice (CDXC:RemoteMachines 2026-10-02 in reconnect_ladder.rs).
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_remote_tunnel_target_before_sign_in(
+    config: &GpuiRemoteMachineConfig,
+    fingerprint: &ExecutionTargetFingerprint,
+) -> Option<GpuiRemoteExecutionTarget> {
+    // Commands over the user's own connection cost no login, and its forward is up at once.
+    if config.reuse_ssh_connection || config.reinstall_package {
+        return None;
+    }
+    if config.has_saved_password || config.wsl_distribution.is_some() {
+        return None;
+    }
+    match cached_execution_target(&config.remote_machine_id, fingerprint) {
+        None => Some(GpuiRemoteExecutionTarget::PosixHost),
+        Some(GpuiRemoteExecutionTarget::WindowsWsl { .. }) => None,
+        target => target,
+    }
+}
+
+/// What the connect ends with, once a tunnel answered or none did.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_remote_connect_result(
+    connection: Result<GpuiRemoteGxserverConnection, String>,
+    this_computer: bool,
+    local_instance_seen: Option<GpuiRemoteGxserverInstance>,
+) -> GpuiRemoteGxserverConnectResult {
+    match connection {
         // CDXC:RemoteMachines 2026-10-31 WHY: gxserver answers health without zmx, so a machine read
         // connected and only creating a session failed (GitHub #360). The health answer's tool
         // status is the same resolution session creation uses (`require_bundled_zmx`), so a machine

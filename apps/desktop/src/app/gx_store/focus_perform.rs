@@ -673,16 +673,6 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_switch_restoring_its_session_keeps_claude_on() {
-        // machine_switch.rs.
-        assert!(!message_turns_claude_off(json!({
-            "type": "focusSession",
-            "sessionId": "P1:G1",
-            "keepView": true,
-        })));
-    }
-
-    #[test]
     fn closing_a_project_turns_claude_off_for_the_session_it_moves_to() {
         // create/projects.rs focuses the successor with a plain focusSession.
         assert!(message_turns_claude_off(

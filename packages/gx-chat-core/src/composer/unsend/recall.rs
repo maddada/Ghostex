@@ -65,7 +65,7 @@ fn call(state: &mut ChatState, context: &ChatContext, at: usize) -> Effect {
             request_id,
             method: ChatRpcMethod::HoldSessionChatAnswer,
             params: Box::new(json!({
-                "op": "check", "holdId": name, "sendRequestId": waiting.id,
+                "op": "check", "handlesUnknown": true, "holdId": name, "sendRequestId": waiting.id,
             })),
         }
     } else {

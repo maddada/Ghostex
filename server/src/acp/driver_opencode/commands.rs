@@ -56,6 +56,13 @@ pub(super) fn dispatch_command(
             ep.ack(id, true, snap, None);
         }
         "abort" => {
+            if params["pauseHeld"] == true {
+                state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .accepted
+                    .prevent_replay();
+            }
             if let Some(proc) = proc_opt.as_ref() {
                 interrupt_active_turn(&proc.http, &state, &cwd);
                 reconcile_session(&proc.http, &state, &activity, true);
