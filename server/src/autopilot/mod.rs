@@ -10,6 +10,7 @@ pub(crate) mod held;
 mod log;
 mod notes;
 mod supervisor;
+mod watch;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,6 +34,7 @@ pub use supervisor::{
     write_record as write_supervisor_record, LeftAtLimit, SupervisorRecord, NOBODY_READS_THIS_CHAT,
     SUPERVISOR_LAUNCH_KEY, SUPERVISOR_TITLE,
 };
+pub use watch::{note_check_cost, note_look, read_watch, Watched};
 
 /// The choices as last read or written; the paths of this gxserver once the runtime started.
 static PRESENTATION_GEN: AtomicU64 = AtomicU64::new(1);

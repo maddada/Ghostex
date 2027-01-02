@@ -59,7 +59,7 @@ impl NativeChatView {
                     if !crate::app::native_sidebar::link_chips::session_links_visible(coordinator) {
                         return None;
                     }
-                    // CDXC:SessionLinks 2026-11-24 DECISION: hide the automatic "{count} suggested"
+                    // CDXC:SessionLinks 2026-11-24 DECISION: hide the automatic suggestion
                     // pill in the chat bar for coordinators, Chief of Staff and coordinator threads,
                     // matching the sidebar row (`native_sidebar/link_chips.rs`). Linked items still
                     // show their pill.
@@ -87,7 +87,7 @@ impl NativeChatView {
 
     /// The pill, in the chat pills' shape with the sidebar badge's text and colours: the link icon,
     /// one link's ID and "+N" for the others in the most pressing link's colour, its border that
-    /// colour at 45%; muted and dashed ("3 suggested") while the session only has suggestions.
+    /// colour at 45%; muted and dashed while the session only has suggestions.
     pub(super) fn links_pill_element(
         &self,
         pill: &SessionLinksChatPill,

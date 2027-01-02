@@ -196,6 +196,7 @@ export type GxserverEndpointPath =
   | '/api/updateAgentActivity'
   | '/api/readPresentationSnapshot'
   | '/api/readSidebarHud'
+  | '/api/readMobileSummary'
   | '/api/mutateSidebarHudSettings'
   | '/api/updateWorkspaceSessionGroups'
   | '/api/readWorkspaceSessionGroups'

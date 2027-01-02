@@ -288,7 +288,7 @@ impl GhostexGpuiApp {
         let band_width = (command_pane_workspace_width(
             window,
             self.sidebar_extent_at_rest(),
-            self.sidebar_rail_width(),
+            self.sidebar_rail_width_at_rest(),
         ) - reserve)
             .max(0.0);
         if !self.workarea_header_hosts_view_tab_strip() {
@@ -322,7 +322,7 @@ impl GhostexGpuiApp {
         let band = command_pane_workspace_width(
             window,
             self.sidebar_extent_at_rest(),
-            self.sidebar_rail_width(),
+            self.sidebar_rail_width_at_rest(),
         ) - self.workarea_header_trailing_dock_reserve_at_rest(window);
         if !self.workarea_header_hosts_view_tab_strip() {
             return ((row - frame).max(0.0), 0.0);

@@ -625,6 +625,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarView", J::Str("project")),
     // CDXC:Sidebar 2026-12-24 DECISION in apps/desktop sidebar_rail/closed.rs: hidden by default.
     ("sidebarWhenClosed", J::Str("hidden")),
+    // CDXC:Sidebar 2027-01-01 DECISION in apps/desktop sidebar_rail/pinned_open.rs: open by default.
+    ("sidebarRailKeepOpen", J::Bool(true)),
     // CDXC:Sidebar 2026-11-20 SEE-ALSO: gx-core sidebar_rail.rs (`RAIL_ITEMS`, the keys; `RAIL_DEFAULT_PINS`, which this matches: no Notifications, whose bell is in the sidebar's top bar with the rail on; Settings, the gear at the rail's very bottom since 2026-11-25; Docs and Usage, last among the upper icons since 2026-12-27); the rail's pinned icons, top to bottom. No Settings row: the rail's ⋯ menu and dragging are how it is set.
     (
         "sidebarRailPins",
@@ -783,6 +785,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("grokIdleCompaction", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-30 SEE-ALSO: each agent's own Compact chats above for its idle compaction; "inherit" (and a missing key) follows `claudeIdleCompactAbove`, the size every agent shares (server/src/agents/idle_compaction.rs, where the user's decision is).
     ("claudeCodeIdleCompactAbove", J::Str("inherit")),
+    // CDXC:AgentProviders 2027-01-02 SEE-ALSO: the one size Claude coordinators and their threads compact at, or "never" (server/src/agents/claude_idle_compaction.rs, where the user's decision is).
+    ("claudeCoordinatorCompactAbove", J::Str("300000")),
     ("antigravityIdleCompactAbove", J::Str("inherit")),
     ("opencodeIdleCompactAbove", J::Str("inherit")),
     ("grokIdleCompactAbove", J::Str("inherit")),

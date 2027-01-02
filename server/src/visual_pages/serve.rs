@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use axum::{
     body::Body,
-    http::{header, HeaderValue, Response, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, Response, StatusCode},
     response::IntoResponse,
 };
 
@@ -54,15 +54,24 @@ static PAGE_SCRIPT: &str =
 ///
 /// CDXC:SessionChat 2026-10-06 DECISION:
 /// User: no JavaScript engine is added to the desktop. An HTML page runs only in a browser page (Ghostex's browser, the system browser, or the phone's WebView) that opens this URL, never inline in the GPUI chat.
+enum ServedBody {
+    Raw(Bytes),
+    Gzip(Bytes),
+}
+
 pub(crate) async fn serve(
     paths: crate::paths::GxserverPaths,
     server_id: String,
     path: String,
     query: Option<String>,
-    host: Option<String>,
     linked_port: Option<u16>,
-    in_app: bool,
+    request_headers: HeaderMap,
 ) -> RoutedResponse {
+    let host = request_headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let in_app = super::saves::opened_in_app(&request_headers);
     let gxserver_state_dir: PathBuf = paths.root_dir.clone();
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
@@ -71,6 +80,8 @@ pub(crate) async fn serve(
     else {
         return status(StatusCode::NOT_FOUND);
     };
+    let wants_gzip =
+        crate::server::link_compression::request_allows_compression(&Method::GET, &request_headers);
     let page_script = query
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == PAGE_SCRIPT_QUERY));
@@ -132,8 +143,22 @@ pub(crate) async fn serve(
             policy: policy.clone(),
             broadcast,
         };
-        if let Some(body) = serve_lane::cached(&key) {
-            return Some(body);
+        if let Some((raw, cached_gzip)) = serve_lane::cached(&key) {
+            if !wants_gzip {
+                return Some(ServedBody::Raw(raw));
+            }
+            return Some(match cached_gzip {
+                Some(Some(gz)) => ServedBody::Gzip(gz),
+                Some(None) => ServedBody::Raw(raw),
+                None => {
+                    let gz = crate::server::link_compression::encode_gzip(&raw).map(Bytes::from);
+                    serve_lane::keep_gzip(&key, gz.clone());
+                    match gz {
+                        Some(gz) => ServedBody::Gzip(gz),
+                        None => ServedBody::Raw(raw),
+                    }
+                }
+            });
         }
         let record: Option<serde_json::Value> = key
             .record
@@ -171,23 +196,59 @@ pub(crate) async fn serve(
                 broadcast,
             },
         ));
-        serve_lane::keep(key, body.clone());
-        Some(body)
+        // The app hands the page its own picture (CDXC:LivePages in cover.rs).
+        let body = if in_app {
+            body
+        } else {
+            let html = String::from_utf8_lossy(&body).into_owned();
+            Bytes::from(super::cover::with_cover(
+                html,
+                super::cover::Reader::Browser,
+            ))
+        };
+        if wants_gzip {
+            let gz = crate::server::link_compression::encode_gzip(&body).map(Bytes::from);
+            serve_lane::keep(key, body.clone(), Some(gz.clone()));
+            Some(match gz {
+                Some(gz) => ServedBody::Gzip(gz),
+                None => ServedBody::Raw(body),
+            })
+        } else {
+            serve_lane::keep(key, body.clone(), None);
+            Some(ServedBody::Raw(body))
+        }
     })
     .await
     .flatten();
     let Some(page) = page else {
         let policy = served_policy(&asked_id, host, false);
-        return crate::server::blocking_section(move || {
+        let mut routed = crate::server::blocking_section(move || {
             super::gone::respond(&paths, &server_id, &asked_id, &policy)
         })
         .await;
+        routed.response = crate::server::link_compression::compress_html_response(
+            &Method::GET,
+            &request_headers,
+            routed.response,
+        )
+        .await;
+        return routed;
     };
     // No token reaches this route, so no client; counted once an hour (capture.rs).
     crate::telemetry::feature_used("live_page", "opened", None);
+    let (body, gzipped_len, raw_len) = match page {
+        ServedBody::Gzip(gz) => {
+            let len = gz.len();
+            (Body::from(gz), Some(len), 0)
+        }
+        ServedBody::Raw(raw) => {
+            let len = raw.len();
+            (Body::from(raw), None, len)
+        }
+    };
     let mut response = RoutedResponse {
         endpoint_path: None,
-        response: Response::new(Body::from(page)),
+        response: Response::new(body),
     };
     for (name, value) in [
         (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -202,6 +263,17 @@ pub(crate) async fn serve(
         if let Ok(value) = HeaderValue::from_str(value) {
             response.response.headers_mut().insert(name, value);
         }
+    }
+    if let Some(len) = gzipped_len {
+        crate::server::link_compression::apply_gzip_headers(response.response.headers_mut(), len);
+    } else {
+        response
+            .response
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, HeaderValue::from(raw_len));
+        crate::server::link_compression::append_vary_accept_encoding(
+            response.response.headers_mut(),
+        );
     }
     response
 }

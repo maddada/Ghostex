@@ -114,8 +114,8 @@ Commands:
                         version, the phase and progress of an install, and the auto switch
   check                 Ask the app to check for an update now and print the status
   install [--wait]      Download and install the update with the app's own updater, then
-                        restart Ghostex there; sessions and their agents keep running,
-                        but in native Windows running terminals and agents end.
+                        restart Ghostex there; sessions and their agents keep running
+                        (a portable copy in native Windows ends them).
                         --wait follows it through the restart and prints how it ended
   auto on|off           Keep this computer up to date: install updates on their own while
                         no agent there is working
@@ -1124,11 +1124,14 @@ For a local file in a to-do or status, write [Report](</absolute/path with space
 Bare paths such as /absolute/path/report.html also link, as in chat. A to-do
 whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is
 refused until --detail holds a ``` block, a link or `code`, or --command is set.
-A decision gets buttons: --answer (repeated) puts each choice on its own button instead of a single
+Keep the question, pictures, explained choices and extra text on one Live page.
+Never ask separately with needs-you add or item ask. If the pictures are already on a page,
+add the question there with `ghostex show --replaces <page-id> <page.json>`.
+For a short standalone decision, --answer (repeated) puts each choice on its own button instead of a single
 Done ("Keep jump", "No jump"; "Works", "Something's off"), and --recommended "<label>" stars the
-one you recommend. Keep each label a short choice; when one needs explaining, --answer-detail
-"<label>=<one or two sentences>" (repeated, up to 200 characters each) puts it behind a small "i" on
-that button, which the user hovers (or taps on the phone) to read. Never type the choices into
+one you recommend. Use --answer-detail "<label>=<short hint>" (repeatable, up to 200 characters)
+only for optional hints behind the small "i" on a button. When the user needs the explanations to
+compare choices, put them and the question on one Live page. Never type the choices into
 --detail, not even as ``` blocks to copy back: --detail says what each choice does and why you
 recommend one. A to-do whose title asks a question
 or a decision (ends with "?", or starts with Decide, Choose, Pick, Should, Which, Do you want,

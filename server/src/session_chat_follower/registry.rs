@@ -936,6 +936,17 @@ pub(crate) fn request_session_chat_resnapshot(
     }
 }
 
+/// Has an open chat's follower look for the rows a message that goes to the agent now will bring
+/// (`ExpectedRows`). No-op when nobody follows the session.
+pub(crate) fn expect_session_chat_rows(state: &AppState, project_id: &str, session_id: &str) {
+    let Ok(followers) = state.session_chat_followers.lock() else {
+        return;
+    };
+    if let Some(entry) = followers.get(&session_observer_key(project_id, session_id)) {
+        entry.stream.expected().begin();
+    }
+}
+
 pub(crate) fn subscribe_session_chat_follower(
     state: &AppState,
     project_id: &str,

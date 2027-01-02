@@ -487,7 +487,7 @@ impl GhostexGpuiApp {
 
     /// Whether that card is still open. Once it is not, the same one opened from elsewhere is
     /// none of the rail's.
-    pub(super) fn sidebar_rail_card_open(&mut self) -> bool {
+    pub(crate) fn sidebar_rail_card_open(&mut self) -> bool {
         let open = match self.sidebar_rail.fold.card {
             Some(RailCard::Panel(kind)) => self.titlebar_popup_menu_open(kind),
             Some(RailCard::ThemeEditor) => {
@@ -499,6 +499,15 @@ impl GhostexGpuiApp {
             self.sidebar_rail.fold.card = None;
         }
         open
+    }
+
+    /// The panel the rail floated in is gone, and never says that the pointer left it.
+    pub(crate) fn sidebar_rail_panel_closed(&mut self) {
+        self.sidebar_rail.fold.rail_hovered = false;
+        self.sidebar_rail.fold.pointer_on = false;
+        self.sidebar_rail.reveal_held = false;
+        self.sidebar_rail.reveal_half = None;
+        self.sidebar_rail.tooltip = Default::default();
     }
 
     pub(crate) fn sidebar_rail_hovered(&self) -> bool {
@@ -586,6 +595,9 @@ impl GhostexGpuiApp {
             self.disarm_floating_reveal_edge();
         }
         self.drop_sidebar_rail_tooltip(cx);
-        self.close_floating_reveal(cx);
+        // A rail that floats itself has its menu in the same window, and keeps it out.
+        if !self.floating_rail_out() {
+            self.close_floating_reveal(cx);
+        }
     }
 }

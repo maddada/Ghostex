@@ -174,7 +174,7 @@ impl GhostexGpuiApp {
             command_pane_workspace_width(
                 window,
                 self.sidebar_extent_at_rest(),
-                self.sidebar_rail_width(),
+                self.sidebar_rail_width_at_rest(),
             ),
             self.command_pane.width_ratio,
         );

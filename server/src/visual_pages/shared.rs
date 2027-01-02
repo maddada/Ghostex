@@ -12,6 +12,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::{
+    cover::{with_cover, Reader},
     parts::media::scaled,
     questions::page_questions,
     serve::{in_head, with_page_state, with_todays_parts},
@@ -70,6 +71,7 @@ pub(crate) fn shared_page(gxserver_state_dir: &Path, id: &str) -> Option<SharedP
     );
     let html = super::saves::without_media_names(String::from_utf8(html).unwrap_or_default());
     let html = in_head(html, &shared_marker(id, &title, answerable));
+    let html = with_cover(html, Reader::Copy);
     Some(SharedPage {
         id: id.to_string(),
         title,
@@ -122,11 +124,12 @@ pub(crate) fn online_page(gxserver_state_dir: &Path, page: &SharedPage) -> Optio
         false,
         SHARED_PAGE_CONTENT_SECURITY_POLICY,
     );
+    let html = in_head(
+        super::saves::without_media_names(String::from_utf8(html).ok()?),
+        &format!("<script>{ONLINE_PAGE_SCRIPT}</script>{marker}"),
+    );
     Some(OnlinePage {
-        html: in_head(
-            super::saves::without_media_names(String::from_utf8(html).ok()?),
-            &format!("<script>{ONLINE_PAGE_SCRIPT}</script>{marker}"),
-        ),
+        html: with_cover(html, Reader::Copy),
         films_left_out,
         pictures,
     })

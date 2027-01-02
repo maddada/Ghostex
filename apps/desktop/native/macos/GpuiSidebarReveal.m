@@ -133,6 +133,10 @@ static void GhostexGpuiRevealPanelNeverMain(NSWindow *panel) {
 /// How wide the closed sidebar is under the panel, which opens from that width: the narrow column
 /// (`sidebar_closed_extent` in app/sidebar_rail/closed.rs), or 0.
 @property(nonatomic) CGFloat closedWidth;
+/// The content stands still at the panel's left edge while it opens from `closedWidth`; otherwise
+/// it comes in with the right edge, as from nothing (`floating_reveal_opens_from_left` in
+/// app/floating_reveal/model.rs).
+@property(nonatomic) BOOL opensFromLeft;
 /// Seconds for one slide, in or out. The GPUI panel is handed the Collapse animation speed
 /// setting on every update; the legacy CEF panel keeps its 0.22s.
 @property(nonatomic) double slideDuration;
@@ -197,7 +201,7 @@ static void GhostexGpuiRevealSpringStep(double *value, double *velocity, double 
 // Opening from the narrow column the content is pinned left instead: the column widens into it.
 - (void)setContentSizeHeld:(BOOL)held {
   NSView *view = self.hostView;
-  SEL hold = self.closedWidth > 0 ? @selector(ghostexSetContentSizeHeldFromLeft:)
+  SEL hold = self.opensFromLeft ? @selector(ghostexSetContentSizeHeldFromLeft:)
                                   : @selector(ghostexSetContentSizeHeld:);
   if (self.companion && [view respondsToSelector:hold]) {
     ((void (*)(id, SEL, BOOL))objc_msgSend)(view, hold, held);
@@ -378,7 +382,7 @@ static void GhostexGpuiRevealSpringStep(double *value, double *velocity, double 
   double opened = MIN(1, MAX(0, self.revealProgress));
   frame.size.width = MAX(1, closed + (fullWidth - closed) * opened);
   // Over the column the list fades in as it starts to widen.
-  self.panel.alphaValue = closed > 0 ? MIN(1, opened / 0.3) : 1;
+  self.panel.alphaValue = closed > 0 && self.opensFromLeft ? MIN(1, opened / 0.3) : 1;
   if (!NSEqualRects(self.panel.frame, frame)) [self.panel setFrame:frame display:NO];
   [self syncWindowLights];
   [self layoutCornerMask];
@@ -510,7 +514,8 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
                                          double bottomInset,
                                          bool requested, bool sticky, double slideSeconds,
                                          bool windowControls, const double *radii,
-                                         const double *lightsTab, double closedWidth) {
+                                         const double *lightsTab, double closedWidth,
+                                         bool opensFromLeft, bool held) {
   NSView *root = (__bridge NSView *)rootPtr;
   NSView *popup = (__bridge NSView *)popupPtr;
   NSWindow *parent = root.window;
@@ -553,6 +558,7 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
     state.targetFrame = frame;
     state.slideDuration = slideSeconds;
     state.closedWidth = MAX(0, closedWidth);
+    state.opensFromLeft = opensFromLeft;
     objc_setAssociatedObject(popup, GhostexGpuiSidebarRevealKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     GhostexGpuiRevealPanelNeverMain(state.panel);
     [state wantWindowLights:windowControls];
@@ -567,6 +573,11 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
     }
   } else {
     state.targetFrame = frame;
+    // Pinning the rail or closing the sidebar under the panel changes what it goes back to.
+    if (!state.animationTimer) {
+      state.closedWidth = MAX(0, closedWidth);
+      state.opensFromLeft = opensFromLeft;
+    }
     // A settings change reaches the next slide; one already running keeps its clock.
     if (!state.animationTimer) state.slideDuration = slideSeconds;
     [state wantWindowLights:windowControls];
@@ -595,7 +606,7 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
   NSRect keep = frame;
   keep.origin.x -= inset;
   keep.size.width += inset;
-  BOOL inside = NSPointInRect(pointer, state.revealTarget == 0 ? state.panel.frame : keep);
+  BOOL inside = held || NSPointInRect(pointer, state.revealTarget == 0 ? state.panel.frame : keep);
   for (NSWindow *child in parent.childWindows) {
     if (child != state.panel && child.visible && NSPointInRect(pointer, child.frame)) inside = YES;
   }
@@ -611,11 +622,11 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
 }
 
 bool GhostexGpuiCompanionRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight) {
-  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, 0, false, false, 0, 0.22, false, NULL, NULL, 0);
+  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, 0, false, false, 0, 0.22, false, NULL, NULL, 0, false, false);
 }
 
-bool GhostexGpuiNativeSidebarRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight, double leftInset, double bottomInset, bool requested, bool sticky, double slideSeconds, bool windowControls, const double *radii, const double *lightsTab, double closedWidth) {
-  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, leftInset, bottomInset, requested, sticky, slideSeconds, windowControls, radii, lightsTab, closedWidth);
+bool GhostexGpuiNativeSidebarRevealUpdate(void *root, void *popup, bool enabled, double width, double titlebarHeight, double leftInset, double bottomInset, bool requested, bool sticky, double slideSeconds, bool windowControls, const double *radii, const double *lightsTab, double closedWidth, bool opensFromLeft, bool held) {
+  return GhostexGpuiNativeRevealUpdate(root, popup, enabled, width, titlebarHeight, leftInset, bottomInset, requested, sticky, slideSeconds, windowControls, radii, lightsTab, closedWidth, opensFromLeft, held);
 }
 
 // Hides or shows the main window's own traffic lights as Rust asks: hidden while the sidebar is

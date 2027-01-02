@@ -28,23 +28,88 @@ pub(crate) const OFFER_COMPACT_BEFORE_SENDING_SETTING: &str = "offerCompactBefor
 /// The size that offer starts at.
 const COMPACT_BEFORE_SENDING_ABOVE_SETTING: &str = "compactBeforeSendingAbove";
 
-/// CDXC:AgentProviders 2026-12-31 DECISION:
-/// The token usage review chose about 250K for Claude coordinators, workers and standing roles, while ordinary chats keep their existing compaction behaviour.
-const MANAGED_COMPACT_TOKENS: u64 = 250_000;
+/// Compact coordinators and workers above: a size, or [`NEVER`].
+///
+/// CDXC:AgentProviders 2027-01-02 DECISION:
+/// User (GitHub #3708, Q4302 "Yes, with Never in the list"): "i don't like coordinators when working having different limit here in the list.. maybe we separate that out and we use 300 for coordinators so it's an option in the list not some special value like 250k". So Claude coordinators and their threads have a size of their own on Claude Code's page, 100K to 500K or Never, 300K unless one is saved, and it is their only one: while they work, while they sit idle, and before Ghostex carries one on or gives it more work. Compact chats above counts for every other chat and no longer for them, also when a size is saved there. Never hands Claude no size, so Claude compacts by itself at its own. Supersedes the 2026-12-31 token usage review's fixed 250K, which a size saved in Compact chats above replaced while they sat idle.
+pub(crate) const COORDINATOR_COMPACT_ABOVE_SETTING: &str = "claudeCoordinatorCompactAbove";
+const NEVER: &str = "never";
 /// What Claude Code keeps free below its automatic window: it compacts this far before the window is full (`/context` calls it the autocompact buffer; 400K compacts at 367K).
 const CLAUDE_AUTO_COMPACT_BUFFER: u64 = 33_000;
-/// The window that makes Claude compact at [`MANAGED_COMPACT_TOKENS`] during a turn.
-pub(crate) const MANAGED_COMPACT_WINDOW: u64 = MANAGED_COMPACT_TOKENS + CLAUDE_AUTO_COMPACT_BUFFER;
 
-/// The idle point for a Claude coordinator, lead or standing role. An explicitly saved Claude or
-/// shared size still sets the idle point. Claude's automatic window during a turn is separate.
-pub(crate) fn managed_idle_min_tokens(settings: Option<&Value>) -> u64 {
-    super::idle_compaction::own_min_tokens(settings, OWN_IDLE_COMPACT_MIN_TOKENS_SETTING)
-        .or_else(|| {
-            super::idle_compaction::own_min_tokens(settings, IDLE_COMPACT_MIN_TOKENS_SETTING)
+/// The size Claude coordinators and their threads compact at; `None` is Never.
+pub(crate) fn coordinator_compact_tokens(settings: Option<&Value>) -> Option<u64> {
+    let key = COORDINATOR_COMPACT_ABOVE_SETTING;
+    let saved = settings
+        .and_then(|settings| settings.get(key))
+        .and_then(Value::as_str);
+    if saved == Some(NEVER) {
+        return None;
+    }
+    // Match the desktop select exactly. Only a catalog entry reaches the window calculation.
+    let tokens = saved
+        .filter(|value| {
+            ghostex_settings_catalog::CLAUDE_COORDINATOR_COMPACT_ABOVE_OPTIONS
+                .iter()
+                .any(|option| option.value == *value)
         })
-        .unwrap_or(MANAGED_COMPACT_TOKENS)
-        .max(CLAUDE_MIN_TOKENS_FLOOR)
+        .or_else(|| match ghostex_settings_catalog::default_value(key) {
+            Some(J::Str(text)) => Some(*text),
+            _ => None,
+        })
+        .and_then(|value| value.parse().ok())
+        .expect("the coordinator size catalog has a numeric default");
+    Some(tokens)
+}
+
+/// Match the Claude Code launch roles. Standalone leads and standing roles share the
+/// coordinator's report queue, but launch with ordinary chat settings.
+pub(crate) fn follows_coordinator_size(db: &rusqlite::Connection, session: &Value) -> bool {
+    let (Some(project_id), Some(session_id)) =
+        (session["projectId"].as_str(), session["sessionId"].as_str())
+    else {
+        return false;
+    };
+    is_claude_code(session)
+        && (crate::coordinators::remote_coordinator_of_session(session).is_some()
+            || crate::coordinators::read_coordinator(db, project_id, session_id)
+                .is_ok_and(|coordinator| coordinator.is_some())
+            || crate::coordinators::is_worker_session(db, session))
+}
+
+/// OpenClaude shares the statusline parser but does not get Claude Code's launch settings.
+pub(crate) fn is_claude_code(session: &Value) -> bool {
+    crate::session_chat_composer::session_chat_composer_agent_id(session)
+        .or_else(|| crate::session_chat_follower::session_chat_display_agent_for_session(session))
+        .as_deref()
+        == Some("claude")
+}
+
+/// Hands a coordinator's or thread's Claude its one size, over what [`ClaudeCompaction`] wrote for
+/// ordinary chats. Claude takes the model's own window where that is smaller.
+pub(crate) fn write_coordinator_size(settings: &mut Map<String, Value>, tokens: Option<u64>) {
+    let env = settings
+        .entry("env")
+        .or_insert_with(|| json!({}))
+        .as_object_mut();
+    match tokens {
+        Some(tokens) => {
+            if let Some(env) = env {
+                env.insert(MIN_TOKENS_VARIABLE.to_string(), json!(tokens.to_string()));
+            }
+            settings.insert(
+                "autoCompactWindow".to_string(),
+                json!(tokens + CLAUDE_AUTO_COMPACT_BUFFER),
+            );
+        }
+        None => {
+            if let Some(env) = env {
+                env.remove(MIN_TOKENS_VARIABLE);
+            }
+            // Claude's own idle compaction starts at 200K when nothing names a size.
+            settings.insert("idleCompaction".to_string(), json!(false));
+        }
+    }
 }
 
 /// Claude Code's own size floor when nothing sets one.
@@ -189,6 +254,11 @@ pub(crate) fn read_endpoint_value(paths: &crate::paths::GxserverPaths, server_id
         "oneHourPromptCache": compaction.one_hour_cache,
         "offerCompactBeforeSending": offer_compact_before_sending_enabled(),
         "compactWorkersBeforeReturn": crate::carry_on_compaction::compact_workers_enabled(),
+        // A size or "never"; a phone that predates it ignores the field.
+        "coordinatorCompactAbove": coordinator_compact_tokens(
+            crate::session_lifecycle::read_sidebar_settings(paths).as_ref(),
+        )
+        .map_or_else(|| NEVER.to_string(), |tokens| tokens.to_string()),
         // Suggested prompts (claude_prompt_suggestions.rs): the phone's switch and its pill's
         // Disable suggested prompts. A phone that predates it ignores the field.
         "promptSuggestions": super::claude_prompt_suggestions::enabled(),
@@ -281,11 +351,18 @@ pub(crate) fn session_waiting_for_idle_compaction(
     {
         return false;
     }
-    let compaction = ClaudeCompaction::from_settings(
-        crate::shared_settings_file::read_shared_settings(paths).as_ref(),
-    );
+    let saved = crate::shared_settings_file::read_shared_settings(paths);
+    let mut compaction = ClaudeCompaction::from_settings(saved.as_ref());
     if !compaction.idle_compaction {
         return false;
+    }
+    if crate::storage::open_gxserver_database(paths)
+        .is_ok_and(|db| follows_coordinator_size(&db, session))
+    {
+        let Some(tokens) = coordinator_compact_tokens(saved.as_ref()) else {
+            return false;
+        };
+        compaction.idle_min_tokens = tokens;
     }
     let Some(agent_session_id) = session
         .pointer("/runtimeSettings/agentSessionId")

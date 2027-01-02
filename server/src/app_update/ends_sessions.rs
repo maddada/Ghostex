@@ -1,6 +1,6 @@
 //! How many terminals and agents an update of this computer's Ghostex ends, for whoever starts it from another computer or a phone.
 //!
-//! In native Windows the updater ends them, everywhere else they keep running: the reason is in apps/desktop/src/app/updates/ends_sessions.rs, which counts the same running chats and terminals for the update window on the computer itself. In WSL this gxserver runs inside Linux, so it says nothing here.
+//! Only some installs in native Windows end them, everywhere else they keep running: the reason is in apps/desktop/src/app/updates/ends_sessions.rs, which counts the same running chats and terminals for the update window on the computer itself. In WSL this gxserver runs inside Linux, so it says nothing here.
 use serde_json::{json, Value};
 
 use crate::agents::session_is_draft;
@@ -9,10 +9,27 @@ use crate::presentation::{effective_lifecycle_state, provider_session_state};
 use crate::server::AppState;
 use crate::storage::open_gxserver_database;
 
-/// `updateEndsSessions` of the update status: how many run now, or null where an update keeps them and when the list can't be read. A client reads null from a Windows computer, or a status without the field (an older Ghostex), as "some may end".
+/// Whether an update of this computer's Ghostex leaves its terminals and agents running.
+#[cfg(windows)]
+pub(crate) fn app_update_keeps_sessions() -> bool {
+    crate::platform::windows_app_dirs::windows_app_dirs()
+        .iter()
+        .find(|app| app.is_dir())
+        .is_some_and(|app| ghostex_paths::windows_running_programs::update_keeps_sessions(app))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn app_update_keeps_sessions() -> bool {
+    true
+}
+
+/// `updateEndsSessions` of the update status: how many an update ends now, 0 on a Windows computer that keeps them (`updateKeepsSessions` says it always does, so nothing that starts later ends either). Null on other systems and when the list can't be read: a client reads null from a Windows computer, or a status without the field (an older Ghostex), as "some may end".
 pub(super) fn sessions_app_update_ends(state: &AppState) -> Value {
     if !cfg!(windows) {
         return Value::Null;
+    }
+    if app_update_keeps_sessions() {
+        return json!(0);
     }
     let count = open_gxserver_database(&state.paths).ok().and_then(|db| {
         DomainRepository::new(&db, &state.metadata.server_id)

@@ -494,7 +494,7 @@ pub(crate) fn card_grey_text(muted: Rgba, card: Rgba, light: bool) -> Rgba {
 }
 
 /// The WCAG contrast of two opaque colours.
-fn contrast_between(a: Rgba, b: Rgba) -> f32 {
+pub(crate) fn contrast_between(a: Rgba, b: Rgba) -> f32 {
     let (a, b) = (wcag_luminance(a), wcag_luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

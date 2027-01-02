@@ -291,7 +291,7 @@ fn file_questions(
         ) {
             Ok(tag) => tags.push(tag),
             Err(error) => refusals.push(format!(
-                "Not sent to the user (\"{title}\"): {} Ask it again with `ghostex needs-you add` instead of your question tool.",
+                "Not sent to the user (\"{title}\"): {} Use `ghostex show` for a question with pictures, explained choices or extra text. Use `ghostex needs-you add` only for a short standalone question.",
                 error.message
             )),
         }

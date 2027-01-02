@@ -244,10 +244,37 @@ pub(crate) mod pages {
     }
 }
 
+/// Whether the message was taken back for good by this `check` (`takeBack`).
+fn took_back(
+    state: &AppState,
+    params: &Value,
+    send: &crate::session_chat_send_requests::SendRequestKey,
+) -> Option<crate::session_chat_send_requests::TakeBack> {
+    let named = [&send.project_id, &send.session_id, &send.send_request_id];
+    if params["takeBack"] != true || named.iter().any(|name| name.is_empty()) {
+        return None;
+    }
+    // One that can't be written now is answered like a `check` of an older Ghostex.
+    crate::session_chat_send_requests::take_back(&state.paths, send).ok()
+}
+
+/// What a `check` says, from what the disk knows of the message (`on_disk`).
+fn check_answer<E>(waiting: bool, known: &Result<Option<Option<Value>>, E>) -> Value {
+    let sent = !waiting && matches!(known, Ok(Some(Some(_))));
+    let mut answer = json!({ "waiting": waiting, "sent": sent });
+    if !waiting && matches!(known, Ok(Some(None)) | Err(_)) {
+        answer["unknown"] = json!(true);
+    }
+    answer
+}
+
 /// `{op: "hold", holdId, forMs, method, body, then?}` keeps a copy of an answer; `{op: "cancel",
 /// holdId}` (Undo) drops it, and says `sent` when it was too late; `{op: "check", holdId,
 /// sendRequestId}` says whether that message went out (`sent`) or still may (`waiting`), and drops
-/// a hold that did neither, so it cannot go after the client took the message back. `body` is the held call's own
+/// a hold that did neither, so it cannot go after the client took the message back. `unknown` beside a `sent` of false:
+/// the message was cut off by a restart while it was typed, or what became of it can't be read now. With `takeBack` (Edit,
+/// Remove) a message that did not go out is refused from then on whenever a copy of it comes, and the answer says `takenBack`;
+/// an older gxserver leaves both out. `body` is the held call's own
 /// params; its session is the outer one, which the client's host stamps on every call. `then` is
 /// the message that follows a board answer, which the client itself sends only once the answer is
 /// recorded: it goes after the copy, unless gxserver already took the answer to a thread. With
@@ -292,17 +319,29 @@ pub(super) fn handle(
         );
         // A chat closed right after Enter and opened again asks while its message is still being
         // typed: "not sent" there would hand the words back for a second send.
-        let waiting = match locked().get(&key) {
+        let held = match locked().get(&key) {
             Some(Held::Waiting(..)) => true,
             Some(Held::Sent { answer, .. }) => answer.borrow().is_none(),
             _ => false,
-        } || crate::session_chat_send_requests::in_flight(&send);
-        let sent = !waiting
-            && crate::session_chat_send_requests::stored_send_result(&state.paths, &send).is_some();
-        if !waiting && !sent {
+        };
+        use crate::session_chat_send_requests::TakeBack;
+        let took = (!held).then(|| took_back(state, params, &send)).flatten();
+        let waiting = held
+            || took == Some(TakeBack::InFlight)
+            || crate::session_chat_send_requests::in_flight(&send);
+        let known = if waiting {
+            Ok(None)
+        } else {
+            crate::session_chat_send_requests::on_disk(&state.paths, &send)
+        };
+        let mut answer = check_answer(waiting, &known);
+        if took == Some(TakeBack::Done) {
+            answer = json!({ "waiting": false, "sent": false, "takenBack": true });
+        }
+        if answer["waiting"] == false && answer["sent"] == false {
             locked().insert(key, Held::Dropped(Instant::now()));
         }
-        return done(json!({ "waiting": waiting, "sent": sent }));
+        return done(answer);
     }
     let method = text("method");
     let Some(mut inner) = params["body"].as_object().cloned() else {
@@ -459,4 +498,29 @@ pub(super) async fn claim(
         endpoint_path: Some(endpoint_path.to_string()),
         response: rebuild(&kept),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A message a restart cut off read as "did not arrive", and so did every message while the
+    /// database was locked: its Edit then sent a second copy without a word.
+    #[test]
+    fn a_check_says_when_nobody_can_tell_whether_the_message_arrived() {
+        let none = json!({ "waiting": false, "sent": false });
+        let unknown = json!({ "waiting": false, "sent": false, "unknown": true });
+        let sent = Some(Some(json!({ "ok": true })));
+        assert_eq!(
+            check_answer::<()>(false, &Ok(sent)),
+            json!({ "waiting": false, "sent": true })
+        );
+        assert_eq!(check_answer::<()>(false, &Ok(None)), none);
+        assert_eq!(check_answer::<()>(false, &Ok(Some(None))), unknown);
+        assert_eq!(check_answer(false, &Err("locked")), unknown);
+        assert_eq!(
+            check_answer::<()>(true, &Ok(None)),
+            json!({ "waiting": true, "sent": false })
+        );
+    }
 }

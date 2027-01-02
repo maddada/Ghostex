@@ -76,6 +76,9 @@ pub(crate) const SIDEBAR_HOVER_REVEAL_ACTIVE_POLL: std::time::Duration =
 pub(crate) struct FloatingRevealContent {
     pub(crate) sidebar: bool,
     pub(crate) agents_column: bool,
+    /// The hidden rail, left of the sidebar: it always comes with it
+    /// (sidebar_rail/pinned_open.rs). Never asked for on its own.
+    pub(crate) rail: bool,
 }
 
 /// The open panel: its window, and what it was opened to show.
@@ -91,6 +94,15 @@ pub(crate) struct FloatingRevealPanel {
     pub(crate) content: FloatingRevealContent,
     pub(crate) width: f32,
 }
+
+/// What the panel with the rail keeps right of its sidebar: the work area frame's gutter and the
+/// card's line, as the docked sidebar has them.
+pub(crate) const FLOATING_RAIL_PANEL_EDGE: f32 =
+    crate::app::helpers::WORK_AREA_FRAME_MARGIN + crate::app::helpers::WORK_AREA_FRAME_BORDER;
+
+/// How long the pointer rests on the window's edge before the rail comes: rows and menus of the
+/// sidebar start close to it.
+pub(crate) const RAIL_EDGE_REST: std::time::Duration = std::time::Duration::from_millis(90);
 
 /// How long the main window's focus may take to come back once the panel's window has closed.
 pub(crate) const FLOATING_REVEAL_FOCUS_RETURNS: std::time::Duration =
@@ -146,6 +158,16 @@ pub(crate) struct FloatingRevealState {
     /// The sidebar was closed while it was being pinned: the panel slides away wherever the
     /// pointer is.
     pub(crate) leaving: bool,
+    /// The rail was pinned in the panel, which keeps showing it while the window's own comes in
+    /// under it (sidebar_rail/pinned_open.rs).
+    pub(crate) rail_staying: bool,
+    /// The docked sidebar is whole under the panel that shows the same one, and draws nothing.
+    pub(crate) docked_covered: bool,
+    /// When the edge got the pointer, which has to rest there a moment before the rail comes.
+    pub(crate) edge_since: Option<Instant>,
+    /// When the panel came out.
+    #[cfg(target_os = "macos")]
+    pub(crate) out_since: Option<Instant>,
     /// The sidebar was closed, and nothing floats it back until the pointer has left its place.
     pub(crate) held: Option<super::pin::RevealHeld>,
     /// When the panel's window was last taken away.
@@ -202,6 +224,9 @@ impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-11-11 DECISION:
     /// User: "shift the floating left sidebar a bit to the right (by 5px) so it's not directly on the edge. do this for chat and sidebar actually when shown as overlay on the left border itself". A panel floated at the window's left border (the sidebar, the sessions column, or both together) starts `FLOATING_REVEAL_LEFT_GAP` in from it, so a thin gap shows between the window's border and the panel; its width, top and bottom are unchanged. The work area frame's gutter (6pt) already is such a gap, so the larger of the two applies. The hover zone still reaches the window's very edge: the edge strip stays where it is, and the native keep zone while the panel is out (`keep` in GhostexGpuiNativeRevealUpdate) runs from the window's left edge, so the gap does not close the panel. A panel beside a docked sidebar is not at the border and does not change.
     pub(crate) fn floating_reveal_left_inset(&self) -> f32 {
+        if self.floating_reveal_content().rail {
+            return self.main_window_edge;
+        }
         // The rail stays at the window's left edge, so a panel floats beside it (app/sidebar_rail/).
         let rail = self.sidebar_rail_width();
         let folded = self.floating_sidebar_folded();
@@ -222,7 +247,20 @@ impl GhostexGpuiApp {
     }
 
     /// The width the panel opens from: the narrow column's, whose place the sidebar takes.
+    ///
+    /// With the rail it opens from the docked sidebar's width, its line on the work area card's,
+    /// so that sidebar moves aside. Once the rail is pinned under it, only the sidebar leaves.
     pub(crate) fn floating_reveal_closed_width(&self) -> f32 {
+        let content = self.floating_reveal_content();
+        if content.rail {
+            return if !self.sidebar_layout_collapsed() && !content.agents_column {
+                self.sidebar_width + FLOATING_RAIL_PANEL_EDGE
+            } else if self.floating_reveal.rail_staying {
+                crate::app::sidebar_rail::RAIL_WIDTH
+            } else {
+                0.0
+            };
+        }
         if self.floating_sidebar_folded()
             && self.sidebar_closes_to_column()
             && self.floating_reveal_content().sidebar
@@ -231,6 +269,13 @@ impl GhostexGpuiApp {
         } else {
             0.0
         }
+    }
+
+    /// Whether the panel's content stands still at its left edge as it opens, instead of coming
+    /// in with its right edge: what it opens from is its own left part.
+    pub(crate) fn floating_reveal_opens_from_left(&self) -> bool {
+        self.floating_reveal_closed_width() > 0.0
+            && (!self.floating_reveal_content().rail || self.sidebar_layout_collapsed())
     }
 
     /// The strip is the collapsed sidebar's place in the body row. Docked, the sidebar's own left
@@ -254,15 +299,30 @@ impl GhostexGpuiApp {
 
     /// The sidebar's left 10px arms the reveal of a folded sessions column while the sidebar is
     /// docked. The sidebar reads its own pointer position; nothing is layered over its rows.
-    pub(crate) fn handle_floating_reveal_sidebar_edge_move(&mut self, x: f32) {
+    ///
+    /// With the rail hidden it brings that and moves the sidebar aside, and where a sessions
+    /// column is folded too, the top half does the one and the bottom half the other, as the
+    /// strip's halves do.
+    pub(crate) fn handle_floating_reveal_sidebar_edge_move(&mut self, x: f32, top_half: bool) {
+        let available = self.floating_reveal_available();
+        let rail = available.rail && (top_half || !available.agents_column);
+        // A menu or a field of the docked sidebar's stays where it is.
+        let busy = self.native_sidebar.menu.is_some()
+            || self.native_sidebar.name_editor.is_some()
+            || self.native_sidebar.space_start.maker.is_some()
+            || self.sidebar_rail_holds_reveal()
+            || self.floating_reveal.held.is_some();
         let armed = !self.sidebar_layout_collapsed()
-            && self.floating_reveal_available().agents_column
+            && (available.agents_column || available.rail)
+            && !(rail && busy)
             // The sidebar starts right of the rail, when it shows (app/sidebar_rail/).
-            && (0.0..FLOATING_REVEAL_EDGE_WIDTH).contains(&(x - self.sidebar_rail_width()));
+            && (0.0..FLOATING_REVEAL_EDGE_WIDTH)
+                .contains(&(x - self.main_window_edge - self.sidebar_rail_width()));
         if armed && self.floating_reveal.panel.is_none() {
             self.floating_reveal.want = FloatingRevealContent {
-                sidebar: false,
-                agents_column: true,
+                sidebar: rail,
+                agents_column: !rail,
+                rail: false,
             };
         }
         self.floating_reveal.edge_hovered = armed;
@@ -308,6 +368,7 @@ impl GhostexGpuiApp {
         self.floating_reveal.want = FloatingRevealContent {
             sidebar: keeps_sidebar,
             agents_column: true,
+            rail: false,
         };
         self.update_floating_reveal(true, false, cx);
         self.schedule_floating_reveal_focus(cx);
@@ -323,8 +384,14 @@ impl GhostexGpuiApp {
 
     /// What is folded away and could float back.
     pub(crate) fn floating_reveal_available(&self) -> FloatingRevealContent {
+        let rail = !self.gx_air_on()
+            && (!crate::app::sidebar_rail::sidebar_rail_kept_open()
+                || self.floating_reveal.rail_staying);
         FloatingRevealContent {
-            sidebar: self.sidebar_collapsed
+            rail,
+            // A docked one moves aside for the rail.
+            sidebar: rail
+                || self.sidebar_collapsed
                 || self.sidebar_hidden_for_narrow_window
                 || self.floating_reveal.pinning,
             agents_column: self.view_panel_maximized() && !self.islands_on(),
@@ -336,6 +403,7 @@ impl GhostexGpuiApp {
         let available = self.floating_reveal_available();
         let want = self.floating_reveal.want;
         FloatingRevealContent {
+            rail: want.sidebar && available.rail,
             sidebar: want.sidebar && available.sidebar,
             agents_column: want.agents_column && available.agents_column,
         }
@@ -360,7 +428,14 @@ impl GhostexGpuiApp {
         } else {
             0.0
         };
-        (sidebar + rail + column).clamp(1.0, span)
+        let icons = match (content.rail, content.agents_column) {
+            (false, _) => 0.0,
+            (true, false) => crate::app::sidebar_rail::RAIL_WIDTH + FLOATING_RAIL_PANEL_EDGE,
+            (true, true) => {
+                crate::app::sidebar_rail::RAIL_WIDTH + crate::app::helpers::WORK_AREA_FRAME_BORDER
+            }
+        };
+        (icons + sidebar + rail + column).clamp(1.0, span)
     }
 
     /// macOS: the main window shows its own traffic lights, with the sidebar docked or hidden, and
@@ -467,7 +542,7 @@ impl GhostexGpuiApp {
     /// CDXC:Titlebar 2026-12-07 DECISION:
     /// User (window buttons page, Q776 "from top", whose mockup drew the panel from the window's top, square against the rail, its glass running on from the rail's): "Floating sidebar AND floating chat (sidebar collapsed, rail hovered): they start from the window's top and take the tab's place." Full screen keeps today's card inside the frame (`floating_reveal_card_inset`).
     pub(crate) fn floating_panel_joins_rail(&self, content: FloatingRevealContent) -> bool {
-        self.window_lights_in_rail() && self.floating_reveal_full_height(content)
+        self.window_lights_in_rail() && self.floating_reveal_full_height(content) && !content.rail
     }
 
     /// macOS: the panel carrying `content` floats the hidden sidebar, so it runs the window's full
@@ -505,7 +580,10 @@ impl GhostexGpuiApp {
     /// The gutter the full-height panel keeps from the window's top, left and bottom edges: the work
     /// area frame's, so it sits inside the frame as a card; 0 for a panel under the header.
     pub(crate) fn floating_reveal_card_inset(&self, content: FloatingRevealContent) -> f32 {
-        if self.floating_reveal_full_height(content) && !self.floating_panel_joins_rail(content) {
+        if self.floating_reveal_full_height(content)
+            && !self.floating_panel_joins_rail(content)
+            && !content.rail
+        {
             crate::app::helpers::WORK_AREA_FRAME_MARGIN
         } else {
             0.0
@@ -515,7 +593,13 @@ impl GhostexGpuiApp {
     /// The panel's top in the main window: the window's top (inside the frame's gutter) while it
     /// floats the sidebar, otherwise the header's bottom, so the header keeps its controls and its
     /// drag band.
+    ///
+    /// With the rail it takes the window's whole left side on every system, in the docked
+    /// sidebar's and the rail's own places.
     pub(crate) fn floating_reveal_top(&self, content: FloatingRevealContent) -> f32 {
+        if content.rail {
+            return self.main_window_edge;
+        }
         if self.floating_reveal_full_height(content) {
             self.floating_reveal_card_inset(content)
         } else {
@@ -552,10 +636,11 @@ impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-11-07 WHY:
     /// The panel's holes sit half a point inside each light, but AppKit draws a light's rim partly transparent, so on a light or glass theme thin slivers of the toggle icons under it showed around the lights (GitHub #432 follow-up). Nothing the window draws there may depend on that inset.
     pub(crate) fn window_lights_over_header(&self) -> bool {
-        self.floating_reveal
-            .panel
-            .as_ref()
-            .is_some_and(|panel| self.floating_reveal_carries_window_controls(panel.content))
+        self.floating_reveal.panel.as_ref().is_some_and(|panel| {
+            self.floating_reveal_carries_window_controls(panel.content)
+                    // Beside a docked sidebar the header is clear of the lights.
+                    && (!panel.content.rail || self.sidebar_layout_collapsed())
+        })
     }
 
     /// True while the sidebar is shown as the floating panel (the collapsed sidebar revealed from

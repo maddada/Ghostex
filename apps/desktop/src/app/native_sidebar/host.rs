@@ -28,6 +28,8 @@ impl NativeSidebarHost {
 impl Render for NativeSidebarHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.app.upgrade() {
+            #[cfg(not(ghostex_web))]
+            Some(app) if app.read(cx).docked_sidebar_covered() => div().into_any_element(),
             Some(app) => app.update(cx, |app, cx| app.render_native_sidebar(window, cx)),
             None => div().into_any_element(),
         }

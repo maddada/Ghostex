@@ -273,7 +273,7 @@ impl GhostexGpuiApp {
         } else {
             self.active_mode
         };
-        current_sidebar_max_width(window, mode, self.sidebar_rail_width())
+        current_sidebar_max_width(window, mode, self.sidebar_rail_width_at_rest())
     }
 
     /// The saved width is the one the next launch opens with, which is the lead window's; a New

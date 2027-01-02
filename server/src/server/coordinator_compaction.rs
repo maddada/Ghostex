@@ -5,7 +5,7 @@
 //! CDXC:Coordinators 2026-11-29 DECISION:
 //! GitHub #810 (12.5.1 triage Q212): User: "actually we can just queue incoming threads while the coordinator is compacting then send them after the compaction is done when the agent is idle".
 //! Busy coordinators woke every few minutes on thread reports and never reached Claude's 54-minute idle compaction, climbing past 300K context.
-//! When Compact idle chats (`claudeIdleCompaction`) is on and a running coordinator's context is at or above Compact chats above (`claudeIdleCompactAbove`), Ghostex compacts it once it is idle between reports, queues non-urgent thread reports and notes that arrive while compaction is running, and delivers them in true arrival order once compaction finishes and the coordinator is idle (capped by COMPACT_MAX_WAIT_MS so a stuck marker never holds reports forever).
+//! When Compact idle chats (`claudeIdleCompaction`) is on and a running coordinator's context is at or above its size (`claudeCoordinatorCompactAbove` for Claude, Compact chats above for the others), Ghostex compacts it once it is idle between reports, queues non-urgent thread reports and notes that arrive while compaction is running, and delivers them in true arrival order once compaction finishes and the coordinator is idle (capped by COMPACT_MAX_WAIT_MS so a stuck marker never holds reports forever).
 //! Turning `claudeIdleCompaction` off disables automatic coordinator compaction completely, and urgent reports (Needs you, questions, Blocked) always bypass the compaction queue.
 //! SEE-ALSO: server/src/carry_on_compaction.rs (compact command and context size), server/src/agents/claude_idle_compaction.rs (ClaudeCompaction settings), server/src/server/coordinator_runtime/ (supervisor tick and delivery), server/src/server/coordinator_remote_runtime.rs (defers remote thread reports while compacting).
 
@@ -33,9 +33,9 @@ const COORDINATOR_COMPACT_IDLE_MS: i64 = 4_000;
 /// CDXC:Coordinators 2026-12-28 DECISION:
 /// User, on a coordinator compacted at 175K while Settings said 200K: "why we compact coordinator
 /// at 175k????", who then picked "Yes, at 200K as Settings shows" (Q3305) over compacting like
-/// ordinary chats: a coordinator compacts in a quiet moment from the size in Compact chats above,
-/// never below it. This replaces Q1116's start at 7/8 of that size. The 2026-12-31 token usage
-/// review chose 250K as the Claude default when the user has not saved a size.
+/// ordinary chats: a coordinator compacts in a quiet moment from the size in Settings,
+/// never below it. This replaces Q1116's start at 7/8 of that size. A Claude coordinator's
+/// size is a setting of its own (CDXC:AgentProviders 2027-01-02 in agents/claude_idle_compaction.rs).
 const COORDINATOR_COMPACT_OPPORTUNISTIC_IDLE_MS: i64 = 50_000;
 /// How far over its size a Coordinator v2 stops waiting for the ~50s pause and takes a short one.
 const COORDINATOR_COMPACT_OVERDUE_TOKENS: u64 = 10_000;
@@ -466,20 +466,24 @@ impl CoordinatorCompactionTracker {
                 continue;
             }
 
-            let (session_idle_enabled, session_min_tokens) =
-                match crate::agents::idle_compaction::IdleCompactAgent::of_session(&session) {
-                    Some(agent) => (
-                        agent_idle_settings.enabled(agent),
-                        if agent == crate::agents::idle_compaction::IdleCompactAgent::Claude {
-                            crate::agents::claude_idle_compaction::managed_idle_min_tokens(
-                                shared_settings.as_ref(),
-                            )
-                        } else {
-                            agent_idle_settings.min_tokens(agent)
-                        },
-                    ),
-                    None => (settings.idle_compaction, settings.min_tokens),
-                };
+            // Terminal Claude handles ordinary idle chats itself, but this pass also
+            // compacts between reports, using the same size as the chat's launch.
+            use crate::agents::idle_compaction::IdleCompactAgent;
+            let agent = if crate::agents::claude_idle_compaction::is_claude_code(&session) {
+                Some(IdleCompactAgent::Claude)
+            } else {
+                IdleCompactAgent::of_session(&session)
+            };
+            let (session_idle_enabled, session_min_tokens) = match agent {
+                Some(agent) => {
+                    let size = agent_idle_settings.min_tokens_of(db, &session, agent);
+                    (
+                        agent_idle_settings.enabled(agent) && size.is_some(),
+                        size.unwrap_or(u64::MAX),
+                    )
+                }
+                None => (settings.idle_compaction, settings.min_tokens),
+            };
 
             // Fast path when idle compaction is off: skip disk/statusline/transcript reads unless
             // an outside compaction is active or this coordinator is already tracked as compacting.

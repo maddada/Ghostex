@@ -149,6 +149,13 @@ pub(crate) fn draw(state: &ChatState, row: &mut QueuedPrompt) -> bool {
     true
 }
 
+/// Whether a message is to be paused in the queue: by the newest press on it, or as it was queued.
+pub(crate) fn is_paused(state: &ChatState, message: &Submission) -> bool {
+    (message.send_request_id.as_deref())
+        .and_then(|name| press_on(state, name))
+        .map_or(message.start_paused, |press| press == Press::Paused(true))
+}
+
 fn remember(state: &mut ChatState, name: &str, press: Press) {
     let presses = &mut state.composer.queue_early.presses;
     match presses.iter_mut().find(|early| early.name == name) {
@@ -160,6 +167,15 @@ fn remember(state: &mut ChatState, name: &str, press: Press) {
         }),
     }
     state.core.request_publish();
+}
+
+/// The message `name` goes under the id `to` from now on, and what was pressed on it with it.
+pub(crate) fn rename(state: &mut ChatState, name: &str, to: &str) {
+    let presses = &mut state.composer.queue_early.presses;
+    if let Some(early) = presses.iter_mut().find(|early| early.name == name) {
+        early.name = to.to_string();
+        early.told = false;
+    }
 }
 
 /// Pause on a message that still waits out its Unsend (`unsend.rs`), which leaves for the queue.
@@ -384,10 +400,12 @@ pub(crate) fn advance(state: &mut ChatState, context: &ChatContext) -> Vec<Effec
             // Its Retry queues it paused.
             (Press::Paused(true), Some(_)) => continue,
             (Press::Delete, Some(row)) => {
-                effects.extend(crate::composer::delivery::remove_unsent(state, &row));
+                effects.extend(crate::composer::delivery::remove_unsent(
+                    state, context, &row,
+                ));
             }
             (Press::Edit, Some(row)) => {
-                effects.extend(crate::composer::delivery::edit_unsent(state, &row));
+                effects.extend(crate::composer::delivery::edit_unsent(state, context, &row));
             }
             _ => {}
         }

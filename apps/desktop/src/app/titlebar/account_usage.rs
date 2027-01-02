@@ -1,5 +1,7 @@
 use super::account_readings::{borrows_readings, meter_reading, readable};
-use super::account_tile::{TileFill, TileNumber, TileWord, reset_worth_showing, tile_fill};
+use super::account_tile::{
+    TileFill, TileWord, blocked_lines, reset_worth_showing, tile_fill, tile_percent,
+};
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
@@ -561,7 +563,7 @@ pub(crate) fn popup_account(account: &Value) -> Value {
     account
 }
 
-fn tile_numbers(account: &Value) -> Vec<TileNumber> {
+fn tile_numbers(account: &Value) -> Vec<String> {
     let windows = account["usage"]
         .as_array()
         .map(Vec::as_slice)
@@ -581,13 +583,13 @@ fn tile_numbers(account: &Value) -> Vec<TileNumber> {
                 .collect()
         };
         if scoped.is_empty() {
-            return numbers(&main).into_iter().map(TileNumber::new).collect();
+            return numbers(&main).into_iter().map(tile_percent).collect();
         }
         let most_used = |group: &[&Value]| {
             numbers(group)
                 .into_iter()
                 .reduce(f64::max)
-                .map(TileNumber::new)
+                .map(tile_percent)
         };
         return [most_used(&main), most_used(&scoped)]
             .into_iter()
@@ -607,14 +609,14 @@ fn tile_numbers(account: &Value) -> Vec<TileNumber> {
         [session, weekly]
             .into_iter()
             .flatten()
-            .filter_map(|w| w["usedPercent"].as_f64().map(TileNumber::new))
+            .filter_map(|w| w["usedPercent"].as_f64().map(tile_percent))
             .collect()
     } else {
         super::account_readings::limit_rows(windows, false)
             .into_iter()
             .take(2)
             .filter_map(|(row, _)| row)
-            .filter_map(|w| w["usedPercent"].as_f64().map(TileNumber::new))
+            .filter_map(|w| w["usedPercent"].as_f64().map(tile_percent))
             .collect()
     }
 }
@@ -928,6 +930,7 @@ impl GhostexGpuiApp {
             });
         }
         cx.spawn(async move |this, cx| {
+            let mut last_poll = now_ms() as i64;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_secs(30))
@@ -946,7 +949,18 @@ impl GhostexGpuiApp {
                     continue;
                 }
                 if this
-                    .update(cx, |this, cx| this.refresh_titlebar_accounts(cx))
+                    .update(cx, |this, cx| {
+                        // A cached reading can stay identical for hours. Advance the countdown
+                        // on the existing visible-window poll, including the tick past reset.
+                        let now = now_ms() as i64;
+                        if this.titlebar_accounts.iter().any(|account| {
+                            blocked_lines(account, last_poll) != blocked_lines(account, now)
+                        }) {
+                            this.notify_native_sidebar(cx);
+                        }
+                        last_poll = now;
+                        this.refresh_titlebar_accounts(cx);
+                    })
                     .is_err()
                 {
                     break;
@@ -1126,7 +1140,9 @@ impl GhostexGpuiApp {
                     || (provider == "claude" && super::account_readings::overdue(reading, now));
                 let fill = tile_fill(
                     signed_out_everywhere(&copies),
-                    tile_numbers(reading),
+                    blocked_lines(reading, now)
+                        .map(Vec::from)
+                        .unwrap_or_else(|| tile_numbers(reading)),
                     reading["machineUnreachable"] == true,
                     outdated,
                     text(reading, "status") == "loading",
@@ -1160,7 +1176,7 @@ impl GhostexGpuiApp {
                     TileFill::Numbers { lines, .. } => {
                         for line in lines {
                             accessible_label.push_str(", ");
-                            accessible_label.push_str(&line.text);
+                            accessible_label.push_str(line);
                         }
                     }
                     TileFill::Loading => accessible_label.push_str(", loading usage"),
@@ -1276,17 +1292,28 @@ impl GhostexGpuiApp {
             )
         });
         let text_size = px(ACCOUNT_USAGE_BADGE_TEXT_SIZE * scale);
+        let room = host.cell_width
+            - 2.0 * host.padding_x
+            - (ACCOUNT_USAGE_LOGO_SIZE + ACCOUNT_USAGE_GAP) * scale;
         let fill = match &meter.fill {
             TileFill::Numbers { lines, faded } => v_flex()
                 .items_end()
                 .line_height(text_size)
+                .whitespace_nowrap()
                 .when(*faded, |this| this.opacity(0.45))
-                .children(
-                    lines
-                        .iter()
-                        .take(2)
-                        .map(|line| div().child(line.text.clone())),
-                )
+                .children(lines.iter().take(2).map(|line| {
+                    let space = room - if meter.has_reset { 5.0 * scale } else { 0.0 };
+                    let shown = super::account_tile::fit_tile_line(line, |value| {
+                        crate::app::native_chat::fonts::label_width(
+                            value,
+                            ACCOUNT_INDICATOR_FONT_FAMILY,
+                            FontWeight::SEMIBOLD,
+                            ACCOUNT_USAGE_BADGE_TEXT_SIZE * scale,
+                            cx,
+                        ) <= space
+                    });
+                    div().child(shown)
+                }))
                 .into_any_element(),
             TileFill::Loading => v_flex()
                 .items_end()
@@ -1321,9 +1348,6 @@ impl GhostexGpuiApp {
                         None,
                     )
                     .width;
-                let room = host.cell_width
-                    - 2.0 * host.padding_x
-                    - (ACCOUNT_USAGE_LOGO_SIZE + ACCOUNT_USAGE_GAP) * scale;
                 if f32::from(width) <= room {
                     div()
                         .whitespace_nowrap()
@@ -1588,10 +1612,7 @@ mod tests {
                 {"id": "3p-weekly", "model": "Claude/GPT", "usedPercent": 30, "limitWindowSeconds": 604800},
             ]),
         );
-        assert_eq!(
-            tile_numbers(&both),
-            [TileNumber::new(100.0), TileNumber::new(30.0)]
-        );
+        assert_eq!(tile_numbers(&both), ["100%", "30%"]);
         let gemini_only = with(
             account("local", "antigravity", "antigravity", "A"),
             "usage",
@@ -1600,10 +1621,7 @@ mod tests {
                 {"id": "sevenDay", "usedPercent": 100, "limitWindowSeconds": 604800},
             ]),
         );
-        assert_eq!(
-            tile_numbers(&gemini_only),
-            [TileNumber::new(40.0), TileNumber::new(100.0)]
-        );
+        assert_eq!(tile_numbers(&gemini_only), ["40%", "100%"]);
     }
 
     /// The user's sidebar on 2026-10-30: MS and ST are signed in here and on the Windows machine.
@@ -1713,7 +1731,7 @@ mod tests {
         let accounts = [here, there];
         let copies = distinct_account_copies(&accounts).remove(0);
         let reading = meter_reading(copies[0], &copies);
-        assert_eq!(tile_numbers(reading), [TileNumber::new(91.0)]);
+        assert_eq!(tile_numbers(reading), ["91%"]);
         let popup = usage_popup_account(&accounts, text(copies[0], "titlebarKey")).unwrap();
         assert_eq!(popup["usage"][0]["usedPercent"], 91);
         assert_eq!(popup["signInComputers"][0]["state"], "signedOut");

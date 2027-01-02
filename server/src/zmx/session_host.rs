@@ -95,7 +95,19 @@ pub(crate) fn remove_unused_session_hosts() {
         });
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Deletes the programs that an update moved aside for its running sessions, once those ended.
+#[cfg(windows)]
+pub(crate) fn remove_unused_session_hosts() {
+    let _ = std::thread::Builder::new()
+        .name("session-host-cleanup".to_string())
+        .spawn(|| {
+            for app in crate::platform::windows_app_dirs::windows_app_dirs() {
+                ghostex_paths::windows_running_programs::delete_unused(&app);
+            }
+        });
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn remove_unused_session_hosts() {}
 
 #[cfg(target_os = "macos")]

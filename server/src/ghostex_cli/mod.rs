@@ -70,6 +70,7 @@ mod message;
 mod move_project_folder;
 mod needs_you;
 pub mod paired_device;
+mod phone_log;
 pub mod picker;
 mod port_web_metadata;
 pub mod ports;
@@ -437,6 +438,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "features" => agent_controls::features(args),
         "notifications" => agent_controls::notifications(args),
         "open-page" => agent_controls::open_page(args),
+        "phone-log" => phone_log::run(args),
         "phones" => agent_controls::phones(args),
         "spaces" => agent_controls::spaces(args),
         "computers" => computers_command::run(args),
