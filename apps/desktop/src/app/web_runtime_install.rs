@@ -98,22 +98,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let problem = problem.into();
-        let message = problem.detail;
         self.cef_runtime_requested = false;
         let permanent = cef::init_permanently_failed();
-        // Kept in both logs, with the file this process loaded and the folder it was pointed at:
-        // the host log is where `gpui.cefRuntime.ready` is, and a report built from it showed no
-        // failure at all (GitHub #889).
+        // Keep the cause in both logs (#889), never the loader's paths or the installer URL.
+        let reason = WebRuntimeFailure::from_problem(&problem);
         let loaded = cef::loaded_library_path();
-        let error = cef_component_window::cef_runtime_log_text(&message);
         let details = serde_json::json!({
-            "cause": cef_component_window::cef_load_refusal(&message)
-                .map(cef_component_window::CefLoadRefusal::log_name),
-            "restartRequired": permanent,
-            "loadedLibrary": loaded
-                .as_ref()
-                .and_then(|path| path.file_name())
-                .map(|name| name.to_string_lossy().into_owned()),
+            "cause": reason.log_name(),
+            "restartRequired": permanent || !reason.can_retry(),
             "loadedFrom": loaded.as_ref().map(|path| {
                 if cef_component_window::path_is_in_cef_runtime_folder(path) {
                     "runtimeFolder"
@@ -121,22 +113,18 @@ impl GhostexGpuiApp {
                     "elsewhere"
                 }
             }),
-            "runtimeFolder": cef_component_window::cef_runtime_dir()
-                .map(|folder| cef_component_window::cef_runtime_folder_log_name(&folder)),
+            "downloaded": cef_component_window::cef_runtime_is_downloaded_component(),
         });
-        support_logs::append_always_with_error(
+        support_logs::append(
             support_logs::GpuiSupportLog::CrashReports,
             "gpui.cefRuntime.startFailed",
             details.clone(),
-            &error,
         );
-        support_logs::append_always_with_error(
+        support_logs::append_always(
             support_logs::GpuiSupportLog::HostLifecycle,
             "gpui.cefRuntime.startFailed",
             details,
-            &error,
         );
-        set_web_runtime_start_failed(!permanent);
         if permanent {
             set_web_runtime_state(WebRuntimeState::Unavailable(cef_init_unavailable_notice()));
             self.refresh_web_runtime_views(cx);
@@ -145,11 +133,11 @@ impl GhostexGpuiApp {
                 cx,
             );
         } else {
-            set_web_runtime_failure(
-                web_runtime_start_failure_notice(problem.kind, &message),
-                message,
-            );
-            self.refresh_web_runtime_views(cx);
+            set_web_runtime_state(WebRuntimeState::Failed {
+                reason,
+                details: problem.detail.into(),
+            });
+            self.refresh_web_runtime_views_in_every_window(cx);
         }
     }
 
@@ -177,7 +165,6 @@ impl GhostexGpuiApp {
         if started && !reinstall {
             return;
         }
-        set_web_runtime_start_failed(false);
         // Installing is the user taking the uninstall back (CDXC:CefRuntime 2026-12-08 in
         // app/helpers/web_runtime_removed.rs).
         if let Err(message) = set_web_runtime_removed(false) {
@@ -281,14 +268,14 @@ impl GhostexGpuiApp {
                 }
                 this.plugin_settings_action_progress.remove("cef");
                 if let Err(error) = &result {
-                    support_logs::append_always_with_error(
+                    support_logs::append_always(
                         support_logs::GpuiSupportLog::HostLifecycle,
                         "gpui.cefRuntime.installFailed",
                         serde_json::json!({
+                            "error": web_runtime_install_failure_notice(error),
                             "noConnection": crate::component_store::is_no_connection_failure(error),
                             "reinstall": reinstall,
                         }),
-                        &cef_component_window::cef_runtime_log_text(error),
                     );
                 }
                 let installed = !started && result.is_ok();
@@ -377,11 +364,11 @@ impl GhostexGpuiApp {
     /// CDXC:CefRuntime 2026-11-30 WHY:
     /// GitHub #889: Retry used to start whatever was on disk again, so a runtime with a missing or damaged file (an antivirus quarantine, a failed macOS signature check, whose message already says "Retry to download a clean copy") failed the same way on every press. After a failed start Retry now replaces the component Ghostex downloaded before starting it. It does not once this process has loaded the library (`cef::library_held_by_process`): Windows cannot replace those files until Ghostex quits, and a start that got that far did not fail on a missing or damaged file.
     pub(crate) fn retry_web_runtime(&mut self, cx: &mut gpui::Context<Self>) {
-        if cef::init_permanently_failed()
-            || matches!(web_runtime_state(), WebRuntimeState::Unavailable(_))
-        {
-            set_web_runtime_state(WebRuntimeState::Unavailable(cef_init_unavailable_notice()));
-            self.refresh_web_runtime_views(cx);
+        // An old click must not restart a download or reopen the same rejected framework.
+        let WebRuntimeState::Failed { reason, .. } = web_runtime_state() else {
+            return;
+        };
+        if !reason.can_retry() || cef::init_permanently_failed() || web_runtime_removed() {
             return;
         }
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -390,7 +377,6 @@ impl GhostexGpuiApp {
         let found = false;
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         let replace = found
-            && web_runtime_start_failed()
             && !cef::library_held_by_process()
             && cef_component_window::cef_runtime_is_downloaded_component();
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]

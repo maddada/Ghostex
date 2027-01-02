@@ -622,9 +622,9 @@ impl GhostexGpuiApp {
         agent_tab: Option<BrowserTabId>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) -> Result<BrowserTabId, std::borrow::Cow<'static, str>> {
+    ) -> Result<BrowserTabId, &'static str> {
         if gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Browser) {
-            return Err("The Browser is turned off in Settings".into());
+            return Err("The Browser is turned off in Settings");
         }
         let remote_machine_id = gpui_remote_project_reference_from_project_id(project_id)
             .map(|reference| reference.remote_machine_id);
@@ -638,7 +638,7 @@ impl GhostexGpuiApp {
         if self.islands_on() {
             return self
                 .islands_open_unseen_page(project_id, url, reuse, agent_tab, cx)
-                .ok_or("The page could not be opened".into());
+                .ok_or("The page could not be opened");
         }
         if !self.project_switch_pending_requests.is_empty() {
             self.flush_coalesced_project_switch_requests(window, cx);
@@ -664,7 +664,7 @@ impl GhostexGpuiApp {
                     remote_machine_id,
                     cx,
                 )
-                .ok_or("The page could not be opened".into());
+                .ok_or("The page could not be opened");
         }
         if self.browser_tabs_project_id.as_deref() != Some(project_id) {
             self.swap_browser_tabs_to_project_id(Some(project_id.to_string()), cx);

@@ -70,10 +70,10 @@ impl GhostexGpuiApp {
     ) -> Option<ProjectEditorPlaceholderSignature> {
         let prompt = web_runtime_install_prompt()?;
         let mut actions = Vec::new();
+        if prompt.details_shown.is_some() {
+            actions.push(ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails);
+        }
         if prompt.action == Some(WebRuntimePromptAction::Retry) {
-            if prompt.details_shown.is_some() {
-                actions.push(ProjectEditorPlaceholderAction::ToggleWebRuntimeDetails);
-            }
             actions.push(ProjectEditorPlaceholderAction::RetryWebRuntime);
         }
         if prompt.action == Some(WebRuntimePromptAction::TryDownloadAgain) {

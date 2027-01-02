@@ -55,9 +55,9 @@ pub(crate) use send_bar::{ItemKind, SendBar};
 use super::native_modal_kit::*;
 use crate::app::helpers::menu_letters::menu_letter_reader;
 use crate::app::helpers::web_runtime::{
-    web_runtime_download_failure, web_runtime_download_failure_line,
+    WebRuntimeState, web_runtime_download_failure, web_runtime_download_failure_line,
     web_runtime_download_failure_title, web_runtime_loading, web_runtime_loading_message,
-    web_runtime_start_failure, web_runtime_try_again_label,
+    web_runtime_state, web_runtime_try_again_label,
 };
 use crate::app::helpers::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
@@ -126,6 +126,7 @@ const STEP_ROOM: f32 = 2.0 * CONTROL_SIZE + 90.0;
 const STEP_OPENS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 const ICON_CLOSE: &str = "titlebar/x.svg";
 const ICON_MORE: &str = "titlebar/dots.svg";
+const ICON_SHARE: &str = crate::app::window::share_link_popover::view::ICON_SHARE;
 const ICON_REFRESH: &str = "titlebar/refresh.svg";
 const ICON_PREVIOUS: &str = "titlebar/chevron-left.svg";
 const ICON_NEXT: &str = "titlebar/chevron-right.svg";
@@ -186,10 +187,14 @@ pub(crate) enum VisualPageModalCommand {
     MovePlace,
     /// The Keep open pin was turned on or off: the app saves it for every page window after this
     /// one (`chatPageKeepOpen`, `keep_open`).
-    KeepOpen { on: bool },
+    KeepOpen {
+        on: bool,
+    },
     /// The page was zoomed: the app saves the level for every page window after this one
     /// (`chatPageZoomLevel`, `page_zoom_level`).
-    Zoomed { level: f64 },
+    Zoomed {
+        level: f64,
+    },
     /// What its pill shows while it is hidden changed: whether a question is unanswered and how
     /// many are answered (`source.rs`), or the page's own title arrived for a page opened without
     /// one.
@@ -200,8 +205,11 @@ pub(crate) enum VisualPageModalCommand {
     /// The Try again link the window shows while the browser component's download has failed
     /// (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs): a download starts now.
     TryWebRuntimeDownloadAgain,
+    RetryWebRuntime,
     /// Closes the window and opens the page in the reader's browser.
-    OpenInBrowser { url: String },
+    OpenInBrowser {
+        url: String,
+    },
     /// Who sent it was pressed in the bar: the page is put aside and that chat opens where it was
     /// sent (`at`, epoch ms), in a pane of its own with Option or Alt (`beside`).
     OpenSender {
@@ -210,18 +218,20 @@ pub(crate) enum VisualPageModalCommand {
         open: serde_json::Value,
         beside: bool,
     },
-    /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
-    /// (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), and keeps the window open.
-    ExportPage { url: String },
-    /// Hands the page at `url` to a new chat with Claude (app/visual_page_to_claude.rs).
-    SendToClaude { url: String },
     /// Prints the page `surface` shows to a PDF (app/visual_page_pdf.rs), and keeps the window open.
-    ExportPdf { surface: Option<Entity<CefSurface>> },
+    ExportPdf {
+        surface: Option<Entity<CefSurface>>,
+    },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
     /// machine the page came from. `outside`: its menu's Open link in default browser.
-    OpenLink { url: String, outside: bool },
+    OpenLink {
+        url: String,
+        outside: bool,
+    },
     /// Publishing the page's changed file again failed (`source.rs`); the app says why.
-    RefreshFailed { message: String },
+    RefreshFailed {
+        message: String,
+    },
     /// A right-click on the page: the app opens its rows in the shared context menu over this
     /// window, at `position` in its coordinates (CDXC:ContextMenus 2026-11-16).
     ContextMenu {
@@ -231,7 +241,9 @@ pub(crate) enum VisualPageModalCommand {
     },
     /// Close the right-click menu `ContextMenu` opened over this window, if it is still open: a
     /// press in the page or the window's band, Escape, the window losing focus or hiding.
-    DismissContextMenu { window: gpui::AnyWindowHandle },
+    DismissContextMenu {
+        window: gpui::AnyWindowHandle,
+    },
     /// A notice for the app to show: how Import answers went (`more_menu.rs`).
     Notice {
         level: &'static str,
@@ -605,8 +617,10 @@ impl GpuiVisualPageModalWindow {
         }
         // A failed start is drawn from the runtime's own state (the body's failure notice), so the
         // page is still created if the runtime starts after a Retry elsewhere.
-        if web_runtime_start_failure().is_some() {
+        if web_runtime_state().failed() {
             open_timing::finish("webRuntimeFailed");
+        } else {
+            self.runtime_details_shown = false;
         }
         cx.notify();
     }
@@ -1408,7 +1422,7 @@ impl GpuiVisualPageModalWindow {
         let refresh = self.source_changed || self.refreshing;
         let beside = self.beside();
         // The round buttons with their gaps and inset, and the Refresh pill at its widest.
-        let buttons = if beside { 2.0 } else { 5.0 } + if self.place.can_move { 1.0 } else { 0.0 };
+        let buttons = if beside { 2.0 } else { 6.0 } + if self.place.can_move { 1.0 } else { 0.0 };
         let taken = CONTROL_INSET
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
@@ -1428,7 +1442,7 @@ impl GpuiVisualPageModalWindow {
         let spinner = (!self.loaded
             && self.error.is_none()
             && web_runtime_download_failure().is_none()
-            && web_runtime_start_failure().is_none())
+            && !web_runtime_state().failed())
         .then(|| modal_spinner(glass.icon));
         let notice = self.notice.clone().map(|notice| {
             div()
@@ -1490,7 +1504,16 @@ impl GpuiVisualPageModalWindow {
             this.close_more_menu(cx);
             this.toggle_keep_open(cx);
         }));
-        // The ⋯ menu (Export page, Import answers, Open in browser) is one button among these
+        // CDXC:LivePages 2027-01-01 DECISION:
+        // User: "different share icon, i like the 3 connected dots one, and please move it to be on the right side of the 3 dots" (Q4162). Share stands right of ⋯ in either corner. Beside a chat the bar has no room for it: there it is the menu's first way out.
+        let share = control_button("visual-page-share", ICON_SHARE, "Share", glass).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.close_more_menu(cx);
+                let page_window = gpui::Window::window_handle(window);
+                this.open_share(Some(page_window), cx);
+            }),
+        );
+        // The ⋯ menu (Copy reference, Open in browser, Star page) is one button among these
         // controls (CDXC:SessionChat 2026-11-13 DECISION in more_menu.rs), beyond the pin; its
         // button's bounds place the menu.
         let more_bounds = self.more_button.clone();
@@ -1506,12 +1529,13 @@ impl GpuiVisualPageModalWindow {
                 .size_full(),
             );
         let place = self.place_button(glass, cx);
-        let (close, fit, hide, pin, more) = (
+        let (close, fit, hide, pin, more, share) = (
             ringed("close", close),
             (!beside).then(|| ringed("fit", fit)),
             (!beside).then(|| ringed("hide", hide)),
             (!beside).then(|| ringed("pin", pin)),
             ringed("more", more),
+            (!beside).then(|| ringed("share", share)),
         );
         let refresh = refresh.then(|| self.refresh_button(glass, cx));
         // The X sits in the band's left corner on macOS, before the status, and ends the right
@@ -1527,6 +1551,7 @@ impl GpuiVisualPageModalWindow {
                         .children(pin)
                         .children(place)
                         .child(more)
+                        .children(share)
                         .children(refresh),
                 ),
                 None,
@@ -1539,6 +1564,7 @@ impl GpuiVisualPageModalWindow {
                         .gap(px(6.0))
                         .children(refresh)
                         .child(more)
+                        .children(share)
                         .children(place)
                         .children(pin)
                         .children(hide)
@@ -1683,45 +1709,71 @@ impl Render for GpuiVisualPageModalWindow {
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
                     // The runtime failed to start: its plain notice, and the exact reason only
                     // behind Details (CDXC decision 2026-11-03: raw output only behind Details).
-                    None => match web_runtime_start_failure() {
-                        Some((notice, details)) => {
+                    None => match web_runtime_state() {
+                        WebRuntimeState::Unavailable(notice) => {
+                            this.child(crate::app::screenshot_mode::masked_string(notice))
+                        }
+                        WebRuntimeState::Failed { reason, details } => {
                             let shown = self.runtime_details_shown;
-                            let details_available = details.is_some();
                             this.child(
                                 v_flex()
                                     .items_center()
                                     .gap(px(6.0))
                                     .px(px(28.0))
                                     .text_center()
-                                    .child(crate::app::screenshot_mode::masked_string(notice))
-                                    .when_some(details.filter(|_| shown), |this, details| {
-                                        this.child(div().text_size(px(12.0)).child(
-                                            crate::app::screenshot_mode::masked_string(details),
-                                        ))
-                                    })
-                                    .when(details_available, |this| {
+                                    .child(crate::app::screenshot_mode::masked_string(
+                                        reason.notice(),
+                                    ))
+                                    .when(reason.can_retry(), |this| {
                                         this.child(
                                             div()
-                                                .id("visual-page-web-runtime-details")
+                                                .id("visual-page-web-runtime-retry")
                                                 .cursor_pointer()
-                                                .text_size(px(12.5))
-                                                .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(hsla(p.foreground))
                                                 .underline()
                                                 .hover(|this| this.opacity(0.8))
-                                                .child(ghostex_i18n::tr(
-                                                    web_runtime_details_button_label(shown),
-                                                ))
+                                                .child(ghostex_i18n::tr("Retry"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.runtime_details_shown =
-                                                        !this.runtime_details_shown;
-                                                    cx.notify();
+                                                    (this.host)(
+                                                        VisualPageModalCommand::RetryWebRuntime,
+                                                        cx,
+                                                    )
                                                 })),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .id("visual-page-web-runtime-details")
+                                            .cursor_pointer()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(hsla(p.foreground))
+                                            .underline()
+                                            .hover(|this| this.opacity(0.8))
+                                            .child(ghostex_i18n::tr(
+                                                web_runtime_details_button_label(shown),
+                                            ))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.runtime_details_shown =
+                                                    !this.runtime_details_shown;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .when(shown, |this| {
+                                        this.child(
+                                            div()
+                                                .id("visual-page-runtime-error-text")
+                                                .max_h(px(160.0))
+                                                .overflow_y_scroll()
+                                                .text_size(px(12.0))
+                                                .child(crate::app::screenshot_mode::masked_string(
+                                                    details.as_ref(),
+                                                )),
                                         )
                                     }),
                             )
                         }
-                        None => this.child(opening_message()),
+                        _ => this.child(opening_message()),
                     },
                 }
             })

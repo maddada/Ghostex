@@ -787,6 +787,10 @@ impl GhostexGpuiApp {
                 self.hide_visual_page_modal(cx);
                 return;
             }
+            VisualPageModalCommand::RetryWebRuntime => {
+                self.retry_web_runtime(cx);
+                return;
+            }
             VisualPageModalCommand::TryWebRuntimeDownloadAgain => {
                 self.try_web_runtime_download_again(cx);
                 return;
@@ -823,15 +827,6 @@ impl GhostexGpuiApp {
             } => {
                 self.hide_visual_page_modal(cx);
                 self.open_page_sender(remote_project, (project_id, session_id), open, beside, cx);
-                return;
-            }
-            // The exported page is saved where the reader picks; the page stays open.
-            VisualPageModalCommand::ExportPage { url } => {
-                self.export_visual_page_to_file(url, cx);
-                return;
-            }
-            VisualPageModalCommand::SendToClaude { url } => {
-                self.send_visual_page_to_claude(url, cx);
                 return;
             }
             VisualPageModalCommand::ExportPdf { surface } => {
@@ -921,22 +916,15 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// A page card's Export: the page's address as the session's computer wrote it, made one this
-    /// computer can reach (a remote computer's goes through its tunnel, as Open does), then
-    /// exported (`export_visual_page_to_file`), or sent to Claude (`send_visual_page_to_claude`).
-    pub(crate) fn export_session_chat_visual_page(
+    /// `resolved` as this computer reaches it; a toast says when its computer is not connected.
+    pub(crate) fn reachable_page_url(
         &mut self,
-        session_id: TerminalSessionId,
-        url: &str,
-        to_claude: bool,
+        resolved: ResolvedVisualPageUrl,
         cx: &mut gpui::Context<Self>,
-    ) {
-        match self.resolve_session_visual_page_url(session_id, url) {
+    ) -> Option<String> {
+        match resolved {
             ResolvedVisualPageUrl::Ready { url, .. }
-            | ResolvedVisualPageUrl::MachineLoopback { url, .. } => match to_claude {
-                true => self.send_visual_page_to_claude(url, cx),
-                false => self.export_visual_page_to_file(url, cx),
-            },
+            | ResolvedVisualPageUrl::MachineLoopback { url, .. } => Some(url),
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
@@ -944,11 +932,12 @@ impl GhostexGpuiApp {
                     &format!("Connect {machine_name} and try again."),
                     cx,
                 );
+                None
             }
         }
     }
 
-    /// Export page: this computer's gxserver builds the exported file (`/api/exportVisualPage`
+    /// Share's Web page: this computer's gxserver builds the exported file (`/api/exportVisualPage`
     /// `{url}`, server/src/visual_pages/exported.rs), from its own copy of the page or from the page
     /// as its computer serves it, so a page on a computer with an older Ghostex exports too; the
     /// file is saved where the reader picks (Downloads first), and a toast says where.

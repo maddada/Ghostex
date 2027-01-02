@@ -611,9 +611,9 @@ impl GhostexGpuiApp {
     }
 
     /// The keyboard goes to the focused chat, terminal or page, or to nothing in particular when none is.
-    /// A Space's panel keeps it until it closes, also when its pick starts that page again.
+    /// Edit Space keeps it until it closes, also when its pick starts that page again.
     pub(crate) fn islands_hand_over_keyboard(&mut self) {
-        if self.native_sidebar.flow.space_panel.is_some() || self.islands.keys_stay {
+        if self.flow_space_holds_open() || self.islands.keys_stay {
             return;
         }
         self.request_keyboard_handoff(PendingKeyboardHandoff {
@@ -654,10 +654,11 @@ impl GhostexGpuiApp {
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         let (caption, window_buttons) = (0.0, None::<AnyElement>);
         if let Some(inbox) = self.render_islands_inbox(left, notch, caption, window, cx) {
-            let space = self.render_flow_space_panel_over_islands(window, cx);
             let place = div().relative().size_full();
-            let place = place.child(inbox).children(window_buttons);
-            return place.children(space).into_any_element();
+            return place
+                .child(inbox)
+                .children(window_buttons)
+                .into_any_element();
         }
         let first = self.islands.stage.is_none();
         let stage = self.islands_stage(cx);
@@ -717,7 +718,6 @@ impl GhostexGpuiApp {
         let stage = gpui::AnyView::from(stage);
         // An island's menu is drawn here, from the stage's own area (`show_menu`).
         let menu = self.render_native_region_menu(window, cx);
-        let space = self.render_flow_space_panel_over_islands(window, cx);
         div()
             .relative()
             .size_full()
@@ -726,7 +726,6 @@ impl GhostexGpuiApp {
             .child(drawn)
             .children(window_buttons)
             .children(menu)
-            .children(space)
             .into_any_element()
     }
 }

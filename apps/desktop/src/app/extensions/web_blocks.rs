@@ -433,11 +433,9 @@ impl GhostexGpuiApp {
             if crate::app::helpers::web_runtime::web_runtime_available() {
                 cef::request_runtime();
             } else {
-                let message = match web_runtime::web_runtime_state() {
-                    web_runtime::WebRuntimeState::Unavailable(message)
-                    | web_runtime::WebRuntimeState::Failed(message) => message,
-                    _ => web_runtime::web_runtime_loading_message(),
-                };
+                let message = web_runtime::web_runtime_state()
+                    .failure_notice()
+                    .unwrap_or_else(web_runtime::web_runtime_loading_message);
                 for (key, _, _) in wanted {
                     self.extension_web_blocks
                         .failed

@@ -50,6 +50,7 @@ pub(super) fn supervise(
     memory: &mut SupervisorMemory,
     threads: Vec<ThreadRecord>,
 ) -> TickOutput {
+    crate::notification_feed::read_settled_worker_failures(state, repository);
     // One on its way to another computer hears nothing here; its threads wait as a closed one's do,
     // and report there once it is open.
     let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
@@ -319,6 +320,7 @@ pub(super) fn supervise(
         } else if hook_state != ThreadState::Working
             && hook_state != ThreadState::Sleeping
             && thread.observed_working
+            && crate::accounts::api_errors::failed_turn_since(&session).is_none()
             && coordinators::thread_prompt(&session).is_none()
         {
             // CDXC:Coordinators 2026-11-02 WHY: A question or permission prompt keeps the asking turn open in the transcript, so the transcript check read a Claude thread stuck on a permission prompt as working and its orchestrator got no "waiting for an answer" until someone's screen read recorded a screen wait (tester report, 2026-11-02). The stored card the hook wrote is the stronger evidence, so the transcript is not asked while one is shown.

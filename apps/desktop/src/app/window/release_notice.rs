@@ -12,9 +12,9 @@ use crate::whats_new::{Picture, ReleaseNews};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, FontWeight, HighlightStyle, Image,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, ScrollDelta,
-    ScrollEvent, ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    StyledText, TouchPhase, Window, div, img, px,
+    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels, Render,
+    ScrollDelta, ScrollEvent, ScrollHandle, Size, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, StyledText, TouchPhase, Window, div, img, px,
 };
 use gpui_component::{h_flex, v_flex};
 use std::cell::Cell;
@@ -74,8 +74,10 @@ pub(crate) struct ReleaseNotice {
     /// The picture on top, as an index into `shots`.
     shown: usize,
     full: bool,
-    /// All of the window's height that isn't this view's.
+    /// All of the window's (or the `panel`'s) height that isn't this view's.
     around: Rc<Cell<f32>>,
+    /// The size of the dialog this is in, when that is only a part of its window.
+    panel: Option<Rc<Cell<Size<Pixels>>>>,
     show_big: ShowBig,
     scroll: ScrollHandle,
     swipe: PictureSwipe,
@@ -123,10 +125,17 @@ impl ReleaseNotice {
             shown: 0,
             full: false,
             around,
+            panel: None,
             show_big,
             scroll: ScrollHandle::new(),
             swipe: PictureSwipe::default(),
         }
+    }
+
+    /// For a dialog drawn inside a larger window, which keeps its size in `panel`.
+    pub(crate) fn in_panel(mut self, panel: Rc<Cell<Size<Pixels>>>) -> Self {
+        self.panel = Some(panel);
+        self
     }
 
     /// Two fingers (or a sideways wheel) over the picture: one picture on or back per swipe, as
@@ -391,9 +400,12 @@ pub(crate) fn count(at: usize, of: usize) -> String {
 impl Render for ReleaseNotice {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let viewport = window.viewport_size();
-        let room = f32::from(viewport.height) - self.around.get();
-        let width = f32::from(viewport.width) - MODAL_WINDOW_PADDING * 2.0;
+        let place = self
+            .panel
+            .as_ref()
+            .map_or_else(|| window.viewport_size(), |panel| panel.get());
+        let room = f32::from(place.height) - self.around.get();
+        let width = f32::from(place.width) - MODAL_WINDOW_PADDING * 2.0;
         let summary: String = self
             .release
             .summary

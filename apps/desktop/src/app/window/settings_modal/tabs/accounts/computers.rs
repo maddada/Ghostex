@@ -1,15 +1,15 @@
-//! How an account stands on each computer, as rows of its Sign-ins (Settings > Accounts > the
-//! account, sign_ins.rs): "Use here again" on a computer it was marked "Not used" on, "Don't use
-//! there" on one it is signed out on, and Sign in again on the one the page shows.
+//! How an account stands on each computer: one row each on the page its Sign-ins line opens
+//! (Settings > Accounts > the account > Manage, sign_ins.rs), the "Not used" ones folded into one.
 //!
 //! CDXC:AgentProviders 2026-12-13 DECISION:
 //! User, of the usage pop-up's "Not used on <computer> · Undo" rows: "i hate how these stay here all the time". Built the recommended answer from the design page (Q1482 E): a "Not used" computer leaves the pop-up once it closes, and its Undo lives here, as "Use here again" on that computer's row. The page reads the account on every connected computer (each computer keeps its own "Not used" flag, `SavedAccount::sign_in_ignored`), and the shown computer's from the page's own read.
-//! 2026-12-14: the pop-up's "Don't use" x was removed at the user's word (CDXC:AgentProviders 2026-12-14 in the pop-up's computers.rs), so "Don't use there" lives here too, on a signed-out computer's row.
+//! 2026-12-14: the pop-up's "Don't use" x was removed at the user's word (CDXC:AgentProviders 2026-12-14 in the pop-up's computers.rs), so "Don't use there" lives here too, in a signed-out computer's ⋯ menu.
+//! 2027-01-01 (Q4166, "One line until something needs you"): a "Not used" computer's row offers "Sign in there", which also takes the flag off; "Use there again" where its sign-in still works. Replaces "Use here again".
 //! SEE-ALSO: apps/desktop/src/app/window/account_usage/computers.rs (the pop-up's Computers card).
-use super::super::super::super::native_modal_kit::tr_text;
+use super::super::super::super::native_modal_kit::{hsla, tr_text};
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, keep_answer, last_answer, settings_list_item,
-    settings_sized_button,
+    SizedButtonSize, SizedButtonVariant, keep_answer, last_answer, settings_icon,
+    settings_sized_button, settings_small_icon_item,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_host_message, store_machine_gxserver_rpc};
@@ -17,7 +17,13 @@ use super::super::machine_picker::store_choices;
 use super::AccountsTab;
 use super::client::{LIST, PAGE};
 use super::data::{Account, AccountsState};
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, SharedString, div};
+use super::menus::MenuRow;
+use super::widgets::fold_row;
+use ghostex_i18n::{tr, tr_args};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
+};
+use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
 use web_time::Instant;
@@ -35,7 +41,7 @@ const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Standing {
+pub(super) enum Standing {
     SignedIn,
     SignedOut,
     NotUsed,
@@ -62,11 +68,43 @@ impl Standing {
         match self {
             Standing::SignedIn => "Signed in",
             Standing::SignedOut => "Signed out",
-            Standing::NotUsed => "Not used, so nothing asks you to sign in",
+            Standing::NotUsed => "Not used",
             Standing::TurnedOff => "Paused",
             Standing::CantReach => "Can't reach it right now",
             Standing::Reading => "Reading…",
             Standing::NotAdded => "Not added",
+        }
+    }
+}
+
+/// One computer the account is saved on.
+#[derive(Clone)]
+pub(super) struct OnComputer {
+    /// `None` is this computer.
+    pub(super) machine: Option<String>,
+    /// "This computer", or its saved name.
+    pub(super) name: String,
+    /// The one the page shows.
+    pub(super) here: bool,
+    pub(super) standing: Standing,
+    /// The account as that computer answered.
+    pub(super) account: Option<Account>,
+    icon: &'static str,
+}
+
+impl OnComputer {
+    /// Its name inside a sentence: "Signed out on this computer".
+    pub(super) fn place(&self) -> String {
+        match &self.machine {
+            None => tr("this computer").to_string(),
+            Some(_) => self.name.clone(),
+        }
+    }
+
+    fn words(&self) -> String {
+        match (&self.account, self.standing) {
+            (Some(account), Standing::SignedIn) => account.signed_in_words(),
+            _ => tr_text(self.standing.words()).to_string(),
         }
     }
 }
@@ -85,25 +123,35 @@ pub(super) fn device_icon(name: &str) -> &'static str {
 }
 
 impl AccountsTab {
-    /// A row for the shown computer, then one for each other computer the account is saved on. One
-    /// that hasn't answered yet has its row too, and a row that was drawn stays until the page is
-    /// opened again, so nothing under it moves.
-    pub(super) fn computer_rows(
+    /// The shown computer, then each other one the account is saved on. One that hasn't answered yet
+    /// is in it too, and one that was drawn stays until the page is opened again, so nothing under
+    /// its row moves.
+    pub(super) fn on_computers(
         &mut self,
-        p: &SettingsPalette,
         account: &Account,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<OnComputer> {
         let id = account.id();
         let shown = self.client.read(cx).machine().map(str::to_string);
-        let mut rows: Vec<(Option<String>, String, Standing)> = Vec::new();
+        let mut computers: Vec<OnComputer> = Vec::new();
         for choice in store_choices(self.store.read(cx)) {
+            let icon = device_icon(&choice.name);
             let name = match &choice.machine_id {
-                None => "This computer".to_string(),
+                None => tr("This computer").to_string(),
                 Some(_) => choice.name.clone(),
             };
             if choice.machine_id == shown {
-                rows.insert(0, (choice.machine_id, name, Standing::of(account)));
+                computers.insert(
+                    0,
+                    OnComputer {
+                        machine: choice.machine_id,
+                        name,
+                        here: true,
+                        standing: Standing::of(account),
+                        account: Some(account.clone()),
+                        icon,
+                    },
+                );
                 continue;
             }
             // Only connected computers, as the page's machine picker lists them (CDXC:RemoteMachines
@@ -111,106 +159,276 @@ impl AccountsTab {
             if choice.unavailable.is_some() {
                 continue;
             }
-            let standing = match self.computer_read(choice.machine_id.as_deref(), cx) {
-                ComputerRead::Reading => Standing::Reading,
-                ComputerRead::Failed => Standing::CantReach,
+            let read = self.computer_read(choice.machine_id.as_deref(), cx);
+            let there = match &read {
                 ComputerRead::Read(state) => state
                     .accounts()
                     .into_iter()
-                    .find(|other| other.id() == id && other.registered())
-                    .map_or(Standing::NotAdded, |other| Standing::of(&other)),
+                    .find(|other| other.id() == id && other.registered()),
+                _ => None,
             };
-            rows.push((choice.machine_id, name, standing));
+            computers.push(OnComputer {
+                machine: choice.machine_id,
+                name,
+                here: false,
+                standing: match (&read, &there) {
+                    (ComputerRead::Reading, _) => Standing::Reading,
+                    (ComputerRead::Failed, _) => Standing::CantReach,
+                    (ComputerRead::Read(_), Some(there)) => Standing::of(there),
+                    (ComputerRead::Read(_), None) => Standing::NotAdded,
+                },
+                account: there,
+                icon,
+            });
         }
-        // Whatever the list of computers says, the one shown has its row.
-        if !rows.iter().any(|(machine, _, _)| *machine == shown) {
+        // Whatever the list of computers says, the one shown is in it.
+        if !computers.iter().any(|computer| computer.here) {
             let name = self
                 .shown_machine_name(cx)
-                .unwrap_or_else(|| "This computer".to_string());
-            rows.insert(0, (shown.clone(), name, Standing::of(account)));
+                .unwrap_or_else(|| tr("This computer").to_string());
+            computers.insert(
+                0,
+                OnComputer {
+                    icon: device_icon(&name),
+                    machine: shown,
+                    name,
+                    here: true,
+                    standing: Standing::of(account),
+                    account: Some(account.clone()),
+                },
+            );
         }
         // A computer whose read failed says nothing unless the account is known on another, and one
         // without the account says nothing at all.
-        let saved = rows
+        let saved = computers
             .iter()
-            .filter(|(_, _, standing)| {
+            .filter(|computer| {
                 !matches!(
-                    standing,
+                    computer.standing,
                     Standing::CantReach | Standing::Reading | Standing::NotAdded
                 )
             })
             .count();
-        let not_used = rows
+        let not_used = computers
             .iter()
-            .any(|(_, _, standing)| *standing == Standing::NotUsed);
+            .any(|computer| computer.standing == Standing::NotUsed);
         let told = saved >= 2 || not_used;
         let drawn =
             |machine: &Option<String>| format!("{id}:{}", machine.as_deref().unwrap_or("local"));
-        rows.retain(|(machine, _, standing)| {
-            *machine == shown
-                || *standing == Standing::Reading
-                || self.sign_in_rows.contains(&drawn(machine))
-                || (told && *standing != Standing::NotAdded)
+        computers.retain(|computer| {
+            computer.here
+                || computer.standing == Standing::Reading
+                || self.sign_in_rows.contains(&drawn(&computer.machine))
+                || (told && computer.standing != Standing::NotAdded)
         });
         self.sign_in_rows
-            .extend(rows.iter().map(|(machine, _, _)| drawn(machine)));
-        // Paused, the page says so already.
-        if account.user_disabled() && rows.len() == 1 {
-            return Vec::new();
+            .extend(computers.iter().map(|computer| drawn(&computer.machine)));
+        computers
+    }
+
+    /// A row for each computer, then the ones the account isn't used on under one line.
+    pub(super) fn computer_rows(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let id = account.id();
+        let (unused, used): (Vec<_>, Vec<_>) = self
+            .on_computers(account, cx)
+            .into_iter()
+            .partition(|computer| computer.standing == Standing::NotUsed);
+        let mut rows: Vec<AnyElement> = used
+            .iter()
+            .map(|computer| self.computer_row(p, account, computer, cx))
+            .collect();
+        if unused.is_empty() {
+            return rows;
         }
+        let open = self.editor_draft(account).unused_open;
+        let title = match unused.len() {
+            1 => tr_args(
+                "Not used on {computer}",
+                &[("computer", &unused[0].place())],
+            ),
+            count => tr_args(
+                "Not used on {count} computers",
+                &[("count", &count.to_string())],
+            ),
+        };
+        let names = (unused.len() > 1 && !open).then(|| {
+            let names: Vec<&str> = unused.iter().map(|other| other.name.as_str()).collect();
+            names.join(", ")
+        });
+        let toggled = id.clone();
+        rows.push(fold_row(
+            p,
+            SharedString::from(format!("account-{id}-unused")),
+            open,
+            title,
+            names.or_else(|| Some(tr("Nothing asks you to sign in there.").to_string())),
+            move |page: &mut Self, _window, cx| {
+                page.update_editor(&toggled, cx, |draft| draft.unused_open = !draft.unused_open)
+            },
+            cx,
+        ));
+        if open {
+            rows.extend(
+                unused
+                    .iter()
+                    .map(|computer| self.computer_row(p, account, computer, cx)),
+            );
+        }
+        rows
+    }
+
+    fn computer_row(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        computer: &OnComputer,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = account.id();
+        let key = computer.machine.clone().unwrap_or_else(|| "local".into());
         let busy = self.client.read(cx).off(cx);
-        rows.into_iter()
-            .map(|(machine, name, standing)| {
-                let key = machine.clone().unwrap_or_else(|| "local".into());
-                let here = machine == shown;
-                // "Use here again" on a Not used computer, "Don't use there" on a signed-out one.
-                let flag = match standing {
-                    Standing::NotUsed => Some(("use-again", "Use here again", false)),
-                    Standing::SignedOut if here && machine.is_none() => {
-                        Some(("not-used", "Don't use here", true))
-                    }
-                    Standing::SignedOut => Some(("not-used", "Don't use there", true)),
-                    _ => None,
-                };
-                let words = match account.sign_in_ends().filter(|_| here) {
-                    Some(ends) => format!("{}. {ends}.", tr_text(standing.words())),
-                    None => tr_text(standing.words()).to_string(),
-                };
-                let button = flag.map(|(name, words, ignored)| {
-                    let (id, machine) = (id.clone(), machine.clone());
-                    settings_sized_button(
-                        p,
-                        SharedString::from(format!("account-{id}-{name}-{key}")),
-                        words,
-                        None,
-                        None,
-                        SizedButtonVariant::Outline,
-                        SizedButtonSize::Sm,
-                        busy,
-                        None,
-                        move |page: &mut Self, _window, cx| {
-                            page.set_not_used_on(id.clone(), machine.clone(), ignored, cx)
-                        },
-                        cx,
-                    )
-                });
-                let button = button.or_else(|| {
-                    if here {
-                        return self.sign_in_again_button(p, account, cx);
-                    }
-                    (standing == Standing::CantReach)
-                        .then(|| self.read_again_button(p, machine.clone(), cx))
-                });
-                settings_list_item(
+        let asks = computer.standing == Standing::SignedOut
+            || computer
+                .account
+                .as_ref()
+                .is_some_and(Account::sign_in_ends_soon);
+        // A computer that needs the user has the button on its row; on one that works, signing in
+        // again is in its menu.
+        let words = match (computer.standing, computer.here) {
+            (Standing::SignedOut, true) => "Sign in",
+            (Standing::SignedOut, false) => "Sign in there",
+            (_, true) => "Sign in again",
+            (_, false) => "Sign in again there",
+        };
+        let (sign_in_id, there) = (id.clone(), computer.clone());
+        let sign_in =
+            move |page: &mut Self, cx: &mut Context<Self>| page.sign_in_on(&sign_in_id, &there, cx);
+        let end = match computer.standing {
+            Standing::SignedIn if !asks => Some(self.render_more_menu(
+                p,
+                &format!("sign-in-{key}"),
+                "More",
+                vec![MenuRow::action(words, sign_in).off(busy)],
+                cx,
+            )),
+            Standing::SignedIn | Standing::SignedOut => {
+                let button = settings_sized_button(
                     p,
+                    SharedString::from(format!("account-{id}-sign-in-{key}")),
+                    words,
                     None,
                     None,
-                    name,
-                    Some(div().child(words).into_any_element()),
-                    button,
+                    SizedButtonVariant::Primary,
+                    SizedButtonSize::Sm,
+                    busy,
+                    None,
+                    move |page: &mut Self, _window, cx| sign_in(page, cx),
+                    cx,
+                );
+                let menu = (computer.standing == Standing::SignedOut).then(|| {
+                    let (not_used, machine) = (id.clone(), computer.machine.clone());
+                    let words = if computer.machine.is_none() {
+                        "Don't use here"
+                    } else {
+                        "Don't use there"
+                    };
+                    let rows = vec![
+                        MenuRow::action(words, move |page: &mut Self, cx| {
+                            page.set_not_used_on(not_used.clone(), machine.clone(), true, cx)
+                        })
+                        .off(busy),
+                    ];
+                    self.render_more_menu(p, &format!("sign-in-{key}"), "More", rows, cx)
+                });
+                Some(
+                    h_flex()
+                        .gap(px(8.0))
+                        .child(button)
+                        .children(menu)
+                        .into_any_element(),
                 )
-            })
-            .collect()
+            }
+            Standing::NotUsed => {
+                let (id, there) = (id.clone(), computer.clone());
+                let signed_out = computer
+                    .account
+                    .as_ref()
+                    .is_some_and(Account::needs_sign_in);
+                let words = match (signed_out, computer.here) {
+                    (true, true) => "Sign in",
+                    (true, false) => "Sign in there",
+                    (false, true) => "Use here again",
+                    (false, false) => "Use there again",
+                };
+                Some(settings_sized_button(
+                    p,
+                    SharedString::from(format!("account-{id}-use-again-{key}")),
+                    words,
+                    None,
+                    None,
+                    SizedButtonVariant::Outline,
+                    SizedButtonSize::Sm,
+                    busy,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.set_not_used_on(id.clone(), there.machine.clone(), false, cx);
+                        if signed_out {
+                            page.sign_in_on(&id, &there, cx);
+                        }
+                    },
+                    cx,
+                ))
+            }
+            Standing::CantReach => Some(self.read_again_button(p, computer.machine.clone(), cx)),
+            Standing::TurnedOff | Standing::Reading | Standing::NotAdded => None,
+        };
+        let words = (computer.standing != Standing::NotUsed).then(|| {
+            div()
+                .text_size(px(13.0))
+                .text_color(hsla(if asks { p.foreground } else { p.muted }))
+                .child(computer.words())
+        });
+        settings_small_icon_item(
+            p,
+            settings_icon(computer.icon, 16.0, p.muted).into_any_element(),
+            computer.name.clone(),
+            None,
+            Some(
+                h_flex()
+                    .gap(px(12.0))
+                    .items_center()
+                    .children(words)
+                    .children(end)
+                    .into_any_element(),
+            ),
+        )
+    }
+
+    /// Starts the account's sign-in on `computer`: right here, or on its own page, which the whole
+    /// of Settings goes to first (each computer signs in by itself).
+    pub(super) fn sign_in_on(&mut self, id: &str, computer: &OnComputer, cx: &mut Context<Self>) {
+        if computer.here {
+            let account = self.client.read(cx).data.as_ref().and_then(|data| {
+                data.accounts()
+                    .into_iter()
+                    .find(|account| account.id() == id)
+            });
+            if let Some(account) = account {
+                self.select_pane(super::Pane::Account(id.to_string()), cx);
+                self.start_reconnect(&account, cx);
+            }
+            return;
+        }
+        let machine = computer.machine.clone();
+        self.sign_in_there = Some((machine.clone(), id.to_string()));
+        self.store
+            .update(cx, |store, cx| store.set_picked_machine(machine, cx));
+        cx.notify();
     }
 
     fn read_again_button(
@@ -305,7 +523,7 @@ impl AccountsTab {
         );
     }
 
-    /// "Use here again" and "Don't use there": sets the account's "Not used" flag on `machine`,
+    /// "Sign in there" on a "Not used" computer and "Don't use there": sets the account's "Not used" flag on `machine`,
     /// which keeps it, then gives the sidebar's usage card that computer's new answer so the
     /// account's warnings show or stop there at once.
     fn set_not_used_on(

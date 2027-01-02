@@ -24,11 +24,37 @@ pub(crate) enum CefRuntimeProblemKind {
     /// A file the runtime needs is gone, or the files failed their signature check: a clean
     /// download fixes it.
     FilesUnusable,
+    /// macOS rejected this framework during verification or when loading it.
+    SignatureInvalid,
     /// Anything else.
     Other,
 }
 
+impl std::fmt::Display for CefRuntimeProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for CefRuntimeProblem {}
+
+impl From<anyhow::Error> for CefRuntimeProblem {
+    fn from(error: anyhow::Error) -> Self {
+        error
+            .downcast::<Self>()
+            .unwrap_or_else(|error| Self::from(format!("{error:#}")))
+    }
+}
+
 impl CefRuntimeProblem {
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn signature_invalid(detail: String) -> Self {
+        Self {
+            kind: CefRuntimeProblemKind::SignatureInvalid,
+            detail,
+        }
+    }
+
     fn files_unusable(detail: String) -> Self {
         Self {
             kind: CefRuntimeProblemKind::FilesUnusable,
@@ -222,7 +248,8 @@ pub(crate) fn restore_cef_runtime_folder(
 /// A runtime folder's name for the log, which drops every value that looks like a path: the
 /// version folder and platform of a component the store installed ("158.0.6-… windows-x64"),
 /// otherwise the folder's own name. Never the user's folders above it.
-pub(crate) fn cef_runtime_folder_log_name(runtime_dir: &Path) -> String {
+#[cfg(not(target_os = "linux"))]
+fn cef_runtime_folder_log_name(runtime_dir: &Path) -> String {
     let name = |path: &Path| {
         path.file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -242,71 +269,6 @@ pub(crate) fn cef_runtime_folder_log_name(runtime_dir: &Path) -> String {
 pub(crate) fn path_is_in_cef_runtime_folder(path: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     cef_runtime_dir().is_some_and(|folder| real(path).starts_with(real(&folder)))
-}
-
-/// An install or start error as the log can keep it (`support_logs::append_always_with_error`,
-/// which turns every remaining word holding a path into `[path]`): the runtime folder and the
-/// component store are cut down to their names, the macOS framework's own path inside the folder
-/// to its name, and a download address to its file name, so the file an error names stays
-/// readable.
-///
-/// CDXC:CefRuntime 2026-11-30 WHY:
-/// GitHub #889: the first Windows run of the new log lines printed "[redacted]" for the error and both folders, which left nothing to diagnose from.
-pub(crate) fn cef_runtime_log_text(text: &str) -> String {
-    let mut text = text.to_string();
-    let folders = [
-        cef_runtime_dir(),
-        component_store::component_store_root().ok(),
-    ];
-    for folder in folders.into_iter().flatten() {
-        let shown = folder.display().to_string();
-        if shown.is_empty() {
-            continue;
-        }
-        text = text
-            .replace(&format!("{shown}{}", std::path::MAIN_SEPARATOR), "")
-            .replace(&shown, &cef_runtime_folder_log_name(&folder));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        text = text.replace(
-            CEF_FRAMEWORK_EXECUTABLE_RELATIVE_PATH,
-            "Chromium Embedded Framework",
-        );
-    }
-    text.split(' ')
-        .map(|word| match word.strip_prefix("https://") {
-            Some(address) => address.rsplit('/').next().unwrap_or(address),
-            None => word,
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// What the system said when it refused to load the runtime's library, for the causes a person
-/// can act on. Read from the loader's own words (the macOS reason comes from `dlerror`,
-/// cef/macos.rs), so it is `None` for anything else.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CefLoadRefusal {
-    /// macOS refused the framework's code signature (errno 85): the app was changed after it was
-    /// signed, or was signed in a way this Mac does not accept, such as with 16 KB code-signing
-    /// pages on an Intel Mac.
-    CodeSignatureInvalid,
-}
-
-impl CefLoadRefusal {
-    /// The word the log keeps as `cause`.
-    pub(crate) fn log_name(self) -> &'static str {
-        match self {
-            Self::CodeSignatureInvalid => "codeSignatureInvalid",
-        }
-    }
-}
-
-pub(crate) fn cef_load_refusal(error: &str) -> Option<CefLoadRefusal> {
-    error
-        .contains("code signature invalid")
-        .then_some(CefLoadRefusal::CodeSignatureInvalid)
 }
 
 /// Whether the runtime this process is pointed at is the component Ghostex downloaded, which it
@@ -409,7 +371,14 @@ pub(crate) fn install_and_verify_cef_component_phases(
     } else {
         match verify_cef_runtime_dir(&current_path) {
             Ok(()) => false,
-            Err(problem) if problem.kind == CefRuntimeProblemKind::FilesUnusable => true,
+            Err(problem)
+                if matches!(
+                    problem.kind,
+                    CefRuntimeProblemKind::FilesUnusable | CefRuntimeProblemKind::SignatureInvalid
+                ) =>
+            {
+                true
+            }
             Err(problem) => return Err(problem.detail),
         }
     };
@@ -784,7 +753,9 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
             {
                 validate_macos_cef_signature(app, cef)?;
             }
-            return Err(CefRuntimeProblem::files_unusable("The downloaded CEF component failed macOS code-signature verification. Retry to download a clean copy.".to_string()));
+            return Err(CefRuntimeProblem::signature_invalid(
+                "The CEF framework failed macOS code-signature verification.".to_string(),
+            ));
         }
         let app_signature = app_signature_result?;
         let cef_signature = cef_signature_result?;
@@ -995,28 +966,19 @@ fn expected_cef_component_version() -> String {
 mod tests {
     use super::*;
 
-    /// What macOS 15.7 on an Intel Mac said for a framework signed with 16 KB pages, as
-    /// cef/macos.rs reports it (shortened to its first attempt).
-    const CODE_SIGNATURE_REFUSAL: &str = "CEF framework could not be loaded from /Users/someone/Applications/Ghostex.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework: errno 85: Bad executable (or shared library); dlopen(/Users/someone/Applications/Ghostex.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework, 0x0105): tried: '/Users/someone/Applications/Ghostex.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework' (code signature invalid in <4C4C4431-5555-3144-A11B-67EE09B0E0C0> '/Users/someone/Applications/Ghostex.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework' (errno=85) sliceOffset=0x00000000, codeBlobOffset=0x10382A80, codeBlobSize=0x00086380)";
-
     #[test]
-    fn a_refused_code_signature_is_named() {
+    fn signature_refusal_survives_initialization_without_parsing_paths() {
+        let detail =
+            "dlopen('/Users/me/Client (Private), Acme/file', 0x0105): code signature invalid";
+        let error = anyhow::Error::new(CefRuntimeProblem::signature_invalid(detail.to_string()));
+        let problem = CefRuntimeProblem::from(error);
+        assert_eq!(problem.kind, CefRuntimeProblemKind::SignatureInvalid);
+        assert_eq!(problem.detail, detail);
+        let unrelated = anyhow::anyhow!("missing /Users/me/code signature invalid/file");
         assert_eq!(
-            cef_load_refusal(CODE_SIGNATURE_REFUSAL),
-            Some(CefLoadRefusal::CodeSignatureInvalid)
+            CefRuntimeProblem::from(unrelated).kind,
+            CefRuntimeProblemKind::Other
         );
-        assert_eq!(
-            cef_load_refusal("CEF framework could not be loaded from /x/y"),
-            None
-        );
-    }
-
-    #[test]
-    fn a_long_load_error_keeps_its_end_in_the_log_text() {
-        let text = cef_runtime_log_text(CODE_SIGNATURE_REFUSAL);
-        assert!(text.contains("errno 85: Bad executable"), "{text}");
-        assert!(text.contains("code signature invalid"), "{text}");
-        assert!(text.ends_with("codeBlobSize=0x00086380)"), "{text}");
     }
 
     const BUILD_CEF: &str = "158.0.6+g23f1736+chromium-158.0.8127.89";

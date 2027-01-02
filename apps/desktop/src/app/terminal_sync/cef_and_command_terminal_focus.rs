@@ -59,7 +59,7 @@ impl GhostexGpuiApp {
             return;
         }
         if let Err(error) = cef::initialize(cx) {
-            self.fail_web_runtime_start(format!("{error:#}"), cx);
+            self.fail_web_runtime_start(error, cx);
             return;
         }
         // Arm before the first page paints so early GPU helper crashes and sign-in popups count.

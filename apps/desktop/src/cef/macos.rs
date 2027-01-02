@@ -124,6 +124,12 @@ pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
     };
     if loaded != 1 {
         match framework_load_refusal(&c_path) {
+            Some(reason) if reason.contains("(code signature invalid") => {
+                return Err(
+                    crate::cef_component_window::CefRuntimeProblem::signature_invalid(reason)
+                        .into(),
+                );
+            }
             Some(reason) => anyhow::bail!(
                 "CEF framework could not be loaded from {}: {reason}",
                 path.display()
@@ -142,7 +148,10 @@ pub(super) fn load_cef_runtime() -> Result<PlatformCefRuntime> {
 /// is gone by the time it returns; this loads the framework again with the same flags to ask for
 /// it. A load that now succeeds is closed again at once and gives no reason.
 fn framework_load_refusal(path: &CString) -> Option<String> {
+    // SAFETY: path is NUL-terminated and lives through dlopen. Copy the thread-local error
+    // before any other loader call, and balance only the handle acquired by this probe.
     unsafe {
+        libc::dlerror();
         *libc::__error() = 0;
         let handle = libc::dlopen(
             path.as_ptr(),

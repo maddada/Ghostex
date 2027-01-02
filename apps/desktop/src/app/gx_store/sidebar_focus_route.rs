@@ -74,7 +74,7 @@ impl GhostexGpuiApp {
         self.gx_store_note_sidebar_command(command, cx);
         // `closeAppModal('SettingsDismissal:focusSession')`, through the same function the bridge's
         // own `close` arm reaches. Before the focus, as the TypeScript had it.
-        let had_modal = self.app_modal_window.is_some() || self.native_app_modal.is_some();
+        let had_modal = self.has_open_app_modal();
         self.close_app_modal_from_bridge(cx);
         // A focus starts from the store's newest selection.
         self.gx_store_flush_local_selection(cx);

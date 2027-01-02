@@ -32,7 +32,7 @@ LID_SLEEP_HELPER_LABEL="${GHOSTEX_GPUI_LID_SLEEP_HELPER_LABEL:-}"
 # 16 KB pages (dlopen errno 85, "code signature invalid") although `codesign --verify` passes, so
 # an Intel build signed that way starts with no web runtime.
 case "${GHOSTEX_MACOS_ARCH:-$(uname -m)}" in
-	x86_64) CODE_SIGN_PAGE_SIZE=4096 ;;
+	x86_64 | x64 | amd64) CODE_SIGN_PAGE_SIZE=4096 ;;
 	*) CODE_SIGN_PAGE_SIZE=16384 ;;
 esac
 

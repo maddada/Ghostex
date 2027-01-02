@@ -39,6 +39,7 @@ mod more;
 mod overview;
 mod preview;
 mod remembered_form;
+mod resets_row;
 mod rows;
 mod rules;
 mod settled;
@@ -128,6 +129,10 @@ pub(crate) struct AccountsTab {
     claude_ai_polling: bool,
     /// The account a Reconnect outside the page asked to sign in, until the accounts are read.
     pending_reconnect: Option<String>,
+    /// The user pressed a sign-in button for it on this page, so it starts though the old one works.
+    pending_anyway: bool,
+    /// Sign in there was pressed: the computer the page goes to, and the account.
+    sign_in_there: Option<(Option<String>, String)>,
     /// The ⋯ menu that is open (`menus.rs`).
     pub(crate) open_menu: Option<OpenMenu>,
     /// Remove was pressed on a Grok Bot page login's own page and waits for the answer.
@@ -209,6 +214,8 @@ enum MachineShown {
 pub(crate) enum Pane {
     /// A saved account (its id).
     Account(String),
+    /// Where a saved account is signed in, its number and Remove (its id, `sign_ins.rs`).
+    SignIns(String),
     /// A Claude account's one-year sign-in (its id, `long_token.rs`).
     Token(String),
     /// A provider's rules for new chats and limits.
@@ -331,6 +338,8 @@ impl AccountsTab {
             commit_inputs: HashSet::new(),
             claude_ai_polling: false,
             pending_reconnect: None,
+            pending_anyway: false,
+            sign_in_there: None,
             open_menu: None,
             grok_login_remove: false,
             usage_sign_in: None,
@@ -392,7 +401,7 @@ impl AccountsTab {
         }
         // Back to Settings after a claude.ai sign-in returns to that account.
         if let Some(account_id) = claude_ai_wait::take_reopen_account() {
-            page.pane = Some(Pane::Account(account_id));
+            page.pane = Some(Pane::SignIns(account_id));
         }
         page
     }
@@ -406,6 +415,7 @@ impl AccountsTab {
         };
         if !matches!(&self.pane, Some(Pane::Account(shown)) if shown == id) {
             self.pending_reconnect = None;
+            self.pending_anyway = false;
             return;
         }
         let client = self.client.read(cx);
@@ -423,8 +433,10 @@ impl AccountsTab {
         {
             return;
         }
-        let account =
-            account.filter(|account| account.needs_sign_in() || account.on_token_since().is_some());
+        let anyway = std::mem::take(&mut self.pending_anyway);
+        let account = account.filter(|account| {
+            anyway || account.needs_sign_in() || account.on_token_since().is_some()
+        });
         self.pending_reconnect = None;
         match account {
             // A Cursor, Antigravity or Copilot account signs in through its own flow (its Sign in again).
@@ -459,6 +471,7 @@ impl AccountsTab {
             // A sign-in asked for on the computer left behind never starts on this one: both can have
             // an account of the same id.
             self.pending_reconnect = None;
+            self.pending_anyway = false;
             self.shown_machine = picked.clone();
             self.pane = None;
             self.pending_job = None;
@@ -482,6 +495,13 @@ impl AccountsTab {
                 .update(cx, |client, cx| client.show_machine(picked.clone(), cx));
             // After the client, which sends the read to the computer it shows.
             self.reset_helper_tools(cx);
+            if let Some((machine, id)) = self.sign_in_there.take()
+                && machine == picked
+            {
+                self.pane = Some(Pane::Account(id.clone()));
+                self.pending_reconnect = Some(id);
+                self.pending_anyway = true;
+            }
         }
         let Some(machine) = picked else {
             return MachineShown::Local;
@@ -558,6 +578,10 @@ impl AccountsTab {
         self.client
             .update(cx, |client, cx| client.set_active(active, cx));
         if !active {
+            // A sign-in asked for that hasn't started yet doesn't start on the way back.
+            self.sign_in_there = None;
+            self.pending_reconnect = None;
+            self.pending_anyway = false;
             self.hand_off_sign_ins(cx);
             self.setup_poll = None;
             self.helpers.poll = None;
@@ -742,6 +766,9 @@ impl AccountsTab {
             return;
         }
         self.leave_token_pane();
+        if let Some(Pane::SignIns(id)) = &self.pane {
+            self.editors.remove(id);
+        }
         if let Some(Pane::Account(id)) = self.pane.clone() {
             // A sign-in that ended stays on its pane only; one that runs keeps going.
             self.antigravity_looked = None;
@@ -865,11 +892,14 @@ impl AccountsTab {
         cx: &App,
     ) -> Option<Pane> {
         let exists = |pane: &Pane| match pane {
-            Pane::Account(id) | Pane::Token(id) => data.accounts().iter().any(|account| {
-                account.id() == *id
-                    && account.registered()
-                    && (account.usage_only() || providers.contains(&account.provider().as_str()))
-            }),
+            Pane::Account(id) | Pane::SignIns(id) | Pane::Token(id) => {
+                data.accounts().iter().any(|account| {
+                    account.id() == *id
+                        && account.registered()
+                        && (account.usage_only()
+                            || providers.contains(&account.provider().as_str()))
+                })
+            }
             Pane::Added(id) => data.accounts().iter().any(|account| {
                 account.id() == *id
                     && (account.usage_only() || providers.contains(&account.provider().as_str()))
