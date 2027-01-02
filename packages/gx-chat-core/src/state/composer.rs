@@ -205,6 +205,7 @@ pub struct UnsentSend {
     /// `None` when gxserver could not say what became of that attempt.
     pub send_request_id: Option<String>,
     pub interrupt: bool,
+    pub paused: bool,
 }
 
 /// The `/`, `$` and `@` popup's own state.

@@ -30,6 +30,11 @@ struct Host {
     host_actions: Vec<(String, Value)>,
     /// Client storage refuses every write.
     storage_fails: bool,
+    unreachable: bool,
+    record: Option<String>,
+    checks: Vec<Value>,
+    notices: Vec<String>,
+    returned_drafts: usize,
 }
 
 fn delivers(method: &ChatRpcMethod) -> bool {
@@ -54,6 +59,11 @@ impl Host {
             delivered: Vec::new(),
             host_actions: Vec::new(),
             storage_fails: false,
+            unreachable: false,
+            record: None,
+            checks: Vec::new(),
+            notices: Vec::new(),
+            returned_drafts: 0,
         }
     }
 
@@ -76,6 +86,22 @@ impl Host {
             }
             let mut next = Vec::new();
             for effect in std::mem::take(&mut effects) {
+                let mut response = RpcOutcome::Ok { result: json!({}) };
+                if let Effect::WriteStorage { key, value, .. } = &effect {
+                    if key.store == "unsend" && !self.storage_fails {
+                        self.record.clone_from(value);
+                    }
+                }
+                if let Effect::Toast { message, .. } = &effect {
+                    self.notices.push(message.clone());
+                }
+                if let Effect::SendRpc {
+                    method: ChatRpcMethod::ReadNativeComposer,
+                    ..
+                } = &effect
+                {
+                    self.returned_drafts += 1;
+                }
                 if let Effect::SendRpc {
                     method: ChatRpcMethod::HoldSessionChatAnswer,
                     params,
@@ -87,15 +113,42 @@ impl Host {
                     }
                     let name = params["holdId"].as_str().unwrap().to_string();
                     let known = self.copies.iter().position(|(held, _)| *held == name);
-                    match (params["op"].as_str(), known) {
-                        // As gxserver does it: a name it has, dropped or not, stays as it is.
-                        (Some("hold"), None) => {
-                            let goes = self.now_ms + params["forMs"].as_f64().unwrap();
-                            self.copies.push((name, Some(goes)));
+                    let sent = known
+                        .is_some_and(|at| self.copies[at].1.is_some_and(|due| due <= self.now_ms));
+                    if self.unreachable {
+                        response = RpcOutcome::Err {
+                            code: Some("unreachable".into()),
+                            message: RESET.into(),
+                            endpoint: None,
+                        };
+                    } else {
+                        match (params["op"].as_str(), known) {
+                            // As gxserver does it: a name it has, dropped or not, stays as it is.
+                            (Some("hold"), None) => {
+                                let goes = self.now_ms + params["forMs"].as_f64().unwrap();
+                                self.copies.push((name, Some(goes)));
+                            }
+                            (Some("cancel"), at) => {
+                                if !sent {
+                                    match at {
+                                        Some(at) => self.copies[at].1 = None,
+                                        None => self.copies.push((name, None)),
+                                    }
+                                }
+                                response = RpcOutcome::Ok {
+                                    result: json!({"cancelled":!sent,"sent":sent}),
+                                };
+                            }
+                            (Some("check"), at) => {
+                                self.checks.push((**params).clone());
+                                let waiting =
+                                    !sent && at.is_some_and(|at| self.copies[at].1.is_some());
+                                response = RpcOutcome::Ok {
+                                    result: json!({"waiting":waiting,"sent":sent}),
+                                };
+                            }
+                            _ => {}
                         }
-                        (Some("cancel"), Some(at)) => self.copies[at].1 = None,
-                        (Some("cancel"), None) => self.copies.push((name, None)),
-                        _ => {}
                     }
                 }
                 let answer = match effect {
@@ -128,7 +181,7 @@ impl Host {
                     // The draft push and the reads answer at once.
                     Effect::SendRpc { request_id, .. } => Event::RpcSettled {
                         request_id,
-                        outcome: Box::new(RpcOutcome::Ok { result: json!({}) }),
+                        outcome: Box::new(response),
                     },
                     Effect::HostAction { action, params } => {
                         self.host_actions.push((action, *params));
@@ -899,6 +952,20 @@ mod held_countdown {
             );
         }
 
+        fn reopen(&self) -> Self {
+            let mut reopened = Self::new();
+            reopened.now_ms = self.now_ms;
+            reopened.copies.clone_from(&self.copies);
+            reopened.drive(Event::StorageLoaded {
+                key: StorageKey {
+                    store: "unsend".into(),
+                    suffix: reopened.core.state().identity.session_key.clone(),
+                },
+                value: self.record.clone(),
+            });
+            reopened
+        }
+
         fn counting(&mut self) -> Vec<Value> {
             let document = serde_json::to_value(self.core.document()).unwrap();
             let waiting = document["unsending"].as_array().cloned();
@@ -1057,6 +1124,134 @@ mod held_countdown {
             assert_eq!(host.sent(), ["a", "b"]);
             assert_eq!(host.copies_left(), [""; 0]);
         }
+    }
+
+    #[test]
+    fn the_original_copy_is_checked_after_a_disconnect_during_hover() {
+        for action in ["unsend", "queueWaiting", "holdWaiting"] {
+            let mut host = Host::new();
+            host.core.state_mut().session.queue_paused = true;
+            *host.core.state_mut().session.queue_prompts = Some(Vec::new());
+            host.type_in("a");
+            host.unreachable = true;
+            for _ in 0..4 {
+                host.hold(0);
+                host.wait(1_000.0);
+            }
+            let id = host.counting()[0]["id"].clone();
+            host.act(json!({"type":action,"messageId":id,"paused":true,"held":true}));
+            host.wait(7_000.0);
+            assert!(
+                !host.notices.is_empty(),
+                "the user must hear about the lost cancel"
+            );
+            assert_eq!(host.returned_drafts, 0);
+            assert_eq!(host.held.len(), 1);
+            let record: Value = serde_json::from_str(host.record.as_ref().unwrap()).unwrap();
+            assert_eq!(record[0]["copy"], "unsend-a");
+            host.unreachable = false;
+            host.wait(5_000.0);
+            assert!(host.counting().is_empty());
+            assert!(host.delivered.is_empty(), "the server already sent it");
+            assert_eq!(host.returned_drafts, 0);
+            assert_eq!(host.checks[0]["holdId"], "unsend-a");
+            assert_eq!(host.checks[0]["sendRequestId"], "a");
+            assert!(host.notices.last().unwrap().contains("already"));
+        }
+    }
+
+    #[test]
+    fn an_unanswered_cancel_cannot_race_a_paused_queue_or_draft() {
+        for action in ["unsend", "queueWaiting"] {
+            let mut host = Host::new();
+            host.core.state_mut().session.queue_paused = true;
+            *host.core.state_mut().session.queue_prompts = Some(Vec::new());
+            host.type_in("a");
+            host.hold(0);
+            host.unreachable = true;
+            let id = host.counting()[0]["id"].clone();
+            host.act(json!({"type":action,"messageId":id,"paused":true}));
+            host.let_go();
+            assert!(host.delivered.is_empty());
+            assert_eq!(host.returned_drafts, 0);
+            host.unreachable = false;
+            host.wait(1_000.0);
+            assert!(host.copies_left().is_empty());
+            if action == "unsend" {
+                assert_eq!(host.returned_drafts, 1);
+            } else {
+                assert_eq!(host.delivered[0].1["paused"], true);
+            }
+        }
+    }
+
+    #[test]
+    fn reopening_while_the_replacement_is_live_does_not_give_the_draft_back() {
+        let mut host = Host::new();
+        host.type_in("a");
+        host.rest_on(0, 12);
+        host.let_go();
+        let copies = host.copies.clone();
+        host.wait(5_000.0);
+        assert_eq!(host.out.len(), 1);
+        // Lose the real request before it reaches the server.
+        host.copies = copies;
+        let mut reopened = host.reopen();
+        reopened.wait(500.0);
+        assert!(reopened.checks.is_empty());
+        reopened.wait(4_000.0);
+        assert_eq!(reopened.checks[0]["holdId"], "unsend-a-2");
+        assert_eq!(reopened.returned_drafts, 0);
+    }
+
+    #[test]
+    fn paused_retry_survives_reopening_and_a_new_delivery_id() {
+        for unknown in [false, true] {
+            let mut host = Host::new();
+            host.core.state_mut().session.queue_paused = true;
+            *host.core.state_mut().session.queue_prompts = Some(Vec::new());
+            host.type_in("a");
+            host.rest_on(0, 6);
+            let id = host.counting()[0]["id"].clone();
+            host.act(json!({"type":"queueWaiting","messageId":id,"paused":true}));
+            host.core.state_mut().session.computer.computer =
+                Some(ghostex_gx_chat_core::session::computer::SessionComputer {
+                    remote: true,
+                    ..Default::default()
+                });
+            host.refuse(
+                Some(if unknown {
+                    "sendOutcomeUnknown"
+                } else {
+                    "computerUnreachable"
+                }),
+                "Offline",
+            );
+            let mut reopened = host.reopen();
+            reopened.core.state_mut().session.queue_paused = true;
+            *reopened.core.state_mut().session.queue_prompts = Some(Vec::new());
+            let prompt = reopened.rows()[0].1["promptId"].clone();
+            reopened.act(json!({"type":"retryQueue","promptId":prompt}));
+            assert_eq!(reopened.out[0].1, ChatRpcMethod::QueueSessionChatPrompt);
+            assert_eq!(reopened.out[0].2["paused"], true);
+            assert_eq!(reopened.out[0].2["sendRequestId"] != "a", unknown);
+        }
+    }
+
+    #[test]
+    fn backgrounding_does_not_send_through_an_open_phone_menu() {
+        let mut host = Host::new();
+        host.type_in("a");
+        host.hold(0);
+        host.act(json!({"type":"sendWaitingNow","appLeft":true}));
+        host.drive(Event::Visibility { shown: false });
+        host.wait(60_000.0);
+        assert!(host.copies_left().is_empty());
+        assert!(host.delivered.is_empty());
+        host.drive(Event::Visibility { shown: true });
+        host.let_go();
+        host.wait(5_000.0);
+        assert_eq!(host.sent(), ["a"]);
     }
 
     #[test]

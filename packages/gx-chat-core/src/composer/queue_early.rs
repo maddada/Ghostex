@@ -123,6 +123,12 @@ pub(crate) fn holds(state: &ChatState, name: Option<&str>) -> bool {
         .is_some_and(Press::holds)
 }
 
+/// Save the latest Pause choice with a failed message. Delete and Edit also hold delivery,
+/// but neither asks for a paused Retry.
+pub(super) fn paused(state: &ChatState, name: Option<&str>) -> bool {
+    name.and_then(|id| press_on(state, id)) == Some(Press::Paused(true))
+}
+
 /// Draws a press onto its row; `false` when the row is gone.
 pub(crate) fn draw(state: &ChatState, row: &mut QueuedPrompt) -> bool {
     match press_on(state, &row.key) {
