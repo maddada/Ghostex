@@ -18,6 +18,8 @@ pub struct IslandFrame {
     pub content: Size,
     /// It is on its way to another size and stays there, so its content may take that on already.
     pub resizes: bool,
+    /// The width this island is travelling to, before overview scaling.
+    pub target_width: f32,
     /// 1 at rest, less when zoomed out.
     pub scale: f32,
     pub opacity: f32,
@@ -208,6 +210,7 @@ impl Scene {
             visible: Rect::new(left, rect.y, rect.right() - left, rect.h),
             content: anim.held,
             resizes: anim.resizes,
+            target_width: anim.w.target,
             scale,
             opacity: anim.opacity.value.clamp(0.0, 1.0),
             focus: anim.focus.value.clamp(0.0, 1.0),

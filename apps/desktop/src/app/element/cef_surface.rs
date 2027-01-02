@@ -1366,8 +1366,8 @@ impl CefSurface {
     }
 
     /// See `PageFrame::follow_width`.
-    pub(crate) fn follow_width(&self) {
-        self.frame.borrow_mut().follow_width();
+    pub(crate) fn follow_width(&self, widths: Option<(f32, f32)>) {
+        self.frame.borrow_mut().follow_width(widths);
     }
 
     /// See `PageFrame::keep_in_middle`; a windowed page is its own view and places itself.
@@ -2042,7 +2042,8 @@ impl Element for CefElement {
             if let Some(display) = super::page_frame::host_display(window, cx) {
                 self.browser.set_host_display(display);
             }
-            self.browser.set_bounds(bounds, window.scale_factor());
+            let layout = self.frame.borrow_mut().layout_bounds(bounds);
+            self.browser.set_bounds(layout, window.scale_factor());
             self.browser.set_visible(true);
             super::page_tooltip::prepaint_page_tooltip(&self.frame, window, cx);
             return Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));

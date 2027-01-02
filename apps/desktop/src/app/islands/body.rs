@@ -139,13 +139,18 @@ impl Body {
         }
     }
 
-    /// A terminal need not wait for the islands to rest with the size it has in this frame.
-    pub(super) fn may_resize(&self, may: bool, cx: &App) {
+    /// A terminal takes its grid from the scene. A browser can lay out at the destination
+    /// while the frame around it still follows the spring.
+    pub(super) fn may_resize(&self, island: &ghostex_islands_core::IslandFrame, cx: &App) {
         if let Self::Terminal(pane) = self {
-            pane.read(cx).may_resize(may);
+            pane.read(cx).may_resize(island.resizes);
         }
-        if let Some(page) = self.page(cx).filter(|_| may) {
-            page.read(cx).follow_width();
+        if island.resizes
+            && let Some(page) = self.page(cx)
+        {
+            let widths = (matches!(self, Self::Page(_)) && island.scale == 1.0)
+                .then_some((island.content.w, island.target_width));
+            page.read(cx).follow_width(widths);
         }
     }
 

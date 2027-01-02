@@ -379,7 +379,7 @@ impl IslandsStage {
             // Drawn small, its card is no measure of its width.
             let wide = if scale == 1.0 { rect.w } else { w };
             body.lies_in(self.origin.x.as_f32() + rect.x, wide, w, cx);
-            body.may_resize(island.resizes, cx);
+            body.may_resize(island, cx);
             // The message box stays whole and at the end of the island: it is the top, under the bar,
             // that goes, in the overview, where a stack's islands get a little less than their scaled
             // height for wider gaps, and while an island grows to the height its chat already has.

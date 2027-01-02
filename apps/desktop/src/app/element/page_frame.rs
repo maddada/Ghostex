@@ -202,6 +202,8 @@ pub(crate) struct PageFrame {
     in_middle: bool,
     /// See `follow_width`.
     follows_width: bool,
+    /// Widths of a moving browser pane in this frame and at rest.
+    pane_widths: Option<(f32, f32)>,
     /// Where a touchpad's scroll on the page is, on platforms without the native phases of macOS.
     scroll: PageScroll,
     /// Last non-drag `MouseMove` forwarded to CEF as `(x, y, modifiers, leave)`, used to drop
@@ -300,8 +302,21 @@ impl PageFrame {
     /// Keep the page centred until Chromium catches up with a moving Flow pane. Aligning an older
     /// picture to the left made a centred column jump after the pane stopped. Extend the outermost
     /// pixels into any exposed margins so there are no dark strips and the type stays the same size.
-    pub(crate) fn follow_width(&mut self) {
+    pub(crate) fn follow_width(&mut self, widths: Option<(f32, f32)>) {
         self.follows_width = true;
+        self.pane_widths = widths;
+    }
+
+    /// CDXC:Browser 2027-01-02 WHY:
+    /// During Share the window, Chromium could paint a previous layout into a smaller frame. The column went backwards for one frame. Give the page its final width once while the visible bounds keep moving. A page that shares its pane with developer tools has its own width.
+    pub(super) fn layout_bounds(&mut self, mut bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        if let Some((current, target)) = self.pane_widths.take()
+            && self.matched
+            && (bounds.size.width - px(current)).abs() < px(1.0)
+        {
+            bounds.size.width = px(target);
+        }
+        bounds
     }
 
     /// The page this element draws; a new page starts from a blank picture.
