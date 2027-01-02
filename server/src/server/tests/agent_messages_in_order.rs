@@ -28,6 +28,19 @@ fn still_waiting(chat: &Chat) -> Vec<String> {
     chat.waiting().into_iter().map(|row| row.text).collect()
 }
 
+async fn send_to(chat: &Chat, session: &str, text: &str, id: Option<&str>) -> Value {
+    let body = json!({ "params": { "projectId": chat.project, "sessionId": session,
+        "text": text, "sendRequestId": id } });
+    let routed = crate::session_chat_send::handle_send_session_chat_message_http(
+        &chat.state,
+        "/api/sendSessionChatMessage".to_string(),
+        "r1".to_string(),
+        &body,
+    )
+    .await;
+    response_json(routed.response).await
+}
+
 /// Waits until the queue has said why the first of these messages is held.
 async fn held_by(chat: &Chat, kind: &str) -> Vec<Value> {
     let mut rows = Vec::new();
@@ -222,10 +235,23 @@ async fn a_rejected_follow_up_does_not_release_the_earlier_message() {
                         BEGIN SELECT RAISE(ABORT, 'full'); END;",
         )
         .unwrap();
-    chat.agent_writes(&from("G1", "now")).await;
+    let now = from("G1", "now");
+    let id = Some("follow-up");
+    let refused = send_to(&chat, &chat.session, &now, id).await;
+    assert_eq!(refused["error"], "dependencyUnavailable", "{refused}");
     let waiting = chat.waiting();
     assert_eq!(waiting.len(), 1);
     assert!(!waiting[0].startup_send);
+    open_gxserver_database(&chat.state.paths)
+        .unwrap()
+        .execute_batch("DROP TRIGGER refuse_follow_up")
+        .unwrap();
+    let retry = send_to(&chat, &chat.session, &now, id).await;
+    assert_eq!(retry["result"]["queuedReason"], "behindEarlier", "{retry}");
+    let again = send_to(&chat, &chat.session, &now, id).await;
+    assert_eq!(again["result"]["duplicate"], true);
+    assert_eq!(still_waiting(&chat), [from("G1", "later"), now]);
+    assert!(chat.waiting().iter().all(|row| row.startup_send));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -241,15 +267,7 @@ async fn only_a_retry_of_the_same_request_is_a_duplicate() {
     let retry = chat.agent_writes(&second).await;
     assert_eq!(retry["alreadyHeld"], true, "{retry}");
     for _ in 0..2 {
-        let body = json!({ "params": { "projectId": chat.project, "sessionId": chat.session,
-            "text": first, "sendRequestId": "another-message" } });
-        let _ = crate::session_chat_send::handle_send_session_chat_message_http(
-            &chat.state,
-            "/api/sendSessionChatMessage".to_string(),
-            "r1".to_string(),
-            &body,
-        )
-        .await;
+        send_to(&chat, &chat.session, &first, Some("another-message")).await;
     }
     assert_eq!(still_waiting(&chat), [first.clone(), second, first]);
 }
@@ -267,4 +285,36 @@ async fn held_counts_reflect_mid_turn_priority() {
     assert_eq!(rows[0]["ahead"], 1);
     assert_eq!(rows[1]["ahead"], 0);
     assert_eq!(rows[1]["heldBy"], "working");
+}
+
+/// A chat moved away and came back under a different reference. The old reference
+/// passes messages through the same request body as the cross-computer route.
+#[tokio::test(flavor = "multi_thread")]
+async fn retries_through_an_old_chat_reference_keep_the_original_id_kind() {
+    let chat = Chat::waiting_for_reset();
+    let _host = Host::open(&chat, None);
+    chat.hits_limit();
+    let old = {
+        let db = open_gxserver_database(&chat.state.paths).unwrap();
+        let server = chat.state.metadata.server_id.as_str();
+        let params = json!({
+            "projectId": chat.project, "kind": "agent", "agentId": "claude", "title": "Before move",
+            "lifecycleState": "stopped",
+            "runtimeSettings": { "agentName": "claude", "movedTo": {
+                "serverId": server, "projectId": chat.project, "sessionId": chat.session
+            } }
+        });
+        DomainRepository::new(&db, server)
+            .create_session(params.as_object().unwrap(), false)
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let text = from("G1", "remember");
+    for id in [None, None, Some("second"), Some("second")] {
+        let answer = send_to(&chat, &old, &text, id).await;
+        assert_eq!(answer["result"]["queued"], true, "{answer}");
+    }
+    assert_eq!(still_waiting(&chat), [text.clone(), text]);
 }

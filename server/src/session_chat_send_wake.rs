@@ -1526,6 +1526,21 @@ fn queue_startup_send_inner(
                 rpc_success(request_id, payload),
             )
         }
+        // This path has not tried the terminal. A failed insert rolled back both
+        // the new message and the release of its predecessors. Allow the same id again.
+        Err(error)
+            if options.reason == Some(crate::session_chat_queue::BEHIND_EARLIER)
+                && error.code == "internalError" =>
+        {
+            domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "dependencyUnavailable",
+                    message: error.message,
+                },
+            )
+        }
         Err(error) => domain_error_response(endpoint_path, request_id, error),
     }
 }

@@ -36,6 +36,9 @@ pub(crate) fn client_named_send() -> bool {
 
 /// The RPC param (and result field) that names one send.
 pub(crate) const SEND_REQUEST_ID_PARAM: &str = "sendRequestId";
+/// A moved chat keeps the original request id across computers. Only a client-supplied
+/// id distinguishes a new message from an old client's retry of the same words.
+pub(crate) const GENERATED_ID_PARAM: &str = "generatedSendRequestId";
 const MAX_SEND_REQUEST_ID_CHARS: usize = 128;
 /// How long, and how many per session, sends are remembered.
 const RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
@@ -543,7 +546,10 @@ where
         return send(state.clone(), endpoint_path, request_id, body.clone()).await;
     }
     let (send_request_id, client_named) = match read_send_request_id(&params) {
-        Ok(Some(id)) => (id, true),
+        Ok(Some(id)) => (
+            id,
+            params.get(GENERATED_ID_PARAM).and_then(Value::as_bool) != Some(true),
+        ),
         Ok(None) => (uuid::Uuid::new_v4().to_string(), false),
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
