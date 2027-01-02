@@ -7,6 +7,7 @@
 - **Use up what would be lost.** Press a kind's name and choose **Most left to use**: a thread then starts on the model of its list that would waste most when its limit resets. **First with room** stays the start.
 - **Every coordinator can have its own setup.** The crown button in a coordinator's chat opens its **Control panel**, now for everybody. It has the same rows as Settings: a row follows Settings until you change it there, **Changed here** says so, and **Use Settings** takes it back. Add a kind of work for that coordinator only, or leave one out. Your cases from before are kinds of work there.
 - **A tidier Thread models list.** In **Settings > Agents > Coordinators**, every kind of work has its models in one list across the full width, with **Add model** beside its title. Point at a model to drag it or take it out. A model with no room is grey and says until when.
+- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
 
 ## 15.2.0 - 2027-01-01
 
