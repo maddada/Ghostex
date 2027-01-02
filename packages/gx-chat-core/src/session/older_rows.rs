@@ -18,7 +18,7 @@ use std::sync::Arc;
 use ghostex_gx_protocol::{ChatMessage, ReadSessionChatResult};
 use serde_json::{Map, Value};
 
-use crate::effect::{ChatRpcMethod, Effect};
+use crate::effect::Effect;
 use crate::session::assembler::id_collides;
 use crate::session::constants::{
     unreachable_retry_delay_ms, INITIAL_LIMIT, TIMER_OLDER_ROWS_RETRY,
@@ -28,6 +28,7 @@ use crate::session::pagination::{page_has_more, PageBoundary};
 use crate::session::reads::arm_read_deadline;
 use crate::state::{ChatContext, ChatRow, ChatState, OutstandingRead, ReadKind};
 use crate::transcript::turns::opens_turn;
+use crate::wire::ChatRpcMethod;
 
 /// How many rows one page looks at: little enough that a message sent meanwhile waits for none.
 const PAGE_ROWS: u32 = 60;

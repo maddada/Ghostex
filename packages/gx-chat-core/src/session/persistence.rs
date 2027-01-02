@@ -369,7 +369,6 @@ pub fn flush_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     };
     // An oversized snapshot keeps its newest rows, or deletes the record (`None`).
     let kept = kept_sends(state);
-    state.messages.persisted_send_ids = kept.iter().map(|send| send.id.clone()).collect();
     let (value, trimmed) = write_fitting_record(
         &state.messages.retained_key,
         // `Date.now()` is an integer, and the record is read back by JavaScript.
@@ -379,6 +378,7 @@ pub fn flush_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         snapshot,
         state.messages.persisted_over_bound,
     );
+    state.messages.persisted_send_ids = kept.iter().map(|send| send.id.clone()).collect();
     state.messages.persisted_over_bound = trimmed || value.is_none();
     vec![Effect::WriteRetainedSnapshot { value }]
 }
