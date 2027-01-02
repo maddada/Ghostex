@@ -36,9 +36,16 @@ fn an_update_spares_a_retained_terminal_and_its_children_even_when_the_app_start
         ),
         program(12, 11, 102, SHELL),
         program(13, 12, 103, SSH),
+        program(
+            14,
+            12,
+            104,
+            r"c:\users\a\appdata\local\ghostex\current\resources\native\gxserver.exe",
+        ),
+        program(15, 12, 105, APP),
     ];
     let update = plan(&programs, ROOT, SSH, OWN, true);
-    assert_eq!(update.running_from, [10]);
+    assert_eq!(update.running_from, [10, 14, 15]);
     assert!(update.started_by_ghostex.is_empty());
 }
 

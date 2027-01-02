@@ -115,6 +115,17 @@ fn session_programs<'a>(programs: &'a [Program], root: &str) -> Vec<&'a Program>
         .collect()
 }
 
+/// A host whose parent is gone can only be identified by its arguments. An unreadable CLI
+/// could be that host, including when Windows names the server side of its hard link.
+fn unidentified_host(programs: &[Program], root: &str) -> bool {
+    programs.iter().any(|p| {
+        is_inside(&p.image, root)
+            && p.command_line.trim().is_empty()
+            && (p.image.ends_with(r"\resources\native\ghostex.exe")
+                || p.image.ends_with(r"\resources\native\gxserver.exe"))
+    })
+}
+
 /// CDXC:Updates 2027-01-02 WHY:
 /// Windows reported an agent host under its installed name after 137 successful renames. Each pass moved the link put back by the preceding pass. Velopack ignores the result of the obsolete hook, so the caller must be able to decline the update before starting it. A rename is not proof: recheck the same live processes, including when their parent has exited.
 fn protect_sessions(
@@ -129,8 +140,8 @@ fn protect_sessions(
     let mut moved: Vec<(Program, PathBuf)> = Vec::new();
     for round in 0.. {
         let all = snapshot();
-        if all.is_empty() {
-            return Err(io::Error::other("Could not list running programs"));
+        if all.is_empty() || unidentified_host(&all, root) {
+            return Err(io::Error::other("Could not verify running programs"));
         }
         for (program, destination) in &moved {
             if !verify(program, destination) {
@@ -388,7 +399,10 @@ mod windows {
             let updater = comparable(&app.parent().unwrap().join("Update.exe"));
             let all = checked_programs();
             if all.is_empty() || all.iter().any(|p| p.image == updater) {
-                return Err(io::Error::other("Ghostex is updating"));
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Ghostex is updating",
+                ));
             }
         }
         Ok(file)
@@ -406,9 +420,19 @@ mod windows {
         }) else {
             return Ok(None);
         };
-        checked_lock(app, false).map(Some).map_err(|_| {
-            "Couldn’t start the session while Ghostex checks for an update. Try again later.".into()
-        })
+        let deadline = Instant::now() + Duration::from_millis(1200);
+        loop {
+            match checked_lock(app, false) {
+                Ok(file) => return Ok(Some(file)),
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    return Err("Ghostex is updating. Start the session again after the update.".into())
+                }
+                Err(_) => return Err("Ghostex couldn’t check whether an update is running. Try starting the session again later.".into()),
+            }
+        }
     }
 
     /// Run before starting the updater, or before Setup ends any programs. Keep the returned
@@ -444,7 +468,10 @@ mod windows {
     /// collected, and once again after the old server stops, before invoking Update.exe.
     pub fn sessions_clear(root: &Path) -> bool {
         let all = checked_programs();
-        !all.is_empty() && super::session_programs(&all, &comparable(root)).is_empty()
+        let root = comparable(root);
+        !all.is_empty()
+            && !super::unidentified_host(&all, &root)
+            && super::session_programs(&all, &root).is_empty()
     }
 
     fn protect(
@@ -897,6 +924,21 @@ mod tests {
             .map(|program| program.pid)
             .collect();
         assert_eq!(ended, [10, 20, 35, 36]);
+    }
+
+    #[test]
+    fn an_unidentified_native_host_cannot_be_ignored() {
+        let unknown = program(22, 1, r"ROOT\current\resources\native\ghostex.exe", "");
+        assert!(protect_sessions(
+            ROOT,
+            Path::new("kept"),
+            Instant::now(),
+            || vec![unknown.clone()],
+            |_, _, _| panic!(),
+            |_, _| panic!(),
+            &mut Vec::new()
+        )
+        .is_err());
     }
 
     #[test]

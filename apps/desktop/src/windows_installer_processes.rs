@@ -63,9 +63,15 @@ fn plan(
     };
 
     // Even a retained terminal may still have gxserver as a parent and current as a working
-    // folder. Do not count it or its children as stray background processes to stop.
+    // folder. Only spare those outside the install: a server started from a terminal still
+    // needs to stop, especially an older one that can start sessions without the launch lock.
+    // sessions_clear has checked that no session program remains in the install.
     let session = |program: &Program| {
         preserve
+            && !program
+                .executable
+                .as_deref()
+                .is_some_and(|image| is_inside(image, install_root))
             && line(program).iter().any(|pid| {
                 by_pid
                     .get(pid)

@@ -163,7 +163,12 @@ fn run_setup(
         setup_args.insert(0, log.path.clone().into_os_string());
         setup_args.insert(0, OsString::from("--log"));
     }
-    run_child("setup", Command::new(setup.path()).args(&setup_args), log)
+    run_child(
+        "setup",
+        Command::new(setup.path()).args(&setup_args),
+        log,
+        None,
+    )
 }
 
 /// Applies the package inside Setup.exe with the installed Update.exe, which replaces only `current` and keeps the user's folders.
@@ -228,13 +233,13 @@ fn update_existing_install(
         "update",
         Command::new(install_root.join("Update.exe")).args(&update_args),
         log,
+        session_guard,
     ) {
         let mut failure = error.into_failure(UPDATE_FAILED_TITLE, &app_folder, log);
         failure.reopen = (!explicitly_silent).then(|| ghostex_command(install_root, original_args));
         return Err(failure);
     }
 
-    drop(session_guard);
     // Velopack's own install keeps one full package, the one `current` came from; older ones only take space.
     if let Ok(entries) = fs::read_dir(&packages) {
         for entry in entries.flatten() {
@@ -430,8 +435,17 @@ fn files_in_use_failure(title: &'static str, folder: &Path, log: &SetupLog) -> S
     }
 }
 
-fn run_child(log_name: &str, command: &mut Command, log: &SetupLog) -> Result<(), ChildFailure> {
-    let mut child = command.spawn().map_err(ChildFailure::NotStarted)?;
+fn run_child(
+    log_name: &str,
+    command: &mut Command,
+    log: &SetupLog,
+    session_guard: Option<File>,
+) -> Result<(), ChildFailure> {
+    // Once Update.exe exists, new sessions see it under their shared lock. Release our handle
+    // before waiting: the file lives in current, the folder Update.exe needs to rename.
+    let started = command.spawn();
+    drop(session_guard);
+    let mut child = started.map_err(ChildFailure::NotStarted)?;
     let pid = child.id();
     let status = child.wait().map_err(ChildFailure::NotStarted)?;
     if status.success() {
