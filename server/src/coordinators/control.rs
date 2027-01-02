@@ -538,15 +538,23 @@ pub(crate) fn continues_workers(db: &Connection, k: &SessionKey) -> Option<bool>
     config(db, k).ok()?.continue_workers
 }
 
-/// Saves it there, for a coordinator that has its own answer. Whether it has.
+/// Only a successful lookup with no override lets the card change shared Settings.
+/// Update just this switch so a concurrent edit to the panel survives.
 pub(crate) fn set_continues_workers(db: &Connection, k: &SessionKey, on: bool) -> Result<bool> {
-    let mut draft = read(db, k)?;
-    if draft.config.continue_workers.is_none() {
-        return Ok(false);
-    }
-    draft.config.continue_workers = Some(on);
-    write_config(db, k, &draft.config, &draft.first_request)?;
-    Ok(true)
+    db.execute(
+        "UPDATE metadata
+         SET value = json_set(value, '$.ownRows.continueWorkers', json(?2), '$.nonce', ?3),
+             updatedAt = ?4
+         WHERE key = ?1 AND json_type(value, '$.ownRows.continueWorkers') IN ('true', 'false')",
+        rusqlite::params![
+            storage(k),
+            on.to_string(),
+            uuid::Uuid::new_v4().to_string(),
+            now_iso()
+        ],
+    )
+    .map(|changed| changed != 0)
+    .map_err(sql_error)
 }
 
 /// Where a saved panel keeps its rows of Settings > Coordinators ([`OwnRows`]).
@@ -1817,6 +1825,31 @@ mod tests {
         "replyLengthCheck",
         "blockSubagents",
     ];
+
+    #[test]
+    fn continuing_workers_only_changes_an_existing_override() {
+        let mut db = Connection::open_in_memory().expect("a database");
+        crate::storage::run_gxserver_migrations(&mut db).expect("its tables");
+        let k: SessionKey = ("P1".into(), "G1".into());
+        let mut panel = Config {
+            close_finished: Some(true),
+            ..Config::default()
+        };
+        write_config(&db, &k, &panel, "first").unwrap();
+        assert!(!set_continues_workers(&db, &k, true).unwrap());
+        panel.continue_workers = Some(false);
+        write_config(&db, &k, &panel, "first").unwrap();
+        assert!(set_continues_workers(&db, &k, true).unwrap());
+        let saved = config(&db, &k).unwrap();
+        assert_eq!(saved.continue_workers, Some(true));
+        assert_eq!(saved.close_finished, Some(true));
+        assert_eq!(
+            read_metadata(&db, &storage(&k)).unwrap()["firstRequest"],
+            "first"
+        );
+        db.execute_batch("PRAGMA query_only = ON").unwrap();
+        assert!(set_continues_workers(&db, &k, false).is_err());
+    }
 
     #[test]
     fn a_saved_panel_can_be_read_by_an_older_ghostex() {

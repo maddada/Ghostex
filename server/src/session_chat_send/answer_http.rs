@@ -719,23 +719,40 @@ async fn answer_session_chat_prompt(
         let checked = params.get("checked").and_then(Value::as_bool) == Some(true);
         // A coordinator whose Control panel has its own answer changes that one.
         let key = (target.project_id.clone(), target.session_id.clone());
-        let own = open_gxserver_database(&state.paths).is_ok_and(|db| {
-            crate::coordinators::control::set_continues_workers(&db, &key, checked).unwrap_or(false)
-        });
-        let mut patch = serde_json::Map::new();
-        patch.insert(
-            crate::coordinators::CONTINUE_WORKERS_AFTER_RESTART_SETTING.to_string(),
-            json!(checked),
-        );
-        let mut payload = serde_json::Map::new();
-        payload.insert("patch".to_string(), Value::Object(patch));
-        payload.insert("source".to_string(), json!("chat:autoContinueWorkers"));
-        let saved = if own {
-            Ok(Value::Null)
-        } else {
-            crate::server::save_settings_patch(state, payload, 10_000)
-                .await
-                .map(|_| Value::Null)
+        let worker_state = state.clone();
+        let own = tokio::task::spawn_blocking(move || {
+            let db =
+                open_gxserver_database(&worker_state.paths).map_err(|error| DomainStateError {
+                    code: "internalError",
+                    message: format!("SQLite gxserver state error: {error}"),
+                })?;
+            crate::coordinators::control::set_continues_workers(&db, &key, checked)
+        })
+        .await;
+        let saved = match own {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) => {
+                let mut patch = serde_json::Map::new();
+                patch.insert(
+                    crate::coordinators::CONTINUE_WORKERS_AFTER_RESTART_SETTING.to_string(),
+                    json!(checked),
+                );
+                let mut payload = serde_json::Map::new();
+                payload.insert("patch".to_string(), Value::Object(patch));
+                payload.insert("source".to_string(), json!("chat:autoContinueWorkers"));
+                crate::server::save_settings_patch(state, payload, 10_000)
+                    .await
+                    .map(|_| ())
+                    .map_err(|failure| DomainStateError {
+                        code: "internalError",
+                        message: failure.message,
+                    })
+            }
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(DomainStateError {
+                code: "internalError",
+                message: "Could not save the coordinator’s restart setting.".to_string(),
+            }),
         };
         let agent = session_chat_agent_for_session(&target.session);
         schedule_session_chat_option_redetect(
@@ -750,14 +767,7 @@ async fn answer_session_chat_prompt(
                 StatusCode::OK,
                 rpc_success(request_id, json!({ "queued": false })),
             ),
-            Err(failure) => domain_error_response(
-                endpoint_path,
-                request_id,
-                DomainStateError {
-                    code: "internalError",
-                    message: failure.message,
-                },
-            ),
+            Err(error) => domain_error_response(endpoint_path, request_id, error),
         };
     }
     // The every-account-full card's Sign in opens Settings > Accounts in the app that drew it
