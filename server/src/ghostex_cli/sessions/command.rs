@@ -217,11 +217,16 @@ pub(crate) fn compact_mobile_sidebar_hud(hud: &Value, actions_on: bool) -> Value
         .filter(|command| is_configured_mobile_quick_action(command))
         .map(mobile_quick_action)
         .collect();
-    json!({
+    let mut compact = json!({
         "agents": agents,
         "globalQuickActions": global_quick_actions,
         "quickActionsByProject": quick_actions_by_project,
-    })
+    });
+    // The chats with a pane in Ghostex Flow (client_presence.rs); left out when there are none.
+    if let Some(open_panes) = hud.get("openPanes") {
+        compact["openPanes"] = open_panes.clone();
+    }
+    compact
 }
 
 /// One Action as the phone reads it: no command text, and a URL only for a Browser Action.

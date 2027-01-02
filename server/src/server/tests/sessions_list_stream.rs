@@ -853,6 +853,11 @@ async fn in_process_summary_matches_legacy_http_across_all_16_shapes() {
         }),
     );
 
+    let open_pane = "S1:P-par-1:G-par-1";
+    state
+        .client_presence
+        .update_open_panes("desktop", [open_pane.to_string()].into());
+
     let (addr, counters) = start_counted_server(state.clone()).await;
     let server_url = format!("http://{addr}");
     let auth_token = state.auth_token.clone();
@@ -925,6 +930,8 @@ async fn in_process_summary_matches_legacy_http_across_all_16_shapes() {
             http_after, http_before,
             "in-process build for {shape:?} must make 0 loopback HTTP requests"
         );
+
+        assert_eq!(in_proc["openPanes"], json!([open_pane]));
 
         // Both must carry a non-empty string revision; strip the fresh UUID before deep comparison.
         assert!(legacy
@@ -1765,6 +1772,14 @@ async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() 
         !same_after_cursor,
         "editing Cursor cli-config.json must invalidate StreamStamp immediately"
     );
+
+    // A chat opened as a pane on the computer reaches the phone with the next check.
+    let (_, before_pane) = stream_stamp_matches_for_test(&state, &db_path, shape, "");
+    state
+        .client_presence
+        .update_open_panes("desktop", ["S1:P1:G1".to_string()].into());
+    let (same_after_pane, _) = stream_stamp_matches_for_test(&state, &db_path, shape, &before_pane);
+    assert!(!same_after_pane);
 
     // 2. Bounded external-write re-anchor: after an unrelated pooled write advances
     // `any_pooled_write_gen`, a subsequent unhooked external SQLite write is still picked up once
