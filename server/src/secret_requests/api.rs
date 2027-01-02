@@ -168,8 +168,35 @@ pub(crate) fn secret_requests_identity(project_id: &str, session_id: &str) -> u6
     hasher.finish()
 }
 
-/// Deletes saved files whose time is up (CDXC:Secrets 2026-12-05 in store.rs); gxserver runs it
-/// when it starts. On Windows it also makes
+/// Run the first sweep at startup, then wake at the next deadline even if nobody asks again.
+pub(crate) fn start_expiry_sweep(state: &Arc<AppState>) {
+    let mut shutdown = state.shutdown_tx.subscribe();
+    let dir = store::files_dir(&state.paths);
+    tokio::spawn(async move {
+        loop {
+            let folder = dir.clone();
+            let Ok(deadline) = tokio::task::spawn_blocking(move || {
+                if folder.is_dir() {
+                    crate::platform::owner_only::restrict_dir(&folder);
+                }
+                store::next_sweep(&folder)
+            })
+            .await
+            else {
+                return;
+            };
+            // Sleep timers can pause across system suspend. Recheck wall time without rescanning files.
+            while let Ok(wait) = deadline.duration_since(std::time::SystemTime::now()) {
+                tokio::select! {
+                    _ = shutdown.recv() => return,
+                    _ = tokio::time::sleep(wait.min(Duration::from_secs(60))) => {}
+                }
+            }
+        }
+    });
+}
+
+/// Deletes saved files whose time is up (CDXC:Secrets 2026-12-05 in store.rs). On Windows it also makes
 /// the folder (and the files an older gxserver left in it) this account's only.
 pub(crate) fn sweep_saved_files(paths: &crate::paths::GxserverPaths) -> usize {
     let dir = store::files_dir(paths);
@@ -563,6 +590,18 @@ fn answerable_sessions(
     }
 }
 
+/// Only a missing choice comes from a client that predates Keep.
+pub(super) fn answer_keep(value: Option<&Value>) -> Result<SecretKeep, DomainStateError> {
+    match value {
+        None => Ok(SecretKeep::default()),
+        Some(value) => value.as_str().and_then(SecretKeep::parse).ok_or_else(|| {
+            DomainStateError::bad_request(
+                "answer.keep must be always, hour, day, threeDays, week or month.",
+            )
+        }),
+    }
+}
+
 /// The user's answer. The value is only ever moved: into the private file, or (for a 1Password
 /// reference) into 1Password's read and then the file. Errors never repeat it.
 ///
@@ -601,13 +640,7 @@ async fn answer(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            // An older phone or app sends no choice: no expiry (CDXC:Secrets 2026-12-05).
-            match answer.get("keep").and_then(Value::as_str) {
-                None => SecretKeep::default(),
-                Some(keep) => SecretKeep::parse(keep).ok_or_else(|| {
-                    DomainStateError::bad_request("answer.keep must be always, week or month.")
-                })?,
-            },
+            answer_keep(answer.get("keep"))?,
         ),
         _ => {
             return Err(DomainStateError::bad_request(

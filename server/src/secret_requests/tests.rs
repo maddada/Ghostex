@@ -233,6 +233,77 @@ fn a_session_cannot_pile_up_cards() {
 }
 
 #[test]
+fn only_an_omitted_keep_defaults_to_no_expiry() {
+    use super::api::answer_keep;
+    use serde_json::json;
+    assert_eq!(answer_keep(None).unwrap(), SecretKeep::Always);
+    for invalid in [
+        json!("future"),
+        json!(""),
+        json!(1),
+        json!(false),
+        json!(null),
+    ] {
+        assert!(answer_keep(Some(&invalid)).is_err());
+    }
+}
+
+#[test]
+fn keep_deadlines_survive_restart_and_are_readable_after_a_downgrade() {
+    use serde_json::json;
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    enum OldKeep {
+        Always,
+        Week,
+        Month,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OldRecord {
+        keep: OldKeep,
+        expires_at_ms: Option<i64>,
+    }
+    for (key, hours) in [
+        ("always", 0_i64),
+        ("hour", 1),
+        ("day", 24),
+        ("threeDays", 72),
+        ("week", 168),
+        ("month", 720),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let keep = super::api::answer_keep(Some(&json!(key))).unwrap();
+        assert_eq!(keep.as_str(), key);
+        assert_eq!(json!(keep), key);
+        let file = store::attach(&paths, "fixture", keep, Default::default()).unwrap();
+        let dir = store::files_dir(&paths);
+        let id = file.file_name().unwrap().to_str().unwrap();
+        let record = store::read_saved_record(&dir, id).unwrap();
+        assert_eq!(record.kept.keep, keep);
+        let sidecar = file.with_extension("keep");
+        let legacy: OldRecord = serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
+        assert_eq!(legacy.expires_at_ms, record.kept.expires_at_ms);
+        let saved = record.about.unwrap().saved_at_ms;
+        if hours == 0 {
+            assert!(matches!(legacy.keep, OldKeep::Always));
+            assert_eq!(legacy.expires_at_ms, None);
+            assert_eq!(store::sweep_at(&dir, saved + 31 * 86_400_000).0, 0);
+            assert!(file.exists());
+            continue;
+        }
+        assert!(!matches!(legacy.keep, OldKeep::Always));
+        let deadline = legacy.expires_at_ms.unwrap();
+        assert_eq!(deadline - saved, hours * 3_600_000);
+        assert_eq!(store::sweep_at(&dir, deadline - 1), (0, deadline));
+        assert!(file.exists());
+        assert_eq!(store::sweep_at(&dir, deadline).0, 1);
+        assert!(!file.exists() && !sidecar.exists());
+    }
+}
+
+#[test]
 fn old_files_are_swept_and_others_left_alone() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

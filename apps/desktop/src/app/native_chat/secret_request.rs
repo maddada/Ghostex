@@ -17,6 +17,7 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use super::tone_card::{ToneButton, ToneCardParts, ToneLook, tone_look};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use ghostex_i18n::tr;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Bounds, Context, Entity, Focusable as _, InteractiveElement as _,
@@ -407,12 +408,15 @@ impl NativeChatView {
     /// commands pick the choice (CDXC:Secrets 2026-12-05 in the chat core's secret_requests.rs).
     fn toggle_secret_keep_menu(
         &mut self,
-        rows: Vec<Value>,
+        mut rows: Vec<Value>,
         trigger: Bounds<Pixels>,
         floating: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        for row in &mut rows {
+            row["label"] = json!(tr(&text(row, "label")));
+        }
         self.menu_toggle.arm(KEEP_MENU_TRIGGER);
         if floating {
             let card = Bounds::new(gpui::Point::default(), window.viewport_size());
@@ -700,7 +704,7 @@ impl NativeChatView {
                 ToneCardParts {
                     look,
                     title: label,
-                    detail: text(card, "closedLabel"),
+                    detail: tr(&text(card, "closedLabel")).to_owned(),
                     trailing,
                     body,
                     footer_start: Vec::new(),
@@ -896,7 +900,7 @@ impl NativeChatView {
                 div()
                     .text_size(px(12.5 * s))
                     .text_color(gpui::rgb(0xef9999))
-                    .child(error)
+                    .child(tr(&error).to_owned())
                     .into_any_element(),
             );
         }
@@ -930,7 +934,12 @@ impl NativeChatView {
                         .text_color(p.muted),
                 )
                 // A bare text child of a row never gets narrower than its line, so it was cut off.
-                .child(div().flex_1().min_w_0().child(text(card, "note")))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(tr(&text(card, "note")).to_owned()),
+                )
                 .into_any_element(),
         );
         // The Keep menu, when gxserver keeps the file for the time picked.
@@ -955,8 +964,8 @@ impl NativeChatView {
             let painted = bounds.clone();
             let label = format!(
                 "{}: {}",
-                text(card, "keepLabel"),
-                text(card, "keepValueLabel")
+                tr(&text(card, "keepLabel")),
+                tr(&text(card, "keepValueLabel"))
             );
             let pressed = self.chat_menu_is_open(KEEP_MENU_TRIGGER);
             keep = Some(

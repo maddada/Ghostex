@@ -1191,7 +1191,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Check a 1Password reference** `secretReferenceCheck` (Settings UI row without a settings key; use `ghostex settings open`): Reads an op://vault/item/field reference once to see that it works. Ghostex says only whether it could read it and never shows the value.
 ### Secrets agents ask for
 
-- **Private secret requests** `secretRequests` (Settings UI row without a settings key; use `ghostex settings open`): When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read; it never appears in the chat or reaches the model. The card's Keep menu sets how long the file is kept: no expiry (the default), 1 week or 1 month. With a 1Password account added, you can answer with an op:// reference instead.
+- **Private secret requests** `secretRequests` (Settings UI row without a settings key; use `ghostex settings open`): When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read; it never appears in the chat or reaches the model. The card's Keep menu sets how long the file is kept: no expiry (the default), 1 hour, 1 day, 3 days, 1 week or 1 month. With a 1Password account added, you can answer with an op:// reference instead.
 ## Workspaces (tab `workspaces`)
 
 ### Workspaces

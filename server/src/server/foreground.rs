@@ -687,6 +687,7 @@ pub async fn run_gxserver_foreground(
     // The No project project and the one-time move of Main Hub's chats into it.
     crate::no_project::start_no_project_pass(state.clone());
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
+    crate::secret_requests::start_expiry_sweep(&state);
     // Whether this computer is in use and how much room it has (free_computers/).
     crate::free_computers::start(state.clone());
     // What agents make, in one folder of the user's and on one page (library/).
@@ -1009,8 +1010,6 @@ pub async fn run_gxserver_foreground(
         tokio::task::spawn_blocking(move || {
             // Codex's rule files get today's list of `ghostex` commands.
             crate::agent_folder_trust::update_codex_ghostex_rules(&post_start_state);
-            // Secret request files are deleted a day after they were saved, even when no agent asks again.
-            crate::secret_requests::sweep_saved_files(&post_start_paths);
             // Grok Bot notes a restart left waiting go out again (grokbot/delivery.rs).
             crate::grokbot::resume_delivery(&post_start_paths);
         });

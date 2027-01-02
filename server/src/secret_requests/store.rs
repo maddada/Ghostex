@@ -56,13 +56,16 @@ const FILES_DIR: &str = "secret-requests";
 /// How long a saved secret's file is kept, picked on the card.
 ///
 /// CDXC:Secrets 2026-12-05 DECISION:
-/// User: "lets please make it not save for 24h by default. let the user pick, but by default make it save without expiry but user can pick to save for 1 week or 1 month if they want from dropdown in the card". Supersedes the fixed 24 hour lifetime. The card's Keep dropdown sends `answer.keep` (`always`, `week` or `month`); an answer without it (an older phone or app) keeps the file with no expiry. The lifetime is recorded next to the file (`<id>.keep`) and the sweep deletes the file only when that record says it expired; a file with no record came from an older gxserver and keeps its day.
+/// User: "lets please make it not save for 24h by default. let the user pick, but by default make it save without expiry but user can pick to save for 1 week or 1 month if they want from dropdown in the card". Supersedes the fixed 24 hour lifetime. The card's Keep dropdown sends `answer.keep` (the chosen duration or `always`); an answer without it (an older phone or app) keeps the file with no expiry. The lifetime is recorded next to the file (`<id>.keep`) and the sweep deletes the file only when that record says it expired; a file with no record came from an older gxserver and keeps its day.
 /// SEE-ALSO: packages/gx-chat-core/src/extras/secret_requests.rs (the choices and their words), apps/desktop/src/app/native_chat/secret_request.rs and apps/mobile/app/src/chat/native/cards/SecretRequestCard.tsx (the two dropdowns).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SecretKeep {
     #[default]
     Always,
+    Hour,
+    Day,
+    ThreeDays,
     Week,
     Month,
 }
@@ -71,6 +74,9 @@ impl SecretKeep {
     pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "always" => Some(Self::Always),
+            "hour" => Some(Self::Hour),
+            "day" => Some(Self::Day),
+            "threeDays" => Some(Self::ThreeDays),
             "week" => Some(Self::Week),
             "month" => Some(Self::Month),
             _ => None,
@@ -80,6 +86,9 @@ impl SecretKeep {
     fn lifetime(self) -> Option<Duration> {
         match self {
             Self::Always => None,
+            Self::Hour => Some(Duration::from_secs(60 * 60)),
+            Self::Day => Some(Duration::from_secs(24 * 60 * 60)),
+            Self::ThreeDays => Some(Duration::from_secs(3 * 24 * 60 * 60)),
             Self::Week => Some(Duration::from_secs(7 * 24 * 60 * 60)),
             Self::Month => Some(Duration::from_secs(30 * 24 * 60 * 60)),
         }
@@ -88,6 +97,9 @@ impl SecretKeep {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Always => "always",
+            Self::Hour => "hour",
+            Self::Day => "day",
+            Self::ThreeDays => "threeDays",
             Self::Week => "week",
             Self::Month => "month",
         }
@@ -96,10 +108,45 @@ impl SecretKeep {
 
 /// What `<id>.keep` records beside a saved file: the choice and when the file goes (`None`: never).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "DiskKeep", into = "DiskKeep")]
 pub(crate) struct KeepRecord {
     pub(crate) keep: SecretKeep,
     pub(crate) expires_at_ms: Option<i64>,
+}
+
+/// CDXC:Secrets 2027-01-02 WHY:
+/// After a downgrade, an unknown `keep` makes the old sweeper skip the entire record.
+/// It uses only `expiresAtMs` for deletion. Give it a known timed tag and store the precise choice separately.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DiskKeep {
+    keep: SecretKeep,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exact_keep: Option<SecretKeep>,
+    expires_at_ms: Option<i64>,
+}
+
+impl From<KeepRecord> for DiskKeep {
+    fn from(record: KeepRecord) -> Self {
+        let short = matches!(
+            record.keep,
+            SecretKeep::Hour | SecretKeep::Day | SecretKeep::ThreeDays
+        );
+        Self {
+            keep: if short { SecretKeep::Week } else { record.keep },
+            exact_keep: short.then_some(record.keep),
+            expires_at_ms: record.expires_at_ms,
+        }
+    }
+}
+
+impl From<DiskKeep> for KeepRecord {
+    fn from(record: DiskKeep) -> Self {
+        Self {
+            keep: record.exact_keep.unwrap_or(record.keep),
+            expires_at_ms: record.expires_at_ms,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1171,7 +1218,7 @@ fn save_file(
         keep,
         expires_at_ms: keep
             .lifetime()
-            .map(|lifetime| now_ms() + lifetime.as_millis() as i64),
+            .map(|lifetime| about.saved_at_ms + lifetime.as_millis() as i64),
     };
     let record = SavedRecord {
         kept,
@@ -1295,21 +1342,47 @@ pub(super) fn read_saved_record(dir: &Path, id: &str) -> Option<SavedRecord> {
 /// files with no record once they are a day old (an older gxserver wrote them and promised a day).
 /// Runs before every write and when gxserver starts.
 pub(crate) fn sweep_expired_files(dir: &Path) -> usize {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
+    sweep_at(dir, now_ms()).0
+}
+
+/// An idle server must also delete timed files. Nothing saved after this scan can
+/// expire sooner than the shortest choice, so it is safe to sleep until then at most.
+pub(super) fn next_sweep(dir: &Path) -> SystemTime {
+    let (_, next) = sweep_at(dir, now_ms());
+    UNIX_EPOCH + Duration::from_millis(next as u64)
+}
+
+pub(super) fn sweep_at(dir: &Path, now: i64) -> (usize, i64) {
+    let mut next = now + 3_600_000;
+    let retry = now + 60_000;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (0, next),
+        Err(_) => return (0, retry),
     };
-    let now = now_ms();
     let mut removed = 0;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            next = next.min(retry);
+            continue;
+        };
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let path = entry.path();
         let expired = match swept_name(&name) {
             None => continue,
             Some(SweptName::Secret(id)) => match read_keep_record(dir, id) {
-                Some(record) => record.expires_at_ms.is_some_and(|at| now >= at),
+                Some(record) => record.expires_at_ms.is_some_and(|at| {
+                    if at > now {
+                        next = next.min(at);
+                    }
+                    now >= at
+                }),
                 // A record that is there but can't be read says nothing about how long: keep it.
-                None if dir.join(format!("{id}{KEEP_RECORD_SUFFIX}")).exists() => false,
+                None if dir.join(format!("{id}{KEEP_RECORD_SUFFIX}")).exists() => {
+                    next = next.min(retry);
+                    false
+                }
                 None => older_than(&path, LEGACY_FILE_TTL),
             },
             Some(SweptName::Record(id)) => {
@@ -1317,7 +1390,11 @@ pub(crate) fn sweep_expired_files(dir: &Path) -> usize {
             }
             Some(SweptName::Partial) => older_than(&path, LEGACY_FILE_TTL),
         };
-        if !expired || fs::remove_file(&path).is_err() {
+        if !expired {
+            continue;
+        }
+        if fs::remove_file(&path).is_err() {
+            next = next.min(retry);
             continue;
         }
         removed += 1;
@@ -1325,7 +1402,7 @@ pub(crate) fn sweep_expired_files(dir: &Path) -> usize {
             let _ = fs::remove_file(dir.join(format!("{id}{KEEP_RECORD_SUFFIX}")));
         }
     }
-    removed
+    (removed, next)
 }
 
 /// The lines waiting for one session, left where they are: tests share this registry.

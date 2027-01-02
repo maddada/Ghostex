@@ -14,7 +14,7 @@ mod store;
 
 pub(crate) use api::{
     frame_for_guest, handle_secret_request_http, insert_secret_requests, secret_requests_identity,
-    sweep_saved_files, SECRET_REQUEST_ENDPOINTS,
+    start_expiry_sweep, SECRET_REQUEST_ENDPOINTS,
 };
 pub(crate) use lines::{
     carry_to_restored_session as carry_lines_to_restored_session,
