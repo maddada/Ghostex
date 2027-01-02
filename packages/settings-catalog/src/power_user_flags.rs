@@ -2,7 +2,7 @@
 //! a collapsed "Power User Flags" section at its bottom (the desktop's fold row,
 //! `settings_modal/fields/advanced.rs`), for everyone; the rows never move to another page, and
 //! Settings search finds them all. The desktop, `ghostex settings` and the Help files read these
-//! tables; the phone keeps its own Settings > Advanced page.
+//! tables. The phone has a fold of the same name on Settings > Sessions and keeps its own Advanced page.
 //!
 //! CDXC:Settings 2026-12-27 DECISION:
 //! User: "remove chill regular advanced please and just focus on optimizing advanced", then the
@@ -136,7 +136,6 @@ pub const PAGES: &[PageFlags] = &[
             "sidebarTooltipDelayMs",
             "dimSleepingSessions",
             "dimInactiveProjects",
-            "showShortSessionIds",
             "sessionsBoldCoordinatorTitle",
             "showCoordinatorLinks",
             "unifiedWorkingSection",
@@ -151,6 +150,7 @@ pub const PAGES: &[PageFlags] = &[
             "sidebarSessionLinks",
             "sidebarActiveProjects",
             "sidebarSpaceTint",
+            "showShortSessionIds",
         ],
     },
     PageFlags {

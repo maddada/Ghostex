@@ -252,17 +252,6 @@ fn rows(
     ) {
         rows.push(("highlightPendingQuestions", row));
     }
-    if let Some(row) = page.toggle(
-        g,
-        s,
-        "showShortSessionIds",
-        "Show short session IDs",
-        "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
-        false,
-        cx,
-    ) {
-        rows.push(("showShortSessionIds", row));
-    }
     // CDXC:Coordinators 2026-11-15 DECISION (issue #618, Q3275): coordinators stand apart without
     // bold; bold is opt-in. The phone has it under Settings > Advanced > Sessions list.
     if let Some(row) = page.toggle(
@@ -302,14 +291,14 @@ fn rows(
         rows.push(("sidebarSessionLinks", row));
     }
     // CDXC:RemoteMachines 2026-11-22 DECISION in native_sidebar/computer_mark.rs: on by default,
-    // beside Mark the computer you're on; applies to project headers, session rows, coordinators
+    // beside Mark the computer you're on; applies to session rows, coordinators
     // and Unified cards.
     if let Some(row) = page.toggle(
         g,
         s,
         "hideComputerIconUntilHover",
         "Show computer icons only on hover",
-        "Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
+        "Hide each computer's icon on the sidebar's session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
         false,
         cx,
     ) {
@@ -322,7 +311,7 @@ fn rows(
         s,
         "markComputerYouAreOn",
         "Mark the computer you're on",
-        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
+        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's session rows and lists of computers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
         false,
         cx,
     ) {
@@ -366,6 +355,19 @@ fn rows(
         cx,
     ) {
         rows.push(("dimInactiveProjects", row));
+    }
+    // CDXC:Settings 2027-01-02 DECISION: User: "Pls put this on phone and on pc to be last setting
+    // under power user flags on both". So a new row of this page goes above it.
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "showShortSessionIds",
+        "Show short session IDs",
+        "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
+        false,
+        cx,
+    ) {
+        rows.push(("showShortSessionIds", row));
     }
     rows.into_iter()
         .map(|(key, row)| lit_row(key, row, cx))
@@ -650,6 +652,18 @@ fn layout_rows(
                 cx,
             ),
         ));
+    }
+    #[cfg(not(ghostex_web))]
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "sidebarRailKeepOpen",
+        "Keep the icon rail open",
+        "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.",
+        false,
+        cx,
+    ) {
+        rows.push(("sidebarRailKeepOpen", row));
     }
     // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs (on by default).
     // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it.

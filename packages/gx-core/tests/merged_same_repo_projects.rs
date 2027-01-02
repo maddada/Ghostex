@@ -7,8 +7,8 @@
 use ghostex_gx_core::protocol::SidebarSpacesState;
 use ghostex_gx_core::{
     plan_space_switch_restore, project_machine_key, ConnectionUpdate, Core, Event, Intent,
-    MachineId, MachineTabInput, NeedsYou, SessionKey, SideStateUpdate, SidebarInputs, SidebarView,
-    SidebarViewModel, SpaceSwitchFocus, MACHINE_STATE_CONNECTED,
+    MachineId, MachineTabInput, NeedsYou, ProjectKey, SessionKey, SideStateUpdate, SidebarInputs,
+    SidebarView, SidebarViewModel, SpaceSwitchFocus, MACHINE_STATE_CONNECTED,
 };
 use serde_json::{json, Value};
 
@@ -439,7 +439,7 @@ fn the_same_project_on_another_computer_still_merges_into_its_own_entry() {
     assert_eq!(names("PX"), vec!["local".to_string()]);
 }
 
-/// A click on a computer's icon after a merged project's name hides that computer's sessions in
+/// Unticking a computer in a merged project's ⋯ › Computers hides that computer's sessions in
 /// that project only; its chip says so, and carries the most urgent wait among the rows it hides
 /// (CDXC:RemoteMachines 2026-11-15 in sidebar_view/merged.rs).
 #[test]
@@ -513,6 +513,120 @@ fn a_hidden_computer_leaves_its_sessions_out_of_that_project_only() {
         .find(|chip| chip.machine_id == "local")
         .unwrap();
     assert!(!this.hidden && this.hidden_needs_you.is_none());
+}
+
+/// Sort & Filter › Computers leaves a computer out of the whole sidebar: its sessions in shared
+/// projects and the projects only it has, with the wait it hides kept for the line above the
+/// projects (CDXC:RemoteMachines 2027-01-01 in sidebar_view/computers.rs).
+#[test]
+fn a_computer_left_out_of_the_sidebar_leaves_every_project() {
+    let mut core = one_computer();
+    let remote_projects = [
+        Project {
+            id: "R-TR",
+            path: "/home/me/monorepo/trading",
+            root: "/home/me/monorepo",
+            sessions: &["RT1", "RT-ASK"],
+        },
+        Project {
+            id: "R-HEALTH",
+            path: "/home/me/monorepo/health",
+            root: "/home/me/monorepo",
+            sessions: &["RH1"],
+        },
+    ];
+    core.handle_raw_frame(
+        MachineId::Remote(REMOTE.to_string()),
+        &frame("S4k", ORIGIN, &remote_projects),
+        NOW_MS,
+    )
+    .expect("the remote frame parses");
+    let build = |hidden: &[&str]| {
+        let mut choosing = inputs(&["local", REMOTE], None);
+        choosing.ui.collapse.hidden_machines = hidden.iter().map(|id| id.to_string()).collect();
+        let view = SidebarViewModel::build_from_scratch(&core, &choosing, NOW_MS);
+        (view, choosing)
+    };
+    let trading = |view: &SidebarView| {
+        let mut groups = view.groups.iter();
+        let found = groups.find(|group| group.core.title == "TR" || group.core.title == "trading");
+        found.map(|group| group.core.clone())
+    };
+    let (all, _) = build(&[]);
+    assert!(all.computers.iter().all(|computer| !computer.hidden));
+    assert!(entries(&all).iter().any(|(id, _)| id == "R-HEALTH"));
+
+    let (here, choosing) = build(&[REMOTE]);
+    assert_eq!(
+        entries(&here),
+        vec![
+            local("MONO", &["MONO1"]),
+            local("PX", &["PX1", "PX2"]),
+            local("TR", &["TR1"]),
+            local("SUB", &["SUB1"]),
+        ]
+    );
+    let away = here
+        .computers
+        .iter()
+        .find(|computer| computer.machine_id == REMOTE);
+    let away = away.expect("it is still offered");
+    assert!(away.hidden);
+    assert_eq!(away.hidden_needs_you, Some(NeedsYou::Question));
+    // A drag is still planned against every project.
+    assert_eq!(here.merged_project_rows, all.merged_project_rows);
+    // Opening a chat of it brings the computer back.
+    let chat = format!("combined-session:{REMOTE}:R-HEALTH:RH1");
+    let chat = all
+        .groups
+        .iter()
+        .flat_map(|group| &group.core.sessions)
+        .map(|session| session.row.sidebar_session_id.clone())
+        .find(|id| id.contains("RH1"))
+        .unwrap_or(chat);
+    let plan = ghostex_gx_core::reveal_plan(&core, &choosing, &here, &chat, NOW_MS)
+        .expect("the chat can be shown");
+    assert_eq!(plan.show_machine.as_deref(), Some(REMOTE));
+
+    // This computer left out: the shared project stays, and a new chat in it starts over there.
+    let (there, _) = build(&["local"]);
+    let ids: Vec<String> = entries(&there).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids, vec!["TR".to_string(), "R-HEALTH".to_string()]);
+    let target = trading(&there).and_then(|core| core.action_target.clone());
+    let target = target.expect("its own copy is on the computer left out");
+    assert!(target
+        .remote_machine
+        .is_some_and(|remote| remote.machine_id == REMOTE));
+
+    // So does New session from a chat of the copy left out, which is still open.
+    let local_copy = ProjectKey::local("TR").to_sidebar_group_id();
+    let remote_copy = ProjectKey::remote(REMOTE, "R-TR").to_sidebar_group_id();
+    assert_eq!(there.shown_copy(&local_copy), remote_copy);
+    assert_eq!(here.shown_copy(&remote_copy), local_copy);
+    assert_eq!(all.shown_copy(&remote_copy), remote_copy);
+    // A project only the hidden computer has keeps its own.
+    let only_there = ProjectKey::remote(REMOTE, "R-HEALTH").to_sidebar_group_id();
+    assert_eq!(here.shown_copy(&only_there), only_there);
+
+    // None ticked: nothing is listed, and the empty list says why.
+    let (none, _) = build(&["local", REMOTE]);
+    assert!(none.groups.is_empty());
+    assert_eq!(none.empty_state.copy, "No computer is picked.");
+}
+
+/// With one computer in the sidebar there is no choice, so an old one doesn't apply.
+#[test]
+fn a_lone_computer_is_never_left_out() {
+    let core = one_computer();
+    let mut choosing = inputs(&["local"], None);
+    choosing
+        .ui
+        .collapse
+        .hidden_machines
+        .insert("local".to_string());
+    let view = SidebarViewModel::build_from_scratch(&core, &choosing, NOW_MS);
+    assert!(view.computers.is_empty());
+    assert!(!view.groups.is_empty());
 }
 
 /// Hide sessions and projects from computers that aren't connected: a computer whose stream is

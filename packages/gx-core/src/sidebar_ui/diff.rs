@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use super::persist::{
     collapse_into_storage, persisted_group_section_collapse, stored_state_object, stored_version,
-    write_extension_dock, write_sidebar_mode, COLLAPSE_STORAGE_VERSION,
+    write_extension_dock, write_sidebar_mode, COLLAPSE_STORAGE_VERSION, HIDDEN_MACHINES_KEY,
     HIDDEN_PROJECT_MACHINES_KEY,
 };
 use crate::sidebar_view::{ExtensionDock, SectionCollapse, SidebarCollapseState, SidebarMode};
@@ -31,6 +31,7 @@ pub struct SidebarCollapseDiff {
     expanded_project_folders: SetDiff,
     expanded_coordinator_older_threads: SetDiff,
     hidden_project_machines: SetDiff,
+    hidden_machines: SetDiff,
     section_collapse: BTreeMap<String, Option<SectionCollapse>>,
     selected_space_by_section: BTreeMap<String, Option<String>>,
     recent_spaces_by_section: BTreeMap<String, Option<Vec<String>>>,
@@ -102,6 +103,7 @@ impl SidebarCollapseDiff {
                 &base.hidden_project_machines,
                 &next.hidden_project_machines,
             ),
+            hidden_machines: SetDiff::between(&base.hidden_machines, &next.hidden_machines),
             section_collapse: map_diff(&base.section_collapse, &next.section_collapse),
             selected_space_by_section: map_diff(
                 &base.selected_space_by_section,
@@ -129,6 +131,7 @@ impl SidebarCollapseDiff {
             && self.expanded_project_folders.is_empty()
             && self.expanded_coordinator_older_threads.is_empty()
             && self.hidden_project_machines.is_empty()
+            && self.hidden_machines.is_empty()
             && self.section_collapse.is_empty()
             && self.selected_space_by_section.is_empty()
             && self.recent_spaces_by_section.is_empty()
@@ -183,6 +186,7 @@ impl SidebarCollapseDiff {
             HIDDEN_PROJECT_MACHINES_KEY,
             &self.hidden_project_machines,
         );
+        apply_set(&mut object, HIDDEN_MACHINES_KEY, &self.hidden_machines);
         if !self.section_collapse.is_empty() {
             let mut sections = match object.get("collapsedProjectSessionSectionsById") {
                 Some(Value::Object(object)) => object.clone(),

@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ghostex_gx_core::sidebar_rail::RAIL_COMMAND_TYPE;
 use serde_json::{Value, json};
 
-use super::RAIL_WIDTH;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::{WORK_AREA_FRAME_BORDER, WORK_AREA_FRAME_MARGIN, mac_lights_tab_right};
 
@@ -86,7 +85,7 @@ impl GhostexGpuiApp {
         if !self.sidebar_closes_to_column() {
             0.0
         } else if self.window_lights_in_rail() {
-            (mac_lights_tab_right() - RAIL_WIDTH - GUTTER).max(COLUMN_WIDTH)
+            (mac_lights_tab_right() - self.sidebar_rail_width_at_rest() - GUTTER).max(COLUMN_WIDTH)
         } else {
             COLUMN_WIDTH
         }
@@ -108,7 +107,8 @@ impl GhostexGpuiApp {
         if self.sidebar_closes_to_column() {
             GUTTER
         } else if sidebar.animating {
-            GUTTER * sidebar.opened
+            let hidden = self.work_area_gutter_without_sidebar(self.sidebar_rail_width());
+            hidden + (GUTTER - hidden) * sidebar.opened
         } else {
             self.work_area_frame_left_gutter(!self.sidebar_layout_collapsed())
         }
@@ -119,7 +119,7 @@ impl GhostexGpuiApp {
         if !self.sidebar_layout_collapsed() || self.sidebar_closes_to_column() {
             GUTTER
         } else {
-            0.0
+            self.work_area_gutter_without_sidebar(self.sidebar_rail_width_at_rest())
         }
     }
 
@@ -127,10 +127,11 @@ impl GhostexGpuiApp {
     /// are in this frame.
     pub(crate) fn work_area_edge_to_come(&self, left: f32) -> f32 {
         let sidebar = self.panel_motion.sidebar.frame();
-        if !sidebar.animating {
+        let rail = self.panel_motion.rail.frame();
+        if !sidebar.animating && !rail.animating {
             return 0.0;
         }
-        left - self.work_area_gutter_at_rest() - sidebar.remaining
+        left - self.work_area_gutter_at_rest() - sidebar.remaining - rail.remaining
     }
 
     /// The step the work area card's top-left corner takes around the macOS lights where the rail

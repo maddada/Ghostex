@@ -1454,7 +1454,7 @@ async fn app_item(state: &AppState) -> Value {
         item.insert("settledState".into(), json!(settled));
     }
     let auto_update = status["autoUpdate"] == true;
-    let ends_sessions = cfg!(windows);
+    let ends_sessions = !crate::app_update::app_update_keeps_sessions();
     let note = if available && !supported {
         text("unsupportedReason")
     } else if phase == "ready" && auto_update {
@@ -1478,9 +1478,9 @@ async fn app_item(state: &AppState) -> Value {
     } else if available {
         // Short enough for two lines of Settings > Updates' card (the remote tile audit, finding 9:
         // the longer note ended "your agents keep runni…").
-        // In native Windows they run from the folder the update replaces
+        // Some installs in native Windows end them
         // (apps/desktop/src/app/updates/ends_sessions.rs).
-        let note = if cfg!(windows) {
+        let note = if ends_sessions {
             "Restarts Ghostex once; running terminals and agents end."
         } else {
             "Restarts Ghostex once; agents keep running."

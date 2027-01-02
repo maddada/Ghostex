@@ -281,7 +281,11 @@ pub(super) fn dispatch_checked(
     } else {
         let forced =
             params.get("refresh").and_then(Value::as_bool) == Some(true) || operation == "register";
-        let mut snap = state.accounts.refresh(&state.paths.home_dir, forced);
+        let mut snap = if forced && matches!(operation, "roster" | "list") {
+            state.accounts.refresh_display(&state.paths.home_dir)
+        } else {
+            state.accounts.refresh(&state.paths.home_dir, forced)
+        };
         if forced
             && matches!(operation, "roster" | "list")
             && snap.accounts.iter().any(|account| {
@@ -290,12 +294,11 @@ pub(super) fn dispatch_checked(
                     && account.status == "ready"
             })
         {
-            let (pulled, errors) = super::long_token::usage::pull_all_now(state, &snap);
+            let (changed, errors) = super::long_token::usage::pull_all_now(state, &snap);
             refresh_errors = errors;
-            if pulled {
-                snap = state
-                    .accounts
-                    .refresh_since(&state.paths.home_dir, std::time::Instant::now());
+            if changed {
+                snap = state.accounts.apply_pulled_usage();
+                meters_changed(state);
             }
         }
         snap

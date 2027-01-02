@@ -39,6 +39,7 @@ pub mod tool_path;
 pub mod vscode_user_config;
 pub mod windowless_pages;
 pub mod windows_gxserver_port;
+pub mod windows_running_programs;
 pub mod windows_tray_pause;
 
 pub use home_env::{

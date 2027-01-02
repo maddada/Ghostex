@@ -2,8 +2,8 @@
 use ghostex_gx_core as sidebar_ui;
 use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
-    Event, HoverAction, Intent, MenuItem, SectionId, SidebarMenus, SidebarMode, SidebarUiIntent,
-    ToggleAllProjectsInput,
+    Event, HoverAction, Intent, MachinePick, MenuItem, SectionId, SidebarMenus, SidebarMode,
+    SidebarUiIntent, ToggleAllProjectsInput,
 };
 use serde_json::{Value, json};
 

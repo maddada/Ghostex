@@ -242,6 +242,16 @@ fn main() {
     {
         std::process::exit(gxserver::run_console_at_prompt_child());
     }
+    // An update or uninstall asks for the programs of running sessions (packages/paths/src/windows_running_programs.rs).
+    #[cfg(windows)]
+    {
+        use ghostex_paths::windows_running_programs::{run_command, SESSION_PROGRAMS_COMMAND};
+        if std::env::args_os().nth(1).as_deref()
+            == Some(std::ffi::OsStr::new(SESSION_PROGRAMS_COMMAND))
+        {
+            std::process::exit(run_command(std::env::args_os().skip(2)));
+        }
+    }
     if invoked_as_cli() {
         std::process::exit(gxserver::ghostex_cli::run());
     }

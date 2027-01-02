@@ -109,6 +109,8 @@ pub struct MoreMenuInput<'a> {
     pub drawn_project_group_ids: &'a [String],
     /// The list draws a Cloud Box session, so the Cloud Box filter is offered.
     pub cloud_box_rows: bool,
+    /// The computers the list can be narrowed to (`SidebarView::computers`).
+    pub computers: &'a [crate::sidebar_view::ListedComputer],
     /// The list holds Ghostex Flow's lanes: they have one view, no computer's tab and no empty
     /// projects, and the host adds what folds them.
     pub lanes: bool,
@@ -122,9 +124,14 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuItem::row(label, icon, MenuCommand::sidebar_action(action))
     };
 
+    let switch_view = MenuCommand::sidebar_action(SWITCH_SIDEBAR_VIEW_ACTION);
     let lanes = input.lanes;
     let unified = input.settings.unified_sidebar && !lanes;
     let mut sort: Vec<MenuItem> = Vec::new();
+    if let Some(computers) = super::computers::computers_menu(input.computers) {
+        sort.push(computers);
+        sort.push(MenuItem::separator());
+    }
     /*
     CDXC:Sidebar 2026-10-31 DECISION:
     User (issue #359): Collapse All and the Sort & Filter rows that do nothing mustn't act on a hidden list while Unified is on. The Unified sidebar builds its own list across every machine, so here Show Hidden stays and shows on every machine tab (User, Q852: Unified respects Hide), Group by Project and Working Section take Group Working Sessions' place because that is what shapes this list, and the tag rows leave, since tags don't filter it (User, Q853, "hint and heading", left tags out of Unified). A row in this menu always changes what is on screen.
@@ -371,10 +378,11 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 "Sort & Filter",
                 "filter",
                 sort.into_iter()
-                    .enumerate()
-                    .map(|(index, item)| {
-                        // The first row is the view switch, which closes the menu.
-                        let stays_open = (lanes || index > 0) && item.command.is_some();
+                    .map(|item| {
+                        // The view switch closes the menu.
+                        let switches =
+                            (item.command.as_ref()).is_some_and(|command| *command == switch_view);
+                        let stays_open = !switches && item.command.is_some();
                         MenuItem {
                             keep_open: stays_open,
                             ..item
@@ -647,6 +655,7 @@ mod tests {
             host,
             drawn_project_group_ids: &drawn,
             cloud_box_rows: false,
+            computers: &[],
             lanes: false,
         });
         let top = more.iter().filter_map(|item| item.label.clone()).collect();
@@ -751,6 +760,7 @@ mod tests {
             host: &MenuHost::default(),
             drawn_project_group_ids: &[],
             cloud_box_rows: false,
+            computers: &[],
             lanes: false,
         });
         let rows = more

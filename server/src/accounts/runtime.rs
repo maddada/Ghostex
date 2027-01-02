@@ -7,11 +7,34 @@ use std::{
 };
 /// CDXC:AgentProviders 2026-09-11 WHY:
 /// The discovered-usage snapshot is process-wide rather than a field of AccountRuntime because new-session launch (`launch::apply_new_session`) runs from automations, board start-work, worktree ops, and drafts, which hold only a database handle and no AppState, yet must pick the account with the most limit remaining.
-static SNAPSHOT: RwLock<Snapshot> = RwLock::new(Snapshot {
-    accounts: Vec::new(),
-    errors: BTreeMap::new(),
-    fetched_at: None,
+static SNAPSHOT: RwLock<SnapshotCache> = RwLock::new(SnapshotCache {
+    generation: 0,
+    snapshot: Snapshot {
+        accounts: Vec::new(),
+        errors: BTreeMap::new(),
+        fetched_at: None,
+    },
 });
+
+#[derive(Default)]
+struct SnapshotCache {
+    generation: u64,
+    snapshot: Snapshot,
+}
+
+impl SnapshotCache {
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.snapshot.fetched_at = None;
+    }
+
+    fn publish(&mut self, generation: u64, started: Instant, next: &mut Snapshot) -> Snapshot {
+        // The login may have changed while HTTP was in flight. Keep the
+        // invalidation visible to the next reader even after this poll finishes.
+        next.fetched_at = (self.generation == generation).then_some(started);
+        std::mem::replace(&mut self.snapshot, next.clone())
+    }
+}
 /// The accounts last read. Empty while Don't allow is chosen, so a reading taken before the choice
 /// shows nowhere and nothing claims a reset or switches on it (CDXC:AgentDataAccess 2026-11-29 in
 /// agent_data_access.rs).
@@ -19,7 +42,11 @@ pub(crate) fn current_snapshot() -> Snapshot {
     if !crate::agent_data_access::sign_ins_allowed() {
         return Snapshot::default();
     }
-    SNAPSHOT.read().unwrap_or_else(|e| e.into_inner()).clone()
+    SNAPSHOT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .snapshot
+        .clone()
 }
 /// Changes the kept accounts reading in place without counting as a new read (`fetched_at` stays),
 /// for usage an agent reported during a turn (`live_usage.rs`). `None` while Don't allow is chosen.
@@ -28,7 +55,7 @@ pub(crate) fn update_snapshot<T>(change: impl FnOnce(&mut Snapshot) -> T) -> Opt
         return None;
     }
     Some(change(
-        &mut SNAPSHOT.write().unwrap_or_else(|e| e.into_inner()),
+        &mut SNAPSHOT.write().unwrap_or_else(|e| e.into_inner()).snapshot,
     ))
 }
 /// CDXC:AgentProviders 2026-12-05 WHY:
@@ -65,7 +92,7 @@ pub(crate) fn invalidate_snapshot() {
     SNAPSHOT
         .write()
         .unwrap_or_else(|e| e.into_inner())
-        .fetched_at = None;
+        .invalidate();
 }
 #[derive(Default)]
 pub(crate) struct AccountRuntime {
@@ -84,10 +111,7 @@ impl AccountRuntime {
         self.mutations.lock().unwrap_or_else(|e| e.into_inner())
     }
     pub fn invalidate(&self) {
-        SNAPSHOT
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .fetched_at = None;
+        invalidate_snapshot();
     }
     pub fn snapshot(&self) -> Snapshot {
         current_snapshot()
@@ -115,6 +139,47 @@ impl AccountRuntime {
         }
         self.discover_all(home)
     }
+    /// Overlapping display refreshes can share a poll already in progress. A mutation
+    /// or reset still uses refresh_since, which requires a poll started afterwards.
+    pub(crate) fn refresh_display(&self, home: &Path) -> Snapshot {
+        let before = self.snapshot().fetched_at;
+        let _gate = self.poll_gate.lock().unwrap_or_else(|e| e.into_inner());
+        let cached = self.snapshot();
+        if cached.fetched_at.is_some() && cached.fetched_at != before && !token_renewed() {
+            return cached;
+        }
+        self.discover_all(home)
+    }
+
+    /// A forced list already read Codex before pulling Claude limits from peers.
+    /// Apply only the peer readings without advancing the discovery clock.
+    pub(crate) fn apply_pulled_usage(&self) -> Snapshot {
+        let _gate = self.poll_gate.lock().unwrap_or_else(|e| e.into_inner());
+        let now = chrono::Utc::now();
+        let Some((next, resets)) = update_snapshot(|snapshot| {
+            let previous = snapshot.clone();
+            for account in &mut snapshot.accounts {
+                if account.provider == Provider::Claude
+                    && account.long_token
+                    && account.status == "ready"
+                {
+                    let id = super::endpoint::account_id(account);
+                    super::long_token::usage::apply(&id, account, now);
+                }
+            }
+            (
+                snapshot.clone(),
+                super::reset_used::reset_early(&previous, snapshot, now),
+            )
+        }) else {
+            return Snapshot::default();
+        };
+        for (provider, account) in resets {
+            self.recovery.note_reset(provider, account);
+        }
+        next
+    }
+
     /// Refreshes unless the cached snapshot started after `since`, so a reading already in flight when a reset was claimed cannot stand in for the post-claim one.
     pub fn refresh_since(&self, home: &Path, since: Instant) -> Snapshot {
         let _gate = self.poll_gate.lock().unwrap_or_else(|e| e.into_inner());
@@ -129,6 +194,10 @@ impl AccountRuntime {
     /// The threads here and in helpers.rs and helper_tools.rs start through `thread::Builder`, so a thread that cannot start is logged and its provider, account or tool reads as not completed, the same as a thread that panicked.
     /// Supersedes CDXC:AgentProviders 2026-12-09, which read such a provider on the calling thread instead.
     fn discover_all(&self, home: &Path) -> Snapshot {
+        let generation = SNAPSHOT
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .generation;
         let started = Instant::now();
         let mut next = Snapshot::default();
         // Don't allow on Settings › Accounts: no account is read, so nothing shows usage, claims a
@@ -172,11 +241,10 @@ impl AccountRuntime {
             }
         });
         super::live_usage::apply_refusals(&mut next.accounts, chrono::Utc::now());
-        next.fetched_at = Some(started);
-        let previous = std::mem::replace(
-            &mut *SNAPSHOT.write().unwrap_or_else(|e| e.into_inner()),
-            next.clone(),
-        );
+        let previous = SNAPSHOT
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .publish(generation, started, &mut next);
         crate::telemetry::note_accounts_discovered(&next);
         // A reset used outside Ghostex (or one whose Redeem answer was lost) shows first here.
         for (provider, account) in
@@ -191,6 +259,22 @@ impl AccountRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_poll_started_before_a_sign_in_cannot_satisfy_a_waiting_refresh() {
+        let mut cache = SnapshotCache::default();
+        let first = cache.generation;
+        let started = Instant::now();
+        cache.invalidate();
+        let waiting = cache.snapshot.fetched_at;
+        let mut next = Snapshot::default();
+        cache.publish(first, started, &mut next);
+        assert_eq!(cache.snapshot.fetched_at, None);
+        assert_eq!(cache.snapshot.fetched_at, waiting);
+        let second = Instant::now();
+        cache.publish(cache.generation, second, &mut next);
+        assert_eq!(cache.snapshot.fetched_at, Some(second));
+    }
 
     /// GitHub #410: a panic while the gate was held must not block every later account operation.
     #[test]

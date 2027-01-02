@@ -12,7 +12,7 @@ mod store;
 
 pub use autopilot::autopilot_project_group_ids;
 pub use diff::SidebarCollapseDiff;
-pub use intents::{SidebarUiIntent, SidebarUiOutcome, ToggleAllProjectsInput};
+pub use intents::{MachinePick, SidebarUiIntent, SidebarUiOutcome, ToggleAllProjectsInput};
 pub use persist::{
     collapse_into_storage, collapse_state_from_storage, hidden_items_from_storage,
     hidden_items_into_storage, machine_tab_from_storage, sidebar_window_storage_key,

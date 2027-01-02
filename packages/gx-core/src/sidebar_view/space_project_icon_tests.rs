@@ -116,6 +116,8 @@ impl List {
             listed_in: &Default::default(),
             active_facts: &Default::default(),
             ghostex_ai_not_drawn: &[],
+            left_out_groups: &Default::default(),
+            computers: Vec::new(),
             plans: &plans,
             builds: &builds,
             meta: &meta,

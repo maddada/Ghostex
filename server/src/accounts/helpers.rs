@@ -1,7 +1,9 @@
+mod codex_batch;
+
 use super::model::*;
 use serde_json::Value;
 use std::{
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
@@ -143,18 +145,19 @@ fn install_dirs(home: &Path) -> Vec<PathBuf> {
 }
 
 pub(crate) fn json_command(home: &Path, name: &str, args: &[&str]) -> Result<Value, String> {
-    json_command_env(home, name, args, &[])
+    json_command_env(home, name, args, &[], None)
 }
 fn json_command_env(
     home: &Path,
     name: &str,
     args: &[&str],
     envs: &[(&str, &Path)],
+    input: Option<Vec<u8>>,
 ) -> Result<Value, String> {
     // Don't allow on Settings › Accounts: no `cswap list` / `xswap list`, which read every saved
     // login, runs anywhere (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
     if matches!(name, "cswap" | "xswap")
-        && args.first() == Some(&"list")
+        && matches!(args.first().copied(), Some("list" | "usage"))
         && !crate::agent_data_access::sign_ins_allowed()
     {
         return Err(crate::agent_data_access::SIGN_INS_NOT_ALLOWED.to_string());
@@ -170,11 +173,19 @@ fn json_command_env(
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .map_err(|_| format!("Could not start {}.", tool_label(name)))?;
     let stdout = child.stdout.take().ok_or(COULD_NOT_READ_ACCOUNTS)?;
+    let stdin = child.stdin.take();
     let reader = std::thread::spawn(move || {
+        if let (Some(mut stdin), Some(input)) = (stdin, input) {
+            stdin.write_all(&input)?;
+        }
         let mut bytes = Vec::new();
         stdout
             .take(2 * 1024 * 1024)
@@ -364,6 +375,12 @@ pub(crate) fn discover(home: &Path, provider: Provider) -> Result<Vec<Discovered
         .get("accounts")
         .and_then(Value::as_array)
         .ok_or(COULD_NOT_READ_ACCOUNTS)?;
+    if provider == Provider::Codex
+        && data["usageBatchVersion"] == 1
+        && super::helper_tools::supports_codex_usage_batch(home)
+    {
+        return Ok(codex_batch::discover(home, rows));
+    }
     // CDXC:AgentProviders 2026-10-01 WHY:
     // Each Codex account reads its usage and reset credits from chatgpt.com, and each Claude account may read its reset credits, so reading the accounts one after another made a forced refresh (Settings > Accounts on open) take about 5 seconds with eight accounts. Every account is read at the same time instead.
     Ok(std::thread::scope(|scope| {
@@ -372,7 +389,7 @@ pub(crate) fn discover(home: &Path, provider: Provider) -> Result<Vec<Discovered
             .map(|row| {
                 std::thread::Builder::new()
                     .name(format!("gx-account-{}", provider.id()))
-                    .spawn_scoped(scope, move || discover_row(home, provider, row))
+                    .spawn_scoped(scope, move || discover_row(home, provider, row, true))
                     .inspect_err(|error| {
                         eprintln!(
                             "Could not start a {} account reading thread: {error}",
@@ -443,6 +460,7 @@ fn reread_signed_out_default_account(home: &Path, data: &mut Value) {
         "cswap",
         &["list", "--json"],
         &[("CLAUDE_CONFIG_DIR", profile.path())],
+        None,
     ) else {
         return;
     };
@@ -471,7 +489,12 @@ fn watch_claude_login(home: &Path, selector: &str, active: bool) {
         );
     }
 }
-fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<DiscoveredAccount> {
+fn discover_row(
+    home: &Path,
+    provider: Provider,
+    row: &Value,
+    direct_codex_usage: bool,
+) -> Option<DiscoveredAccount> {
     let number = row.get("number").and_then(Value::as_u64)?;
     let email = text(row, "email");
     let alias = text(row, "alias");
@@ -659,7 +682,7 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
             account.status = "disabled".into();
             return Some(account);
         }
-        if account.status == "ready" {
+        if direct_codex_usage && account.status == "ready" {
             // The reset credits are read alongside the usage, and kept only when the usage answered.
             let (usage, credits) = std::thread::scope(|scope| {
                 let credits = std::thread::Builder::new()
@@ -676,24 +699,37 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
                         .unwrap_or_else(|| Err("Reset expiry details are unavailable.".into())),
                 )
             });
-            match usage {
-                Ok((usage, reset_credits)) => {
-                    account.usage = usage;
-                    account.reset_credits = reset_credits;
-                    account.usage_updated_at = Some(chrono::Utc::now().to_rfc3339());
-                    match credits {
-                        Ok(credits) => {
-                            account.reset_credits = Some(credits.len() as u64);
-                            account.reset_credit_details = Some(credits);
-                        }
-                        Err(error) => account.reset_credits_error = Some(error),
-                    }
-                }
-                Err(e) => account.usage_error = Some(e),
-            }
+            apply_codex_usage(
+                &mut account,
+                usage,
+                credits,
+                chrono::Utc::now().to_rfc3339(),
+            );
         }
     }
     Some(account)
+}
+fn apply_codex_usage(
+    account: &mut DiscoveredAccount,
+    usage: Result<(Vec<UsageWindow>, Option<u64>), String>,
+    credits: Result<Vec<ResetCredit>, String>,
+    fetched_at: String,
+) {
+    match usage {
+        Ok((usage, reset_credits)) => {
+            account.usage = usage;
+            account.reset_credits = reset_credits;
+            account.usage_updated_at = Some(fetched_at);
+            match credits {
+                Ok(credits) => {
+                    account.reset_credits = Some(credits.len() as u64);
+                    account.reset_credit_details = Some(credits);
+                }
+                Err(error) => account.reset_credits_error = Some(error),
+            }
+        }
+        Err(e) => account.usage_error = Some(e),
+    }
 }
 pub(crate) fn codex_get(row: &Value, path: &str) -> Result<Value, String> {
     let response = match codex_request(row, ureq::Agent::get, path)?.call() {
@@ -753,7 +789,9 @@ pub(crate) fn codex_request<B>(
     .build())
 }
 fn codex_usage(row: &Value) -> Result<(Vec<UsageWindow>, Option<u64>), String> {
-    let value = codex_get(row, "usage")?;
+    parse_codex_usage(&codex_get(row, "usage")?)
+}
+fn parse_codex_usage(value: &Value) -> Result<(Vec<UsageWindow>, Option<u64>), String> {
     let mut windows = Vec::new();
     codex_windows(&mut windows, "", &value["rate_limit"]);
     if let Some(extras) = value

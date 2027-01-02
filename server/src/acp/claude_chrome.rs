@@ -415,12 +415,32 @@ fn resolve_claude_executable_for_probe(prog_hint: Option<&str>) -> Option<PathBu
 /// CDXC:AgentProviders 2026-12-28 WHY:
 /// `claude` can be a small script that starts the real one. Ending only the script at the time limit left what it had started holding its output open, and reading that output to its end held a new chat for as long as the stuck program lived: 14 min 40 s, measured with a stand-in. `output_within` ends everything the command started and never reads past the limit.
 fn claude_cli_answer(question: Question, arg: &'static str, executable: &Path) -> Option<String> {
+    answers::ask(question, executable, claude_says(arg, executable))
+}
+
+/// The `claude` a job that names no other one runs.
+pub(crate) fn installed_claude() -> Option<PathBuf> {
+    resolve_claude_executable_for_probe(None)
+}
+
+/// BLOCKING, for a caller that holds nobody up: waits until the `claude` a text job runs has said
+/// which flags it takes, so [`claude_cli_lean_text_job_support`] knows them.
+pub(crate) fn wait_for_claude_help(prog_hint: Option<&str>) {
+    if let Some(executable) = resolve_claude_executable_for_probe(prog_hint) {
+        answers::ask_patiently(HELP, &executable, claude_says("--help", &executable));
+    }
+}
+
+fn claude_says(
+    arg: &'static str,
+    executable: &Path,
+) -> impl FnOnce(std::time::Duration) -> Option<String> + Send + 'static {
     let program = executable.to_path_buf();
-    answers::ask(question, executable, move |limit| {
+    move |limit| {
         let mut command = crate::platform::process::background_command(program);
         command.arg(arg).env_remove("CLAUDECODE");
         crate::agent_hooks::probing::run_command_stdout_with_timeout(command, limit)
-    })
+    }
 }
 
 fn flags_in_help(help: &str) -> ChromeFlags {

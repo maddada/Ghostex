@@ -44,7 +44,9 @@ impl GhostexGpuiApp {
             // A drag that happens to cross the strip is not a reveal gesture. AppKit refuses the
             // same way, from `NSEvent.pressedMouseButtons`; here the app's own drag flags say it,
             // and `workarea_header_blocks_mouse` is already the phrase for "no drag in flight".
-            let armed = self.floating_reveal.edge_hovered && self.workarea_header_blocks_mouse();
+            let armed = self.floating_reveal.edge_hovered
+                && self.floating_reveal_edge_rested()
+                && self.workarea_header_blocks_mouse();
             if requested || keep_under_pointer || armed {
                 self.open_floating_reveal(keep_under_pointer, cx);
             }
@@ -73,15 +75,18 @@ impl GhostexGpuiApp {
                     .ok()
             })
             .unwrap_or(false);
+        let rail = self.floating_rail_out();
         let mut inside = hovered
             || self.floating_reveal.pinning
             || self.floating_reveal_chat_child_active(cx)
             || self.floating_reveal.edge_hovered
             // The rail, left of the panel, keeps it out as the window's left edge does on macOS
             // (`sidebar_rail_reveal_hover`).
-            || self.sidebar_rail.reveal_half.is_some()
+            || (!rail && self.sidebar_rail.reveal_half.is_some())
+            // A floating rail stays for its own menus, cards and opened icons.
+            || (rail && (self.sidebar_rail_holds_reveal() || self.sidebar_rail_card_open()))
             // Beside a docked sidebar the pointer that opened the panel is still over the sidebar.
-            || (self.floating_reveal.sidebar_hovered && !self.sidebar_layout_collapsed())
+            || (!rail && self.floating_reveal.sidebar_hovered && !self.sidebar_layout_collapsed())
             // A menu or a rename field opened from the floating sidebar owns the pointer for as
             // long as it is up; taking the panel away under it would close both.
             || self.native_sidebar.menu.is_some()
@@ -95,6 +100,7 @@ impl GhostexGpuiApp {
             }
         }
         if self.floating_reveal.leaving {
+            self.floating_reveal.docked_covered = false;
             self.set_floating_reveal_slide_target(0.0);
         } else if inside {
             self.floating_reveal.outside_since = None;
@@ -103,6 +109,11 @@ impl GhostexGpuiApp {
             let since = *self.floating_reveal.outside_since.get_or_insert(now);
             if now.duration_since(since) >= Duration::from_millis(FLOATING_REVEAL_DISMISS_DELAY_MS)
             {
+                // The docked sidebar is drawn again before the panel uncovers it.
+                if std::mem::take(&mut self.floating_reveal.docked_covered) {
+                    cx.notify();
+                    return;
+                }
                 if self.floating_reveal.slide.spring.target != 0.0 {
                     self.dismiss_floating_reveal_chat_windows(cx);
                 }
@@ -171,6 +182,7 @@ impl GhostexGpuiApp {
         // The strip's job ends when the slide does; from here the panel's own hover is the truth.
         if target == 1.0 && progress >= 0.999 {
             self.floating_reveal.edge_hovered = false;
+            self.cover_docked_sidebar(cx);
         }
         if target == 0.0 && progress <= 0.001 {
             self.close_floating_reveal(cx);

@@ -83,6 +83,9 @@ pub struct SidebarView {
     /// Every group of the one list in its order, drawn or not (`merged_order.rs`); empty unless
     /// the list merges every computer's projects. A project drag there is computed against it.
     pub merged_project_rows: Vec<super::merged_order::MergedProjectRow>,
+    /// The computers Sort & Filter › Computers offers (`computers.rs`); empty where there is no
+    /// choice to make.
+    pub computers: Vec<super::computers::ListedComputer>,
     /// What Active projects reads of every computer's store, for the Unified sidebar, which has only
     /// the views (`active_projects.rs`). Empty while Active projects is off.
     pub active_facts: Arc<super::active_projects::ActiveFacts>,
@@ -1217,6 +1220,17 @@ pub enum NeedsYou {
     Attention,
 }
 
+impl NeedsYou {
+    /// As the renderer's JSON names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NeedsYou::Approval => "approval",
+            NeedsYou::Question => "question",
+            NeedsYou::Attention => "attention",
+        }
+    }
+}
+
 /// One computer's pill: its short name, with its full name for the tooltip
 /// (`machine_short_names.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1226,12 +1240,13 @@ pub struct MachineChip {
     /// [`super::inputs::LOCAL_MACHINE_ID`] or the saved remote machine's id: the project menu's
     /// Clone on… offers the machines whose chips a project lacks.
     pub machine_id: String,
-    /// The user hid this computer's sessions in this project (a click on its icon); the icon
-    /// draws dimmed (CDXC:RemoteMachines 2026-11-15 in `merged.rs`).
+    /// The user hid this computer's sessions in this project (its ⋯ menu's Computers,
+    /// CDXC:RemoteMachines 2026-11-15 in `merged.rs`).
     pub hidden: bool,
-    /// While hidden, the most urgent wait among the rows it hides, so the dimmed icon carries
-    /// that dot.
+    /// While hidden, the most urgent wait among the rows it hides.
     pub hidden_needs_you: Option<NeedsYou>,
+    /// The whole sidebar leaves this computer out (`computers.rs`).
+    pub left_out: bool,
 }
 
 /// One session (or browser tab) as a sidebar row.

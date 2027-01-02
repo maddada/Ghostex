@@ -80,8 +80,24 @@ pub(crate) fn ask_codex_ahead(again: bool) {
 /// The installed `codex`'s answer to `question`, which is asked with `args`.
 pub(super) fn installed_codex_answer(question: Question, args: &'static str) -> Option<String> {
     let program = installed_codex()?;
-    let asked = program.clone();
-    answers::ask(question, &program, move |limit| {
+    answers::ask(question, &program, codex_says(args, &program))
+}
+
+/// [`installed_codex_answer`] for a caller that holds nobody up: it waits for the answer.
+pub(super) fn installed_codex_answer_patiently(
+    question: Question,
+    args: &'static str,
+) -> Option<String> {
+    let program = installed_codex()?;
+    answers::ask_patiently(question, &program, codex_says(args, &program))
+}
+
+fn codex_says(
+    args: &'static str,
+    program: &std::path::Path,
+) -> impl FnOnce(Duration) -> Option<String> + Send + 'static {
+    let asked = program.to_path_buf();
+    move |limit| {
         #[cfg(windows)]
         {
             let mut command = crate::platform::process::background_command(asked);
@@ -94,12 +110,12 @@ pub(super) fn installed_codex_answer(question: Question, args: &'static str) -> 
             let home = crate::resume_lookup::home_dir();
             crate::agent_hooks::probing::cli_script_stdout(&format!("{codex} {args}"), &home, limit)
         }
-    })
+    }
 }
 
 /// The `codex` new sessions run. Not an install-on-demand wrapper: a question would install Codex
 /// (agent_hooks/on_demand.rs).
-fn installed_codex() -> Option<PathBuf> {
+pub(super) fn installed_codex() -> Option<PathBuf> {
     // Unit tests assert exact commands, which must not depend on the Codex installed on the machine.
     if cfg!(test) {
         return None;

@@ -196,6 +196,16 @@ pub(crate) async fn serve(
                 broadcast,
             },
         ));
+        // The app hands the page its own picture (CDXC:LivePages in cover.rs).
+        let body = if in_app {
+            body
+        } else {
+            let html = String::from_utf8_lossy(&body).into_owned();
+            Bytes::from(super::cover::with_cover(
+                html,
+                super::cover::Reader::Browser,
+            ))
+        };
         if wants_gzip {
             let gz = crate::server::link_compression::encode_gzip(&body).map(Bytes::from);
             serve_lane::keep(key, body.clone(), Some(gz.clone()));

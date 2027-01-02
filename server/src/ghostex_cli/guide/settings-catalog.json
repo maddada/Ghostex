@@ -1375,6 +1375,18 @@
       "agentWritable": true
     },
     {
+      "key": "sidebarRailKeepOpen",
+      "title": "Keep the icon rail open",
+      "subtitle": "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "sidebarMergeRepositoryCopies",
       "title": "Merge copies of the same repository",
       "subtitle": "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
@@ -1623,19 +1635,6 @@
       "agentWritable": true
     },
     {
-      "key": "showShortSessionIds",
-      "title": "Show short session IDs",
-      "subtitle": "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
-      "tab": "sidebarLook",
-      "tabTitle": "Sidebar",
-      "section": "sidebarLook",
-      "sectionTitle": "Sidebar look",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
       "key": "sessionsBoldCoordinatorTitle",
       "title": "Bold coordinator title",
       "subtitle": "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.",
@@ -1703,7 +1702,7 @@
     {
       "key": "hideComputerIconUntilHover",
       "title": "Show computer icons only on hover",
-      "subtitle": "Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
+      "subtitle": "Hide each computer's icon on the sidebar's session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -1716,7 +1715,7 @@
     {
       "key": "markComputerYouAreOn",
       "title": "Mark the computer you're on",
-      "subtitle": "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
+      "subtitle": "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's session rows and lists of computers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -1785,6 +1784,19 @@
       "key": "dimInactiveProjects",
       "title": "Dim inactive projects",
       "subtitle": "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "showShortSessionIds",
+      "title": "Show short session IDs",
+      "subtitle": "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",

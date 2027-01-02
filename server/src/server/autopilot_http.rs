@@ -627,6 +627,25 @@ pub(super) fn republish_open_chats(state: &AppState, repository: &DomainReposito
     }
 }
 
+/// Applies what a small check came to (autopilot_small_check.rs), as the supervisor's own decision:
+/// the same refusals, log line and card. `Err` says why it was refused.
+pub(super) async fn decide_small_check(
+    state: &Arc<AppState>,
+    key: &crate::coordinators::SessionKey,
+    mut params: Value,
+) -> Result<String, String> {
+    params["projectId"] = json!(key.0);
+    params["sessionId"] = json!(key.1);
+    let caller = crate::security::Principal::Owner {
+        device_id: "autopilot".to_string(),
+    };
+    let params = params.as_object().cloned().unwrap_or_default();
+    decide(state, &caller, &params)
+        .await
+        .map(|done| done["did"].as_str().unwrap_or_default().to_string())
+        .map_err(|error| error.message)
+}
+
 /// Applies the supervisor's decision for one session and logs it.
 async fn decide(
     state: &Arc<AppState>,
@@ -808,6 +827,17 @@ async fn decide(
     crate::server::republish_session_chat(state, &key.0, &key.1);
     crate::coordinators::republish_relaying_coordinators(state, &key.0, &key.1);
     super::autopilot_judge::forget_session(&key);
+    autopilot::note_look(
+        &state.paths,
+        &key.0,
+        &key.1,
+        autopilot::Watched {
+            at_ms: chrono::Utc::now().timestamp_millis(),
+            note: fine.or(leave).unwrap_or_default(),
+            did: did.clone(),
+            look_again_ms: None,
+        },
+    );
     Ok(json!({ "did": did }))
 }
 

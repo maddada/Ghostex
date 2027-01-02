@@ -113,6 +113,7 @@ fn export(
         html,
         &format!("<script>window.__gxExported={marker};</script>"),
     );
+    let html = super::cover::with_cover(html, super::cover::Reader::Copy);
     let mut room = film_room(&html, film_bytes);
     let html = pictures_inside(html, &mut room, film);
     let (html, films_left_out) = films_inside(html, room, film);

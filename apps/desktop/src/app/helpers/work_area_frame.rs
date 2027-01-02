@@ -18,8 +18,13 @@ use crate::app::helpers::*;
 /// (`work_area_card_notch_overlay` in app/element/work_area_frame.rs): under glass the rail's extra
 /// cover, which over the gutter ring's sidebar tint makes the rail's own tint; on an opaque theme its
 /// gradient's top colour, which the rail's gradient barely leaves over the tab's height.
+///
+/// With the rail hidden (sidebar_rail/pinned_open.rs) the tab is the gutter's own colour, which
+/// under glass is already there.
 pub(crate) fn work_area_card_notch_tab_color() -> Hsla {
-    if window_glass_active() {
+    if window_glass_active() && !crate::app::sidebar_rail::sidebar_rail_kept_open() {
+        gpui::transparent_black()
+    } else if window_glass_active() {
         crate::app::sidebar_rail::rail_glass_gutter_tint(sidebar_glass_tint())
     } else {
         sidebar_chrome_gradient_top_color()

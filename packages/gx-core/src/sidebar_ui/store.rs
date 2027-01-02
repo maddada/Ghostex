@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use super::intents::{SidebarUiIntent, SidebarUiOutcome, ToggleAllProjectsInput};
+use super::intents::{MachinePick, SidebarUiIntent, SidebarUiOutcome, ToggleAllProjectsInput};
 use crate::sidebar_view::{SidebarMode, SidebarUiState};
 
 /// Which persisted values a change made stale. The host writes each one at most once per burst.
@@ -249,15 +249,37 @@ impl SidebarUiStore {
                 // Never stored: per-computer folds start folded on every launch.
                 outcome(true, SidebarPersistSet::default())
             }
-            SidebarUiIntent::ToggleProjectMachineHidden {
-                group_id,
-                machine_id,
-            } => {
-                toggle(
-                    &mut self.state.collapse.hidden_project_machines,
-                    crate::sidebar_view::project_machine_key(&group_id, &machine_id),
-                );
-                changed(SidebarPersistSet::collapse())
+            SidebarUiIntent::PickMachines { group_id, pick } => {
+                let collapse = &mut self.state.collapse;
+                let hidden = match group_id {
+                    Some(_) => &mut collapse.hidden_project_machines,
+                    None => &mut collapse.hidden_machines,
+                };
+                let before = hidden.clone();
+                let key = |machine_id: &str| match &group_id {
+                    Some(group_id) => {
+                        crate::sidebar_view::project_machine_key(group_id, machine_id)
+                    }
+                    None => machine_id.to_string(),
+                };
+                let mut set = |machine_id: &str, hide: bool| match hide {
+                    true => _ = hidden.insert(key(machine_id)),
+                    false => _ = hidden.remove(&key(machine_id)),
+                };
+                match pick {
+                    MachinePick::Toggle(id) => set(&id, !before.contains(&key(&id))),
+                    MachinePick::Show(id) => set(&id, false),
+                    MachinePick::Only {
+                        machine_id,
+                        machines,
+                    } => (machines.iter()).for_each(|id| set(id, *id != machine_id)),
+                    MachinePick::All(machines) => machines.iter().for_each(|id| set(id, false)),
+                    MachinePick::None(machines) => machines.iter().for_each(|id| set(id, true)),
+                    MachinePick::Invert(machines) => {
+                        (machines.iter()).for_each(|id| set(id, !before.contains(&key(id))))
+                    }
+                }
+                outcome(before != *hidden, SidebarPersistSet::collapse())
             }
             SidebarUiIntent::SelectSpace { space_id } => {
                 let section_key = self.state.section_key();

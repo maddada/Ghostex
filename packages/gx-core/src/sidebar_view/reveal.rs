@@ -27,7 +27,7 @@
 use crate::core::Core;
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 
-use crate::sidebar_ui::SidebarUiIntent;
+use crate::sidebar_ui::{MachinePick, SidebarUiIntent};
 
 use super::inputs::{
     effective_sidebar_mode, SectionId, SidebarInputs, SidebarMode, SidebarUiState, LOCAL_MACHINE_ID,
@@ -77,6 +77,8 @@ pub struct SidebarRevealPlan {
     pub show_again: Vec<String>,
     /// The ticked tag filters leave the row out.
     pub clear_tag_filters: bool,
+    /// The row's computer, left out of the sidebar or of the row's project.
+    pub show_machine: Option<String>,
 }
 
 impl SidebarRevealPlan {
@@ -112,6 +114,14 @@ impl SidebarRevealPlan {
         }
         for id in &self.show_again {
             intents.push(SidebarUiIntent::ShowHiddenItem { id: id.clone() });
+        }
+        if let Some(machine_id) = &self.show_machine {
+            for group_id in [None, Some(self.group_id.clone())] {
+                intents.push(SidebarUiIntent::PickMachines {
+                    group_id,
+                    pick: MachinePick::Show(machine_id.clone()),
+                });
+            }
         }
         if self.clear_tag_filters {
             for tag in &ui.selected_tag_filters {
@@ -210,6 +220,17 @@ pub fn reveal_plan(
             locate(list, sidebar_session_id, parking, group_working, now_ms)?
         }
     };
+    // Only a list built with nothing filtering held it, so its computer may be why.
+    let show_machine = built
+        .as_ref()
+        .and_then(|_| crate::SessionKey::parse_sidebar_session_id(sidebar_session_id))
+        .map(|key| super::computers::machine_id_of(&key.machine).to_string())
+        .filter(|machine_id| {
+            let collapse = &inputs.ui.collapse;
+            let in_project = super::project_machine_key(&found.group_id, machine_id);
+            collapse.hidden_machines.contains(machine_id)
+                || collapse.hidden_project_machines.contains(&in_project)
+        });
     let located = built.as_ref().unwrap_or(view);
     let group = located.group(&found.group_id)?;
     let collection_id = group.collection_id.clone();
@@ -288,6 +309,7 @@ pub fn reveal_plan(
             show_hidden: false,
             space_id: space.id,
         }),
+        show_machine,
         select_machine,
         select_mode,
         group_id: found.group_id.clone(),
@@ -302,6 +324,8 @@ pub(crate) fn unfiltered(inputs: &SidebarInputs, mode: SidebarMode) -> SidebarIn
     probe.ui.collapse.sidebar_mode = mode;
     probe.ui.show_hidden = true;
     probe.ui.selected_tag_filters.clear();
+    probe.ui.collapse.hidden_machines.clear();
+    probe.ui.collapse.hidden_project_machines.clear();
     // Not by clearing the section's Space: an absent selection resolves to the section's FIRST
     // Space, which filters just as hard. Only turning Spaces off draws every group.
     probe.spaces_lifted = true;

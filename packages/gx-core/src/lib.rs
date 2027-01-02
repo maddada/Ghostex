@@ -311,9 +311,13 @@ pub mod quick_tiles {
 }
 pub use crate::fold_all::{fold_all_look, toggle_fold_all};
 pub use crate::sidebar_menu::{
+    computers_shown, COMPUTERS_LIST_KEY, FOLD_MENU_ROWS, PICK_COMPUTERS,
+};
+pub use crate::sidebar_menu::{
     starts_by_itself, AgentChoicePlace, AgentChoiceScope, AgentChoices, AGENT_CHOICES_STORAGE_KEY,
     AGENT_CHOICE_SCOPE_SETTING_KEY,
 };
+pub use crate::sidebar_ui::MachinePick;
 pub use crate::sidebar_ui::{
     autopilot_project_group_ids, collapse_into_storage, collapse_state_from_storage,
     hidden_items_from_storage, hidden_items_into_storage, machine_tab_from_storage,
@@ -380,6 +384,7 @@ pub use crate::sidebar_view::{
     keep_status_entries, with_status_entries, without_status_entries, StatusGroup,
 };
 pub use crate::sidebar_view::{merged_projects_as_drawn, MergedProjectRow};
+pub use crate::sidebar_view::{most_urgent, ListedComputer};
 pub use crate::sidebar_view::{
     open_draft_headings, project_draft_rows, project_session_rows, DraftArrival, DraftArrivals,
     DraftRow, DRAFT_ARRIVAL_WINDOW_MS, DRAFT_CLOCK_SLACK_MS, DRAFT_FOCUS_WAIT_MS,

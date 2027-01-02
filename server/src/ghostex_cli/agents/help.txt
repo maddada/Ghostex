@@ -203,22 +203,24 @@ DELIVERY
   --queue       Only when the user asks for it, or when you have read an
                 agent's final message and want its next task waiting for its
                 next stop. The message is held in Ghostex until the current
-                turn finishes and input is ready, and a sleeping session keeps
-                it without being woken. It waits as long as the turn does, so
-                one sent to an agent that works for hours sits unread for
-                hours with nothing to show the sender. Never use --queue just
-                because the agent is busy or asleep; the default handles both.
+                turn finishes and input is ready. A fresh queued message wakes
+                a sleeping chat. A long reply can hold it for hours.
+                Use a plain send for a busy or sleeping agent. A plain send
+                also lets your earlier queued messages go in first, even
+                during a reply. Other senders' queued messages still wait.
+                When known, heldUntil says why your message is waiting.
+                  ghostex agents held <session-ref>   what waits there and why
+                  ghostex agents held                 what you have waiting
                 If it cannot be delivered, it stays in the recipient's queue
                 marked Not delivered and a note is queued back to you.
   --with-next   For a note that needs nothing from the recipient now (an
                 FYI, a status line for a lead session): Ghostex holds it and
                 gives it to the recipient with the next message it gets (its
                 user's, another session's report, a queued one), so it never
-                starts a turn by itself. Claude Code gets the held notes
-                inside that message, so they cost no turn of their own; other
-                agents get each right after it, in the same turn. A sleeping
-                session is not woken; a closed one is refused. Works for any
-                session.
+                starts a turn by itself. Claude Code, Codex and Antigravity
+                get the notes inside that message. Other agents get each
+                note right after it. This leaves a sleeping chat asleep.
+                A closed chat refuses the note.
                   ghostex agents held <session-ref>   what it holds now
                   ghostex agents held                 what you hold for others
                   ghostex agents unhold <session-ref> <request-id>   withdraw
@@ -240,7 +242,8 @@ DELIVERY
                 usually because it is busy; it gets it at its next boundary.
     pending     The recipient is still starting; Ghostex types the message
                 as soon as its input box appears.
-    queued      Sent with --queue.
+    queued      Ghostex queued it. Check heldUntil or ghostex agents held
+                for the latest reason it is waiting.
     held        Sent with --with-next: it goes in with the recipient's next
                 message. A repeated --request-id is held once (duplicate:
                 true).

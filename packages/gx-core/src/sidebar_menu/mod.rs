@@ -21,6 +21,7 @@ mod clipboard;
 mod clone_on;
 mod collection;
 mod commands;
+mod computers;
 mod copy;
 mod delete_chat;
 #[cfg(test)]
@@ -56,6 +57,7 @@ pub use agent_choice::{
 pub use agent_logos::{agent_logo_color, agent_logo_icons, agent_logo_svg, colored_agent_logo};
 pub use clone_on::CLONE_PROJECT_ON_MACHINE;
 pub use commands::MenuCommand;
+pub use computers::{computers_shown, COMPUTERS_LIST_KEY, FOLD_MENU_ROWS, PICK_COMPUTERS};
 pub use group::MenuGroup;
 pub(crate) use header::account_provider;
 pub use header::{
