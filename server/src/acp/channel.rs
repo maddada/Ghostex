@@ -772,7 +772,16 @@ fn abort_error_means_already_stopped(message: &str) -> bool {
 }
 
 /// Cancel an active turn on an ACP session (`session/cancel`).
-pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), DomainStateError> {
+pub(crate) async fn abort(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+    pause_held: bool,
+) -> Result<(), DomainStateError> {
+    let (project_id, session_id) = (target.project_id.as_str(), target.session_id.as_str());
+    if pause_held {
+        crate::session_chat_queue_early::take_back_on_stop(state, project_id, session_id);
+        crate::session_chat_native_watch::pause_held(state, project_id, session_id);
+    }
     if live(project_id, session_id, "abort").is_none() {
         return Err(DomainStateError {
             code: "dependencyUnavailable",
@@ -783,7 +792,7 @@ pub(crate) async fn abort(project_id: &str, session_id: &str) -> Result<(), Doma
         project_id,
         session_id,
         "abort",
-        json!({}),
+        json!({ "pauseHeld": pause_held }),
         Duration::from_secs(10),
     )
     .await

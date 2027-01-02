@@ -962,7 +962,8 @@ fn thread_account_choice(
         "claude" | "codex" => Some(icon),
         // Only with several accounts is there one to choose.
         "grok" | "grok-build" => (agent_row["grokAccounts"] == true).then_some("grok"),
-        _ => super::usage_room::provider_of(agent_id).filter(|p| matches!(*p, "claude" | "codex")),
+        _ => crate::coordinators::agent_room::provider_of(agent_id)
+            .filter(|p| matches!(*p, "claude" | "codex")),
     };
     let Some(provider) = provider else {
         return Ok(Choice::Nothing);

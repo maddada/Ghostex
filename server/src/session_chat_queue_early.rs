@@ -201,6 +201,34 @@ pub(crate) fn delivery_over(prompt_id: &str) {
     early().taken_back.remove(prompt_id);
 }
 
+/// Stop can arrive while a claimed row waits for its send record or for the host to pick it up.
+/// Ask its delivery to pause only if nothing was submitted. A submitted send still settles normally.
+pub(crate) fn take_back_on_stop(state: &AppState, project_id: &str, session_id: &str) {
+    use crate::session_chat_queue as queue;
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let Ok(snapshot) = queue::read_snapshot(&db, project_id, session_id) else {
+        return;
+    };
+    let mut withdraw = false;
+    for row in snapshot.queue {
+        if row.state != queue::SESSION_CHAT_QUEUE_STATE_SENDING {
+            continue;
+        }
+        early().taken_back.insert(row.id.clone());
+        if queue::is_being_sent(&db, &row.id) {
+            withdraw = true;
+        } else {
+            // It settled between the snapshot and the request.
+            delivery_over(&row.id);
+        }
+    }
+    if withdraw {
+        crate::pi_chat_channel::withdraw_unwanted(project_id, session_id);
+    }
+}
+
 /// Pause on a row that is on its way to the agent: its delivery is asked to stop, and this waits
 /// until it has gone in or is back in the queue, paused. The endpoint then answers for the row as it
 /// stands, with a refusal for one the agent has. One the user sent with Send now goes in.

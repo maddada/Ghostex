@@ -166,7 +166,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "needs_you_add",
-        about: "Add a to-do or a question above this chat for something only the user can do or decide. The answer arrives as a message.",
+        about: "Add a to-do or short question for the user. The answer arrives as a message. Keep pictures, explained choices and extra text together with the question on one Live page. Never send a separate question card linking to it.",
         command: &["needs-you", "add"],
         words: &[word("title", true, "What to do or decide, as a short title.")],
         flags: &[
@@ -237,7 +237,7 @@ pub const TOOLS: &[Tool] = &[
             flag("chore", Takes::Switch, "step: keep it out of sight."),
             flag("undone", Takes::Switch, "step with request: not done after all."),
             flag("request", Takes::Text, "step: the user request it covers (R12)."),
-            flag("detail", Takes::Text, "ask: the rest of the question."),
+            flag("detail", Takes::Text, "ask: the rest of the question. Keep pictures, explained choices and extra text together with the question on one Live page. Never send a separate question card linking to it."),
             flag("command", Takes::Text, "ask: a command the user copies."),
             flag("answer", Takes::List, "ask: one button per choice."),
             flag("answers", Takes::Text, "ask: the choices as one comma-separated text."),

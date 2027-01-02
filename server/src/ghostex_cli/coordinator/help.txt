@@ -583,7 +583,10 @@ WORK ITEMS
   (W12, Q4816, commit hashes, G9jt7 thread refs or S90: refs; item ask
   refuses them in titles). Never point at a Live page or Ghostex form
   ("Pick on the Live page", "See the form"): those ask their own questions
-  and item ask refuses pointer questions. Every ask requires --detail of at
+  and item ask refuses pointer questions. Keep pictures, explained choices
+  and extra text with the question on one Live page. If the pictures are
+  already on a page, add the question there with `ghostex show --replaces
+  <page-id> <page.json>`. Every ask requires --detail of at
   least 120 and at most 700 characters, no paragraph over 360, in plain
   words and Markdown, detailed enough to
   decide without any other context: what it is, what each answer does, what
@@ -596,7 +599,7 @@ WORK ITEMS
   explain each in --detail, or put choices that need a sentence each on a
   Live page). --answer-detail "<label>=<text>" (repeated, up to 200
   characters each) adds a short description to one answer, shown behind a
-  small "i" on its button: use it when a short label needs explaining. A
+  small "i" on its button. A
   question with choices passes them as --answer, never only in --detail: item ask refuses a description that lists choices ("Option
   A", "B:", "Ship now" or "Wait") with no answers; --free-text marks a
   question the user answers in their own words; --multiple

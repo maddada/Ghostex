@@ -312,19 +312,66 @@ fn read_state(home: &Path, slot: &ClaudeSlot) -> SlotState {
     }
 }
 
-/// cswap's saved copy of the slot's login: its `claude-swap` Keychain item, else its file store.
+/// cswap's saved copy of the slot's login: its file store first, then the Keychain.
 fn saved_copy(home: &Path, slot: &ClaudeSlot) -> Result<Option<Generation>, ()> {
-    Ok(saved_login(home, slot.selector(), slot.email())?
-        .as_deref()
-        .and_then(Generation::read))
+    // Only recovery can replace a damaged backup with a known newer profile.
+    // A locked Keychain or inaccessible file must still stop the recovery.
+    match slot_backup(
+        &super::claude_resets::swap_root(home),
+        slot.selector(),
+        slot.email(),
+    ) {
+        Ok(login) => Ok(login.as_deref().and_then(Generation::read)),
+        Err(BackupError::Damaged) => Ok(None),
+        Err(BackupError::Unavailable) => Err(()),
+    }
 }
 
 /// The credentials text of cswap's saved copy for `selector`, filed under `email`.
 pub(super) fn saved_login(home: &Path, selector: &str, email: &str) -> Result<Option<String>, ()> {
-    if let Some(text) = keychain("claude-swap", &format!("account-{selector}-{email}"))? {
-        return Ok(Some(text));
+    saved_login_in_root(&super::claude_resets::swap_root(home), selector, email)
+}
+
+pub(super) fn saved_login_in_root(
+    root: &Path,
+    selector: &str,
+    email: &str,
+) -> Result<Option<String>, ()> {
+    slot_backup(root, selector, email).map_err(|_| ())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BackupError {
+    Damaged,
+    Unavailable,
+}
+
+fn slot_backup(root: &Path, selector: &str, email: &str) -> Result<Option<String>, BackupError> {
+    let file = root.join(format!("credentials/.creds-{selector}-{email}.enc"));
+    read_backup(&file, || {
+        keychain("claude-swap", &format!("account-{selector}-{email}"))
+    })
+}
+
+/// Claude Swap 1.9 can store large logins on disk even on macOS. A valid file wins over a
+/// possibly stale Keychain item. Only a missing file and a missing item mean an empty slot:
+/// a damaged or inaccessible login must never authorize a forced import.
+fn read_backup(
+    file: &Path,
+    fallback: impl FnOnce() -> Result<Option<String>, ()>,
+) -> Result<Option<String>, BackupError> {
+    let keychain = || fallback().map_err(|()| BackupError::Unavailable);
+    match std::fs::read(file) {
+        Ok(bytes) => match decode_vault(&bytes).filter(|text| !text.is_empty()) {
+            Some(text) => Ok(Some(text)),
+            None => keychain()?
+                .filter(|text| !text.is_empty())
+                .map(Some)
+                .ok_or(BackupError::Damaged),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => keychain(),
+        Err(_) => Err(BackupError::Unavailable),
     }
-    Ok(read_vault(&vault_file(home, selector, email)))
 }
 
 fn vault_file(home: &Path, selector: &str, email: &str) -> PathBuf {
@@ -332,8 +379,12 @@ fn vault_file(home: &Path, selector: &str, email: &str) -> PathBuf {
 }
 
 pub(super) fn read_vault(file: &Path) -> Option<String> {
+    decode_vault(&std::fs::read(file).ok()?)
+}
+
+fn decode_vault(bytes: &[u8]) -> Option<String> {
     use base64::Engine;
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = std::str::from_utf8(bytes).ok()?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(text.trim())
         .ok()?;
@@ -345,10 +396,6 @@ pub(super) fn read_vault(file: &Path) -> Option<String> {
 /// text, for long_token/ only.
 pub(super) fn newest_login(home: &Path, selector: &str, email: &str) -> Result<Option<String>, ()> {
     let saved = saved_login(home, selector, email)?;
-    // A copy that is there but can't be read must never pass for an empty slot.
-    if saved.is_none() && vault_file(home, selector, email).exists() {
-        return Err(());
-    }
     // cswap gives an account without an organization no profile that could be told apart.
     let Ok(slot) = ClaudeSlot::read(home, selector) else {
         return Ok(saved);
@@ -558,10 +605,12 @@ pub(super) fn rescue(home: &Path, selector: &str, wait: Duration) -> Rescue {
 /// The copy cswap keeps of the slot's login before the present one.
 pub(super) fn previous_login(home: &Path, selector: &str, email: &str) -> Option<String> {
     super::claude_resets::forget_keychain_reads();
-    keychain("claude-swap", &format!("account-{selector}-{email}.prev"))
-        .ok()
-        .flatten()
-        .or_else(|| read_vault(&vault_file(home, selector, email).with_extension("enc.prev")))
+    read_backup(
+        &vault_file(home, selector, email).with_extension("enc.prev"),
+        || keychain("claude-swap", &format!("account-{selector}-{email}.prev")),
+    )
+    .ok()
+    .flatten()
 }
 
 /// The computer's own `~/.claude` login.
@@ -730,7 +779,16 @@ fn running_on(session: &Path) -> usize {
 /// CDXC:AgentProviders 2026-11-04 WHY:
 /// Every account-list read checks the default login's slot here (`reread_signed_out_default_account`), which started `security` for the same `claude-swap` item every 30 to 40 seconds (measured 2026-11-04, issues-1027/macos-perf). Reads go through the kept reads in claude_resets.rs; `restore` reads again uncached before it replaces a saved login, so a kept read can never make it overwrite a newer copy.
 fn keychain(service: &str, account: &str) -> Result<Option<String>, ()> {
-    super::claude_resets::keychain_read(service, account)
+    #[cfg(not(test))]
+    {
+        super::claude_resets::keychain_read(service, account)
+    }
+    #[cfg(test)]
+    {
+        // A temporary home still shares the user's macOS Keychain.
+        let _ = (service, account);
+        Ok(None)
+    }
 }
 
 fn wait(child: &mut std::process::Child, limit: Duration) -> Option<std::process::ExitStatus> {
@@ -932,6 +990,34 @@ mod tests {
         );
         assert!(Generation::read(r#"{"claudeAiOauth":{"accessToken":""}}"#).is_none());
         assert!(Generation::read("not json").is_none());
+    }
+
+    #[test]
+    fn saved_file_wins_and_a_damaged_login_never_looks_absent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("fake.enc");
+        let missing = || Ok(None);
+        let keychain = || Ok(Some("stored".to_owned()));
+        assert_eq!(read_backup(&file, missing), Ok(None));
+        assert_eq!(read_backup(&file, keychain), Ok(Some("stored".into())));
+        assert_eq!(
+            read_backup(&file, || Err(())),
+            Err(BackupError::Unavailable)
+        );
+        for bytes in [b"  ".as_slice(), b"!!invalid!!", &[0xff], b"/w=="] {
+            std::fs::write(&file, bytes).unwrap();
+            assert_eq!(read_backup(&file, missing), Err(BackupError::Damaged));
+            assert_eq!(read_backup(&file, keychain), Ok(Some("stored".into())));
+        }
+        std::fs::write(&file, "bmV3").unwrap();
+        assert_eq!(
+            read_backup(&file, || panic!("file wins")),
+            Ok(Some("new".into()))
+        );
+        assert_eq!(
+            read_backup(tmp.path(), keychain),
+            Err(BackupError::Unavailable)
+        );
     }
 
     /// A one-year sign-in goes over whatever this calls ended, so a sign-in made in a chat must

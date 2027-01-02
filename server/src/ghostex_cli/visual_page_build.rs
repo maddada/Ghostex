@@ -338,6 +338,16 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
         header.push_str("</div>\n");
     }
     header.push_str("  </header>\n");
+    let option_style = if body.contains("gx-options") {
+        r#"<style>
+  /* Built by `ghostex visual build`: an option's numbers sit at the bottom of its card. */
+  .gx-options > section { display: flex; flex-direction: column; gap: 10px; }
+  .gx-options > section > .gx-stats { margin-top: auto; }
+  .gx-options > section > ul:not(.gx-pc) { margin: 0; padding-left: 18px; font-size: 13.5px; }
+</style>"#
+    } else {
+        ""
+    };
     Ok(format!(
         "<!doctype html>
 <html lang=\"en\">
@@ -347,12 +357,7 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
 <meta name=\"ghostex-page\" content=\"v2\">
 <meta name=\"generator\" content=\"ghostex visual build\">
 <title>{title}</title>
-<style>
-  /* Built by `ghostex visual build`: an option's numbers sit at the bottom of its card. */
-  .gx-options > section {{ display: flex; flex-direction: column; gap: 10px; }}
-  .gx-options > section > .gx-stats {{ margin-top: auto; }}
-  .gx-options > section > ul:not(.gx-pc) {{ margin: 0; padding-left: 18px; font-size: 13.5px; }}
-</style>
+{option_style}
 </head>
 <body>
 {container}

@@ -1417,7 +1417,7 @@ mod tests {
         let place = |effects: Vec<Effect>| {
             effects.into_iter().find_map(|effect| match effect {
                 Effect::Open(crate::effect::OpenTarget::Url { step, .. }) => {
-                    step.map(|step| (step.at, step.of))
+                    step.map(|step| (step.at, step.of, step.from_top))
                 }
                 _ => None,
             })
@@ -1425,10 +1425,10 @@ mod tests {
         search(&mut state, "shop");
         // Newest first: p78, p76, … p0.
         let opened = open_from_list(&mut state, &context, "p78");
-        assert_eq!(place(opened), Some((1, 40)));
+        assert_eq!(place(opened), Some((1, 40, false)));
         assert!(step_page(&mut state, &context, "p78", true).is_empty());
         let next = step_page(&mut state, &context, "p78", false);
-        assert_eq!(place(next), Some((2, 40)));
+        assert_eq!(place(next), Some((2, 40, true)));
         assert_eq!(
             project(&state, &context).last_opened.as_deref(),
             Some("p76")
@@ -1441,7 +1441,7 @@ mod tests {
         assert!(step_page(&mut state, &context, "p0", false).is_empty());
         // A page the searched list didn't show steps through all of them.
         let all = step_page(&mut state, &context, "p79", false);
-        assert_eq!(place(all), Some((2, 80)));
+        assert_eq!(place(all), Some((2, 80, true)));
         // Opened from anywhere else, a page has no place.
         assert_eq!(place(jump_to_id(&mut state, &context, "p1")), None);
     }

@@ -97,6 +97,9 @@ fn with_meta(hint: &str, meta: &str) -> String {
 ///
 /// CDXC:SessionChat 2026-10-28 DECISION:
 /// User: "show the new resources button between threads and ? pills in the bar and give resources a different icon". Resources is the first of these pills, ahead of Threads (since 2026-11-06 the Board pill goes before it, extras/document.rs); it opens the Chat Resources list (questions/open_questions/) and shows while the list has any row, with the row count.
+///
+/// CDXC:SessionChat 2027-01-02 DECISION:
+/// Workers shows just the people icon and one in-flight count. This replaces the separate inline status dots and counts for Workers only.
 pub fn chat_pills(
     resources: &OpenQuestions,
     threads: &Value,
@@ -129,7 +132,6 @@ pub fn chat_pills(
         });
     }
     if threads.is_object() {
-        // The count is what the menu lists first: the threads working or waiting on the user.
         let in_flight = count(threads, "inFlight");
         let meta = text(threads, "meta");
         pills.push(ChatPill {
@@ -156,28 +158,7 @@ pub fn chat_pills(
             aria_label: format!("Workers, {meta}"),
             hint: with_meta(WORKERS_HINT, &meta),
             meta,
-            dots: {
-                // Waiting threads are in flight and not working or paused on a usage limit:
-                // those needing an approval, and the rest waiting on an answer.
-                let rows = threads
-                    .get("rows")
-                    .and_then(Value::as_array)
-                    .map_or(&[][..], Vec::as_slice);
-                let approval = rows
-                    .iter()
-                    .filter(|row| row.get("needsApproval") == Some(&Value::Bool(true)))
-                    .count() as u64;
-                let paused = rows
-                    .iter()
-                    .filter(|row| text(row, "status") == "paused")
-                    .count() as u64;
-                let working = count(threads, "working");
-                let question = in_flight
-                    .saturating_sub(working)
-                    .saturating_sub(approval)
-                    .saturating_sub(paused);
-                pill_dots(working, approval, question)
-            },
+            dots: Vec::new(),
         });
     }
     if tasks.is_object() && !tasks_in_session_details {
@@ -461,8 +442,7 @@ mod tests {
         assert_eq!(pill.waiting, "");
     }
 
-    /// What waits on the user is one tone: an approval beats a question, and it stands beside a
-    /// running thread instead of replacing it (the renderers overlap the two corner dots).
+    /// Approval takes priority over a question in the menu, independently of running threads.
     #[test]
     fn threads_waiting_tone() {
         let both = json!({"inFlight": 3, "working": 1, "attention": true, "question": true});
@@ -569,11 +549,8 @@ mod tests {
         );
     }
 
-    /// Every pill flags inside itself, after its label: Workers counts its working threads
-    /// (amber), those needing an approval (red) and those waiting on an answer (pink); a pill with
-    /// nothing to flag has no dots.
     #[test]
-    fn pills_flag_with_inline_dots() {
+    fn workers_show_one_count_across_statuses() {
         let threads = json!({
             "inFlight": 4, "working": 2, "attention": true, "meta": "",
             "rows": [{"needsApproval": true}, {"working": true}, {"working": true}, {}],
@@ -587,15 +564,8 @@ mod tests {
             false,
         );
         let workers = pills.iter().find(|pill| pill.id == "threads").unwrap();
-        let dots: Vec<(&str, &str)> = workers
-            .dots
-            .iter()
-            .map(|dot| (dot.tone.as_str(), dot.count.as_str()))
-            .collect();
-        assert_eq!(
-            dots,
-            [("approval", "1"), ("question", "1"), ("working", "2")]
-        );
+        assert_eq!(workers.count, "4");
+        assert!(workers.dots.is_empty());
         let quiet = json!({"inFlight": 0, "working": 0, "meta": "", "rows": []});
         let pills = chat_pills(
             &OpenQuestions::default(),
@@ -605,7 +575,19 @@ mod tests {
             &Value::Null,
             false,
         );
+        assert!(pills[0].count.is_empty());
         assert!(pills[0].dots.is_empty());
+
+        // Other pills still show their counts in priority order.
+        let dots = super::pill_dots(2, 1, 1);
+        let counts: Vec<_> = dots
+            .iter()
+            .map(|dot| (dot.tone.as_str(), dot.count.as_str()))
+            .collect();
+        assert_eq!(
+            counts,
+            [("approval", "1"), ("question", "1"), ("working", "2")]
+        );
         assert!(super::pill_dots(0, 0, 0).is_empty());
     }
 }

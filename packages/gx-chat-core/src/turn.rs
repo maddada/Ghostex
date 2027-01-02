@@ -20,8 +20,14 @@ pub(crate) fn dispatch(
     mut event: Event,
     context: &ChatContext,
 ) -> Vec<Effect> {
-    if let Event::RpcSettled { outcome, .. } = &mut event {
-        note_answer(state, outcome, context);
+    if let Event::RpcSettled {
+        request_id,
+        outcome,
+    } = &mut event
+    {
+        if !crate::session::computer::from_holder(state, *request_id, outcome) {
+            note_answer(state, outcome, context);
+        }
     }
     // Index zero of the turn's clock reads is `now_ms` itself.
     state.core.clock_cursor = 1;

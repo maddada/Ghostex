@@ -26,9 +26,41 @@ use crate::domain::DomainRepository;
 /// The (i) tooltip beside every Compact first checkbox.
 pub(crate) const COMPACT_HINT: &str = "Compacting first is recommended: it saves a lot of usage when resuming a session, because the first turn after a break re-reads the whole conversation, and a compacted one is a fraction of the size.";
 
-/// The size at and above which a session is compacted before it carries on, in tokens.
-pub(crate) fn threshold() -> u64 {
-    crate::agents::claude_idle_compaction::ClaudeCompaction::read().min_tokens
+/// The sizes at and above which a session is compacted before it carries on, in tokens.
+#[derive(Clone, Copy)]
+pub(crate) struct Sizes {
+    shared: u64,
+    coordinator: Option<u64>,
+}
+
+impl Sizes {
+    pub(crate) fn read() -> Self {
+        use crate::agents::claude_idle_compaction::{coordinator_compact_tokens, ClaudeCompaction};
+        let settings = crate::session_lifecycle::read_sidebar_settings(
+            &crate::paths::get_gxserver_paths(None),
+        );
+        Self {
+            shared: ClaudeCompaction::from_settings(settings.as_ref()).min_tokens,
+            coordinator: coordinator_compact_tokens(settings.as_ref()),
+        }
+    }
+
+    /// The size for a session that does or does not go by the coordinators' size
+    /// (`follows_coordinator_size`); `None` when it is never compacted for its size.
+    pub(crate) fn of(self, follows_coordinator_size: bool) -> Option<u64> {
+        if follows_coordinator_size {
+            self.coordinator
+        } else {
+            Some(self.shared)
+        }
+    }
+}
+
+/// Whether a session of `tokens` is at or above its size.
+pub(crate) fn at_size(db: &rusqlite::Connection, session: &Value, tokens: u64) -> bool {
+    Sizes::read()
+        .of(crate::agents::claude_idle_compaction::follows_coordinator_size(db, session))
+        .is_some_and(|size| tokens >= size)
 }
 
 /// The command that compacts this session's agent, when Ghostex knows one.
@@ -87,7 +119,7 @@ pub(crate) fn context_tokens(repository: &DomainRepository<'_>, session: &Value)
 /// size, on an agent with a compact command.
 pub(crate) fn worth_compacting(repository: &DomainRepository<'_>, session: &Value) -> Option<u64> {
     compact_command(session)?;
-    context_tokens(repository, session).filter(|tokens| *tokens >= threshold())
+    context_tokens(repository, session).filter(|tokens| at_size(repository.db, session, *tokens))
 }
 
 /// "312K" for 312,400 tokens.
@@ -164,7 +196,7 @@ async fn send_text(
 /// threads under a coordinator so we lower token usage? (enabled by default)". When a coordinator's
 /// message reaches one of its own threads (`ghostex agents send`, a follow-up, a reopened done
 /// thread) and that worker has sat idle longer than its prompt cache lives, with a last known
-/// context at or above Compact chats above, on an agent with a compact command, Ghostex types the
+/// context at or above its size ([`Sizes`]), on an agent with a compact command, Ghostex types the
 /// compact command first and holds the coordinator's message in the worker's queue, which types it
 /// once the compaction's turn ends. The send's answer says so (`compactedFirst`), and the CLI
 /// prints it, so the coordinator does not take the wait for a lost message; the worker's chat shows

@@ -517,7 +517,7 @@ impl HyprlandSocket {
             .or_else(|| blocks.iter().find_map(|(scale, _, _)| *scale))
     }
 
-    fn request(&self, request: &str) -> Option<String> {
+    pub(crate) fn request(&self, request: &str) -> Option<String> {
         use std::io::{Read as _, Write as _};
         use std::time::Duration;
 

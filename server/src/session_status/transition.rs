@@ -48,6 +48,8 @@ fn is_post_tool_failure_event(event_name: Option<&str>) -> bool {
     compact == "posttoolusefailure"
 }
 
+/// CDXC:SessionChat 2027-01-02 DECISION:
+/// Keep the user's Stop through terminalExited. When the chat reopens, messages the dead host still held must come back queued and paused until the user sends or resumes them.
 pub(super) fn apply_agent_activity_transition(input: ActivityInput) -> ActivityState {
     let previous = input.previous.clone();
     let previous_activity = previous.activity.clone();
@@ -516,9 +518,6 @@ pub(super) fn apply_agent_activity_transition(input: ActivityInput) -> ActivityS
     next.last_title_change_at = title_transition.last_title_change_at;
     if let Some(until) = active_attention_suppressed_until {
         next.attention_suppressed_until = Some(until);
-    }
-    if input.event.as_deref() == Some("terminalExited") {
-        next.user_interrupted = None;
     }
     next.working_source = None;
     next.working_started_at = None;

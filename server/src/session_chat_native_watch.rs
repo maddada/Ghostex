@@ -55,6 +55,8 @@ struct WatchedSend {
     delivered: Option<String>,
     image_paths: Vec<String>,
     sent_at_ms: i64,
+    #[serde(default)]
+    pause_on_recovery: bool,
 }
 
 #[derive(Default)]
@@ -131,11 +133,27 @@ pub(crate) fn accepted(
         delivered: (delivered != text).then(|| delivered.to_string()),
         image_paths: image_paths.to_vec(),
         sent_at_ms,
+        pause_on_recovery: false,
     };
     change(state, |sends| {
         sends.push(send);
         if sends.len() > MAX_WATCHED {
             sends.remove(0);
+        }
+    });
+}
+
+/// The activity flag can be cleared by a new turn or wake before the old host's messages are settled.
+/// Remember Stop only on the messages already handed over, including across a server restart.
+pub(crate) fn pause_held(state: &AppState, project_id: &str, session_id: &str) {
+    if !holds(project_id, session_id) {
+        return;
+    }
+    change(state, |sends| {
+        for send in sends {
+            if send.project_id == project_id && send.session_id == session_id {
+                send.pause_on_recovery = true;
+            }
         }
     });
 }
@@ -172,12 +190,12 @@ fn change(state: &AppState, edit: impl FnOnce(&mut Vec<WatchedSend>)) {
     };
     edit(&mut sends);
     if let Ok(db) = open_gxserver_database(&state.paths) {
-        store(&db, &sends);
+        let _ = store(&db, &sends);
     }
 }
 
-fn store(db: &Connection, sends: &[WatchedSend]) {
-    let _ = db.execute(
+fn store(db: &Connection, sends: &[WatchedSend]) -> rusqlite::Result<usize> {
+    db.execute(
         "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
         rusqlite::params![
@@ -185,7 +203,7 @@ fn store(db: &Connection, sends: &[WatchedSend]) {
             serde_json::to_string(sends).unwrap_or_else(|_| "[]".to_string()),
             crate::domain::now_iso(),
         ],
-    );
+    )
 }
 
 fn stored(db: &Connection) -> Vec<WatchedSend> {
@@ -321,6 +339,7 @@ fn look(state: &AppState, sends: Vec<WatchedSend>, followed: &mut HashMap<String
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let mut agents: HashMap<(String, String), Agent> = HashMap::new();
+    let mut paused: HashMap<(String, String), Vec<WatchedSend>> = HashMap::new();
     for send in sends {
         let session = match repository.get_session(&send.project_id, &send.session_id) {
             Ok(Some(session)) => session,
@@ -349,16 +368,37 @@ fn look(state: &AppState, sends: Vec<WatchedSend>, followed: &mut HashMap<String
         {
             continue;
         }
+        if send.pause_on_recovery || user_stopped(&session) {
+            paused
+                .entry((send.project_id.clone(), send.session_id.clone()))
+                .or_default()
+                .push(send);
+            continue;
+        }
         let _one = deciding();
-        let still = watched()
-            .lock()
-            .is_ok_and(|sends| sends.iter().any(|kept| kept.id == send.id));
+        let still = watched().lock().is_ok_and(|sends| {
+            sends
+                .iter()
+                .any(|kept| kept.id == send.id && !kept.pause_on_recovery)
+        });
         if !still {
             // Put back into the queue meanwhile.
             continue;
         }
         change(state, |sends| sends.retain(|kept| kept.id != send.id));
         not_sent(state, &session, &send);
+    }
+    // A host that restarted just its child can give up the messages without another chat wake.
+    for ((project, session), sends) in paused {
+        let _one = deciding();
+        let restore = sends.iter().map(|send| (send, true)).collect::<Vec<_>>();
+        let result = restore_queue(state, &db, &sends, &restore);
+        drop(_one);
+        if result.is_ok() {
+            crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                state, &project, &session,
+            );
+        }
     }
 }
 
@@ -394,6 +434,7 @@ pub(crate) fn written_down(
         delivered: (delivered != text).then(|| delivered.to_string()),
         image_paths: images.to_vec(),
         sent_at_ms,
+        pause_on_recovery: false,
     };
     written(session, &send)
 }
@@ -426,7 +467,6 @@ pub(crate) fn put_back(
     had: impl Fn(&str) -> bool,
     stopped: impl FnOnce() -> bool,
 ) -> Result<bool, crate::domain::DomainStateError> {
-    use crate::session_chat_queue as queue;
     let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let (project_id, session_id) = (of("projectId"), of("sessionId"));
     let _one = deciding();
@@ -443,37 +483,88 @@ pub(crate) fn put_back(
     if !stopped() {
         return Ok(false);
     }
-    let waiting = queue::read_snapshot(db, project_id, session_id)?.queue;
-    let mut first = Vec::new();
+    let mut restore = Vec::new();
     for send in &sends {
-        let waits = waiting
-            .iter()
-            .any(|row| row.text == send.text && row.image_paths.len() == send.image_paths.len());
-        if waits || had(&send.text) {
+        if had(&send.text) {
             continue;
         }
-        let unknown = match written(session, send) {
+        match written(session, send) {
             Written::Yes => continue,
-            Written::No => false,
-            Written::Unknown => true,
-        };
-        let (text, images) = with_what_is_left(&send.text, &send.image_paths);
-        let paths = Some(&state.paths);
-        let put = queue::append_prompt(
-            paths, db, project_id, session_id, &text, false, &images, None, None,
-        )?;
-        if paused || unknown {
-            queue::set_prompt_paused(db, project_id, session_id, &put.id, true)?;
+            Written::No => restore.push((send, paused)),
+            Written::Unknown => restore.push((send, true)),
         }
-        first.push(put.id);
     }
-    if !first.is_empty() {
-        queue::reorder_queue(db, project_id, session_id, &first)?;
-    }
-    change(state, |kept| {
-        kept.retain(|kept| !sends.iter().any(|send| send.id == kept.id))
-    });
+    restore_queue(state, db, &sends, &restore)?;
     Ok(true)
+}
+
+/// Commit the handoff from the watch list to the queue in one transaction. The scheduler must
+/// never be able to claim a recovered row between its insertion and its pause.
+fn restore_queue(
+    state: &AppState,
+    db: &Connection,
+    sends: &[WatchedSend],
+    restore: &[(&WatchedSend, bool)],
+) -> Result<(), crate::domain::DomainStateError> {
+    use crate::session_chat_queue as queue;
+    let Some(first_send) = sends.first() else {
+        return Ok(());
+    };
+    let mut watched = watched().lock().unwrap_or_else(|error| error.into_inner());
+    let mut kept = watched.clone();
+    kept.retain(|kept| !sends.iter().any(|send| send.id == kept.id));
+    queue::with_write_tx(db, |db| {
+        let (project, session) = (&first_send.project_id, &first_send.session_id);
+        let mut waiting = queue::read_snapshot(db, project, session)?.queue;
+        let mut first = Vec::new();
+        for &(send, paused) in restore {
+            let Some(current) = watched.iter().find(|kept| kept.id == send.id) else {
+                continue;
+            };
+            let pause = paused || current.pause_on_recovery;
+            // Match each existing row at most once, even for repeated identical messages.
+            if let Some(index) = waiting.iter().position(|row| {
+                row.text == send.text && row.image_paths.len() == send.image_paths.len()
+            }) {
+                let row = waiting.remove(index);
+                if pause && row.state == queue::SESSION_CHAT_QUEUE_STATE_SENDING {
+                    // Its receipt can still retire the row. Keep watching until that settles.
+                    let mut pending = current.clone();
+                    pending.pause_on_recovery = true;
+                    kept.push(pending);
+                } else if pause
+                    && row.state == queue::SESSION_CHAT_QUEUE_STATE_QUEUED
+                    && !row.paused
+                {
+                    queue::set_prompt_paused(db, project, session, &row.id, true)?;
+                }
+                continue;
+            }
+            let (text, images) = with_what_is_left(&send.text, &send.image_paths);
+            let put = queue::append_prompt(
+                Some(&state.paths),
+                db,
+                project,
+                session,
+                &text,
+                false,
+                &images,
+                None,
+                None,
+            )?;
+            if pause {
+                queue::set_prompt_paused(db, project, session, &put.id, true)?;
+            }
+            first.push(put.id);
+        }
+        if !first.is_empty() {
+            queue::reorder_queue(db, project, session, &first)?;
+        }
+        store(db, &kept).map_err(crate::domain::sql_error)?;
+        Ok(())
+    })?;
+    *watched = kept;
+    Ok(())
 }
 
 /// BLOCKING. The one door to [`host_died`] for every way a chat is started again: both callers of the
@@ -554,21 +645,17 @@ pub(crate) fn host_died(state: &AppState, session: &Value) {
     }
 }
 
+fn user_stopped(session: &Value) -> bool {
+    session.pointer("/runtimeSettings/agentActivity/userInterrupted") == Some(&Value::Bool(true))
+}
+
 /// Answers whether the messages are decided: back in the queue, or in the transcript after all.
 fn bring_back(state: &AppState, session: &Value, gone: impl FnOnce() -> bool) -> bool {
-    let stopped = session.pointer("/runtimeSettings/agentActivity/userInterrupted");
     let put = open_gxserver_database(&state.paths)
         .map_err(|error| error.to_string())
         .and_then(|db| {
-            put_back(
-                state,
-                &db,
-                session,
-                stopped == Some(&Value::Bool(true)),
-                |_| false,
-                gone,
-            )
-            .map_err(|error| error.message)
+            put_back(state, &db, session, user_stopped(session), |_| false, gone)
+                .map_err(|error| error.message)
         });
     put.unwrap_or_else(|error| {
         eprintln!("[session-chat] messages of a dead host stay followed: {error}");

@@ -153,7 +153,7 @@ impl GhostexGpuiApp {
 
     /// Whether a chat or terminal open in this strip says what the strip is about: one brought here
     /// from another project's strip doesn't.
-    fn islands_counts_for(&self, session: &SessionKey, lane: &Lane) -> bool {
+    pub(super) fn islands_counts_for(&self, session: &SessionKey, lane: &Lane) -> bool {
         let strip = self.islands.lanes.flow(lane.id);
         strip.is_none_or(|strip| self.gx_store_flow_works_for(session, strip))
     }

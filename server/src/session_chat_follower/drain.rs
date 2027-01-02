@@ -9,6 +9,22 @@ pub(crate) struct FollowerFileState {
     /// Last leaf entry id of a Pi / Command Code append-only tree, so linear appends read only
     /// newly appended bytes instead of re-parsing the whole file from byte 0.
     pi_leaf_id: Option<String>,
+    /// The system says when the file grows (`grew`).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    watch: FollowedWatch,
+}
+
+/// How often at most a growing file is read before its full round is due.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const GREW_EVERY: Duration = Duration::from_millis(100);
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[derive(Default)]
+struct FollowedWatch {
+    /// The file it was started for; one put in its place gets a watch of its own.
+    identity: Option<String>,
+    watch: Option<crate::platform::file_watch::FileWatch>,
+    rests_until: Option<tokio::time::Instant>,
 }
 
 impl FollowerFileState {
@@ -19,7 +35,59 @@ impl FollowerFileState {
             watched_boundary: String::new(),
             watched_omp_sidecar_len: 0,
             pi_leaf_id: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            watch: FollowedWatch::default(),
         }
+    }
+
+    /// Has the system tell when the file just read is written to.
+    ///
+    /// CDXC:SessionChat 2026-12-31 WHY:
+    /// The follower looks at the file once a second, so every line an agent wrote reached an open
+    /// chat half a second late on average and up to a second late, on the computer as on the phone.
+    /// The look stays, for wherever nothing is told: Windows, network shares, and the agents whose
+    /// file Ghostex writes itself while it looks at theirs.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn watch(&mut self, file_path: &Path, agent: SessionChatTranscriptAgent) {
+        let writes_it_itself = matches!(
+            agent,
+            SessionChatTranscriptAgent::Acp
+                | SessionChatTranscriptAgent::Claude
+                | SessionChatTranscriptAgent::Codex
+                | SessionChatTranscriptAgent::CommandCode
+                | SessionChatTranscriptAgent::Copilot
+                | SessionChatTranscriptAgent::Grok
+                | SessionChatTranscriptAgent::Muse
+                | SessionChatTranscriptAgent::Pi
+        );
+        let identity = self.watched_version.as_ref().map(|file| &file.identity);
+        if !writes_it_itself || identity.is_none() || self.watch.identity.as_ref() == identity {
+            return;
+        }
+        self.watch.identity = identity.cloned();
+        self.watch.watch = crate::platform::file_watch::FileWatch::start(file_path);
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) fn watch(&mut self, _file_path: &Path, _agent: SessionChatTranscriptAgent) {}
+
+    /// Resolves when the file was written to since the last time, at most every `GREW_EVERY`.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) async fn grew(&mut self) {
+        let Some(watch) = &self.watch.watch else {
+            return std::future::pending().await;
+        };
+        // First the rest, then the word: a word that comes meanwhile waits in the watch.
+        if let Some(until) = self.watch.rests_until {
+            tokio::time::sleep_until(until).await;
+        }
+        watch.changed().await;
+        self.watch.rests_until = Some(tokio::time::Instant::now() + GREW_EVERY);
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) async fn grew(&mut self) {
+        std::future::pending().await
     }
 }
 

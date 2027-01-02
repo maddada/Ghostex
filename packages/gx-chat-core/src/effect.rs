@@ -194,6 +194,9 @@ pub struct StorageWrite {
 pub struct PageStep {
     pub at: u32,
     pub of: u32,
+    /// Previous or Next brought it, so it shows from its very top instead of where it was left.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_top: bool,
 }
 
 /// What [`Effect::Open`] should open.

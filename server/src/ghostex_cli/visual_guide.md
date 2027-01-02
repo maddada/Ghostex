@@ -35,9 +35,13 @@ HTML) means a Live page, "ask me in a gx form" a Ghostex form, "show it as
 gx visuals" a ```visual block.
 
 - Prefer Ghostex visuals for charts, tables, stats and text layouts.
-- One question with two to four short choices is a card with buttons
-  (`ghostex needs-you add`), not a page: `ghostex show` turns such a page into
-  that card by itself, with a link to its pictures.
+- For one bare question with two to four short choices, use buttons
+  (`ghostex needs-you add`). `ghostex show` can turn that question and a short
+  summary under the title into buttons automatically. Pictures, drawings,
+  explanations of choices (even a short `what` or `<small>`) or extra text
+  keep the question on the Live page. Never split it into a page and a
+  separate `needs-you add` or `item ask` card. If the pictures are already
+  on a page, add the question there with `ghostex show --replaces <page-id> <page.json>`.
 - Ask questions in a Ghostex form: the chat shows a ```questions block as a
   form.
 - Use a Live page only for what a block cannot express: UI mockups, small
