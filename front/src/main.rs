@@ -17,7 +17,8 @@ fn broker() -> ! {
     loop {
         std::thread::sleep(std::time::Duration::from_millis(50));
         if let Ok(file) = std::fs::read_to_string(GO) && !file.trim().is_empty() && std::fs::remove_file(GO).is_ok() {
-            let _ = std::process::Command::new(r"C:\harness\release\ghostex.exe").args(["prompt-editor", file.trim()]).creation_flags(0x0800_0000).spawn();
+            let editor = if file.contains("classic") { "charmap.exe" } else { "notepad.exe" };
+            let _ = std::process::Command::new(r"C:\harness\release\ghostex.exe").args(["prompt-editor", file.trim()]).env("EDITOR_CMD", editor).creation_flags(0x0800_0000).spawn();
         }
     }
 }

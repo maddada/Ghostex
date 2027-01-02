@@ -60,17 +60,20 @@ function Case($n,$key,$want,$twice,$text){ $f="$D\rye-$n.md"; Set-Content -Liter
   if(-not (HostFront)){ Say "NOT TRIED $n, in front: $(Front)"; return }
   "      open before: " + ((Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' }) -join ' ; ')
   [Windows.Forms.SendKeys]::SendWait($key); if($twice){ Start-Sleep -Milliseconds 500; [Windows.Forms.SendKeys]::SendWait($key) }; Start-Sleep 8; $now=Front
-  $is=if($now -like "*|Notepad|*rye-$n*WindowsApps*"){ 'notepad' } elseif($now -like '*|RyeHost|*'){ 'host' } else { 'other' }
+  $is=if($now -like "*|Notepad|*rye-$n*WindowsApps*"){ 'notepad' } elseif($now -like '*|RyeHost|*'){ 'host' } elseif($now -like '*\charmap.exe'){ 'charmap' } else { 'other' }
   Say "$(if($is -eq $want){'PASS'}else{'FAIL'})  $text"; "      in front: $now"; "      log: " + ((Get-Content "$D\front.log" -ErrorAction SilentlyContinue | Select-Object -Skip $before) -join ' ; ')
   Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' } | ForEach-Object { "      window: $_" }
   $script:n++; $b=New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$D\$script:n-$n.png") }
 Say (Get-Content "$D\lock.txt")
 function NoNotepad { Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
-Case 'none' '^g' 'notepad' $false 'no Notepad open: it comes in front'
-Case 'open' '^g' 'notepad' $false 'Notepad already open behind the app: the new file comes in front'
-Case 'again' '^g' 'notepad' $false 'the same once more, with two files open'
-if(Wins){ [void][W]::ShowWindow((Main),6) }; Start-Sleep 1; Case 'small' '^g' 'notepad' $false 'Notepad already open but minimized: it comes in front'
-Case 'control-open' '^n' 'host' $false 'CONTROL, without the code, Notepad already open: it stays behind'
-NoNotepad; Case 'twice' '^g' 'notepad' $true 'Ctrl+G twice, no Notepad open: it comes in front'
-NoNotepad; Case 'control-none' '^n' 'host' $false 'CONTROL, without the code, no Notepad open: it stays behind'
+function NoCharmap { Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+foreach($r in 1,2){ Say "== round $r"
+Case "classic-n$r" '^n' 'host' $false 'ordinary program (Character Map) WITHOUT the code: it stays behind'; "      runs: $(@(Get-Process charmap -ErrorAction SilentlyContinue).Count)"; NoCharmap
+Case "classic-g$r" '^g' 'charmap' $false 'ordinary program WITH the code: it comes in front'; NoCharmap
+Case "none$r" '^g' 'notepad' $false 'newer Notepad, none open: it comes in front'
+Case "open$r" '^g' 'notepad' $false 'newer Notepad, already open behind the app: the new file comes in front'
+if(Wins){ [void][W]::ShowWindow((Main),6) }; Start-Sleep 1; Case "small$r" '^g' 'notepad' $false 'newer Notepad, open but minimized: it comes in front'
+NoNotepad; Case "twice$r" '^g' 'notepad' $true 'newer Notepad, Ctrl+G twice, none open: it comes in front'
+Case "self-open$r" '^n' 'notepad' $false 'newer Notepad WITHOUT the code, already open: it comes in front by itself'
+NoNotepad; Case "self-none$r" '^n' 'notepad' $false 'newer Notepad WITHOUT the code, none open: it comes in front by itself'; NoNotepad }
 NoNotepad; Stop-Process -Id $broker.Id,$hostp.Id -Force -ErrorAction SilentlyContinue
