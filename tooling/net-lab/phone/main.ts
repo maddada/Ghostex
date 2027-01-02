@@ -359,10 +359,21 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   /** The chat's screen closes, and the phone is gone for the computer. */
   leave() {
-    open!.release();
+    const { host, release } = open!;
     open = null;
-    hangUp();
-    say('chat.left');
+    release();
+    // Why a chat is still held that nobody shows any more (`closeOnceSettled` in the app's host.ts).
+    const held = () => ({
+      disposed: host.disposed === true,
+      uploading: host.uploading(),
+      holdingMessage: host.holdingMessage(),
+      finishing: host.finishing(),
+    });
+    bun.setTimeout(() => {
+      say('chat.left', held());
+      hangUp();
+    }, 300);
+    for (const ms of [6000, 30_000, 60_000]) bun.setTimeout(() => say('chat.stillHeld', { ms, ...held() }), ms);
   },
   /** What somebody has typed so far; the app saves it as a draft. */
   type({ text }: { text: string }) {
