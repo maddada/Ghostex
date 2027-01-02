@@ -110,7 +110,7 @@ pub(super) fn ready(home: &Path, account: &SavedAccount) -> Result<(), String> {
         Provider::Grok => return Err(GROK_SHARES.to_string()),
     }
     let slot = ClaudeSlot::read(home, &account.selector)?;
-    if slot.names_default_login(home) {
+    if super::session_identity::is_shared_claude_login(home, &slot) {
         return Err(MAIN_LOGIN.to_string());
     }
     let store = files::store(&data_dir(), &account.id);
@@ -122,7 +122,11 @@ pub(super) fn ready(home: &Path, account: &SavedAccount) -> Result<(), String> {
 /// Every added Grok account's `sessions` is a link to the computer's own `~/.grok/sessions`.
 const GROK_SHARES: &str = "Grok Build accounts on a computer always share their chats";
 
-const MAIN_LOGIN: &str = "it is this computer's main login now, whose chats every account shares. Make another account the main login, or turn off Keep its chats apart in Settings > Accounts";
+pub(crate) const MAIN_LOGIN: &str = "it is this computer's main login now, whose chats every account shares. Make another account the main login, or turn off Keep its chats apart in Settings > Accounts";
+
+pub(crate) fn private_launch_refused(text: &str) -> bool {
+    text.contains("is the active default login") && text.contains("would run plain claude")
+}
 
 /// Before `session` starts: its account's history is its own, and a conversation from before that
 /// is in it.
@@ -397,7 +401,19 @@ fn corrected(
         return Ok(session);
     };
     let fits = launch::history_flag(account.keep_apart);
-    if started_with.iter().all(|flag| *flag == fits) {
+    let require_session = account.provider == Provider::Claude && account.keep_apart;
+    let commands_match = ["agentCommand", "accountCommand"]
+        .iter()
+        .filter_map(|key| runtime[*key].as_str())
+        .all(|command| {
+            let mut flags = command.split_whitespace().take_while(|word| *word != "--");
+            let private = flags.clone().any(|word| word == launch::OWN_HISTORY);
+            !private || flags.any(|word| word == launch::REQUIRE_SESSION) == require_session
+        });
+    if commands_match
+        && started_with.iter().all(|flag| *flag == fits)
+        && (!require_session || started_with.contains(&launch::OWN_HISTORY))
+    {
         return Ok(session);
     }
     let command = match launch::command(home, account) {
@@ -727,9 +743,10 @@ fn check(home: &Path, account: &SavedAccount) -> Result<(), DomainStateError> {
     let executable = helpers::executable(home, helper)
         .ok_or_else(|| refused(format!("Install {tool} in Settings > Accounts first.")))?;
     let main = match account.provider {
-        Provider::Claude => ClaudeSlot::read(home, &account.selector)
-            .map_err(refused)?
-            .names_default_login(home),
+        Provider::Claude => super::session_identity::is_shared_claude_login(
+            home,
+            &ClaudeSlot::read(home, &account.selector).map_err(refused)?,
+        ),
         Provider::Codex => is_main_codex_login(home, account),
         Provider::Grok => false,
     };
@@ -738,8 +755,12 @@ fn check(home: &Path, account: &SavedAccount) -> Result<(), DomainStateError> {
     }
     let mut help = crate::platform::process::background_command(executable);
     help.args(["run", "--help"]).env("COLUMNS", "200");
-    let knows = crate::managed_tools::run::output_within(help, Duration::from_secs(20))
-        .is_ok_and(|out| out.stdout.contains(launch::OWN_HISTORY));
+    let knows =
+        crate::managed_tools::run::output_within(help, Duration::from_secs(20)).is_ok_and(|out| {
+            out.stdout.contains(launch::OWN_HISTORY)
+                && (account.provider != Provider::Claude
+                    || out.stdout.contains(launch::REQUIRE_SESSION))
+        });
     if !knows {
         return Err(refused(format!(
             "{tool} on this computer is too old to keep an account's chats apart. Update it in Settings > Accounts, then try again."

@@ -304,9 +304,9 @@ pub fn agent_command_widens_reach(
     let allowed = match program {
         "claude" => claude_flags_allowed(after_program, conversation),
         "codex" => codex_words_allowed(after_program, conversation),
-        "cswap" => after_account_wrapper(after_program)
+        "cswap" => after_account_wrapper(after_program, true)
             .is_some_and(|list| claude_flags_allowed(list, conversation)),
-        "xswap" => after_account_wrapper(after_program)
+        "xswap" => after_account_wrapper(after_program, false)
             .is_some_and(|list| codex_words_allowed(list, conversation)),
         "kiro-cli" => kiro_words_allowed(after_program, conversation),
         "openclaude" => openclaude_flags_allowed(after_program, conversation),
@@ -508,10 +508,10 @@ fn codex_words_allowed(words: &[&str], conversation: bool) -> bool {
     true
 }
 
-/// The words after `cswap` or `xswap` when they are `run <account> [--share-history|--no-share-history] --`, from
+/// The words after `cswap` or `xswap` when they are `run <account> [--share-history|--no-share-history [--require-session]] --`, from
 /// the word after `--` on: the CLI's own words, with no CLI name in front, which is how Ghostex
 /// writes an account's command (accounts/launch.rs `command`). `None` for any other shape.
-fn after_account_wrapper<'a, 'b>(words: &'a [&'b str]) -> Option<&'a [&'b str]> {
+fn after_account_wrapper<'a, 'b>(words: &'a [&'b str], claude: bool) -> Option<&'a [&'b str]> {
     let mut at = 0;
     if words.get(at) != Some(&"run") {
         return None;
@@ -525,6 +525,12 @@ fn after_account_wrapper<'a, 'b>(words: &'a [&'b str]) -> Option<&'a [&'b str]> 
         words.get(at),
         Some(&("--share-history" | "--no-share-history"))
     ) {
+        at += 1;
+    }
+    if claude
+        && words.get(at - 1) == Some(&"--no-share-history")
+        && words.get(at) == Some(&"--require-session")
+    {
         at += 1;
     }
     if words.get(at) != Some(&"--") {

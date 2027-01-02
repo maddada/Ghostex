@@ -194,6 +194,10 @@ impl GxserverEndpoint {
             "status": activity,
             "timestamp": now_ms(),
         });
+        if event_name == "SessionStart" {
+            // This reports activity only. Native Claude requests context through its own hook.
+            params[crate::agents::activity::ACCEPTS_ADDITIONAL_CONTEXT] = json!(false);
+        }
         if event_name == "StopFailure" {
             if let Some(code) = stop_error.filter(|s| !s.trim().is_empty()) {
                 params["stopError"] = json!(code);

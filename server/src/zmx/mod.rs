@@ -90,7 +90,7 @@ pub use scripts::zmx_provider_prompt_editor_setup_shell_command;
 pub(crate) use scripts::*;
 pub(crate) use session_glue::*;
 pub(crate) use shell_prompt::{
-    zmx_session_is_at_prompt, zmx_session_takes_command, TERMINAL_BUSY_CODE,
+    zmx_session_is_at_prompt, zmx_session_is_idle, zmx_session_takes_command, TERMINAL_BUSY_CODE,
 };
 #[cfg(unix)]
 pub(crate) use stranded_daemons::{end_stranded_zmx_session_daemons, on_present_volume};

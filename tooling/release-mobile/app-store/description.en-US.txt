@@ -1,35 +1,20 @@
-Ghostex puts the coding agents running on your computer in your pocket. Watch them work, answer their questions, approve their next step and start new work, wherever you are.
+Start a coding task at your desk and pick it up on your iPhone or iPad. Ghostex lets you follow AI coding agents running on your computer, review their changes and tell them what to do next.
 
-This app is the companion to Ghostex, the free desktop workspace for command-line coding agents such as Claude Code, Codex, OpenCode and Grok Build. It connects to Ghostex on your own Mac, Windows or Linux computer, so install Ghostex there first: ghostex.dev.
+See what needs you
+Open your Inbox to find questions and approval requests across projects. Read the proposed command before you allow or deny it. When an agent offers design options, compare them on a Live page and tap your choice.
 
-WATCH AND REPLY TO SESSIONS
-• Every agent session on every connected computer, grouped by project, with live status: working, done, or waiting for you.
-• A chat view of each conversation built for the phone: messages, tool calls, edited files and plans, easy to follow.
-• Answer an agent's questions and approve its next step right in the chat.
-• Send follow-ups, dictate, and attach photos, screenshots and files.
-• Search the open and closed sessions on all your computers.
+Follow a project from one chat
+Give a Ghostex coordinator a goal and follow the work it assigns to other agents. See which tasks are underway, which are blocked and which are ready to review. Open any thread to read the conversation, check the files an agent edited or send a follow-up.
 
-OPEN A REAL TERMINAL
-• Attach to any session's terminal, drawn by the Ghostty terminal engine.
-• Extra keys for Esc, Ctrl, Tab, arrows and more, laid out for a phone.
-• Pinch to zoom, select and copy, and paste safely. External keyboards work too.
+Show the agent what you mean
+Attach a screenshot of a layout problem, send a file or dictate a reply. When the fix is ready, open Web Preview to try the site running on your computer. You can also browse project files and review changes one file at a time.
 
-START NEW WORK
-• Start new agent sessions, add projects and clone repositories without walking back to your desk.
-• Find any prompt you sent before and send it again.
+Work across computers
+Switch between projects on different computers, search past chats or start a new session. Open a terminal with Esc, Ctrl, Tab and arrow keys above the keyboard. Pinch to adjust the text size.
 
-SEE WHAT YOUR AGENTS BUILT
-• Web Preview opens the dev servers running on your computer, such as localhost:3000, right on the phone.
-• Read your project's Markdown and HTML docs, plans and notes.
+Get connected
+Ghostex is a free, open-source companion to the Ghostex desktop app. To work on your own projects, install Ghostex from ghostex.dev on a Mac, Windows or Linux computer and set up a coding agent such as Claude Code, Codex or OpenCode. Your agent may require a separate account. Leave the computer on and connected while you work remotely.
 
-CONNECT IN ABOUT A MINUTE
-• Easy Connect: open Mobile & Remote in Ghostex on your computer and scan the code it shows. Nothing else to install.
-• Or connect with Tailscale or SSH using an address, username and password.
-• Add several computers: work, home, a build server.
+On your computer, open the Ghostex menu and choose Connect a Phone. Tap Scan the code in the app, then compare the PINs on both screens before approving the connection. You can also connect with Tailscale or SSH.
 
-PRIVATE BY DESIGN
-• No account to create.
-• Your code and conversations travel encrypted between your phone and your own computer. The agents run there, under your own accounts.
-• Your code, prompts and conversations are never sent to us.
-
-Ghostex is open source. Questions, ideas and bug reports are welcome on GitHub and Discord, linked from ghostex.dev.
+Want to explore first? Choose “Try demo experience” on the welcome screen to browse sample chats without connecting a computer.
