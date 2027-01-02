@@ -283,6 +283,12 @@ impl ControlPanel {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // A model picker, a box or a list that closes takes the keyboard with it: the panel takes
+        // it back, so Escape still closes the panel (as in Settings, settings_modal/shell.rs).
+        cx.on_focus_lost(window, |this: &mut Self, window, cx| {
+            window.focus(&this.focus, cx);
+        })
+        .detach();
         let on = PickerHost::Window(remote.clone());
         let kinds = cx.new(|cx| WorkKinds::new(on, true, cx));
         cx.observe(&kinds, |_, _, cx| cx.notify()).detach();
@@ -478,6 +484,15 @@ impl ControlPanel {
     }
     fn fresh(&self) -> bool {
         self.ids["sessionId"] == ""
+    }
+    /// The rules or the notes of all the project's coordinators that one that isn't started yet
+    /// begins with. They are shown there and changed in a coordinator that runs.
+    fn given(&self, list: &str) -> &[Value] {
+        if self.fresh() && list.starts_with("shared") {
+            rows(&self.data["projectShared"][list])
+        } else {
+            &[]
+        }
     }
     /// Whether its computer has a Ghostex from before changes counted at once: it lists only the
     /// switches, and takes nothing from the user while a suggestion waits.

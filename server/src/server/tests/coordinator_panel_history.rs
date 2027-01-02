@@ -317,3 +317,36 @@ async fn a_goal_changed_outside_the_panel_is_listed_too() {
         .expect("undo");
     assert_eq!(panel.read().await["draft"]["goal"], "");
 }
+
+/// A coordinator that isn't started yet begins with the rules and notes of all the project's
+/// coordinators: its panel gets them beside the draft, so that its start never writes them back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_coordinator_sees_what_the_project_gives_it_outside_its_draft() {
+    let panel = Panel::new();
+    panel
+        .save(
+            |draft| {
+                draft["sharedMemory"] = json!(["Deploys go out on Tuesdays"]);
+                draft["sharedStandingRules"] = json!([
+                    {"id": "", "when": "always", "text": "Check phone width", "confirmed": true}
+                ]);
+                draft["memory"] = json!(["Only this one knows"]);
+            },
+            json!({}),
+        )
+        .await
+        .expect("shared rule and note");
+    let view = panel
+        .call(&panel.user(), "read", json!({"sessionId": ""}))
+        .await
+        .expect("a new coordinator's panel");
+    let given = &view["projectShared"];
+    assert_eq!(given["sharedMemory"], json!(["Deploys go out on Tuesdays"]));
+    assert_eq!(
+        given["sharedStandingRules"][0]["text"],
+        json!("Check phone width")
+    );
+    assert!(!view["draft"]["sharedMemory"].is_array(), "{view}");
+    assert!(!view["draft"]["sharedStandingRules"].is_array(), "{view}");
+    assert!(panel.read().await.get("projectShared").is_none());
+}

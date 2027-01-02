@@ -1526,7 +1526,17 @@ pub(crate) fn handle(
             "changes": direct::changes_view(db, &k, &current.config)?,
             "history": history::view(db, &k, &current)?,
         });
-        if !k.1.is_empty() {
+        if k.1.is_empty() {
+            // Beside the draft and not in it: a new coordinator starts with these, and its start
+            // must not write the project's lists back as they were when its panel was opened.
+            response["projectShared"] = json!({
+                "sharedStandingRules": super::project_shared::active_shared_standing_rules(db, &k.0),
+                "sharedMemory": super::project_shared::read_shared_memory(db, &k.0)
+                    .into_iter()
+                    .map(|note| note.text)
+                    .collect::<Vec<_>>(),
+            });
+        } else {
             response["stamp"] = json!(direct::stamp(&current, &row, &waiting, &defaults, db, &k)?);
         }
         if own {

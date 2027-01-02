@@ -928,7 +928,7 @@ impl ControlPanel {
                 None => ghostex_i18n::tr("As in Settings").to_string(),
             }
         });
-        let count = |list: &str| rows(&self.draft[list]).len();
+        let count = |list: &str| rows(&self.draft[list]).len() + self.given(list).len();
         let own = count("standingRules") + count("memory");
         let all = count("sharedStandingRules") + count("sharedMemory");
         let memory = match (own, all) {
@@ -1270,10 +1270,12 @@ impl ControlPanel {
             }
             // What it heard in the chat and the user hasn't kept yet comes first.
             all.sort_by_key(|(_, _, row)| row["confirmed"] != false);
-            let mut list: Vec<AnyElement> = all
-                .into_iter()
-                .map(|(list, at, row)| self.memory_row(list, at, Some(row), w, cx))
-                .collect();
+            let given = self.given(other_list(own));
+            let mut list: Vec<AnyElement> = given.iter().map(|row| self.given_row(row)).collect();
+            list.extend(
+                all.into_iter()
+                    .map(|(list, at, row)| self.memory_row(list, at, Some(row), w, cx)),
+            );
             let writing = self
                 .edit
                 .as_ref()
@@ -1289,6 +1291,63 @@ impl ControlPanel {
             );
         }
         page
+    }
+    /// A rule or note of all the project's coordinators, in the panel of a new one (`given`).
+    fn given_row(&self, row: &Value) -> AnyElement {
+        let when = row["when"].as_str().map(|when| {
+            let (_, label) = TIMES
+                .iter()
+                .find(|(time, _)| *time == when)
+                .unwrap_or(&TIMES[0]);
+            div()
+                .w(px(WHEN_WIDTH))
+                .flex_shrink_0()
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .text_color(hsla(self.p.muted))
+                .child(tr_text(*label))
+        });
+        let said = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .child(masked_string(words_of(row))),
+            )
+            .child(self.for_all_line());
+        let line = h_flex()
+            .w_full()
+            .min_h(px(44.))
+            .px(px(fields::ROW_PADDING_X))
+            .py(px(11.))
+            .gap(px(12.))
+            .items_start();
+        if self.stacked && when.is_some() {
+            line.child(v_flex().flex_1().min_w_0().children(when).child(said))
+        } else {
+            line.children(when).child(said)
+        }
+        .into_any_element()
+    }
+    /// Says under a rule or note that all the project's coordinators have it.
+    fn for_all_line(&self) -> Div {
+        h_flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(hsla(self.p.muted))
+            .child(fields::settings_icon(
+                "modals/settings/users.svg",
+                13.,
+                self.p.muted,
+            ))
+            .child(self.all_coordinators())
     }
     fn add_to_memory(
         &self,
@@ -1368,15 +1427,7 @@ impl ControlPanel {
             said = said.child(small(div()).child(tr_text("It heard this in the chat. Keep it?")));
         }
         if for_all {
-            said = said.child(
-                small(h_flex().items_center().gap(px(6.)))
-                    .child(fields::settings_icon(
-                        "modals/settings/users.svg",
-                        13.,
-                        p.muted,
-                    ))
-                    .child(self.all_coordinators()),
-            );
+            said = said.child(self.for_all_line());
         }
         let mut line = h_flex()
             .group(group.clone())
