@@ -288,18 +288,34 @@ mod tests {
 
     #[test]
     fn a_store_on_disk_is_loaded_on_the_first_link() {
-        let temp = tempfile::tempdir().unwrap();
-        let folder = plain_windows_path(fs::canonicalize(temp.path()).unwrap());
-        let store = store_path();
-        fs::create_dir_all(store.parent().unwrap()).unwrap();
-        let token = "b".repeat(32);
-        let grants = Grants::from([(token.clone(), Grant::Folder(folder.clone()))]);
-        fs::write(&store, serde_json::to_vec(&grants).unwrap()).unwrap();
-        assert!(matches!(
-            grant_for_token(&token),
-            Some(Grant::Folder(path)) if path == folder
-        ));
-        let _ = fs::remove_file(&store);
+        if std::env::var_os("G44_LINK_LOAD_CHILD").is_some() {
+            let temp = tempfile::tempdir().unwrap();
+            let folder = plain_windows_path(fs::canonicalize(temp.path()).unwrap());
+            let store = store_path();
+            fs::create_dir_all(store.parent().unwrap()).unwrap();
+            let token = "b".repeat(32);
+            let grants = Grants::from([(token.clone(), Grant::Folder(folder.clone()))]);
+            fs::write(&store, serde_json::to_vec(&grants).unwrap()).unwrap();
+            assert!(matches!(
+                grant_for_token(&token),
+                Some(Grant::Folder(path)) if path == folder
+            ));
+            let _ = fs::remove_file(&store);
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "file_links::registry::tests::a_store_on_disk_is_loaded_on_the_first_link",
+            ])
+            .env("G44_LINK_LOAD_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[cfg(unix)]
