@@ -634,11 +634,55 @@ produces no event traffic at all.
 pub(crate) fn spawn_session_git_status_refresh_task(
     state: &Arc<AppState>,
 ) -> tokio::task::JoinHandle<()> {
+    // Work mode reads the branch Git just published. Session links then reuse work mode's
+    // caches. If either is slow, keep one more pass pending without making Git or bots wait.
+    let (git_done, mut git_passes) = tokio::sync::mpsc::channel::<()>(1);
+    let forge_state = state.clone();
+    let mut forge_shutdown = state.shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = forge_shutdown.recv() => break,
+                pass = git_passes.recv() => if pass.is_none() { break },
+            }
+            let pass_state = forge_state.clone();
+            let pass_result = tokio::task::spawn_blocking(move || {
+                if let Err(error) = super::work_mode_sync::run_work_mode_refresh_once(&pass_state) {
+                    super::work_mode_sync::log_work_mode_refresh_failure(
+                        &pass_state,
+                        &error.message,
+                    );
+                }
+                if let Err(error) =
+                    super::session_links_sync::run_session_links_refresh_once(&pass_state)
+                {
+                    super::session_links_sync::log_session_links_refresh_failure(
+                        &pass_state,
+                        &error.message,
+                    );
+                }
+            })
+            .await;
+            if pass_result.is_err() {
+                super::work_mode_sync::log_work_mode_refresh_failure(
+                    &forge_state,
+                    "refresh task join failed",
+                );
+            }
+            tokio::select! {
+                _ = forge_shutdown.recv() => break,
+                _ = tokio::time::sleep(SESSION_GIT_STATUS_REFRESH_INTERVAL) => {}
+            }
+        }
+    });
+
     let refresh_state = state.clone();
     let mut shutdown_rx = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         loop {
             let pass_state = refresh_state.clone();
+            let git_done = git_done.clone();
             let pass_result = tokio::task::spawn_blocking(move || {
                 /*
                 CDXC:StateSync 2026-07-29:
@@ -655,22 +699,7 @@ pub(crate) fn spawn_session_git_status_refresh_task(
                 {
                     log_session_git_status_refresh_failure(&pass_state, &error.message);
                 }
-                // Work mode's Linear and `gh` status rides right after the git pass, which it reads.
-                if let Err(error) = super::work_mode_sync::run_work_mode_refresh_once(&pass_state) {
-                    super::work_mode_sync::log_work_mode_refresh_failure(
-                        &pass_state,
-                        &error.message,
-                    );
-                }
-                // Every session's PR, issue and Linear links, after work mode's pass whose caches it shares.
-                if let Err(error) =
-                    super::session_links_sync::run_session_links_refresh_once(&pass_state)
-                {
-                    super::session_links_sync::log_session_links_refresh_failure(
-                        &pass_state,
-                        &error.message,
-                    );
-                }
+                let _ = git_done.try_send(());
                 // Bot gateway dots and today's run counts: small file reads per bot and no spawn,
                 // so they ride here too.
                 if let Err(error) = super::bot_sync::run_bot_refresh_once(&pass_state) {

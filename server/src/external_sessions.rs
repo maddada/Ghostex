@@ -15,10 +15,43 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Condvar, Mutex, OnceLock},
 };
 
-static SCANNED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+#[derive(Default)]
+struct ScanActivity {
+    started: u64,
+    completed: u64,
+    invalidated_through: u64,
+    active: bool,
+}
+
+static SCAN_FINISHED: Condvar = Condvar::new();
+static SCAN_ACTIVITY: OnceLock<Mutex<HashMap<PathBuf, ScanActivity>>> = OnceLock::new();
+
+struct ScanningGuard<'a> {
+    path: &'a Path,
+    succeeded: bool,
+}
+
+impl Drop for ScanningGuard<'_> {
+    fn drop(&mut self) {
+        let mut scans = SCAN_ACTIVITY
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(scan) = scans.get_mut(self.path) {
+            scan.active = false;
+            if self.succeeded {
+                scan.completed = scan.started;
+            } else {
+                // Retry even if the failed pass was refreshing an older scan.
+                scan.invalidated_through = scan.started;
+            }
+        }
+        SCAN_FINISHED.notify_all();
+    }
+}
 
 mod hermes;
 pub(crate) use hermes::HERMES_INJECTED_PREFIXES;
@@ -53,11 +86,12 @@ fn error(error: impl std::fmt::Display) -> DomainStateError {
 /// Makes the next discovery scan again. Bot sync calls it after adding a bot project: a scan that
 /// ran before the project existed skipped that bot's conversations and marked the store scanned.
 pub(crate) fn rescan_on_next_discovery(paths: &GxserverPaths) {
-    if let Some(scanned) = SCANNED.get() {
-        if let Ok(mut scanned) = scanned.lock() {
-            scanned.remove(&paths.state_db_file);
-        }
-    }
+    let mut activity = SCAN_ACTIVITY
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let scan = activity.entry(paths.state_db_file.clone()).or_default();
+    scan.invalidated_through = scan.started;
 }
 
 /// CDXC:Sessions 2026-10-29 WHY:
@@ -94,13 +128,48 @@ pub(crate) fn discover(
         .isolated_agent_home_dir
         .as_ref()
         .unwrap_or(&paths.home_dir);
-    let mut scanned = SCANNED
+    // Each caller waits for its own pass. A normal list can reuse a complete
+    // scan, but Refresh needs one started after it arrived. One waiter claims
+    // that next pass, even if several refreshes arrived during the same scan.
+    let path = &paths.state_db_file;
+    let mut scans = SCAN_ACTIVITY
         .get_or_init(Default::default)
         .lock()
         .map_err(error)?;
-    if !refresh && scanned.contains(&paths.state_db_file) {
-        return Ok(());
+    let mut scan = scans.entry(path.clone()).or_default();
+    let after = if refresh {
+        scan.started
+    } else {
+        scan.invalidated_through
+    };
+    loop {
+        if scan.completed > after {
+            return Ok(());
+        }
+        if !scan.active {
+            scan.started += 1;
+            scan.active = true;
+            break;
+        }
+        scans = SCAN_FINISHED.wait(scans).map_err(error)?;
+        scan = scans.entry(path.clone()).or_default();
     }
+    drop(scans);
+    let mut guard = ScanningGuard {
+        path,
+        succeeded: false,
+    };
+    discover_once(db, server_id, paths, home)?;
+    guard.succeeded = true;
+    Ok(())
+}
+
+fn discover_once(
+    db: &Connection,
+    server_id: &str,
+    paths: &GxserverPaths,
+    home: &Path,
+) -> Result<(), DomainStateError> {
     let mut cache = ScanCache::load(Some(&paths.app_cache_dir), db)?;
     let mut conversations = scan(home, paths.isolated_agent_home_dir.is_none(), &mut cache)?;
     conversations.extend(hermes::read_bot_conversations(db, server_id, paths)?);
@@ -124,7 +193,6 @@ pub(crate) fn discover(
         if cache.save(true).is_ok() {
             let _ = clear_legacy_state_db_scan_cache(db);
         }
-        scanned.insert(paths.state_db_file.clone());
         return Ok(());
     }
     if !conversations.is_empty() {
@@ -242,7 +310,6 @@ pub(crate) fn discover(
     if cache.save(true).is_ok() {
         let _ = clear_legacy_state_db_scan_cache(db);
     }
-    scanned.insert(paths.state_db_file.clone());
     Ok(())
 }
 
