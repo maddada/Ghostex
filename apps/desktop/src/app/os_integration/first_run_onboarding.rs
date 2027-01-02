@@ -667,7 +667,7 @@ impl GhostexGpuiApp {
 
     /// Whether this workspace window currently has an app modal open.
     pub(crate) fn has_open_app_modal(&self) -> bool {
-        self.native_app_modal.is_some() || self.app_modal_window.is_some()
+        self.native_app_modal_kind().is_some() || self.app_modal_window.is_some()
     }
 
     /// The user came back to Ghostex: what waited for them while they were in another app opens now

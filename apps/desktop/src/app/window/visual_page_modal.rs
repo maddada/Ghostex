@@ -125,6 +125,7 @@ const STEP_ROOM: f32 = 2.0 * CONTROL_SIZE + 90.0;
 const STEP_OPENS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 const ICON_CLOSE: &str = "titlebar/x.svg";
 const ICON_MORE: &str = "titlebar/dots.svg";
+const ICON_SHARE: &str = crate::app::window::share_link_popover::view::ICON_SHARE;
 const ICON_REFRESH: &str = "titlebar/refresh.svg";
 const ICON_PREVIOUS: &str = "titlebar/chevron-left.svg";
 const ICON_NEXT: &str = "titlebar/chevron-right.svg";
@@ -209,11 +210,6 @@ pub(crate) enum VisualPageModalCommand {
         open: serde_json::Value,
         beside: bool,
     },
-    /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
-    /// (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), and keeps the window open.
-    ExportPage { url: String },
-    /// Hands the page at `url` to a new chat with Claude (app/visual_page_to_claude.rs).
-    SendToClaude { url: String },
     /// Prints the page `surface` shows to a PDF (app/visual_page_pdf.rs), and keeps the window open.
     ExportPdf { surface: Option<Entity<CefSurface>> },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
@@ -1409,7 +1405,7 @@ impl GpuiVisualPageModalWindow {
         let refresh = self.source_changed || self.refreshing;
         let beside = self.beside();
         // The round buttons with their gaps and inset, and the Refresh pill at its widest.
-        let buttons = if beside { 2.0 } else { 5.0 } + if self.place.can_move { 1.0 } else { 0.0 };
+        let buttons = if beside { 2.0 } else { 6.0 } + if self.place.can_move { 1.0 } else { 0.0 };
         let taken = CONTROL_INSET
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
@@ -1489,7 +1485,16 @@ impl GpuiVisualPageModalWindow {
             this.close_more_menu(cx);
             this.toggle_keep_open(cx);
         }));
-        // The ⋯ menu (Export page, Import answers, Open in browser) is one button among these
+        // CDXC:LivePages 2027-01-01 DECISION:
+        // User: "different share icon, i like the 3 connected dots one, and please move it to be on the right side of the 3 dots" (Q4162). Share stands right of ⋯ in either corner. Beside a chat the bar has no room for it: there it is the menu's first way out.
+        let share = control_button("visual-page-share", ICON_SHARE, "Share", glass).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.close_more_menu(cx);
+                let page_window = gpui::Window::window_handle(window);
+                this.open_share(Some(page_window), cx);
+            }),
+        );
+        // The ⋯ menu (Copy reference, Open in browser, Star page) is one button among these
         // controls (CDXC:SessionChat 2026-11-13 DECISION in more_menu.rs), beyond the pin; its
         // button's bounds place the menu.
         let more_bounds = self.more_button.clone();
@@ -1505,12 +1510,13 @@ impl GpuiVisualPageModalWindow {
                 .size_full(),
             );
         let place = self.place_button(glass, cx);
-        let (close, fit, hide, pin, more) = (
+        let (close, fit, hide, pin, more, share) = (
             ringed("close", close),
             (!beside).then(|| ringed("fit", fit)),
             (!beside).then(|| ringed("hide", hide)),
             (!beside).then(|| ringed("pin", pin)),
             ringed("more", more),
+            (!beside).then(|| ringed("share", share)),
         );
         let refresh = refresh.then(|| self.refresh_button(glass, cx));
         // The X sits in the band's left corner on macOS, before the status, and ends the right
@@ -1526,6 +1532,7 @@ impl GpuiVisualPageModalWindow {
                         .children(pin)
                         .children(place)
                         .child(more)
+                        .children(share)
                         .children(refresh),
                 ),
                 None,
@@ -1538,6 +1545,7 @@ impl GpuiVisualPageModalWindow {
                         .gap(px(6.0))
                         .children(refresh)
                         .child(more)
+                        .children(share)
                         .children(place)
                         .children(pin)
                         .children(hide)
