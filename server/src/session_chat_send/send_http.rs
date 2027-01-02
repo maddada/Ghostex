@@ -677,6 +677,21 @@ async fn send_message_attempt(
         Ok(version) => version,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    // A message from another agent waits until the user resumes this chat. Preserve the
+    // recipient's draft even when it happens to match the incoming words.
+    if crate::server::stop_all_agents::held(&target.session) {
+        let mut waiting = params.clone();
+        waiting.insert("preserveDraft".into(), json!(true));
+        return crate::session_chat_send_wake::queue_startup_send_with_reason(
+            state,
+            endpoint_path,
+            request_id,
+            &waiting,
+            &target,
+            &text,
+            Some("quitAllAgents"),
+        );
+    }
     // Interrupt and send (chat Ctrl+Enter): stop the agent's running turn and send this message
     // now. A draft or a waking session has no turn to stop, so the paths below that start one
     // ignore it.

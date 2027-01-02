@@ -77,7 +77,7 @@ pub(crate) enum GpuiLocalWorkspaceLifecycleMutationKind {
     DirectSleep,
     DirectWake,
     /// CDXC:Workarea 2026-09-04 WHY:
-    /// A startup-restore wake of a pane that is not the focused pane.
+    /// A startup-restore wake of any pane, including the focused pane.
     /// It mutates the tab exactly like `DirectWake`, but the sidebar must not move its focused session to it: every restored split pane wakes at once, the RPCs finish in any order, and the last one to finish used to become the persisted focus, so the next restart came back on a different pane's session.
     RestoreWake,
     ScopedSleep,

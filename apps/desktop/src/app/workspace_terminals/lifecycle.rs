@@ -142,7 +142,7 @@ impl GhostexGpuiApp {
         }
         if mutation_kind == GpuiLocalWorkspaceLifecycleMutationKind::RestoreWake {
             message.insert(
-                "keepSidebarFocus".to_string(),
+                "workspaceRestore".to_string(),
                 serde_json::Value::Bool(true),
             );
         }

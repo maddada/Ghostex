@@ -73,9 +73,40 @@ fn set_hold(repo: &DomainRepository<'_>, row: &Value, hold: bool) -> Result<(), 
 pub(super) async fn resume(
     state: &AppState,
     caller: &Principal,
+    path: &str,
     body: &Value,
 ) -> Result<(), DomainStateError> {
-    if !caller.is_users_own_caller() {
+    if !caller.is_users_own_caller()
+        && !matches!(
+            caller,
+            Principal::Peer {
+                user_acted: Some(true),
+                ..
+            }
+        )
+    {
+        return Ok(());
+    }
+    let params = &body["params"];
+    let explicit = match path {
+        "/api/wakeSession" => params["asleep"] != true && params["workspaceRestore"] != true,
+        "/api/sendSessionChatMessage" => params["key"].is_null(),
+        "/api/queueSessionChatPrompt" => params["comesBack"] != true,
+        "/api/updateSessionChatQueuedPrompt" => params["retry"] == true,
+        "/api/sendSessionChatQueuedPrompt"
+        | "/api/answerSessionChatPrompt"
+        | "/api/reloadSessionAgent"
+        | "/api/switchSessionAgent"
+        | "/api/switchDraftAgent"
+        | "/api/switchSessionAcpToCli"
+        | "/api/switchSessionCliToAcp" => true,
+        "/api/agentAccounts" => matches!(
+            params["operation"].as_str(),
+            Some("switchSession" | "select" | "retryNow" | "continueWithModel" | "resumeRecovery")
+        ),
+        _ => false,
+    };
+    if !explicit {
         return Ok(());
     }
     let (Some(project), Some(session)) = (
@@ -108,17 +139,33 @@ fn db_error(e: impl std::fmt::Display) -> DomainStateError {
     }
 }
 
-fn working(row: &Value) -> bool {
-    crate::agents::stored_activity_is_working(row)
-        || crate::presentation::presentation_activity(row, &chrono::Utc::now().to_rfc3339())
-            == "working"
+// Recording Escape can settle the stored activity before the agent has actually
+// stopped. Check the Native host, or the local terminal transcript, as well.
+pub(super) async fn working(row: &Value) -> bool {
+    let row = row.clone();
+    blocking_section(move || {
+        let project = row["projectId"].as_str().unwrap_or_default();
+        let session = row["sessionId"].as_str().unwrap_or_default();
+        if crate::acp::channel::live(project, session, "state").is_some() {
+            if let Some(busy) = crate::acp::channel::channel_state_fresh(project, session)
+                .and_then(|state| state["working"].as_bool())
+            {
+                return busy;
+            }
+        }
+        crate::agents::stored_activity_is_working(&row)
+            || crate::presentation::presentation_activity(&row, &chrono::Utc::now().to_rfc3339())
+                == "working"
+            || crate::session_chat_queue_runtime::SessionChatTranscriptGate::default()
+                .is_working_local(&row)
+    })
+    .await
 }
 
 struct Target {
     project: String,
     session: String,
     coordinator: bool,
-    busy: bool,
 }
 
 impl Target {
@@ -146,15 +193,7 @@ fn targets(state: &AppState) -> Result<(Vec<Target>, Vec<String>), DomainStateEr
         };
         let live = crate::presentation::effective_lifecycle_state(&row) == "running"
             || crate::zmx::sleeping_row_still_runs(&row);
-        if !live
-            && row["lifecycleState"] != "running"
-            && !crate::session_chat_queue::session_has_pending_session_chat_queue(
-                &db, project, session,
-            )
-            && row["runtimeSettings"]["accountRecovery"]["status"] != "waiting"
-        {
-            continue;
-        }
+        // A reminder or another chat can enqueue work later, even for an empty sleeping chat.
         if set_hold(&repo, &row, true).is_err() {
             failed.push(format!("{project}:{session}"));
             continue;
@@ -166,7 +205,6 @@ fn targets(state: &AppState) -> Result<(Vec<Target>, Vec<String>), DomainStateEr
                 coordinator: row["runtimeSettings"]
                     .as_object()
                     .is_some_and(crate::agents::session_is_coordinator),
-                busy: working(&row),
             });
         }
     }
@@ -198,9 +236,40 @@ async fn current(state: &AppState, target: &Target, wait: bool) -> Option<Value>
     .await
 }
 
+pub(super) fn can_sleep(working: bool, interrupted: bool, force: bool) -> bool {
+    !working || (interrupted && force)
+}
+
+// Leave a failed stop usable. In particular, Attach and the normal queue must still work
+// for a busy agent whose terminal the user needs to inspect.
+pub(super) async fn release_running(state: &AppState, project: String, session: String) {
+    let state = state.clone();
+    blocking_section(move || {
+        let Ok(db) = open_gxserver_database(&state.paths) else {
+            return;
+        };
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        if let Ok(Some(row)) = repo.get_session(&project, &session) {
+            if crate::presentation::effective_lifecycle_state(&row) == "running"
+                || crate::zmx::sleeping_row_still_runs(&row)
+            {
+                let _ = set_hold(&repo, &row, false);
+            }
+        }
+    })
+    .await;
+}
+
 async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
     let body = target.body();
-    if target.busy {
+    let Some(initial) = current(state, target, false).await else {
+        return false;
+    };
+    if !local_agent(&initial) || !held(&initial) {
+        return false;
+    }
+    let busy = working(&initial).await;
+    if busy {
         let interrupted = tokio::time::timeout(
             Duration::from_secs(5),
             crate::session_chat_send::handle_interrupt_session_chat_http(
@@ -214,12 +283,13 @@ async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
         if !force && !interrupted.is_ok_and(|result| result.response.status().is_success()) {
             return false;
         }
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
+        while tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(250)).await;
             let Some(row) = current(state, target, false).await else {
                 return false;
             };
-            if !working(&row) {
+            if !working(&row).await {
                 break;
             }
         }
@@ -231,7 +301,7 @@ async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
         return false;
     }
     // A chat that became busy after the snapshot hasn't been interrupted. Never force it.
-    if working(&row) && !(force && target.busy) {
+    if !can_sleep(working(&row).await, busy, force) {
         return false;
     }
     let slept = handle_zmx_lifecycle_http(
@@ -277,7 +347,14 @@ async fn run(state: &AppState, force: bool) -> Result<Value, DomainStateError> {
     let others = targets.split_off(split);
     for group in [targets, others] {
         let mut results = stream::iter(group)
-            .map(|target| async move { (target.name(), quit(state, &target, force).await) })
+            .map(|target| async move {
+                let name = target.name();
+                let done = quit(state, &target, force).await;
+                if !done {
+                    release_running(state, target.project, target.session).await;
+                }
+                (name, done)
+            })
             .buffer_unordered(12);
         while let Some((name, done)) = results.next().await {
             if done {
@@ -302,8 +379,15 @@ pub(super) async fn handle(
         Ok(params) => params,
         Err(e) => return domain_error_response(path, id, e),
     };
-    let click =
-        matches!(caller, Principal::Owner { .. }) && state.security.makes_owner_clicks(caller);
+    // As for page clicks, an unnamed token file stands in for an owner only on a
+    // computer with no owner device. Require a separate confirmation from the menu.
+    let click = state.security.makes_owner_clicks(caller)
+        && (matches!(caller, Principal::Owner { .. })
+            || (matches!(caller, Principal::LocalAgent)
+                && params.get("confirmedInMenu") == Some(&Value::Bool(true))));
+    // The words prevent accidental use. They do not authenticate a human: a process
+    // running as this OS user could read the shared token and omit its session header.
+    // The CLI requires a TTY. Session credentials and named panes never qualify here.
     let terminal = matches!(caller, Principal::LocalAgent)
         && caller.is_users_own_caller()
         && params.get("terminalConfirmation").and_then(Value::as_str) == Some("quit all agents");
@@ -316,8 +400,21 @@ pub(super) async fn handle(
         };
         return domain_error_response(path, id, error);
     }
-    let force = params.get("force") == Some(&Value::Bool(true));
-    match run(state, force).await {
+    let force = terminal && params.get("force") == Some(&Value::Bool(true));
+    // Keep the stop and its launch guard alive when a client times out or closes.
+    let state = state.clone();
+    let scope = crate::audit::current_caller();
+    let result = tokio::spawn(crate::audit::within_caller(scope, async move {
+        run(&state, force).await
+    }))
+    .await
+    .unwrap_or_else(|_| {
+        Err(DomainStateError {
+            code: "internalError",
+            message: "Could not finish stopping agents.".into(),
+        })
+    });
+    match result {
         Ok(value) => routed_json(Some(path), StatusCode::OK, rpc_success(id, value)),
         Err(e) => domain_error_response(path, id, e),
     }

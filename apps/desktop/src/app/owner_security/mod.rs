@@ -245,9 +245,6 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         }
         // Its other calls carry it too: one of them may give an app more.
         "/api/outsideApps" => params.get("op").and_then(Value::as_str) != Some("read"),
-        // Quit All Agents (gx_store/quit_all_agents.rs), for this computer only: gxserver takes it
-        // from the user's own click.
-        "/api/stopAllAgents" => true,
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
@@ -312,7 +309,7 @@ fn is_page_click(path: &str, params: &Value) -> bool {
             params.get("op").and_then(Value::as_str) == Some("createPage")
                 && params.get("online") == Some(&Value::Bool(true))
         }
-        "/api/sendPageToClaude" => true,
+        "/api/sendPageToClaude" | "/api/stopAllAgents" => true,
         // Settings > Projects: Enable leads for this project, which gxserver takes from the owner
         // session alone (server/src/agents/lead_links/project_switch.rs).
         "/api/projectLeads" => params.get("op").and_then(Value::as_str) == Some("set"),

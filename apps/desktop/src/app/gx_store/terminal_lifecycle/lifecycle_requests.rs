@@ -39,7 +39,7 @@ struct TabLifecycleRequest {
     replacement_project_id: Option<String>,
     replacement_session_id: Option<String>,
     skip_replacement_fallback: bool,
-    keep_sidebar_focus: bool,
+    workspace_restore: bool,
     /// `desktop.<door>` for a close, for gxserver's close log (gx-core `close_source`).
     close_source: String,
 }
@@ -65,7 +65,7 @@ impl TabLifecycleRequest {
             replacement_session_id: text("replacementSessionId"),
             skip_replacement_fallback: message.get("skipReplacementFallback")
                 == Some(&Value::Bool(true)),
-            keep_sidebar_focus: message.get("keepSidebarFocus") == Some(&Value::Bool(true)),
+            workspace_restore: message.get("workspaceRestore") == Some(&Value::Bool(true)),
             close_source: close_source(message, "tab"),
         })
     }
@@ -237,18 +237,17 @@ impl GhostexGpuiApp {
     }
 
     /// A woken tab keeps the focus the selection that asked for the wake already gave the store;
-    /// nothing is re-focused from here, which is also what the runtime's `keepSidebarFocus` and
-    /// "focus moved elsewhere meanwhile" guards were protecting.
+    /// the server may decline an automatic restore if the user quit all agents.
     fn gx_store_wake_tab_session(
         &mut self,
         request: TabLifecycleRequest,
         session: SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
-        let _ = request.keep_sidebar_focus;
         let params = json!({
             "projectId": session.project_id,
             "reason": "gpui-sidebar",
+            "workspaceRestore": request.workspace_restore,
             "sessionId": session.session_id,
         });
         cx.spawn(async move |this, cx| {

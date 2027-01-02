@@ -1106,6 +1106,9 @@ async fn route_http_unboxed(
     {
         return response;
     }
+    if let Err(error) = stop_all_agents::resume(&state, &caller, &endpoint.path, &body_json).await {
+        return domain_error_response(endpoint.path, request_id, error);
+    }
     let request = RouteHttpRequest {
         state,
         endpoint,

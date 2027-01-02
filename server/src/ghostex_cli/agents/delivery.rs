@@ -45,7 +45,9 @@ pub(super) fn print_send_receipt(result: &Value, full: bool, body_file: Option<&
     if result["reopenedThread"] == true {
         compact["reopenedThread"] = json!(true);
     }
-    if text(result, "status") == "queued" || text(result, "queuedReason") == "agentBusy" {
+    if text(result, "queuedReason") == "quitAllAgents" {
+        compact["note"] = result["note"].clone();
+    } else if text(result, "status") == "queued" || text(result, "queuedReason") == "agentBusy" {
         compact["note"] = json!("queued until its turn ends");
     } else if text(result, "queuedReason") == "waitingForAnswer" {
         compact["note"] = json!("queued until its pending question or approval is answered");
@@ -295,7 +297,9 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
                 .into(),
         ));
     }
-    let (status, note) = if args.delivery == Delivery::Queue {
+    let (status, note) = if queued_reason == Some("quitAllAgents") {
+        ("queued","The user quit all agents. This message waits until they resume the chat. Do not send it again.")
+    } else if args.delivery == Delivery::Queue {
         (
             "queued",
             if duplicate {

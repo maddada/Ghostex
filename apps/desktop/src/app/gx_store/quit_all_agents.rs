@@ -62,8 +62,13 @@ impl GhostexGpuiApp {
         }
         self.quit_all_agents_toast("info", tr("Stopping all agents…"), None, true, cx);
         cx.spawn(async move |this, cx| {
-            let answer =
-                gx_rpc_with_timeout(None, "/api/stopAllAgents", json!({}), STOP_ALL_TIMEOUT).await;
+            let answer = gx_rpc_with_timeout(
+                None,
+                "/api/stopAllAgents",
+                json!({"confirmedInMenu": true}),
+                STOP_ALL_TIMEOUT,
+            )
+            .await;
             STOPPING.store(false, Ordering::Release);
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(result) => this.say_all_agents_stopped(&result, cx),
