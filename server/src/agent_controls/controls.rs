@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ghostex_gx_chat_core::menus::catalog::canonical_model_family;
+use ghostex_gx_chat_core::menus::catalog::{canonical_model_family, is_placeholder_model_value};
 use ghostex_settings_catalog::built_in_extensions as features;
 use serde_json::{json, Map, Value};
 
@@ -189,9 +189,13 @@ fn feature(state: &AppState, params: &Map<String, Value>) -> Result<Plan> {
 
 /// The agents threads can start on here, with their models and efforts.
 async fn agents(state: &Arc<AppState>) -> Result<Vec<Value>> {
-    let view = internal_rpc(state, "/api/readCoordinatorSettings", json!({}))
-        .await
-        .map_err(bad)?;
+    let view = internal_rpc(
+        state,
+        "/api/readCoordinatorSettings",
+        json!({ "allModels": true }),
+    )
+    .await
+    .map_err(bad)?;
     Ok(view["agents"].as_array().cloned().unwrap_or_default())
 }
 
@@ -216,11 +220,16 @@ fn find_agent<'a>(agents: &'a [Value], name: &str) -> Result<&'a Value> {
         })
 }
 
+/// CDXC:Coordinators 2027-01-01 WHY: #3686. `models` is the setup's shortlist, where a newer GPT hides an older one that still runs. Settings saves any model the agent has, so a name not on the shortlist is looked up in `allModels` too.
 fn find_model<'a>(agent: &'a Value, name: &str) -> Result<&'a Value> {
-    let models = agent["models"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let list = |key: &str| agent[key].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let (models, all) = (list("models"), list("allModels"));
     let wanted = key_of(name);
     models
         .iter()
+        .chain(all.iter().filter(|model| {
+            !is_placeholder_model_value(model["value"].as_str().unwrap_or_default())
+        }))
         .find(|model| {
             ["value", "label"]
                 .iter()
@@ -228,8 +237,13 @@ fn find_model<'a>(agent: &'a Value, name: &str) -> Result<&'a Value> {
         })
         .ok_or_else(|| {
             let names: Vec<&str> = models.iter().filter_map(|m| m["value"].as_str()).collect();
+            let more = if all.len() > models.len() {
+                " `ghostex coordinator options` lists every model."
+            } else {
+                ""
+            };
             bad(format!(
-                "{} has no model \"{name}\". Use one of: {}.",
+                "{} has no model \"{name}\". Use one of: {}.{more}",
                 agent["name"].as_str().unwrap_or("This agent"),
                 names.join(", ")
             ))

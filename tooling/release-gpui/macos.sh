@@ -529,6 +529,8 @@ validate_assembled_app() {
 		"diagrams-maths=$resources/Web/diagrams-maths/libghostex_diagrams_maths.dylib" \
 		"prompt-editor=$resources/GhostexEditor.app" \
 		"sounds=$resources/sidebar/sounds/glass.mp3"
+	release_gpui_report_repeated_data "$APP_PATH/Contents/MacOS/Ghostex"
+	release_gpui_report_repeated_data "$resources/Web/gxserver/bin/gxserver"
 }
 
 phase_dmg() {

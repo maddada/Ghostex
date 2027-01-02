@@ -26,6 +26,10 @@ use crate::autopilot::{SupervisorRecord, SUPERVISOR_TITLE};
 const WAKE_GAP_MS: i64 = 60_000;
 /// A wake that the supervisor has not finished after this long lets the next one through.
 const WAKE_STALE_MS: i64 = 20 * 60_000;
+/// How long the supervisor may wait on a card of its own before a fresh one takes its place.
+const OWN_CARD_MS: i64 = 2 * 60_000;
+/// Fresh supervisors for that reason within an hour, at most.
+const MAX_REPLACED_AN_HOUR: usize = 2;
 /// `wake`'s answer while the supervisor is still on an earlier wake: no failure.
 const BUSY: &str = "busy";
 /// `wake`'s answer while every eligible supervisor account pool is at 100%: park quietly without
@@ -162,6 +166,15 @@ struct Judge {
     compacted_ms: i64,
     /// Its context is too big and its agent can't compact: the next wake starts a new session.
     start_fresh: bool,
+    /// What the supervisor was handed and nobody decided on yet.
+    undecided: Vec<JudgmentItem>,
+    /// Since when the supervisor shows a card of its own, in which session. A sweep saw it, so it
+    /// may be settled by now: `card_still_waits` decides before anything is done about it.
+    own_card: Option<(SessionKey, i64)>,
+    /// When the supervisor that runs now was started.
+    started_ms: i64,
+    /// When a stuck supervisor was replaced, in the past hour.
+    replaced_at: Vec<i64>,
     /// When the clear before the wake that waits now was first tried, and whether it is done.
     clearing: Option<(i64, bool)>,
     /// Already logged once that every supervisor account pool is at its usage limit.
@@ -519,7 +532,115 @@ pub(super) fn flagged_check_detail(
 pub(super) fn forget_session(key: &SessionKey) {
     if let Ok(mut judge) = judge().lock() {
         judge.handed.retain(|(handed, _)| handed != key);
+        judge.waking_sessions.remove(key);
+        let judge = &mut *judge;
+        let checks = &judge.checks;
+        judge.undecided.retain(|item| {
+            item.key != *key || (asks_for_a_check(&item.why) && checks.contains_key(key))
+        });
     }
+}
+
+/// What a sweep saw in the supervisor's own chat: whether it waits on a card there.
+///
+/// CDXC:Autopilot 2027-01-01 WHY:
+/// A supervisor runs without asking, but Claude's own safety check can still ask. On 31 December one sat on such a card for over a day: nothing answers the supervisor's cards, its row shows as idle, and every later wake queued up behind the card. Autopilot approves nothing for it, so a fresh supervisor takes over instead (`wake`) and gets what was left undecided.
+pub(super) fn note_own_card(key: &SessionKey, waits: bool, now: i64) {
+    let Ok(mut judge) = judge().lock() else {
+        return;
+    };
+    if !waits {
+        judge.own_card = None;
+    } else if judge.own_card.as_ref().is_none_or(|(seen, _)| seen != key) {
+        judge.own_card = Some((key.clone(), now));
+    }
+}
+
+impl Judge {
+    /// Whether the supervisor in `key` has waited too long on a card of its own.
+    fn stuck_on_own_card(&self, key: &SessionKey, now: i64) -> bool {
+        self.own_card.as_ref().is_some_and(|(seen, since)| {
+            seen == key && now - since >= crate::coordinators::test_scaled(OWN_CARD_MS)
+        })
+    }
+
+    /// What the supervisor's own chat shows now about the card a sweep saw: whether it still waits
+    /// there. Without an answer it doesn't count as waiting, and the next look asks again.
+    fn card_still_waits(&mut self, waits: Option<bool>) -> bool {
+        if waits == Some(false) {
+            self.own_card = None;
+        }
+        waits == Some(true)
+    }
+
+    /// Takes out of a wake what was decided while it was being sent.
+    fn drop_decided(&self, items: &mut Vec<JudgmentItem>) {
+        items.retain(|item| match asks_for_a_check(&item.why) {
+            true => self.checks.contains_key(&item.key),
+            false => self.waking_sessions.contains(&item.key),
+        });
+    }
+
+    /// Whether a fresh supervisor still has to settle this item. A card whose check ran out is the
+    /// user's by now, and with Autopilot off only Skip permissions' delete checks are left.
+    fn still_open(&self, item: &JudgmentItem, enabled: bool) -> bool {
+        (enabled || item.why == super::delete_check::WHY)
+            && (!asks_for_a_check(&item.why) || self.checks.contains_key(&item.key))
+    }
+
+    /// Whether there is anything for a wake: something new, or what a supervisor stuck on its own
+    /// card left undecided.
+    fn has_work(&self, supervisor: Option<&SessionKey>, enabled: bool, now: i64) -> bool {
+        !self.queue.is_empty()
+            || (supervisor.is_some_and(|key| self.stuck_on_own_card(key, now))
+                && self
+                    .undecided
+                    .iter()
+                    .any(|item| self.still_open(item, enabled)))
+    }
+
+    /// Adds what the supervisor just replaced left undecided to the fresh one's first wake. Until
+    /// that moment it stays in `undecided`, where a decision takes it out (`forget_session`).
+    fn hand_on_undecided(&mut self, items: &mut Vec<JudgmentItem>, enabled: bool) {
+        let left: Vec<JudgmentItem> = std::mem::take(&mut self.undecided)
+            .into_iter()
+            .filter(|item| self.still_open(item, enabled))
+            .filter(|item| !items.iter().any(|new| same_matter(new, item)))
+            .collect();
+        self.waking_sessions
+            .extend(left.iter().map(|item| item.key.clone()));
+        items.splice(0..0, left);
+    }
+
+    /// Keeps what a wake handed over until someone decides on it, next to what earlier wakes did.
+    /// A look nobody decided on within the hour is the check-up's again (`handed_sessions`).
+    fn keep_undecided(&mut self, items: &[JudgmentItem], now: i64) {
+        let mut undecided = std::mem::take(&mut self.undecided);
+        undecided.retain(|item| {
+            let counts = match asks_for_a_check(&item.why) {
+                true => self.checks.contains_key(&item.key),
+                false => self
+                    .handed_at
+                    .get(&item.key)
+                    .is_some_and(|at| now - at < HANDED_COUNTS_MS),
+            };
+            counts && !items.iter().any(|new| same_matter(new, item))
+        });
+        undecided.extend(items.iter().cloned());
+        self.undecided = undecided;
+    }
+}
+
+/// Whether the supervisor has been busy for too long: since its last wake or, for one that got none
+/// yet, since its start. Right after Ghostex's own start neither is known, and it isn't.
+fn is_busy_too_long(working: bool, last_wake: i64, started: i64, now: i64) -> bool {
+    let since = last_wake.max(started);
+    working && since > 0 && now - since >= crate::coordinators::test_scaled(WAKE_STALE_MS)
+}
+
+/// Whether one decision settles both: a look at the same session, or its card to check.
+fn same_matter(one: &JudgmentItem, other: &JudgmentItem) -> bool {
+    one.key == other.key && asks_for_a_check(&one.why) == asks_for_a_check(&other.why)
 }
 
 fn read_record(paths: &crate::paths::GxserverPaths) -> Option<SupervisorRecord> {
@@ -658,6 +779,10 @@ async fn start_supervisor_for(
         left_at_limit: None,
     };
     write_record(&state.paths, &record);
+    if let Ok(mut judge) = judge().lock() {
+        judge.started_ms = chrono::Utc::now().timestamp_millis();
+        judge.own_card = None;
+    }
     Ok(record)
 }
 
@@ -724,19 +849,28 @@ fn come_back_to<'a>(
         .find(|pick| has_room(pick))
 }
 
+/// What happens to the supervisor another one takes over from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OldOne {
+    FinishesItsTurn,
+    Sleeps,
+    /// It is stuck: no other one starts beside it, or both would handle the same sessions.
+    MustStop,
+}
+
 /// Puts the supervisor's session to sleep and starts a new one on `pick`, and logs it. What it
 /// knows is in its notes files.
 async fn move_supervisor(
     state: &Arc<AppState>,
     record: &SupervisorRecord,
-    working: bool,
+    old: OldOne,
     pick: &SupervisorPick,
     left_at_limit: Option<autopilot::LeftAtLimit>,
     now: i64,
     (saw, did): (String, String),
 ) -> std::result::Result<SupervisorRecord, String> {
-    if !working {
-        let _ = internal_rpc(
+    if old != OldOne::FinishesItsTurn {
+        let slept = internal_rpc(
             state,
             "/api/sleepSession",
             json!({
@@ -745,6 +879,11 @@ async fn move_supervisor(
             }),
         )
         .await;
+        if let (OldOne::MustStop, Err(error)) = (old, slept) {
+            return Err(format!(
+                "Couldn't stop the supervisor that is stuck: {error}"
+            ));
+        }
     }
     let mut moved = start_supervisor_for(state, pick)
         .await
@@ -770,11 +909,56 @@ async fn move_supervisor(
     Ok(moved)
 }
 
+/// Starts a fresh supervisor in place of one that waits on its own card or never finished its
+/// last wake, where a new message would only queue up.
+async fn replace_stuck(
+    state: &Arc<AppState>,
+    record: &SupervisorRecord,
+    candidates: &[SupervisorPick],
+    on_card: bool,
+    now: i64,
+) -> std::result::Result<SupervisorRecord, String> {
+    let too_often = judge().lock().is_ok_and(|mut judge| {
+        judge.replaced_at.retain(|at| now - at < HANDED_COUNTS_MS);
+        judge.replaced_at.len() >= MAX_REPLACED_AN_HOUR
+    });
+    if too_often {
+        return Err("The supervisor got stuck again and again in the past hour.".to_string());
+    }
+    let pick = candidates
+        .iter()
+        .find(|pick| runs_on(record, pick))
+        .or(candidates.first())
+        .ok_or("No agent can run as the supervisor. Pick one in Settings > Autopilot.")?;
+    let saw = match on_card {
+        true => "It waited on an approval or a question of its own, which nobody answers there.",
+        false => "It was still busy long after its last wake.",
+    };
+    let fresh = move_supervisor(
+        state,
+        record,
+        OldOne::MustStop,
+        pick,
+        record.left_at_limit.clone(),
+        now,
+        (
+            saw.to_string(),
+            "Started a fresh Autopilot supervisor; its notes keep what it knows.".to_string(),
+        ),
+    )
+    .await?;
+    if let Ok(mut judge) = judge().lock() {
+        judge.replaced_at.push(now);
+    }
+    Ok(fresh)
+}
+
 /// Wakes the supervisor when something waits for it and it is free. Called after every tick.
 pub(super) async fn maybe_wake(state: Arc<AppState>) {
     let config = autopilot::read_config(&state.paths);
     let now = chrono::Utc::now().timestamp_millis();
     expire_flagged_checks(&state, &config, now);
+    let supervisor = supervisor_key(&state.paths);
     let should_check_setup = {
         let Ok(mut judge) = judge().lock() else {
             return;
@@ -785,7 +969,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             judge
                 .queue
                 .retain(|item| item.why == super::delete_check::WHY);
-            if judge.queue.is_empty() {
+            if !judge.has_work(supervisor.as_ref(), config.enabled, now) {
                 return;
             }
         }
@@ -793,7 +977,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
         if crate::network_status::is_offline() {
             return;
         }
-        !judge.queue.is_empty() && !judge.waking
+        judge.has_work(supervisor.as_ref(), config.enabled, now) && !judge.waking
     };
     if !should_check_setup {
         return;
@@ -805,7 +989,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             .await
             .unwrap_or_default()
     };
-    let items = {
+    let mut items = {
         let Ok(mut judge) = judge().lock() else {
             return;
         };
@@ -815,7 +999,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             judge
                 .queue
                 .retain(|item| item.why == super::delete_check::WHY);
-            if judge.queue.is_empty() {
+            if !judge.has_work(supervisor.as_ref(), config.enabled, now) {
                 return;
             }
         }
@@ -825,7 +1009,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             judge.retry_at_ms = 0;
             judge.parked_no_usage = false;
         }
-        if judge.queue.is_empty()
+        if !judge.has_work(supervisor.as_ref(), config.enabled, now)
             || judge.waking
             || now - judge.last_wake_ms < WAKE_GAP_MS
             || now < judge.retry_at_ms
@@ -836,11 +1020,15 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
         judge.waking_sessions = judge.queue.iter().map(|item| item.key.clone()).collect();
         std::mem::take(&mut judge.queue)
     };
-    let woke = wake(&state, &config, &items, now).await;
+    let woke = wake(&state, &config, &mut items, now).await;
     let Ok(mut judge) = judge().lock() else {
         return;
     };
     judge.waking = false;
+    judge.drop_decided(&mut items);
+    if woke.is_ok() {
+        judge.keep_undecided(&items, now);
+    }
     judge.waking_sessions.clear();
     match woke {
         Ok(n) => {
@@ -882,7 +1070,6 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
                     },
                 );
             }
-            let mut items = items;
             items.append(&mut judge.queue);
             judge.queue = items;
         }
@@ -896,28 +1083,78 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
                 judge.retry_at_ms = now + delay;
                 if judge.failure.as_deref() != Some(error.as_str()) {
                     judge.failure = Some(error.clone());
-                    log_failure(&state, &items, &error, delay, now);
+                    let waiting = match items.is_empty() {
+                        true => &judge.undecided,
+                        false => &items,
+                    };
+                    log_failure(&state, waiting, &error, delay, now);
                 }
             }
-            let mut items = items;
             items.append(&mut judge.queue);
             judge.queue = items;
         }
     }
 }
 
+/// Whether the supervisor's card still waits, asked of its chat now: a sweep's look can be minutes
+/// old, and someone may have answered the card or put the chat to sleep since.
+async fn own_card_waits(state: &Arc<AppState>, record: &SupervisorRecord, session: &Value) -> bool {
+    let (asked, session) = (state.clone(), session.clone());
+    let key = (record.project_id.clone(), record.session_id.clone());
+    let waits = tokio::task::spawn_blocking(move || {
+        if crate::presentation::effective_lifecycle_state(&session) != "running" {
+            return Some(false);
+        }
+        // A terminal's card is read off its screen, and the last reading can be old.
+        if !crate::acp::session_is_acp(&session) {
+            let agent = crate::session_chat_follower::session_chat_agent_for_session(&session);
+            let screen = crate::session_chat_options::SessionChatOptionDetector::new(&asked)
+                .detect_blocking(&key.0, &key.1, agent.as_deref(), true);
+            if !screen.captured {
+                return None;
+            }
+        }
+        super::autopilot_answers::waits_on_own_card(&asked, &session, &key)
+    })
+    .await
+    .ok()
+    .flatten();
+    judge()
+        .lock()
+        .is_ok_and(|mut judge| judge.card_still_waits(waits))
+}
+
 async fn wake(
     state: &Arc<AppState>,
     config: &AutopilotConfig,
-    items: &[JudgmentItem],
+    items: &mut Vec<JudgmentItem>,
     now: i64,
 ) -> std::result::Result<u64, String> {
+    let candidates = supervisor_candidates(config);
+    let before = supervisor_key(&state.paths);
+    let on_card = before.as_ref().is_some_and(|key| {
+        judge()
+            .lock()
+            .is_ok_and(|judge| judge.stuck_on_own_card(key, now))
+    });
+    let live = live_supervisor(state);
+    let on_card = on_card
+        && match &live {
+            Some((record, session)) => own_card_waits(state, record, session).await,
+            None => true,
+        };
+    // The card was settled since the sweep saw it, and nothing else asked for this wake.
+    if !on_card && items.is_empty() {
+        return Err(BUSY.to_string());
+    }
     let fresh = judge()
         .lock()
         .map(|mut judge| std::mem::take(&mut judge.start_fresh))
         .unwrap_or(false);
-    let candidates = supervisor_candidates(config);
-    let record = match live_supervisor(state).filter(|_| !fresh) {
+    // It will settle nothing more, so whoever comes next gets what it left.
+    let mut stuck = on_card;
+    // One stuck on its card is stopped first, also when the next wake starts a new session.
+    let record = match live.filter(|_| !fresh || on_card) {
         Some((record, session)) => {
             let session_at_limit =
                 crate::accounts::reset_used::waits_at_usage_limit(state, &session);
@@ -953,6 +1190,13 @@ async fn wake(
                 presentation_activity(&session, &crate::presentation::now_iso()) == "working";
             let last_wake = judge().lock().map(|judge| judge.last_wake_ms).unwrap_or(0);
             let agent_works = session["runtimeSettings"]["agentActivity"]["activity"] == "working";
+            let started = judge().lock().map(|judge| judge.started_ms).unwrap_or(0);
+            stuck |= is_busy_too_long(working, last_wake, started, now);
+            let old = match (stuck, working) {
+                (true, _) => OldOne::MustStop,
+                (false, true) => OldOne::FinishesItsTurn,
+                (false, false) => OldOne::Sleeps,
+            };
             let ahead = come_back_to(&record, &candidates, now, |pick| {
                 crate::accounts::autopilot::agent_has_room_to_come_back(
                     &state.paths,
@@ -961,7 +1205,7 @@ async fn wake(
                 )
             });
             let waits_to_go_back =
-                ahead.is_some() && !working && now - last_wake < COMPACT_AFTER_WAKE_MS;
+                ahead.is_some() && !working && !on_card && now - last_wake < COMPACT_AFTER_WAKE_MS;
             let back =
                 ahead.filter(|_| is_done_with_its_wake(working, agent_works, now - last_wake));
             let room = match noted_limit {
@@ -1009,7 +1253,7 @@ async fn wake(
                         format!("Moved the Autopilot supervisor to {name}."),
                     )
                 };
-                move_supervisor(state, &record, working, pick, None, now, words).await?
+                move_supervisor(state, &record, old, pick, None, now, words).await?
             } else if stays == Stays::ReadAgain {
                 return Err(BUSY.to_string());
             } else if session_at_limit && provider_has_room {
@@ -1023,13 +1267,17 @@ async fn wake(
                     return Err(BUSY.to_string());
                 }
                 restore_title(state, &record, &session);
-                if working && now - last_wake < WAKE_STALE_MS {
+                // A card of its own comes first: nobody answers it, however busy the row looks.
+                if working && !stuck && last_wake.max(started) > 0 {
                     return Err(BUSY.to_string());
                 }
-                if clears_first(state, &record, &session, now).await {
+                if stuck {
+                    replace_stuck(state, &record, &candidates, on_card, now).await?
+                } else if clears_first(state, &record, &session, now).await {
                     return Err(BUSY.to_string());
+                } else {
+                    record
                 }
-                record
             } else {
                 // CDXC:Autopilot 2026-11-22 DECISION (Q4471):
                 // When the live supervisor's eligible account pool is empty (or it sits at a
@@ -1051,7 +1299,7 @@ async fn wake(
                 move_supervisor(
                     state,
                     &record,
-                    working,
+                    old,
                     fallback,
                     Some(autopilot::LeftAtLimit {
                         agent: record.agent.clone(),
@@ -1087,6 +1335,15 @@ async fn wake(
                 .map_err(|error| format!("Couldn't start the supervisor: {error}"))?
         }
     };
+    if stuck && before != Some((record.project_id.clone(), record.session_id.clone())) {
+        if let Ok(mut judge) = judge().lock() {
+            judge.hand_on_undecided(items, config.enabled);
+        }
+    }
+    // Its card was settled, or what it left was, in the meantime.
+    if items.is_empty() {
+        return Err(BUSY.to_string());
+    }
     let dir = autopilot::ensure_notes(&state.paths).map_err(|error| error.to_string())?;
     let n = autopilot::next_wake_number(&dir);
     let body = wake_body(&state.paths, config, items, n);
@@ -1672,5 +1929,127 @@ mod come_back_tests {
         // Just moved: it stays, so two agents that fill up in turn don't swap it back and forth.
         let moved = on("codex", "gpt-6.2-sol", now - COME_BACK_GAP_MS + 1);
         assert_eq!(back(&moved, &["claude"]), None);
+    }
+}
+
+#[cfg(test)]
+mod replaced_tests {
+    use super::*;
+
+    const LOOK: &str = "Check-up: it looks stuck.";
+
+    fn key(id: &str) -> SessionKey {
+        ("P1".to_string(), id.to_string())
+    }
+
+    fn item(id: &str, why: &str) -> JudgmentItem {
+        JudgmentItem {
+            key: key(id),
+            title: id.to_string(),
+            project: "Trial".to_string(),
+            why: why.to_string(),
+            detail: String::new(),
+        }
+    }
+
+    fn ids(items: &[JudgmentItem]) -> Vec<&str> {
+        items.iter().map(|item| item.key.1.as_str()).collect()
+    }
+
+    fn with_check(judge: &mut Judge, id: &str) {
+        judge.checks.insert(
+            key(id),
+            FlaggedCheck {
+                kind: CheckKind::Delete,
+                tool_use_id: "toolu_1".to_string(),
+                command: "rm -r build".to_string(),
+                approve: Value::Null,
+                handed_at_ms: 0,
+            },
+        );
+    }
+
+    #[test]
+    fn a_settled_card_replaces_nobody() {
+        let now = 10 * OWN_CARD_MS;
+        let mut judge = Judge {
+            own_card: Some((key("S"), now - OWN_CARD_MS)),
+            ..Default::default()
+        };
+        assert!(judge.stuck_on_own_card(&key("S"), now));
+        assert!(!judge.stuck_on_own_card(&key("other"), now));
+        // No answer: not now, but the sighting stays.
+        assert!(!judge.card_still_waits(None));
+        assert!(judge.stuck_on_own_card(&key("S"), now));
+        assert!(judge.card_still_waits(Some(true)));
+        assert!(!judge.card_still_waits(Some(false)));
+        assert!(!judge.stuck_on_own_card(&key("S"), now));
+    }
+
+    #[test]
+    fn a_fresh_supervisor_does_not_inherit_the_old_ones_last_wake() {
+        let now = 10 * WAKE_STALE_MS;
+        let old_wake = now - 2 * WAKE_STALE_MS;
+        assert!(is_busy_too_long(true, old_wake, 0, now));
+        assert!(!is_busy_too_long(true, old_wake, now - 10_000, now));
+        assert!(is_busy_too_long(true, old_wake, now - WAKE_STALE_MS, now));
+        assert!(!is_busy_too_long(false, old_wake, 0, now));
+        assert!(!is_busy_too_long(true, 0, 0, now));
+    }
+
+    #[test]
+    fn what_was_decided_during_a_wake_is_not_handed_out_again() {
+        let mut judge = Judge::default();
+        with_check(&mut judge, "card");
+        judge.waking_sessions = [key("open"), key("card")].into();
+        let check = CheckKind::Delete.why();
+        let mut items = vec![
+            item("open", LOOK),
+            item("decided", LOOK),
+            item("card", check),
+            item("gone", check),
+        ];
+        judge.drop_decided(&mut items);
+        assert_eq!(ids(&items), ["open", "card"]);
+    }
+
+    #[test]
+    fn earlier_wakes_stay_undecided_until_someone_decides() {
+        let now = 10 * HANDED_COUNTS_MS;
+        let mut judge = Judge::default();
+        judge.keep_undecided(&[item("A", LOOK), item("old", LOOK)], now);
+        judge.handed_at.insert(key("A"), now);
+        judge.handed_at.insert(key("old"), now - HANDED_COUNTS_MS);
+        judge.keep_undecided(&[item("B", LOOK)], now);
+        assert_eq!(ids(&judge.undecided), ["A", "B"]);
+        judge.handed_at.insert(key("B"), now);
+        judge.keep_undecided(&[item("A", "Check-up: it waits.")], now);
+        assert_eq!(ids(&judge.undecided), ["B", "A"]);
+    }
+
+    #[test]
+    fn a_fresh_supervisor_gets_what_is_still_open_once() {
+        let check = CheckKind::Delete.why();
+        let left = vec![
+            item("A", LOOK),
+            item("B", LOOK),
+            item("card", check),
+            item("gone", check),
+        ];
+        let mut judge = Judge {
+            undecided: left.clone(),
+            ..Default::default()
+        };
+        with_check(&mut judge, "card");
+        let mut items = vec![item("B", "Check-up: it waits.")];
+        judge.hand_on_undecided(&mut items, true);
+        assert_eq!(ids(&items), ["A", "card", "B"]);
+        assert!(judge.undecided.is_empty());
+        assert!(judge.waking_sessions.contains(&key("A")));
+        // With Autopilot off only the delete check is handed on.
+        judge.undecided = left;
+        let mut items = Vec::new();
+        judge.hand_on_undecided(&mut items, false);
+        assert_eq!(ids(&items), ["card"]);
     }
 }

@@ -290,11 +290,15 @@ impl GhostexGpuiApp {
         let GpuiEngineTerminalEventTarget::Agents(id) = target else {
             return false;
         };
-        cfg!(windows)
-            && self
-                .agents_workspace
-                .session(id)
-                .is_some_and(|session| session.zmx_session_name.is_some())
+        if !cfg!(windows) {
+            return false;
+        }
+        if self.is_island_shell_session(id) {
+            return self.island_terminal_is_on_local_zmx(id);
+        }
+        self.agents_workspace
+            .session(id)
+            .is_some_and(|session| session.zmx_session_name.is_some())
             && !self
                 .remote_attach_sessions
                 .values()
