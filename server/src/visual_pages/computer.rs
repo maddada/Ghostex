@@ -151,6 +151,7 @@ pub(crate) async fn relay(
         url.push_str(query);
     }
     let page = path.len() == VISUAL_PAGE_ROUTE_PREFIX.len() + id.len();
+    let wants_gzip = crate::server::link_compression::request_allows_compression(&method, headers);
     let page_script = query.split('&').any(|q| q == serve::PAGE_SCRIPT_QUERY);
     let policy = if page {
         let host = format!("127.0.0.1:{port}{PREFIX}{sid}");
@@ -240,9 +241,28 @@ pub(crate) async fn relay(
         } else {
             data
         };
+        let body = if page && shows_page {
+            builder = builder.header(header::VARY, "Accept-Encoding");
+            if wants_gzip {
+                if let Some(gzipped) = crate::server::link_compression::encode_gzip(&data) {
+                    builder = builder
+                        .header(header::CONTENT_ENCODING, "gzip")
+                        .header(header::CONTENT_LENGTH, gzipped.len());
+                    Body::from(gzipped)
+                } else {
+                    builder = builder.header(header::CONTENT_LENGTH, data.len());
+                    Body::from(data)
+                }
+            } else {
+                builder = builder.header(header::CONTENT_LENGTH, data.len());
+                Body::from(data)
+            }
+        } else {
+            Body::from(data)
+        };
         Some(RoutedResponse {
             endpoint_path: None,
-            response: builder.body(Body::from(data)).ok()?,
+            response: builder.body(body).ok()?,
         })
     })
     .await;
