@@ -21,7 +21,7 @@ use serde_json::Value;
 
 impl NativeChatView {
     /// The core's cards with this tone group: `warning` ones join the error banners at the top of
-    /// the stack, the others sit just above the box.
+    /// the stack, the others come after them, above the Inbox.
     pub(super) fn render_composer_cards(
         &self,
         warnings: bool,

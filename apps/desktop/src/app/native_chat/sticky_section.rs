@@ -34,14 +34,6 @@ fn room_at_end(end: f32, sections: &[Leaves]) -> f32 {
         .map_or(0.0, |(_, gone)| gone - end)
 }
 
-/// Where a list goes that stands at its end while the room there grows by `more`, or `None` to stay.
-/// A fold shortens the list first, so it ends up at its last row, and the room comes a frame later.
-fn on_into_room(offset: f32, max_offset: f32, more: f32) -> Option<f32> {
-    // At its top it was never scrolled, even if its end is less than a pixel away.
-    let at_end = -offset > ROUNDING && -offset > max_offset - 1.0;
-    (more > ROUNDING && at_end).then(|| -(max_offset + more))
-}
-
 /// The end of one list of sticky sections, kept between frames.
 #[derive(Clone, Default)]
 pub(in crate::app::native_chat) struct StickyEnd(Rc<RefCell<EndState>>);
@@ -50,9 +42,36 @@ pub(in crate::app::native_chat) struct StickyEnd(Rc<RefCell<EndState>>);
 struct EndState {
     sections: Vec<Leaves>,
     room: f32,
+    /// The list stood at its end when the room there grew, and goes on into it.
+    follows: bool,
+}
+
+impl EndState {
+    /// Takes in the `room` the end needs while `drawn` of it is laid out, and says where the list
+    /// scrolled to `at` of `most` goes, or `None` to stay. A fold shortens the list first, so it
+    /// ends up at its last row, and the room comes a frame later. Until the room is laid out GPUI
+    /// may hold the list to its old end again, so the move counts only once the list is there.
+    fn settle(&mut self, room: f32, drawn: f32, at: f32, most: f32) -> Option<f32> {
+        self.room = room;
+        // At its top it was never scrolled, even if its end is less than a pixel away.
+        let at_end = at > ROUNDING && at > most - 1.0;
+        let more = room - drawn;
+        if more > ROUNDING {
+            self.follows |= at_end;
+            return self.follows.then_some(most + more);
+        }
+        let goes_on = self.follows && !at_end && room > 0.0;
+        self.follows = goes_on;
+        goes_on.then_some(most)
+    }
 }
 
 impl StickyEnd {
+    /// The user scrolls the list: it stays where they take it.
+    pub(super) fn scrolled_by_hand(&self) {
+        self.0.borrow_mut().follows = false;
+    }
+
     /// Goes under the list's last row, with `padding` the list's own under that. The sections
     /// before it say where they are as they are laid out, so a change of the room is drawn one
     /// frame later.
@@ -72,12 +91,16 @@ impl StickyEnd {
                 } else {
                     0.0
                 };
-                if (room - state.room).abs() > ROUNDING {
-                    let (offset, most) = (scroll.offset(), scroll.max_offset().y.as_f32());
-                    if let Some(y) = on_into_room(offset.y.as_f32(), most, room - drawn) {
-                        scroll.set_offset(point(offset.x, px(y)));
-                    }
-                    state.room = room;
+                let room = match (room - drawn).abs() > ROUNDING {
+                    true => room,
+                    false => drawn,
+                };
+                let (offset, most) = (scroll.offset(), scroll.max_offset().y.as_f32());
+                let goes_to = state.settle(room, drawn, -offset.y.as_f32(), most);
+                if let Some(at) = goes_to {
+                    scroll.set_offset(point(offset.x, px(-at)));
+                }
+                if room != drawn || goes_to.is_some() {
                     window.request_animation_frame();
                 }
             },
@@ -285,37 +308,63 @@ mod tests {
         assert_eq!(room_at_end(100.0, &[]), 0.0);
     }
 
-    #[test]
-    fn a_list_folded_at_its_very_end_goes_on_until_the_next_header_is_whole() {
-        // Pings with one row, Review folding, Finished with two rows, in a list 240 tall. Each frame
-        // draws the room the frame before found, and the list is held to its end, as GPUI does.
-        let (mut at, mut drawn) = (f32::MAX, 0.0);
-        let mut dip = 0.0_f32;
-        for frame in 0..40 {
+    /// Pings with one row, Review folding, Finished with two rows, in a list `view` tall that stands
+    /// at its end. Each frame draws the room the frame before found and holds the list to its end;
+    /// `again` holds it there once more before the room is laid out. Says where the list ends up,
+    /// where Pings is gone, and how much of Pings showed on the way.
+    fn fold(view: f32, again: bool) -> (f32, f32, f32) {
+        let mut state = EndState::default();
+        let (mut at, mut dip) = (f32::MAX, 0.0_f32);
+        for frame in 0..45 {
+            let drawn = state.room;
             let review = 420.0 * (1.0 - frame as f32 / 30.0).max(0.0).powi(3);
             let (sections, content) = list(36.0, &[34.0, review, 140.0]);
-            let end = content - 240.0;
+            let end = content - view;
             let most = end + drawn;
-            at = at.min(most);
-            let room = room_at_end(end, &sections);
-            dip = dip.max(sections[0].1 - at);
-            if (room - drawn).abs() > ROUNDING {
-                if let Some(y) = on_into_room(-at, most, room - drawn) {
-                    at = -y;
-                }
-                drawn = room;
+            for _ in 0..if again { 2 } else { 1 } {
+                at = at.min(most);
+                dip = dip.max(sections[0].1 - at);
+                let room = room_at_end(end, &sections);
+                at = state.settle(room, drawn, at, most).unwrap_or(at);
+            }
+            if again {
+                at = at.min(most);
             }
         }
-        let (sections, _) = list(36.0, &[34.0, 0.0, 140.0]);
-        assert!(drawn > 0.0);
-        assert!((at - sections[0].1).abs() < 1.0, "{at}");
-        // One frame's step of the fold, no more.
-        assert!(dip < 8.0, "{dip}");
+        assert!(!state.follows);
+        (at, list(36.0, &[34.0, 0.0, 140.0]).0[0].1, dip)
+    }
+
+    #[test]
+    fn a_list_folded_at_its_very_end_goes_on_until_the_next_header_is_whole() {
+        for view in [222.0, 232.0, 240.0, 248.0] {
+            for again in [false, true] {
+                let (at, gone, dip) = fold(view, again);
+                assert!((at - gone).abs() < 1.0, "{view} {again}: {at} of {gone}");
+                // A frame's step of the fold or, held back, at most the room itself.
+                assert!(
+                    dip < if again { 36.0 } else { 8.0 },
+                    "{view} {again}: {dip}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_goes_on_only_from_its_end() {
         // Someone reading further up stays, and so does a list whose room gets smaller.
-        assert_eq!(on_into_room(-80.0, 100.0, 12.0), None);
-        assert_eq!(on_into_room(-100.0, 100.0, -12.0), None);
+        assert_eq!(EndState::default().settle(12.0, 0.0, 80.0, 100.0), None);
+        assert_eq!(EndState::default().settle(0.0, 12.0, 100.0, 100.0), None);
         // At its top, overflowing by less than a pixel: nobody scrolled it.
-        assert_eq!(on_into_room(0.0, 0.67, 35.0), None);
+        assert_eq!(EndState::default().settle(35.0, 0.0, 0.0, 0.67), None);
+        // Scrolled by hand before the room is there.
+        let end = StickyEnd::default();
+        assert_eq!(
+            end.0.borrow_mut().settle(12.0, 0.0, 100.0, 100.0),
+            Some(112.0)
+        );
+        end.scrolled_by_hand();
+        assert_eq!(end.0.borrow_mut().settle(12.0, 12.0, 60.0, 112.0), None);
     }
 
     #[test]

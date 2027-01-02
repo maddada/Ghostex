@@ -76,6 +76,7 @@ impl NativeChatView {
             .flex()
             .flex_col()
             .gap(px(8.0 * s))
+            .min_h_0()
             .max_h(max_h * 0.45)
             .overflow_y_scroll()
             // Clear of the thumb, which sits over the list's right edge.
@@ -159,7 +160,10 @@ impl NativeChatView {
                     .relative()
                     .flex()
                     .flex_col()
-                    .min_h_0()
+                    // Scroll the question first, but keep a line visible even when
+                    // a wrapped reply makes the footer taller in a short window.
+                    .flex_shrink(1000.0)
+                    .min_h(px(22.0 * s))
                     .min_w_0()
                     .child({
                         let question_text = text(question, "question");
@@ -237,7 +241,9 @@ impl NativeChatView {
             .child(
                 div()
                     .relative()
-                    .flex_shrink_0()
+                    // The list can give up space once the question is down to
+                    // one line. Its rows scroll instead of painting behind the footer.
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .min_w_0()
@@ -261,20 +267,6 @@ impl NativeChatView {
             ))
             .into_any_element();
         let mut footer = Vec::new();
-        if index > 0 {
-            footer.push(
-                self.question_button(
-                    "question-back",
-                    "←",
-                    json!({"type":"questionBack"}),
-                    busy,
-                    false,
-                    p,
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
         if question["allowCustom"] != false {
             let has_pick = draft["indices"]
                 .as_array()
@@ -314,8 +306,10 @@ impl NativeChatView {
             }
             footer.push(
                 div()
-                    .flex_1()
-                    .min_w(px(160.0 * s))
+                    // CDXC:SessionChat 2027-01-02 DECISION:
+                    // User: keep the buttons out of the reply box's row, as on the phone.
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(8.0 * s))
@@ -350,9 +344,22 @@ impl NativeChatView {
                     )
                     .into_any_element(),
             );
-        } else {
-            footer.push(div().min_w_0().flex_1().into_any_element());
         }
+        if index > 0 {
+            footer.push(
+                self.question_button(
+                    "question-back",
+                    "←",
+                    json!({"type":"questionBack"}),
+                    busy,
+                    false,
+                    p,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        footer.push(div().min_w_0().flex_1().into_any_element());
         // CDXC:SessionChat 2026-09-16 DECISION: User: the question's X was the interrupt, an action rather than a dismiss, and sat beside the collapse chevron; it is a Cancel button in the footer instead. The approval keeps its circled X since it has no chevron (approval.rs).
         footer.push(
             self.question_button(

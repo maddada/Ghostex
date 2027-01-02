@@ -668,7 +668,7 @@ impl NativeChatView {
         // Error and issue banners sit above the Inbox dock (and temporarily collapse it to its
         // header bar while shown), ordered consistently: send/operation refusals first, then
         // error/warning/wait terminal notices (usage limits, agent errors, terminal issues).
-        // Interactive dialogs, pickers and approvals stay below the dock in `waiting`.
+        // Interactive dialogs, pickers and approvals come after them, in `waiting`.
         //
         // CDXC:SessionChat 2026-11-24 DECISION:
         // Error banners stack above the coordinator Inbox dock rather than below it, and collapse
@@ -735,10 +735,10 @@ impl NativeChatView {
         } else {
             None
         };
-        // What stacks between the dock/working card and the box.
+        // What waits for the user: right above the Inbox, or above the box without one.
         let mut waiting: Vec<AnyElement> = Vec::new();
         // CDXC:Inbox 2026-12-31 DECISION:
-        // User, of "Updating" under the phone's Inbox: "We should never, ever, ever show something between the inbox area and the chat box. They are always together." The lines and notices that come and go (Branch changed, an account switch that waits, the waiting `/clear`) stand above the Inbox, after the error banners and before the activity line; without an Inbox they stay by the box. The phone: apps/mobile/app/src/chat/native/cards/PassingLines.tsx.
+        // User, of "Updating" under the phone's Inbox: "We should never, ever, ever show something between the inbox area and the chat box. They are always together." The lines and notices that come and go (Branch changed, an account switch that waits, the waiting `/clear`) stand above the Inbox, after the error banners, and under them every card: dialogs, secret requests, questions, approvals, the safety stop, the note, Catch up, compact before sending. Only a new chat's Run on and worktree rows stay on the box, as part of it. Without an Inbox all of them stay by the box. The phone: apps/mobile/app/src/chat/native/cards/PassingLines.tsx.
         let mut passing: Vec<AnyElement> = Vec::new();
         // Agent not responding is a warning, with the error banners (composer_cards.rs).
         if let Some(cards) = self.render_composer_cards(true, p, cx) {
@@ -817,8 +817,8 @@ impl NativeChatView {
             waiting.push(card);
         }
         // Error banners sit at the top of the stack, above the coordinator's dock (work_cards/),
-        // so the order over the box is: transcript, errors, passing notices, dock, interactive cards,
-        // then the box.
+        // so the order over the box is: transcript, errors, passing notices, interactive cards, dock,
+        // then the box. In a low pane the dock gives way first, then the cards scroll (low_pane.rs).
         let dock_shown = dock.is_some();
         if dock_shown {
             // A typed `/clear` waiting for the next message (clear_armed.rs).
@@ -827,6 +827,10 @@ impl NativeChatView {
         } else {
             waiting.splice(0..0, passing);
         }
+        let above_dock = match dock_shown {
+            true => std::mem::take(&mut waiting),
+            false => Vec::new(),
+        };
         let has_errors = !errors.is_empty();
         let extension_slots = self.render_chat_extension_slot_strip(p, window, cx);
         let computer = dock_shown
@@ -835,6 +839,11 @@ impl NativeChatView {
         footer = footer
             .children(self.card_run_around("chat-errors", errors, p, cx))
             .children(extension_slots)
+            .children(
+                dock_shown
+                    .then(|| self.card_run_around("chat-cards", above_dock, p, cx))
+                    .flatten(),
+            )
             .children(computer)
             .children(dock);
         self.sync_files_links_menu(window, cx);
@@ -1149,6 +1158,9 @@ impl NativeChatView {
         // The maximized box shares its window with the suggestions, sized to it above.
         footer = if maximized {
             footer.children(waiting)
+        } else if dock_shown {
+            // Drawn above the Inbox already.
+            footer
         } else {
             footer.children(self.card_run_around("chat-cards", waiting, p, cx))
         };

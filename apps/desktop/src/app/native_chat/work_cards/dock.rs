@@ -234,7 +234,11 @@ impl NativeChatView {
                 .track_scroll(&self.board.dock_scroll)
                 .on_scroll({
                     let opened = self.board.dock_opened.clone();
-                    move |_, _, _| opened.scrolled_by_hand()
+                    let end = self.board.dock_end.clone();
+                    move |_, _, _| {
+                        opened.scrolled_by_hand();
+                        end.scrolled_by_hand();
+                    }
                 })
                 .flex()
                 .flex_col()

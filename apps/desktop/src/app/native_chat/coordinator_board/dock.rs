@@ -133,7 +133,13 @@ impl NativeChatView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.board.scroll)
-            .on_scroll(move |_, _, _| opened.scrolled_by_hand())
+            .on_scroll({
+                let end = self.board.panel_end.clone();
+                move |_, _, _| {
+                    opened.scrolled_by_hand();
+                    end.scrolled_by_hand();
+                }
+            })
             .pb(px(10.0 * s))
             .opacity(frame.opening_content_opacity() * frame.closing_content_opacity())
             .children(sections)
