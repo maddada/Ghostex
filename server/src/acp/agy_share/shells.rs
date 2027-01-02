@@ -15,7 +15,7 @@ pub(super) struct Shells {
     /// The first folder on the shared agy's `PATH`.
     bin: PathBuf,
     /// One file per conversation. They hold session tokens, so they lie beside gxserver's own.
-    chats: PathBuf,
+    pub(super) chats: PathBuf,
 }
 
 impl Shells {

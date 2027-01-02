@@ -36,7 +36,8 @@ mod tool_servers;
 
 pub(super) use command::link_command;
 pub use command::run_command;
-pub(crate) use guard::message_to_another_chat;
+pub(crate) use guard::checked_root;
+pub(super) use guard::ready;
 pub(crate) use identity::note_sign_in;
 pub(super) use identity::{may_share, HostFacts};
 
@@ -55,8 +56,8 @@ pub(super) static ANTIGRAVITY: Program = Program {
 
 /// The link tells its host that the chat runs in a shared `agy`, and which process that is.
 pub(super) const SHARED: &str = "ghostex/shared";
-/// The host tells the link whether the chat may stay in the shared `agy`.
-pub(super) const MAY_STAY: &str = "ghostex/mayStay";
+/// The host asks the link to move the chat to its own agent before changing permissions.
+pub(super) const LEAVE: &str = "ghostex/leave";
 /// Tells the host that the message with this request id reached `agy` (host/transport.rs, `start_prompt`).
 pub(super) const TAKEN: &str = "ghostex/taken";
 /// The link tells the sharing program the chat's own variables, before anything else.

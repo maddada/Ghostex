@@ -82,6 +82,9 @@ pub(super) fn share_or_own(prog: &str, argv: &[String], cwd: &Path) -> Result<Sh
     let env = program_environment(all);
     let paths = crate::paths::get_gxserver_paths(None);
     let home = crate::resume_lookup::home_dir();
+    if !super::guard::installed(&paths, &home) {
+        return Err("Antigravity hooks are not ready".into());
+    }
     if has_command_server(&home, cwd) {
         return Err("a tool server of the user's own runs once per Antigravity".into());
     }

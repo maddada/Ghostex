@@ -22,11 +22,7 @@ use crate::acp::codex_share::{ENDED_BY_KERNEL, GOODBYE};
 /// What a program that Linux ended for its memory returns (acp/out_of_memory.rs reads it so).
 const KILLED: i32 = 128 + libc::SIGKILL;
 /// Settings of the conversation an `agy` of the chat's own has to be given again.
-const SETTINGS: [&str; 3] = [
-    "session/set_mode",
-    "session/set_model",
-    "session/set_config_option",
-];
+const SETTINGS: [&str; 2] = ["session/set_model", "session/set_config_option"];
 
 /// `args`: the `agy` the chat would start, with its arguments.
 pub(super) fn run(args: &[String]) -> i32 {
@@ -74,8 +70,9 @@ struct Passing {
     to: Option<Box<dyn Write + Send>>,
     /// The chat's messages since it began to move.
     held: Option<Vec<String>>,
-    /// The chat must not stay in the shared `agy`.
-    must_leave: bool,
+    /// The host waits for this request before it changes the mode or sends any more prompts.
+    leave_id: Option<Value>,
+    closed: bool,
     /// It has an `agy` of its own by now.
     moved: bool,
     /// The host closed our input: the chat ends.
@@ -133,7 +130,11 @@ impl Relay {
         drop(link);
         let (moves, over, by_kernel) = {
             let passing = relay.passing();
-            (passing.held.is_some(), passing.over, passing.by_kernel)
+            (
+                passing.closed && passing.leave_id.is_some(),
+                passing.over,
+                passing.by_kernel,
+            )
         };
         match (over, moves) {
             (true, _) => 0,
@@ -146,9 +147,20 @@ impl Relay {
     fn from_host(&self, line: &str) {
         let message = serde_json::from_str::<Value>(line).unwrap_or_default();
         let mut passing = self.passing();
-        if message["method"] == super::MAY_STAY {
-            passing.must_leave = message["params"] == false;
-            passing.leave_when_idle();
+        if message["method"] == super::LEAVE {
+            if let Some(params) = &passing.conversation {
+                let cancel = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": params["sessionId"]}});
+                passing.send(&cancel.to_string(), &cancel);
+            }
+            let leaving = json!({"jsonrpc": "2.0", "method": super::LEAVE});
+            passing.send(&leaving.to_string(), &leaving);
+            passing.leave_id = Some(message["id"].clone());
+            passing.held = Some(Vec::new());
+            passing.to = None;
+            return;
+        }
+        if passing.held.is_some() && message.get("method").is_none() {
+            // A late answer to the old agent must never answer a question of the new one.
             return;
         }
         passing.note_request(&message);
@@ -165,17 +177,18 @@ impl Relay {
             self.passing().by_kernel = message["params"]["why"] == ENDED_BY_KERNEL;
             return true;
         }
-        // The host hears the end of its turn before the chat moves.
-        let said = say(line);
         let mut passing = self.passing();
+        if message["method"] == super::router::CLOSED {
+            passing.closed = true;
+            return true;
+        }
+        if passing.leave_id.is_some() && message.get("method").is_some() {
+            return true;
+        }
         passing.note_answer(&message);
-        passing.leave_when_idle();
-        said
+        say(line)
     }
 
-    /// Goes on with an `agy` of the chat's own, on the same conversation.
-    ///
-    /// CDXC:AgentProviders 2027-01-01 WHY: in a shared `agy` a chat can act through the others (the DECISION in `mod.rs`), so one whose permissions were lowered can't stay. Its host goes on as if nothing happened: messages that come meanwhile wait here and reach the new `agy` once, and none is on its way in the old one, since the chat leaves only when every request was answered. A command it left running in the background ends with that, as it does when a chat is stopped.
     fn move_out(&self, prog: &str, argv: &[String]) -> i32 {
         let moved = self.start_own(prog, argv);
         let (mut agy, from) = match moved {
@@ -203,6 +216,24 @@ impl Relay {
         prog: &str,
         argv: &[String],
     ) -> Result<(Child, BufReader<ChildStdout>), String> {
+        {
+            let mut passing = self.passing();
+            if !passing.closed || passing.leave_id.is_none() || passing.conversation.is_none() {
+                return Err("The shared conversation did not close.".into());
+            }
+            // A closing agent need not answer outstanding requests. End the old turn once.
+            for (id, request) in std::mem::take(&mut passing.open) {
+                let id: Value = serde_json::from_str(&id).map_err(|e| e.to_string())?;
+                let mut answer = json!({"jsonrpc": "2.0", "id": id});
+                if request.is_null() {
+                    answer["result"] = json!({"stopReason": "cancelled"});
+                } else {
+                    answer["error"] =
+                        json!({"code": -32800, "message": "Antigravity changed processes."});
+                }
+                say(&answer.to_string());
+            }
+        }
         let mut command = Command::new(prog);
         command
             .args(argv)
@@ -226,7 +257,7 @@ impl Relay {
         let mut from = BufReader::new(from);
         let (begin, conversation, settings) = {
             let passing = self.passing();
-            let conversation = passing.conversation.clone().unwrap_or_default();
+            let conversation = passing.conversation.clone().expect("opened before leaving");
             (
                 passing.begin.clone(),
                 conversation,
@@ -253,6 +284,8 @@ impl Relay {
         passing.moved = true;
         if !passing.over {
             passing.to = Some(Box::new(to));
+            let id = passing.leave_id.take();
+            say(&json!({"jsonrpc": "2.0", "id": id, "result": {"private": true}}).to_string());
             for line in held {
                 let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
                 passing.send(&line, &message);
@@ -312,22 +345,13 @@ impl Passing {
                 }
                 self.conversation = Some(opened);
             }
+            "session/set_config_option" if request["params"]["configId"] == "mode" => {}
             method if SETTINGS.contains(&method) => {
                 let what = |it: &Value| (it["method"].clone(), it["params"]["configId"].clone());
                 self.settings.retain(|it| what(it) != what(&request));
                 self.settings.push(request);
             }
             _ => {}
-        }
-    }
-
-    /// Ends the connection to the shared `agy` once no request of the chat is open there. The
-    /// sharing program then closes the conversation and ends the connection from its side.
-    fn leave_when_idle(&mut self) {
-        let idle = self.open.is_empty() && self.conversation.is_some();
-        if self.must_leave && idle && self.held.is_none() && !self.moved && !self.over {
-            self.held = Some(Vec::new());
-            self.to = None;
         }
     }
 }
@@ -406,7 +430,6 @@ mod tests {
         let agy = |message: Value| {
             let mut passing = relay.passing();
             passing.note_answer(&message);
-            passing.leave_when_idle();
         };
         let prompt = |id: u64, text: &str| json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": { "text": text } });
         let mode = |id: u64, mode: &str| json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_mode", "params": { "modeId": mode } });
@@ -419,15 +442,11 @@ mod tests {
         host(mode(3, "yolo"));
         agy(json!({ "id": 3, "result": {} }));
         host(prompt(4, "first"));
-        host(json!({ "method": super::super::MAY_STAY, "params": false }));
-        // The reply still runs, so the chat is still there and so is its next message.
+        host(json!({ "id": 10, "method": super::super::LEAVE, "params": {} }));
         host(mode(5, "default"));
-        agy(json!({ "id": 5, "result": {} }));
         host(prompt(6, "second"));
-        agy(json!({ "id": 4, "result": {} }));
-        assert!(relay.passing().held.is_none());
-        agy(json!({ "id": 6, "result": {} }));
-        // Nothing is open any more: it leaves, and what comes now waits.
+        assert!(relay.start_own("sh", &[]).is_err());
+        assert!(relay.from_agy(&json!({"method": super::super::router::CLOSED}).to_string()));
         host(prompt(7, "third"));
         host(prompt(8, "fourth"));
 
@@ -441,8 +460,10 @@ mod tests {
                 })
                 .collect()
         };
-        assert_eq!(texts(&there), ["first", "second"]);
-        assert!(!there.contains(super::super::MAY_STAY));
+        assert_eq!(texts(&there), ["first"]);
+        assert!(there.contains("session/cancel"));
+        assert!(!there.contains("default"));
+        assert!(there.contains(super::super::LEAVE));
 
         let heard =
             std::env::temp_dir().join(format!("ghostex-agy-link-{}.jsonl", std::process::id()));
@@ -456,7 +477,8 @@ case "$line" in *4503599627370496*) echo '{"jsonrpc":"2.0","id":4503599627370496
         own.wait().unwrap();
         let here = std::fs::read_to_string(&heard).unwrap();
         let _ = std::fs::remove_file(&heard);
-        assert_eq!(texts(&here), ["third", "fourth", "fifth"]);
+        assert_eq!(texts(&here), ["second", "third", "fourth", "fifth"]);
+        assert!(!here.contains("yolo"));
         let asked: Vec<Value> = here
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())

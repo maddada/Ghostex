@@ -20,6 +20,9 @@ use crate::acp::codex_share::router::HostId;
 use crate::acp::codex_share::serve::{log, ChatRouter};
 use crate::acp::codex_share::{EndReason, GOODBYE};
 
+/// Sent only after agy has confirmed closure and the old tool servers have stopped.
+pub(super) const CLOSED: &str = "ghostex/closed";
+
 /// How long a host waits for a conversation another chat still has open before it hears that.
 const TAKEN_WAIT: Duration = Duration::from_secs(5);
 /// The same for one whose chat is just leaving. Shorter than the host waits for its answer
@@ -55,6 +58,7 @@ struct State {
     next_host: HostId,
     hosts: HashMap<HostId, Host>,
     leaving: HashSet<HostId>,
+    moving: HashSet<HostId>,
     /// Those of them whose conversation agy does not close.
     stuck: HashSet<HostId>,
     calls: HashMap<u64, Call>,
@@ -302,9 +306,8 @@ impl AgyRouter {
     }
 
     /// Whether agy takes too long to close what `host` left behind, and what follows from it: agy
-    /// is ended as soon as no other chat works in it. Ending it now would cost those their reply,
-    /// and a conversation that is still open must not be opened by another chat.
-    fn look_at_leaving(&self, host: HostId, waited: Duration) {
+    /// is ended immediately for a move. For ordinary closes other replies can finish first.
+    pub(super) fn look_at_leaving(&self, host: HostId, waited: Duration) {
         let mut state = self.state();
         if waited < CLOSE_LIMIT || state.ended {
             return;
@@ -312,7 +315,7 @@ impl AgyRouter {
         if state.stuck.insert(host) {
             log("Antigravity does not close the conversation of a chat that is gone");
         }
-        if state.end.is_none() && !state.others_work(host) {
+        if state.end.is_none() && (state.moving.contains(&host) || !state.others_work(host)) {
             state.end = Some(EndReason::NotStopped);
         }
         drop(state);
@@ -346,6 +349,9 @@ impl ChatRouter for AgyRouter {
         };
         let id = message.get("id").cloned().filter(|id| !id.is_null());
         match (message["method"].as_str(), id) {
+            (Some(super::LEAVE), None) => {
+                self.state().moving.insert(host);
+            }
             (Some(super::CHAT), None) => {
                 self.state().introduce(host, &message["params"]);
             }
@@ -597,8 +603,12 @@ impl State {
         self.conversations.retain(|_, it| !own(it));
         self.calls.retain(|_, call| call.host != Some(host));
         self.leaving.remove(&host);
+        self.moving.remove(&host);
         self.stuck.remove(&host);
-        self.hosts.remove(&host);
+        if let Some(host) = self.hosts.remove(&host) {
+            host.lines
+                .send(json!({"jsonrpc": "2.0", "method": CLOSED}).to_string());
+        }
         conversations
     }
 
@@ -624,7 +634,15 @@ impl State {
         let refused = answer.get("error").is_some();
         let opens = matches!(call.kind, CallKind::Opens(_));
         match call.kind {
-            // Refused: it is not open, and agy knows no such conversation either.
+            CallKind::Closes(conversation) if refused || !answer["result"].is_object() => {
+                if self
+                    .conversations
+                    .get(&conversation)
+                    .is_some_and(|it| !it.closed)
+                {
+                    self.end = Some(EndReason::NotStopped);
+                }
+            }
             CallKind::Closes(conversation) => {
                 if let Some(it) = self.conversations.get_mut(&conversation) {
                     it.closed = true;
@@ -675,6 +693,13 @@ impl State {
 
     /// Passes on what agy says or asks about a conversation, to its chat alone.
     fn sent_by_agy(&mut self, mut message: Value, unanswered: &mut Vec<(Value, String)>) {
+        if message["method"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("ghostex/"))
+        {
+            unanswered.extend(question(&message));
+            return;
+        }
         if message["method"] == "$/cancel_request" {
             let question = message["params"]["requestId"].to_string();
             if let Some(asked) = self.asked.remove(&question) {

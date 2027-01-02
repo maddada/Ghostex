@@ -387,3 +387,34 @@ fn an_agy_that_is_signed_out_takes_no_more_chats() {
     assert!(shared.router.takes_no_more());
     assert_eq!(a.heard()[0]["id"], 2);
 }
+
+#[test]
+fn a_failed_close_cannot_confirm_a_move() {
+    let shared = Shared::new("close-error");
+    let a = shared.chat("chat-a");
+    shared.agy_says(json!({"method": super::router::CLOSED, "params": {"sessionId": "chat-a"}}));
+    assert!(a.heard().is_empty());
+    let leaving = shared.leaves(&a);
+    let close = shared.wait_for("session/close");
+    shared.agy_says(json!({"id": close["id"], "error": {"code": -32603, "message": "no"}}));
+    assert!(shared.router.must_end().is_some());
+    shared.router.agent_ended();
+    leaving.join().unwrap();
+    assert!(a.heard().is_empty());
+}
+
+#[test]
+fn a_move_has_a_deadline_even_during_another_reply() {
+    let shared = Shared::new("move-timeout");
+    let (a, b) = (shared.chat("chat-a"), shared.chat("chat-b"));
+    shared.sends(&b, prompt(2, "chat-b"));
+    shared
+        .router
+        .look_at_leaving(a.host, Duration::from_secs(60));
+    assert!(shared.router.must_end().is_none());
+    shared.sends(&a, json!({"method": super::LEAVE}));
+    shared
+        .router
+        .look_at_leaving(a.host, Duration::from_secs(60));
+    assert!(shared.router.must_end().is_some());
+}

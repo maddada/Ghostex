@@ -42,6 +42,11 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
         let _ = std::io::stdin().read_to_string(&mut input);
         input
     });
+    if args.get(3).is_some_and(|arg| arg == "--check-agy-chat") {
+        return Ok(
+            crate::acp::antigravity_checked_root(&input_arg).map(|root| format!("checked:{root}"))
+        );
+    }
     let hook_state_dir = expand_home_path(
         args.get(2)
             .map(String::as_str)
@@ -140,13 +145,6 @@ pub fn run_notify_hook(args: Vec<String>) -> Result<Option<String>, DomainStateE
         && super::resolution::is_codex_subagent_transcript(transcript_path.as_deref())
     {
         return Ok(None);
-    }
-    if agent_key == "antigravity" && event_name.eq_ignore_ascii_case("PreToolUse") {
-        if let Some(refusal) = crate::acp::antigravity_message_to_another_chat(&payload) {
-            return Ok(Some(
-                json!({ "decision": "deny", "reason": refusal }).to_string(),
-            ));
-        }
     }
     if agent_key == "antigravity" && antigravity_subagent_hook(&payload) {
         return Ok(None);

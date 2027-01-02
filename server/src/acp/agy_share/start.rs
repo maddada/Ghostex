@@ -23,7 +23,9 @@ pub(super) fn start(order: &Value, files: &ShareFiles) -> Result<(Agent, AgyRout
         .unwrap_or_default();
     let shells = Shells::prepare(&key, &path).map_err(NotShared::because)?;
     let (mut agy, mut stdin) = start_agent(order, files, &login_of_this_program, |command| {
-        command.env("PATH", shells.path(&path));
+        command
+            .env("PATH", shells.path(&path))
+            .env(super::CHATS_ENV, &shells.chats);
     })?;
     let params = crate::acp::host::acp_initialize_params("antigravity");
     let begun = initialize(&mut stdin, &agy.lines, &params)

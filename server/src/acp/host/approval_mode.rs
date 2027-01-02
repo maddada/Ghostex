@@ -18,13 +18,63 @@ pub(super) fn apply_approval_level_and_sync_native_mode(
     target_level: AcpApprovalLevel,
 ) -> Result<(), String> {
     let _mode_guard = mode_sync_lock.lock().unwrap_or_else(|p| p.into_inner());
-    let applied = apply_approval_level_and_sync_native_mode_locked(transport, state, target_level);
-    let level = state
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .approval_level;
-    transport.note_level(level);
-    applied
+    if target_level == AcpApprovalLevel::FullAccess || !transport.is_shared() {
+        return apply_approval_level_and_sync_native_mode_locked(transport, state, target_level);
+    }
+
+    move_to_own(transport, state, target_level)
+}
+
+pub(super) fn check_shared_agent(
+    transport: &AcpTransport,
+    state: &Mutex<HostState>,
+    mode_sync_lock: &Mutex<()>,
+) -> Result<(), String> {
+    if !transport.is_shared() || agy_share::ready() {
+        return Ok(());
+    }
+    let _mode_guard = mode_sync_lock.lock().unwrap_or_else(|p| p.into_inner());
+    if !transport.is_shared() {
+        return Ok(());
+    }
+    let level = {
+        let s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if s.working {
+            return Err("ACP_AGENT_BUSY".into());
+        }
+        s.approval_level
+    };
+    move_to_own(transport, state, level)
+}
+
+fn move_to_own(
+    transport: &AcpTransport,
+    state: &Mutex<HostState>,
+    target_level: AcpApprovalLevel,
+) -> Result<(), String> {
+    {
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        s.approval_level = AcpApprovalLevel::Ask;
+        if s.working {
+            s.last_turn_interrupted = true;
+            s.stopped_for_permissions = Some(now_iso_rfc3339());
+        }
+    }
+    let result = transport.leave_shared_agent().and_then(|()| {
+        {
+            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+            s.shared_agent = Value::Null;
+            s.pending_permissions.clear();
+            // The resumed process may have a different mode. Require a fresh, confirmed write.
+            s.current_mode = None;
+            s.native_auto_active = true;
+        }
+        apply_approval_level_and_sync_native_mode_locked(transport, state, target_level)
+    });
+    if result.is_err() {
+        transport.close_stdin();
+    }
+    result
 }
 
 /// Acquires `mode_sync_lock` FIRST, then re-reads the current `approval_level` and native mode

@@ -1205,6 +1205,9 @@ pub(super) fn run_generic(
     if supports_steering {
         caps.push("steer");
     }
+    if transport.is_shared() {
+        caps.push("dismiss_notice");
+    }
     let capabilities = json!(caps);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -1223,6 +1226,12 @@ pub(super) fn run_generic(
             break;
         }
         crate::acp::out_of_memory::look();
+        if transport.is_shared() && !state.lock().unwrap_or_else(|p| p.into_inner()).working {
+            if let Err(err) = check_shared_agent(&transport, &state, &mode_sync_lock) {
+                eprintln!("[Native] Antigravity could not move to its own process: {err}");
+                break;
+            }
+        }
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;
@@ -1304,12 +1313,27 @@ pub(super) fn run_generic(
             let id = cmd.get("id").and_then(Value::as_str).unwrap_or_default();
             let kind = cmd.get("kind").and_then(Value::as_str).unwrap_or_default();
             let params = cmd.get("params").cloned().unwrap_or(Value::Null);
+            if matches!(kind, "send" | "steer") {
+                if let Err(err) = check_shared_agent(&transport, &state, &mode_sync_lock) {
+                    ep.ack(id, false, Value::Null, Some(&err));
+                    continue;
+                }
+            }
             match kind {
                 "state" => {
                     let snap = state
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .snapshot_json();
+                    ep.ack(id, true, snap, None);
+                }
+                "dismiss_notice" => {
+                    let snap = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        s.stopped_for_permissions = None;
+                        s.snapshot_json()
+                    };
+                    activity.sync();
                     ep.ack(id, true, snap, None);
                 }
                 "abort" => {
@@ -1846,6 +1870,7 @@ pub(super) fn run_generic(
                         s.working = true;
                         s.turn_started_at_ms = now_ms();
                         s.last_turn_interrupted = false;
+                        s.stopped_for_permissions = None;
                         s.last_auth_error = None;
                         if !is_mid_turn {
                             s.clear_live_turn_output();

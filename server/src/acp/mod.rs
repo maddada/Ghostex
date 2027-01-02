@@ -204,8 +204,8 @@ pub(crate) mod waiting_request;
 
 pub use agy_share::run_command as run_shared_antigravity_command;
 pub(crate) use agy_share::{
-    message_to_another_chat as antigravity_message_to_another_chat,
-    note_sign_in as note_antigravity_sign_in, TOOLS_NAME_ENV as SHARED_ANTIGRAVITY_TOOLS_NAME_ENV,
+    checked_root as antigravity_checked_root, note_sign_in as note_antigravity_sign_in,
+    TOOLS_NAME_ENV as SHARED_ANTIGRAVITY_TOOLS_NAME_ENV,
 };
 pub use approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
 pub(crate) use child_lifetime::ensure_dead_host_child_stopped;

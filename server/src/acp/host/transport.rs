@@ -25,6 +25,7 @@ pub(super) struct AcpTransport {
     ended: AtomicBool,
     /// The chat's agent is one that other chats run in too (acp/agy_share/).
     shared: AtomicBool,
+    linked: AtomicBool,
     /// The newest message a shared agent is known to have taken, by its request id.
     taken: AtomicU64,
 }
@@ -42,6 +43,7 @@ impl AcpTransport {
             spool: Mutex::new(spool),
             ended: AtomicBool::new(false),
             shared: AtomicBool::new(false),
+            linked: AtomicBool::new(false),
             taken: AtomicU64::new(0),
         }
     }
@@ -71,6 +73,7 @@ impl AcpTransport {
     }
 
     pub(super) fn note_shared(&self) {
+        self.linked.store(true, Ordering::Release);
         self.shared.store(true, Ordering::Release);
     }
 
@@ -89,7 +92,7 @@ impl AcpTransport {
     ) -> Result<(u64, mpsc::Receiver<Value>), String> {
         let (id, rx) = self.start_call("session/prompt", params)?;
         let until = Instant::now() + TAKEN_TIMEOUT;
-        while self.shared.load(Ordering::Acquire) && Instant::now() < until {
+        while self.linked.load(Ordering::Acquire) && Instant::now() < until {
             // Read before the look for the news: the last of it was heard by then.
             let ended = self.ended();
             let taken = self.taken.load(Ordering::Acquire) >= id;
@@ -112,12 +115,18 @@ impl AcpTransport {
             .contains_key(&id)
     }
 
-    /// The chat is at `level` now, which says whether it may stay in a shared agent.
-    pub(super) fn note_level(&self, level: AcpApprovalLevel) {
-        if self.shared.load(Ordering::Acquire) {
-            let may_stay = level == AcpApprovalLevel::FullAccess;
-            let _ = self.notify(super::agy_share::MAY_STAY, json!(may_stay));
+    pub(super) fn is_shared(&self) -> bool {
+        self.shared.load(Ordering::Acquire)
+    }
+
+    /// Only the link can confirm both that the old conversation closed and its replacement opened.
+    pub(super) fn leave_shared_agent(&self) -> Result<(), String> {
+        let answer = self.call(super::agy_share::LEAVE, json!({}), ACP_RPC_TIMEOUT)?;
+        if answer["private"] != true {
+            return Err("Antigravity did not confirm the move to a separate process.".into());
         }
+        self.shared.store(false, Ordering::Release);
+        Ok(())
     }
 
     pub(super) fn notify(&self, method: &str, params: Value) -> Result<(), String> {
@@ -275,6 +284,76 @@ fn read_answer(answer: Value) -> Result<Value, String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_chat_must_leave_before_its_mode_changes() {
+        for failed_step in [None, Some(1), Some(2)] {
+            let mut link = Command::new("cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let stdin = link.stdin.take().unwrap();
+            let transport = Arc::new(AcpTransport::with_spool(stdin, SpoolWriter::nowhere()));
+            transport.note_shared();
+            let mut state = HostState::new(
+                "antigravity",
+                AcpApprovalLevel::FullAccess,
+                false,
+                PathBuf::new(),
+                vec![],
+            );
+            state.native_session_id = Some("one".into());
+            state.default_native_mode = Some("default".into());
+            state.current_mode = Some("auto".into());
+            state.working = true;
+            let state = Arc::new(Mutex::new(state));
+            let reader = BufReader::new(link.stdout.take().unwrap());
+            let (wire, chat) = (transport.clone(), state.clone());
+            let replies = thread::spawn(move || {
+                let mut calls = Vec::new();
+                for line in reader.lines().map_while(Result::ok) {
+                    let request: Value = serde_json::from_str(&line).unwrap();
+                    let id = request["id"].as_u64().unwrap();
+                    calls.push(request);
+                    assert_eq!(chat.lock().unwrap().approval_level, AcpApprovalLevel::Ask);
+                    let answer = if Some(id) == failed_step {
+                        json!({"error": {"message": "refused"}})
+                    } else {
+                        json!({"result": {"private": true}})
+                    };
+                    wire.pending
+                        .lock()
+                        .unwrap()
+                        .remove(&id)
+                        .unwrap()
+                        .send(answer)
+                        .unwrap();
+                }
+                calls
+            });
+            let result = apply_approval_level_and_sync_native_mode(
+                &transport,
+                &state,
+                &Mutex::new(()),
+                AcpApprovalLevel::Ask,
+            );
+            assert_eq!(result.is_err(), failed_step.is_some());
+            assert!(state.lock().unwrap().stopped_for_permissions.is_some());
+            if result.is_err() {
+                assert!(transport.start_prompt(json!({})).is_err());
+            }
+            transport.close_stdin();
+            link.wait().unwrap();
+            let calls = replies.join().unwrap();
+            assert_eq!(calls[0]["method"], agy_share::LEAVE);
+            assert_eq!(calls.len(), if failed_step == Some(1) { 1 } else { 2 });
+            if calls.len() == 2 {
+                assert_eq!(calls[1]["method"], "session/set_mode");
+                assert_eq!(calls[1]["params"]["modeId"], "default");
+            }
+        }
+    }
 
     /// A message called delivered that no agent got is lost, and one sent again that an agent did
     /// get is doubled; both look like an ordinary chat.
