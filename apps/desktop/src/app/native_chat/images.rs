@@ -1326,7 +1326,11 @@ impl NativeChatView {
         for index in 0..images.len() {
             row = row.child(self.image_tile(&id, &images, index, user, p, cx));
         }
-        Some(row.into_any_element())
+        Some(if user {
+            self.holds_unsend(&id, "pictures", row, cx)
+        } else {
+            row.into_any_element()
+        })
     }
 
     /// Your message's text with a loading tile after it for each of its pictures still being saved

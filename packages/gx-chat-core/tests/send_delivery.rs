@@ -22,6 +22,8 @@ struct Host {
     out: Vec<(u64, ChatRpcMethod, Value)>,
     /// The calls gxserver keeps a copy of while a message waits out its Unsend.
     held: Vec<Value>,
+    /// Those copies by the name gxserver has for each: when it goes out by itself, `None` once dropped.
+    copies: Vec<(String, Option<f64>)>,
     /// Every delivery call ever made, in order.
     delivered: Vec<(ChatRpcMethod, Value)>,
     /// The host actions the core raised, by name, with their params.
@@ -48,6 +50,7 @@ impl Host {
             turn: 0,
             out: Vec::new(),
             held: Vec::new(),
+            copies: Vec::new(),
             delivered: Vec::new(),
             host_actions: Vec::new(),
             storage_fails: false,
@@ -82,6 +85,18 @@ impl Host {
                     if params["op"] == "hold" {
                         self.held.push(params["body"].clone());
                     }
+                    let name = params["holdId"].as_str().unwrap().to_string();
+                    let known = self.copies.iter().position(|(held, _)| *held == name);
+                    match (params["op"].as_str(), known) {
+                        // As gxserver does it: a name it has, dropped or not, stays as it is.
+                        (Some("hold"), None) => {
+                            let goes = self.now_ms + params["forMs"].as_f64().unwrap();
+                            self.copies.push((name, Some(goes)));
+                        }
+                        (Some("cancel"), Some(at)) => self.copies[at].1 = None,
+                        (Some("cancel"), None) => self.copies.push((name, None)),
+                        _ => {}
+                    }
                 }
                 let answer = match effect {
                     Effect::WriteStorage { key, .. } => Event::StorageWritten {
@@ -100,6 +115,12 @@ impl Host {
                         method,
                         params,
                     } if delivers(&method) => {
+                        // It takes its copy's place.
+                        for copy in &mut self.copies {
+                            if params["heldAs"] == copy.0.as_str() {
+                                copy.1 = None;
+                            }
+                        }
                         self.delivered.push((method.clone(), (*params).clone()));
                         self.out.push((request_id, method, *params));
                         continue;
@@ -863,6 +884,187 @@ mod queue_waiting {
         host.act(json!({ "type": "queueWaiting" }));
         host.wait(5_000.0);
         assert_eq!(host.went(), list(&[(SEND, "a")]));
+    }
+}
+
+/// The countdown stands still while the pointer is on a message or its menu is open.
+mod held_countdown {
+    use super::*;
+
+    impl Host {
+        fn type_in(&mut self, id: &str) {
+            self.act(
+                json!({ "type": "send", "text": id, "sendRequestId": id, "unsendMs": 5_000,
+                "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } }),
+            );
+        }
+
+        fn counting(&mut self) -> Vec<Value> {
+            let document = serde_json::to_value(self.core.document()).unwrap();
+            let waiting = document["unsending"].as_array().cloned();
+            waiting.unwrap_or_default()
+        }
+
+        fn hold(&mut self, at: usize) {
+            let id = self.counting()[at]["id"].clone();
+            self.act(json!({ "type": "holdWaiting", "messageId": id, "held": true }));
+        }
+
+        fn let_go(&mut self) {
+            self.act(json!({ "type": "holdWaiting", "held": false }));
+        }
+
+        /// The pointer rests on the message `at` for `seconds`. gxserver must not send meanwhile.
+        fn rest_on(&mut self, at: usize, seconds: usize) {
+            for _ in 0..seconds {
+                self.hold(at);
+                self.wait(1_000.0);
+                let now = self.now_ms;
+                let gone = (self.copies.iter()).find(|(_, goes)| goes.is_some_and(|at| at <= now));
+                assert!(gone.is_none(), "gxserver sent a held message: {gone:?}");
+            }
+        }
+
+        /// gxserver answers everything that left.
+        fn sent(&mut self) -> Vec<String> {
+            while !self.out.is_empty() {
+                self.ok();
+            }
+            self.ids().iter().map(|id| id.to_string()).collect()
+        }
+
+        fn copies_left(&self) -> Vec<&str> {
+            let left = self.copies.iter().filter(|(_, goes)| goes.is_some());
+            left.map(|(name, _)| name.as_str()).collect()
+        }
+    }
+
+    #[test]
+    fn a_held_message_goes_once_with_the_time_it_had_left() {
+        let mut host = Host::new();
+        host.type_in("a");
+        host.wait(2_000.0);
+        host.rest_on(0, 90);
+        assert!(host.sent().is_empty(), "it is held");
+        assert_eq!(host.counting()[0]["heldMs"], 3_000);
+        assert!(host.copies_left().is_empty());
+        host.let_go();
+        assert!(host.counting()[0]["heldMs"].is_null());
+        assert_eq!(
+            host.copies_left(),
+            ["unsend-a-2"],
+            "a closed app still sends it"
+        );
+        host.wait(2_999.0);
+        assert!(host.sent().is_empty());
+        host.wait(1.0);
+        assert_eq!(host.sent(), ["a"]);
+        assert_eq!(host.delivered[0].1["heldAs"], "unsend-a-2");
+        host.wait(60_000.0);
+        assert_eq!(host.sent(), ["a"]);
+        assert!(host.copies_left().is_empty());
+    }
+
+    #[test]
+    fn a_pointer_that_only_passes_over_it_keeps_the_copy() {
+        let mut host = Host::new();
+        host.type_in("a");
+        host.hold(0);
+        host.wait(300.0);
+        host.let_go();
+        assert_eq!(host.copies_left(), ["unsend-a"]);
+        host.wait(4_999.0);
+        assert!(host.sent().is_empty());
+        host.wait(1.0);
+        assert_eq!(host.sent(), ["a"]);
+        assert_eq!(host.delivered[0].1["heldAs"], "unsend-a");
+    }
+
+    #[test]
+    fn the_ones_typed_after_it_wait_with_it_and_the_ones_before_go() {
+        let mut host = Host::new();
+        for id in ["a", "b", "c"] {
+            host.type_in(id);
+            host.wait(500.0);
+        }
+        host.rest_on(1, 4);
+        // Typed while another is held: it can't overtake that one.
+        host.type_in("d");
+        host.rest_on(0, 20);
+        assert_eq!(host.sent(), ["a"]);
+        host.let_go();
+        host.wait(5_000.0);
+        assert_eq!(host.sent(), ["a", "b", "c", "d"]);
+        host.wait(60_000.0);
+        assert_eq!(host.sent(), ["a", "b", "c", "d"]);
+        assert!(host.copies_left().is_empty());
+    }
+
+    #[test]
+    fn a_window_that_is_gone_does_not_hold_it_for_good() {
+        let mut host = Host::new();
+        host.type_in("a");
+        host.rest_on(0, 10);
+        host.wait(7_000.0);
+        assert_eq!(host.sent(), ["a"]);
+    }
+
+    #[test]
+    fn every_button_works_on_a_held_message() {
+        for (press, went) in [("sendWaitingNow", 1), ("unsend", 0), ("queueWaiting", 1)] {
+            let mut host = Host::new();
+            host.core.state_mut().session.server_working = true;
+            *host.core.state_mut().session.queue_prompts = Some(Vec::new());
+            host.type_in("a");
+            host.rest_on(0, 8);
+            let id = host.counting()[0]["id"].clone();
+            host.act(json!({ "type": press, "messageId": id }));
+            host.let_go();
+            assert_eq!(host.sent().len(), went, "{press}");
+            host.wait(60_000.0);
+            assert_eq!(host.sent().len(), went, "{press}, once");
+            assert!(host.copies_left().is_empty(), "{press}");
+        }
+    }
+
+    #[test]
+    fn queue_and_pause_puts_it_into_the_queue_paused() {
+        for working in [false, true] {
+            let mut host = Host::new();
+            host.core.state_mut().session.server_working = working;
+            host.core.state_mut().session.queue_paused = true;
+            *host.core.state_mut().session.queue_prompts = Some(Vec::new());
+            host.type_in("a");
+            host.type_in("b");
+            host.rest_on(0, 5);
+            assert_eq!(host.counting()[0]["canQueuePaused"], true);
+            let id = host.counting()[0]["id"].clone();
+            host.act(json!({ "type": "queueWaiting", "messageId": id, "paused": true }));
+            host.let_go();
+            assert_eq!(host.delivered.len(), 1);
+            let (method, call) = &host.delivered[0];
+            assert_eq!(*method, ChatRpcMethod::QueueSessionChatPrompt);
+            assert_eq!(call["paused"], true, "{call}");
+            assert_eq!(host.counting().len(), 1, "the other keeps its wait");
+            host.wait(5_000.0);
+            assert_eq!(host.sent(), ["a", "b"]);
+            assert_eq!(
+                host.delivered[1].0,
+                ChatRpcMethod::SendSessionChatMessage,
+                "and goes to the agent"
+            );
+            host.wait(60_000.0);
+            assert_eq!(host.sent(), ["a", "b"]);
+            assert_eq!(host.copies_left(), [""; 0]);
+        }
+    }
+
+    #[test]
+    fn a_computer_that_cannot_pause_does_not_offer_it() {
+        let mut host = Host::new();
+        *host.core.state_mut().session.queue_prompts = Some(Vec::new());
+        host.type_in("a");
+        assert!(host.counting()[0].get("canQueuePaused").is_none());
     }
 }
 

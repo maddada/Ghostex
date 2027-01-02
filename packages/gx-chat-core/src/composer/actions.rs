@@ -265,10 +265,18 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             context,
             action.param("messageId").and_then(Value::as_str),
         ),
-        ActionKind::QueueWaiting => crate::composer::unsend::queue(
+        ActionKind::QueueWaiting => {
+            let message = action.param("messageId").and_then(Value::as_str);
+            match message.filter(|_| action.param("paused") == Some(&Value::Bool(true))) {
+                Some(message) => crate::composer::unsend::queue_paused(state, context, message),
+                None => crate::composer::unsend::queue(state, context, message),
+            }
+        }
+        ActionKind::HoldWaiting => crate::composer::unsend::hold(
             state,
             context,
             action.param("messageId").and_then(Value::as_str),
+            action.param("held") == Some(&Value::Bool(true)),
         ),
         // A row of the queue strip that has not left yet: Edit is its Unsend.
         ActionKind::RemoveQueue

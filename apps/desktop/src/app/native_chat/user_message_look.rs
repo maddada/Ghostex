@@ -115,6 +115,7 @@ impl NativeChatView {
                 .py(px(8.0 * s))
                 .bg(p.user_band),
         };
+        let frame = self.holds_unsend(id, "message", frame, cx);
         let failed_delivery = self.render_startup_delivery(message, false, p, cx);
         let thumbnails = self.user_image_thumbnails(message, p, cx);
         let actions = self.user_actions(message, focused, p, cx);

@@ -1,6 +1,6 @@
 //! Unsend in the chat: the three dots, the arrow and the countdown beside a message that still
-//! waits to leave, a clock that queues it while the agent works, and the keys for all three, named
-//! under it. The waiting
+//! waits to leave, and the keys for them, named under it. Queue and Queue & Pause are in the three
+//! dots' menu, and the pointer on any of it holds the countdown (unsend_hold.rs). The waiting
 //! itself is the chat core's (packages/gx-chat-core/src/composer/unsend.rs, with the user's words).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
@@ -11,7 +11,9 @@
 //! SEE-ALSO: apps/mobile/app/src/chat/native/transcript/UnsendControls.tsx draws the same buttons
 //! (no keys on the phone).
 
-use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use super::{
+    appearance::ChatAppearance, state::NativeChatView, transcript::text, unsend_hold::held_ms,
+};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::window::native_modal_kit::part_mark_has_keyboard;
@@ -27,7 +29,7 @@ use serde_json::{Value, json};
 /// The three dots' menu item, handled by the app (session_chat/host_actions.rs, and the web
 /// build's chat_host.rs), which owns the settings.
 pub(crate) const TURN_OFF_HOST_ACTION: &str = "turnOffUnsend";
-const MENU_TRIGGER: &str = "chat-unsend-menu";
+pub(super) const MENU_TRIGGER: &str = "chat-unsend-menu";
 const HOTKEY: &str = "unsendMessage";
 const SEND_NOW_HOTKEY: &str = "sendWaitingNow";
 /// The hover group of each button here, for the glyph inside it.
@@ -45,8 +47,14 @@ pub(super) fn wait_ms() -> u64 {
 /// The countdown: a full circle that empties clockwise with the seconds left in it. Under the
 /// pointer, or with the keyboard on it (`focused`), Send's up arrow takes the number's place while
 /// the circle goes on. It reads the clock where it paints, so a frame that comes late still draws
-/// the right time.
-fn countdown(due_ms: f64, wait_ms: f64, focused: bool, p: &ChatAppearance) -> AnyElement {
+/// the right time. `held` is what is left while it stands still.
+fn countdown(
+    due_ms: f64,
+    wait_ms: f64,
+    held: Option<f64>,
+    focused: bool,
+    p: &ChatAppearance,
+) -> AnyElement {
     let s = p.scale;
     let (track, color) = (p.border, p.muted);
     let ring = move |left: f32| {
@@ -94,7 +102,24 @@ fn countdown(due_ms: f64, wait_ms: f64, focused: bool, p: &ChatAppearance) -> An
         .size_full()
     };
     let reduce_motion = crate::app::helpers::gpui_macos_reduce_motion_enabled();
-    div()
+    let face = move |element: Div, left: f64| {
+        let seconds = (left / 1_000.0).ceil().max(1.0);
+        let share = if reduce_motion {
+            seconds * 1_000.0 / wait_ms.max(1.0)
+        } else {
+            left / wait_ms.max(1.0)
+        };
+        element
+            .child(ring(share.clamp(0.0, 1.0) as f32))
+            .when(!focused, |element| {
+                element.child(
+                    div()
+                        .group_hover(GROUP, |style| style.opacity(0.0))
+                        .child(format!("{seconds:.0}")),
+                )
+            })
+    };
+    let dial = div()
         .relative()
         .size(px(20.0 * s))
         .flex()
@@ -111,33 +136,22 @@ fn countdown(due_ms: f64, wait_ms: f64, focused: bool, p: &ChatAppearance) -> An
                 .group_hover(GROUP, |style| style.opacity(1.0)),
         )
         .text_size(px(11.0 * s))
-        .line_height(px(12.0 * s))
-        .with_throttled_animation(
-            "unsend-countdown",
-            std::time::Duration::from_secs(1),
-            move |element, _| {
-                let left = (due_ms - crate::app::gx_chat::now_millis() as f64).max(0.0);
-                let seconds = (left / 1_000.0).ceil().max(1.0);
-                let share = if reduce_motion {
-                    seconds * 1_000.0 / wait_ms.max(1.0)
-                } else {
-                    left / wait_ms.max(1.0)
-                };
-                element
-                    .child(ring(share.clamp(0.0, 1.0) as f32))
-                    .when(!focused, |element| {
-                        element.child(
-                            div()
-                                .group_hover(GROUP, |style| style.opacity(0.0))
-                                .child(format!("{seconds:.0}")),
-                        )
-                    })
-            },
-        )
-        .counting_down(std::time::Duration::from_millis(
-            (due_ms - crate::app::gx_chat::now_millis() as f64).max(0.0) as u64,
-        ))
-        .into_any_element()
+        .line_height(px(12.0 * s));
+    if let Some(left) = held {
+        return face(dial, left).into_any_element();
+    }
+    dial.with_throttled_animation(
+        "unsend-countdown",
+        std::time::Duration::from_secs(1),
+        move |element, _| {
+            let left = (due_ms - crate::app::gx_chat::now_millis() as f64).max(0.0);
+            face(element, left)
+        },
+    )
+    .counting_down(std::time::Duration::from_millis(
+        (due_ms - crate::app::gx_chat::now_millis() as f64).max(0.0) as u64,
+    ))
+    .into_any_element()
 }
 
 /// The countdown as a button that sends the message now. An element of its own, because its arrow
@@ -148,6 +162,7 @@ struct SendNowTimer {
     id: String,
     due_ms: f64,
     wait_ms: f64,
+    held_ms: Option<f64>,
     p: ChatAppearance,
 }
 
@@ -172,6 +187,7 @@ impl RenderOnce for SendNowTimer {
         self.button.track_focus(&focus).child(countdown(
             self.due_ms,
             self.wait_ms,
+            self.held_ms,
             focused,
             &self.p,
         ))
@@ -180,7 +196,7 @@ impl RenderOnce for SendNowTimer {
 
 impl NativeChatView {
     /// The waiting message `id` in the chat core's `unsending`.
-    fn unsending(&self, id: &str) -> Option<&Value> {
+    pub(super) fn unsending(&self, id: &str) -> Option<&Value> {
         self.snapshot["unsending"]
             .as_array()?
             .iter()
@@ -242,19 +258,6 @@ impl NativeChatView {
             .on_click(cx.listener(move |chat, _, _, cx| {
                 chat.invoke(json!({"type":"unsend","messageId":taken}), cx);
             }));
-        // The queue's own icon, as in the Send button's popup (send_popup.rs).
-        let queues = waiting["canQueue"] == true;
-        let queued = id.clone();
-        let clock = queues.then(|| {
-            button("unsend-queue", "Queue")
-                .tooltip(|window, cx| {
-                    crate::app::screenshot_mode::tooltip(queue_tooltip()).build(window, cx)
-                })
-                .child(icon("titlebar/clock.svg", 15.0, p.foreground))
-                .on_click(cx.listener(move |chat, _, _, cx| {
-                    chat.invoke(json!({"type":"queueWaiting","messageId":queued}), cx);
-                }))
-        });
         let sent = id.clone();
         let last = if waiting["attaching"] == true {
             spinner()
@@ -271,13 +274,14 @@ impl NativeChatView {
                     id: id.clone(),
                     due_ms: waiting["dueMs"].as_f64().unwrap_or(0.0),
                     wait_ms: waiting["waitMs"].as_f64().unwrap_or(0.0),
+                    held_ms: held_ms(waiting),
                     p: p.clone(),
                 }
                 .into_any_element(),
             )
         };
-        let width =
-            if last.is_some() { 78.0 + APART } else { 50.0 } + if queues { 26.0 } else { 0.0 };
+        let width = if last.is_some() { 78.0 + APART } else { 50.0 };
+        let menu_of = id.clone();
         let more = button("unsend-more", "More actions")
             .child(icon("titlebar/dots.svg", 13.0, p.muted))
             .on_click(
@@ -286,18 +290,17 @@ impl NativeChatView {
                     if chat.chat_menu_toggled_shut(MENU_TRIGGER, cx) {
                         return;
                     }
-                    let rows = vec![json!({
-                        "label": "Turn off Unsend",
-                        "iconPath": "titlebar/circle-off.svg",
-                        "command": {"type":"host","action":TURN_OFF_HOST_ACTION},
-                    })];
+                    // Opened with the keyboard, no pointer holds the countdown yet.
+                    chat.message_menu = Some(menu_of.clone());
+                    chat.hold_unsend(&menu_of, cx);
+                    let rows = chat.unsend_menu_rows(&menu_of);
                     let in_main = chat
                         .open_main_window(cx)
                         .is_none_or(|main| main == window.window_handle());
                     if in_main {
-                        chat.show_chat_menu_at(rows, event.position(), 190.0, window, cx);
+                        chat.show_chat_menu_at(rows, event.position(), 200.0, window, cx);
                     } else {
-                        chat.show_chat_menu_in_window_at(rows, event.position(), 190.0, window, cx);
+                        chat.show_chat_menu_in_window_at(rows, event.position(), 200.0, window, cx);
                     }
                 }),
             );
@@ -305,16 +308,44 @@ impl NativeChatView {
         let row = div().flex().items_center().gap(px(2.0 * s));
         let row = if mirrored {
             row.children(last.map(|last| div().mr(px(APART * s)).child(last)))
-                .children(clock)
                 .child(arrow)
                 .child(more)
         } else {
             row.child(more)
                 .child(arrow)
-                .children(clock)
                 .children(last.map(|last| div().ml(px(APART * s)).child(last)))
         };
-        Some((row.into_any_element(), width))
+        Some((self.holds_unsend(&id, "buttons", row, cx), width))
+    }
+
+    /// The three dots' menu: Queue and Queue & Pause first, each where the message can go there, with
+    /// the icons they have in Send's popup (send_popup.rs).
+    fn unsend_menu_rows(&self, id: &str) -> Vec<Value> {
+        let waiting = self.unsending(id).unwrap_or(&Value::Null);
+        let mut rows = Vec::new();
+        if waiting["canQueue"] == true {
+            rows.push(json!({
+                "label": "Queue",
+                "iconPath": "titlebar/clock.svg",
+                "command": {"type":"queueWaiting","messageId":id},
+            }));
+        }
+        if waiting["canQueuePaused"] == true {
+            rows.push(json!({
+                "label": "Queue & Pause",
+                "iconPath": "titlebar/player-pause.svg",
+                "command": {"type":"queueWaiting","messageId":id,"paused":true},
+            }));
+        }
+        if !rows.is_empty() {
+            rows.push(json!({"separator": true}));
+        }
+        rows.push(json!({
+            "label": "Turn off Unsend",
+            "iconPath": "titlebar/circle-off.svg",
+            "command": {"type":"host","action":TURN_OFF_HOST_ACTION},
+        }));
+        rows
     }
 
     /// [`Self::unsend_indicator`] for answers from the chat box, drawn as a card as wide as the chat
@@ -542,11 +573,6 @@ fn unsend_tooltip() -> String {
         Some(key) => format!("{name} ({key})"),
         None => name.to_string(),
     }
-}
-
-/// What Queue does in words, since a clock beside a countdown does not say it alone.
-fn queue_tooltip() -> String {
-    ghostex_i18n::tr("Queue until the agent is done").to_string()
 }
 
 /// A hotkey as the user has it now, in this keyboard's keycaps; `None` where they took it away.
