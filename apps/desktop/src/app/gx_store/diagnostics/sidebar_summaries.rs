@@ -158,7 +158,6 @@ impl GxStoreDiagnostics {
                     "metaDirty": work.meta_dirty,
                     "rowsBuilt": work.rows_built,
                     "groupsBuilt": work.groups_built,
-                    "machineSummariesBuilt": work.machine_summaries_built,
                     "groups": work.group_count,
                     "rows": work.row_count,
                 },

@@ -45,6 +45,33 @@ pub(crate) fn zmx_session_is_at_prompt(zmx_name: &str) -> bool {
 #[cfg(windows)]
 pub(crate) use super::shell_prompt_windows::powershell_waits as zmx_session_is_at_prompt;
 
+/// Whether the session's shell waits at its prompt and nothing else runs in the session, so closing it ends no program.
+///
+/// CDXC:Terminal 2027-01-01 WHY:
+/// A terminal that moves to another computer is closed here, and one with a dev server sent to the background (`npm run dev &`) waits at its prompt like an empty one. Helpers of the prompt itself run all the time and don't count: powerlevel10k's gitstatus, and the workers zsh themes start on a terminal of their own.
+#[cfg(unix)]
+pub(crate) fn zmx_session_is_idle(zmx_name: &str) -> bool {
+    let Some(shell) = shell_in_front(zmx_name).filter(ShellInFront::waits) else {
+        return false;
+    };
+    let Some(tree) = super::read_zmx_session_tree(zmx_name).ok().flatten() else {
+        return false;
+    };
+    let own = |process: &super::SessionProcess| {
+        process.pid == tree.root || process.pid == i64::from(shell.pid)
+    };
+    let on_another_terminal = |process: &super::SessionProcess| {
+        let terminal = process.terminal.as_deref();
+        terminal.is_some_and(|terminal| terminal != shell.terminal)
+    };
+    !tree.processes.iter().any(|process| {
+        !own(process) && !on_another_terminal(process) && !process.command.contains("gitstatus")
+    })
+}
+/// The console's list has every program on it, in front or not.
+#[cfg(windows)]
+pub(crate) use super::shell_prompt_windows::powershell_waits as zmx_session_is_idle;
+
 /// The same right before a command is written, in the session's send queue, and with the prompt
 /// left empty for it. Of two quick commands only the first passes.
 pub(crate) fn zmx_session_takes_command(zmx_name: &str, asked: Instant) -> bool {

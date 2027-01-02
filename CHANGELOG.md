@@ -3,11 +3,13 @@
 ## Unreleased
 
 - **Coordinators and their workers have a compaction size of their own.** Pick it in **Settings > Agents > Claude Code**, right below Compact chats above: 100K to 500K, or Never. It starts at 300K, up from 250K, and counts while they work and while they sit idle. A size you saved in **Compact chats above** no longer counts for Claude coordinators and their workers, only for your other chats.
+- **One list for every computer.** The older way with a tab for each computer (**Settings > Sidebar > Computers**, "A tab each") is gone, on the computer and on the phone. If you used it, you now see every computer's projects and Spaces in one list. Click a computer's icon on a project to hide or show its chats there.
 - **Windows: what you write in Notepad after Ctrl+G reaches the agent.** The agent took its text back as soon as Notepad opened, so your changes were lost. It now waits until you close Notepad or its tab, and asks you first when your text there isn't saved.
 - **Windows: Ctrl+G brings Notepad to the front** when a terminal uses this computer's own editor. It opened behind Ghostex before.
 - **Windows: Ctrl+G in a WSL terminal no longer downloads Ghostex's prompt editor,** which can't open there.
 - **See every limit reset you have.** In **Settings > Accounts**, an account's "2 resets left" opens to one line for each: what it clears, when it expires, and its own **Use…**. Under them stands when one was last used and by whom, when that was in Ghostex.
 - **An account's sign-ins are one line.** It says until when nothing needs you; when a sign-in ended or is about to, the same line says so and has the button. **Manage** shows each computer with its end date, and **Sign in there** starts a sign-in on another computer. The account's number and Remove moved there too.
+- **A tidier Thread models list.** In **Settings > Agents > Coordinators**, each kind of work has a full-width list with **Add model** beside the heading. Hover over a model to reorder or remove it. Models with no room appear in grey, with the reset time when available.
 - **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
 - **Everything about a Space is in one window.** Right-click a Space > **Edit Space**: beside its name, icon and color are now **Accounts**, **Connectors** and **Browser**. Its chats can use all of them until you turn on **Only some Claude accounts**, **Only some Codex accounts** or **Only some connectors** and pick. Home has the same pages under right-click > **Accounts and connectors**.
 

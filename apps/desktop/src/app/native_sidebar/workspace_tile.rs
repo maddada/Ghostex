@@ -1,4 +1,4 @@
-//! The workspace tile: the first tile of the Spaces row, after the computer tiles. It shows the
+//! The workspace tile: the first tile of the Spaces row. It shows the
 //! window's workspace as a plain glyph in the Spaces row's icon size and tone. A click switches to
 //! the other workspace (gx-core `workspace_switch_target`) and a right click opens the workspace
 //! menu (gx-core `workspace_menu`). The menus' workspace rows keep `workspace_badge` (white glyph
