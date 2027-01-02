@@ -347,7 +347,7 @@ fn open_target_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
 }
 
 /// CDXC:Extensions 2026-10-27 DECISION:
-/// User: "i enabled lazygit extension and i dont see a way to actually use it pls fix". A terminal-pane extension has no view tab, so its only door was a row two menus deep (header ⋯ > Extensions). Every enabled extension that opens without a place on screen to open from (terminal panes, views, modals) is an "Open <title>" row in Quick Access's Commands, which the host lists already filtered by the extension's view scope.
+/// User: "i enabled lazygit extension and i dont see a way to actually use it pls fix". A terminal-pane extension has no view tab, so its only door was a row two menus deep (header ⋯ > Extensions). Every enabled extension that opens on demand (terminal panes, views, modals, and popups—which have no header icon when unpinned or in Ghostex Flow) is an "Open <title>" row in Quick Access's Commands, which the host lists already filtered by the extension's view scope.
 fn extension_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
     data.extensions
         .iter()
@@ -1258,6 +1258,39 @@ mod tests {
         assert!(has_row(&data, "hotkey:sessionNote"));
         data.hud = json!({ "settings": { "sessionNotesHidden": true } });
         assert!(!has_row(&data, "hotkey:sessionNote"));
+    }
+
+    #[test]
+    fn an_enabled_popup_extension_is_an_open_row_found_by_its_name_and_kind() {
+        let data = QuickAccessData {
+            extensions: vec![QuickAccessExtension {
+                id: "port-killer".to_string(),
+                title: "Port Killer".to_string(),
+                description: "Inspect and stop local dev servers.".to_string(),
+                kind: "popup".to_string(),
+            }],
+            ..QuickAccessData::default()
+        };
+        let by_name = command_groups("port killer", &data, None);
+        let rows: Vec<&QuickAccessRow> = by_name.iter().flat_map(|group| &group.rows).collect();
+        let QuickAccessRow::Command { key, title, .. } = rows.first().expect("a row") else {
+            panic!("a command row");
+        };
+        assert_eq!(key, "extension:port-killer");
+        assert_eq!(title, "Open Port Killer");
+        let by_kind = command_groups("popup", &data, None);
+        assert!(by_kind.iter().flat_map(|group| &group.rows).any(
+            |row| matches!(row, QuickAccessRow::Command { key, .. } if key == "extension:port-killer")
+        ));
+        assert_eq!(
+            run_command_row("extension:port-killer", &data),
+            vec![
+                CommandRun::Close,
+                CommandRun::Post(
+                    json!({ "extensionId": "port-killer", "type": "launchExtension" })
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -268,12 +268,18 @@ impl GhostexGpuiApp {
     /// In Flow the active project stays the one Classic was left on, so hiding Start or Open there hid them over every strip, and hiding them in the strip's own project did nothing. Only the header's buttons ask here: which of Classic's own views may be open, and is saved as open, still goes by Classic's project.
     pub(crate) fn header_button_scope_allows(&self, official_extension_id: &str) -> bool {
         let key = official_view_scope_key(official_extension_id);
+        self.view_scope_allows_in_view(&key)
+    }
+
+    /// `view_scope_allows` for the project currently shown in this window (the active strip in
+    /// Flow, or Classic's selected project).
+    pub(crate) fn view_scope_allows_in_view(&self, key: &str) -> bool {
         if !self.islands_on() {
-            return self.view_scope_allows(&key);
+            return self.view_scope_allows(key);
         }
         let settings = shared_settings::shared_sidebar_settings_snapshot();
         let settings = settings.object();
-        let Some(scope) = settings.get("viewScopes").and_then(|map| map.get(&key)) else {
+        let Some(scope) = settings.get("viewScopes").and_then(|map| map.get(key)) else {
             return true;
         };
         let project = self.view_project_id();

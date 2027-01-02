@@ -93,15 +93,19 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The enabled extensions Quick Access lists as "Open <title>" rows: the ones that open without
-    /// a place on screen to open from, shown in the active project (the Extensions panel of the sidebar
-    /// menu's Tools applies the same view scope).
+    /// The enabled extensions Quick Access lists as "Open <title>" rows, filtered by the current
+    /// view's project scope (in Flow, the active strip's project; in Classic, the selected project).
+    ///
+    /// CDXC:Extensions 2027-01-02 WHY:
+    /// Popup extensions are listed alongside terminal-pane, view and modal extensions because in Ghostex Flow (and when unpinned in Classic) they have no header icon on screen to open from.
     pub(crate) fn quick_access_extensions(&self) -> Vec<ghostex_gx_core::QuickAccessExtension> {
         let mut extensions: Vec<ghostex_gx_core::QuickAccessExtension> = self
             .extensions_snapshot
             .installed
             .values()
-            .filter(|extension| self.view_scope_allows(&extension_view_scope_key(&extension.id)))
+            .filter(|extension| {
+                self.view_scope_allows_in_view(&extension_view_scope_key(&extension.id))
+            })
             .filter_map(|extension| {
                 let id = ExtensionId::new(&extension.id)?;
                 let kind = match self.extension_launch_for_id(id)? {
@@ -116,7 +120,7 @@ impl GhostexGpuiApp {
                     }
                     GpuiExtensionLaunch::View(_) => "view",
                     GpuiExtensionLaunch::Modal(_) => "modal",
-                    GpuiExtensionLaunch::Popup(_) => return None,
+                    GpuiExtensionLaunch::Popup(_) => "popup",
                 };
                 Some(ghostex_gx_core::QuickAccessExtension {
                     id: extension.id.clone(),
@@ -153,9 +157,19 @@ impl GhostexGpuiApp {
             Some(GpuiExtensionLaunch::TerminalPane(id)) => {
                 self.launch_terminal_pane_extension(id, cx);
             }
-            Some(GpuiExtensionLaunch::Popup(_)) => {
-                let trigger_bounds = self.sidebar_menu_panel_trigger_bounds();
-                self.launch_extension_from_titlebar(extension_id, trigger_bounds, window, cx);
+            Some(GpuiExtensionLaunch::Popup(id)) => {
+                // Quick Access says "Open <title>", so keep an already-open popup focused rather
+                // than toggling it closed like a header button press.
+                if self
+                    .titlebar_extension_popup
+                    .as_ref()
+                    .is_some_and(|state| state.id == id)
+                {
+                    self.titlebar_dropdown_focus_handle.focus(window, cx);
+                } else {
+                    let trigger_bounds = self.sidebar_menu_panel_trigger_bounds();
+                    self.launch_extension_from_titlebar(extension_id, trigger_bounds, window, cx);
+                }
             }
             // A sidebar extension's side panel is a view with no launch of its own.
             Some(GpuiExtensionLaunch::View(_)) | None => {
