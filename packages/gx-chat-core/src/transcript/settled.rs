@@ -1224,6 +1224,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
     let (askers, question_tags) = settled.askers(state, scans, later.is_some(), &stretch);
     ProjectionScope {
         messages: composed,
+        inside_turn: false,
         expanded_quotes: &view.expanded_quotes,
         working: is_working(state),
         agent_name: crate::announcements::agent_display_name(state),

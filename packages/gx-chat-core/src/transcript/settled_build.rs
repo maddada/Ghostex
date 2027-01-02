@@ -170,6 +170,7 @@ fn build_after(
     let forms = scans.marked_forms();
     let mut scope = ProjectionScope {
         messages: composed,
+        inside_turn: false,
         expanded_quotes: &view.expanded_quotes,
         working,
         agent_name: crate::announcements::agent_display_name(state),

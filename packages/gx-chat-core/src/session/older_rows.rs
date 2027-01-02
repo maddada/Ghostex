@@ -102,6 +102,14 @@ pub fn owed(state: &ChatState) -> bool {
     state.messages.older.owed
 }
 
+/// Whether the list begins inside a turn whose prompt is still to come.
+pub fn begins_inside_turn(state: &ChatState) -> bool {
+    let messages = &state.messages;
+    messages.older.owed
+        && messages.older.above == Above::Nothing
+        && messages.list.first().is_some_and(|row| !opens_turn(row))
+}
+
 /// A window of the newest rows with rows before it that were there already.
 pub struct Widened {
     pub messages: Vec<ChatMessage>,

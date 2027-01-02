@@ -96,6 +96,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     let inputs = ProjectionInputs {
         composed: Vec::new(),
         composition_identity: state.messages.compose_generation,
+        inside_turn: crate::session::older_rows::begins_inside_turn(state),
         working: crate::transcript::foreign::is_working(state),
         hides_running: crate::session::working::hides_running_response(state),
         quiet_finished_before: crate::session::working::quiet_finished_before(state),
@@ -144,13 +145,19 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // The settled turns are reused when they still stand (`transcript/settled.rs`); otherwise the
     // list is settled afresh and built on that, which makes the same list as the whole build, and
     // only a list that cannot be settled is built whole.
+    // A short list that begins inside a turn is built whole as well: its first turn has no prompt yet.
+    let inside_turn = crate::session::older_rows::begins_inside_turn(state);
     let mut fallback_scope = None;
     let reused = state
         .transcript_view
         .settled
         .take()
+        .filter(|_| !inside_turn)
         .and_then(|settled| crate::transcript::settled::build(state, settled, context, &mut cache))
         .or_else(|| {
+            if inside_turn {
+                return None;
+            }
             let scope = presentation::scope(state, &state.transcript_view);
             let built = crate::transcript::settled::settle(state, context, &mut cache, &scope)
                 .and_then(|settled| {

@@ -120,6 +120,7 @@ pub mod touched_folders;
 #[allow(clippy::module_inception)]
 pub mod transcript;
 pub mod transcript_rows;
+pub mod turn_start;
 pub mod turns;
 pub mod view_level;
 pub mod view_sync;

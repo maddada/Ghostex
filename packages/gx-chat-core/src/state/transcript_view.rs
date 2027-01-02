@@ -286,6 +286,9 @@ pub struct ProjectionInputs {
     /// The composed array's identity, which the TypeScript compares instead of its rows
     /// (`MessagesState::compose_generation`: a new array whenever the memo re-ran).
     pub composition_identity: u64,
+    /// [`crate::session::older_rows::begins_inside_turn`], which ends with no row changing when
+    /// nothing older is to come any more.
+    pub inside_turn: bool,
     pub working: bool,
     /// [`crate::session::working::hides_running_response`], which a lifecycle or a row can move
     /// while `working` stays the same.

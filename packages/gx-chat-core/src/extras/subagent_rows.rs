@@ -48,6 +48,7 @@ fn scope<'a>(
 ) -> ProjectionScope<'a> {
     ProjectionScope {
         messages,
+        inside_turn: false,
         expanded_quotes: &view.expanded_quotes,
         working,
         agent_name: "The agent".to_string(),
@@ -132,6 +133,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     let inputs = ProjectionInputs {
         composed: rows.clone(),
         composition_identity: 0,
+        inside_turn: false,
         working,
         hides_running: false,
         quiet_finished_before: None,

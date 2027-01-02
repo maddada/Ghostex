@@ -60,7 +60,7 @@ use crate::transcript::tool_rows::{
     list_tools_in_work_fold, mark_work_fold, tool_run_shows_all_rows, unmark_work_fold,
 };
 use crate::transcript::transcript::{
-    completed_chat_work, project_chat_transcript, TranscriptProjection,
+    completed_chat_work, project_chat_transcript_from, TranscriptProjection,
 };
 use crate::transcript::transcript_rows::{file_rows, open_tool_detail, tool_fold, tool_rows};
 use crate::transcript::turns::{
@@ -1023,8 +1023,11 @@ pub(crate) fn latest_worked_turn(items: &[RenderItem], working: bool) -> Option<
             RenderItem::CompletedWork(turn) if is_omp_wake_kind(&turn.user) => continue,
             RenderItem::CompletedWork(turn) => {
                 let label = turn_worked_label(turn, None, &items[at + 1..]);
-                // A turn with no length to show says only "Worked", which would be no news.
-                return (label != "Worked").then(|| (turn.user.id.clone(), label));
+                // A turn with no length to show says only "Worked", which would be no news. One whose
+                // prompt is still to come keeps the line's place with it.
+                let known =
+                    label != "Worked" || crate::transcript::turn_start::stands_in(&turn.user);
+                return known.then(|| (turn.user.id.clone(), label));
             }
         }
     }
@@ -1040,6 +1043,8 @@ pub(crate) fn latest_worked_turn(items: &[RenderItem], working: bool) -> Option<
 /// the pass is parameterised rather than reading `ChatState` directly.
 pub struct ProjectionScope<'a> {
     pub messages: &'a [ChatRow],
+    /// They begin inside a turn whose prompt is still to come (`turn_start.rs`).
+    pub inside_turn: bool,
     /// The quotes whose sent pill Expand text turned back into plain words
     /// (`TranscriptViewState::expanded_quotes`).
     pub expanded_quotes: &'a [String],
@@ -1261,6 +1266,7 @@ pub fn scope<'a>(state: &'a ChatState, view: &'a TranscriptViewState) -> Project
     );
     ProjectionScope {
         messages: &state.messages.composed,
+        inside_turn: crate::session::older_rows::begins_inside_turn(state),
         expanded_quotes: &view.expanded_quotes,
         working: is_working(state),
         agent_name: crate::announcements::agent_display_name(state),
@@ -1711,12 +1717,13 @@ pub fn build_scope(
     context: &ChatContext,
     cache: &mut ProjectionCache,
 ) -> Projection {
-    let projection: TranscriptProjection = project_chat_transcript(
+    let projection: TranscriptProjection = project_chat_transcript_from(
         scope.messages,
         scope.working,
         &[],
         scope.live_side_question.as_deref(),
         scope.grouped_work,
+        scope.inside_turn,
     );
     let worked_turn = latest_worked_turn(&projection.items, scope.working);
     let running_thinking =

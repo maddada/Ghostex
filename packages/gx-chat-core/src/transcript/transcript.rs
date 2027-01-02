@@ -180,6 +180,25 @@ pub fn project_chat_transcript(
     live_side_question: Option<&str>,
     grouped: bool,
 ) -> TranscriptProjection {
+    project_chat_transcript_from(
+        messages,
+        working,
+        interacted_message_ids,
+        live_side_question,
+        grouped,
+        false,
+    )
+}
+
+/// [`project_chat_transcript`] of a list that may begin inside a turn (`turn_start.rs`).
+pub(crate) fn project_chat_transcript_from(
+    messages: &[ChatRow],
+    working: bool,
+    interacted_message_ids: &[String],
+    live_side_question: Option<&str>,
+    grouped: bool,
+    inside_turn: bool,
+) -> TranscriptProjection {
     let open = crate::transcript::api_errors::open_failure(messages).map(|row| row.id.as_str());
     let mut normalized = normalize_chat_transcript(messages);
     let hidden_rows = crate::transcript::question_forms::hide_redone_forms(&mut normalized);
@@ -193,6 +212,7 @@ pub fn project_chat_transcript(
         interacted_message_ids,
         grouped,
         open,
+        inside_turn,
     )
 }
 
@@ -234,7 +254,7 @@ pub(crate) fn project_chat_segment_with(
         crate::transcript::side_question::hide_newest_side_question(&mut normalized, question)
     });
     (
-        project_normalized(normalized, hidden_rows, working, &[], grouped, open),
+        project_normalized(normalized, hidden_rows, working, &[], grouped, open, false),
         own,
         hid,
     )
@@ -247,8 +267,12 @@ fn project_normalized(
     interacted_message_ids: &[String],
     grouped: bool,
     open: Option<&str>,
+    inside_turn: bool,
 ) -> TranscriptProjection {
-    let (normalized, tries) = crate::transcript::api_error_tries::fold_tries(normalized, open);
+    let (mut normalized, tries) = crate::transcript::api_error_tries::fold_tries(normalized, open);
+    if inside_turn {
+        crate::transcript::turn_start::put(&mut normalized);
+    }
     // Read before the late results move: a message that landed mid-response has the time of the
     // result right before it.
     let mid_response = crate::transcript::turns::mid_response_rows(&normalized);
@@ -272,7 +296,7 @@ fn project_normalized(
     } else {
         Vec::new()
     };
-    TranscriptProjection {
+    let mut projection = TranscriptProjection {
         live_ids,
         items,
         prompt_turns: prompt_turns(&rendered, &final_ids, working),
@@ -282,5 +306,9 @@ fn project_normalized(
         hidden_rows,
         mid_response,
         tries,
+    };
+    if inside_turn {
+        crate::transcript::turn_start::take_out(&mut projection);
     }
+    projection
 }

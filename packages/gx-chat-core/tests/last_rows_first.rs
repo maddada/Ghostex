@@ -3,7 +3,7 @@
 
 use ghostex_gx_chat_core::{
     ActionKind, ChatContext, ChatCore, ChatFrame, ChatSnapshotFrame, Effect, Event, RpcOutcome,
-    StartConfig, UserAction,
+    StartConfig, TranscriptItem, UserAction,
 };
 use serde_json::{json, Value};
 
@@ -17,6 +17,8 @@ struct Computer {
     rows: Vec<Value>,
     epoch: i64,
     seq: i64,
+    /// The agent is in the middle of the newest turn.
+    working: bool,
 }
 
 fn is_prompt(row: &Value) -> bool {
@@ -59,6 +61,7 @@ impl Computer {
             rows,
             epoch: 7,
             seq: 3,
+            working: false,
         }
     }
 
@@ -97,6 +100,10 @@ impl Computer {
         page["epoch"] = json!(self.epoch);
         page["seq"] = json!(self.seq);
         page["agent"] = json!("claude");
+        if self.working {
+            page["status"] = json!("working");
+            page["working"] = json!(true);
+        }
         page
     }
 
@@ -274,6 +281,26 @@ impl Phone {
             .collect()
     }
 
+    /// What stands in the list, top to bottom: rows, and a finished turn's line with its reply under it.
+    fn drawn(&self) -> Vec<String> {
+        let mut drawn = Vec::new();
+        for item in self.core.state().transcript_view.items.iter() {
+            match item {
+                TranscriptItem::Message { message } => {
+                    drawn.push(format!("row {}", message["id"].as_str().unwrap()));
+                }
+                TranscriptItem::CompletedWork { final_message, .. } => {
+                    drawn.push("a finished turn's line".to_string());
+                    if let Some(reply) = final_message {
+                        drawn.push(format!("reply {}", reply["id"].as_str().unwrap()));
+                    }
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        drawn
+    }
+
     fn owed(&self) -> bool {
         self.core.state().messages.older.owed
     }
@@ -417,6 +444,56 @@ fn nothing_below_moves_while_older_rows_come() {
         once.dedup();
         assert_eq!(once.len(), rows.len(), "a row is there twice");
     }
+}
+
+/// The last rows are often the end of a turn. A finished one is a line and its reply, whether what was asked
+/// is there yet or not.
+#[test]
+fn nothing_drawn_moves_while_older_rows_come() {
+    for turns in CHATS {
+        for working in [false, true] {
+            let mut computer = Computer::new(turns);
+            computer.working = working;
+            let mut phone = short();
+            phone.answer(&computer);
+            phone.act(json!({"type": "loadOlder"}));
+            let mut shown = phone.drawn();
+            assert!(!shown.is_empty(), "{turns:?}");
+            let line = phone.core.state().transcript_view.worked_line.is_some();
+            assert_eq!(line, !working, "{turns:?}");
+            while !phone.asked.is_empty() {
+                let page = phone.answer(&computer);
+                let now = phone.drawn();
+                assert!(
+                    now.ends_with(&shown),
+                    "{turns:?}, working {working}, {page}: {shown:#?} became {now:#?}"
+                );
+                shown = now;
+                let still = phone.core.state().transcript_view.worked_line.is_some();
+                assert_eq!(still, line, "{turns:?}: the line below the list");
+            }
+            assert!(!phone.owed(), "{turns:?}");
+        }
+    }
+}
+
+#[test]
+fn the_end_of_a_long_turn_is_drawn_as_the_whole_turn_will_be() {
+    let mut computer = Computer::new(&[10, 20, 100]);
+    let mut phone = short();
+    phone.answer(&computer);
+    assert_eq!(phone.drawn(), ["a finished turn's line", "reply t2-100"]);
+    // While the agent works its steps are rows, as ever.
+    computer.working = true;
+    let mut phone = short();
+    phone.answer(&computer);
+    let drawn = phone.drawn();
+    assert!(
+        drawn.iter().all(|piece| piece.starts_with("row ")),
+        "{drawn:?}"
+    );
+    assert_eq!(drawn.last().unwrap(), "row t2-100");
+    assert!(!drawn.contains(&"row turn-start".to_string()));
 }
 
 #[test]
