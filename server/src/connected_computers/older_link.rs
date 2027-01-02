@@ -26,6 +26,7 @@ const OLDER_START: &str = "Update Ghostex on ";
 fn newest_release_without(path: &str) -> Option<&'static str> {
     match path {
         crate::free_computers::READ_ENDPOINT | "/api/listCoordinators" => Some("14.1.0"),
+        crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT => Some("15.2.0"),
         "/api/readPresentationSnapshot" => Some("14.0.0"),
         _ => None,
     }

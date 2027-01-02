@@ -1193,6 +1193,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // computers, and every computer's with the user's rules for this one's clients and the
         // phone (free_computers/). They change nothing.
         "/api/readComputerState" | "/api/listComputerStates" => remote_allowed(path),
+        "/api/readThreadModelRoom" => remote_allowed(path),
         // The questions this computer asked about expiring limit resets, for the user's other
         // computers (accounts/reset_asks/peers.rs). It changes nothing.
         "/api/readResetAsks" => remote_allowed(path),
