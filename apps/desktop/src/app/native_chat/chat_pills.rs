@@ -234,7 +234,6 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
 fn menu_width(id: &str) -> f32 {
     match id {
         "tasks" => 420.0,
-        super::coordinator_board::BOARD_MENU => super::coordinator_board::BOARD_WIDTH,
         super::strip_overflow::OVERFLOW_MENU => super::strip_overflow::OVERFLOW_MENU_WIDTH,
         super::questions_list::QUESTIONS_MENU => super::questions_list::QUESTIONS_MENU_WIDTH,
         super::saved_draft_pill::SAVED_DRAFT_MENU => {
@@ -483,7 +482,7 @@ impl NativeChatView {
             return;
         }
         if id == super::coordinator_board::BOARD_MENU {
-            self.toggle_coordinator_board(bounds, window, cx);
+            self.toggle_coordinator_board(bounds, cx);
             return;
         }
         // Blocked opens the board at its Blocked group (the core's `show_group`).
@@ -516,7 +515,7 @@ impl NativeChatView {
         let extensions = id == ghostex_gx_chat_core::extras::chat_extensions::EXTENSIONS_PILL;
         let open = self.chat_menu_is_open(trigger)
             || (extensions && self.chat_extensions_menu_open())
-            || (board && self.coordinator_board_docked());
+            || (board && self.board_on_screen());
         let bounds = self.pill_bounds.cell(&id);
         let measured = bounds.clone();
         // What the pill flags, inside it after its icon; with any, they stand in for its count.
@@ -828,14 +827,7 @@ impl NativeChatView {
         };
         // Upward from the chat box's top edge, lined up with the pill (`PillsStripCells::menu_anchor`
         // has the user's words).
-        let (mut trigger, side) = self.pill_menu_anchor(pill);
-        // The work items list opens from the dock's header, so it stands above the dock rather
-        // than over the button that opened it.
-        if id == super::coordinator_board::BOARD_MENU
-            && let Some(top) = self.board.dock_top.get()
-        {
-            trigger.origin.y = top;
-        }
+        let (trigger, side) = self.pill_menu_anchor(pill);
         self.menu_side = Some(side);
         self.show_chat_menu(
             vec![json!({"pillMenu": {"id": id, "height": height}})],
@@ -857,9 +849,6 @@ impl NativeChatView {
         }
         if id == super::questions_list::QUESTIONS_MENU {
             return self.questions_menu_height();
-        }
-        if id == super::coordinator_board::BOARD_MENU {
-            return self.coordinator_board_menu_height();
         }
         if id == super::strip_overflow::OVERFLOW_MENU {
             return self.strip_overflow_height();
@@ -921,7 +910,6 @@ impl NativeChatView {
             super::boosts::BOOST_PREVIEW => self.boost_preview_body(p),
             super::sent_history::SENT_MENU => self.sent_history_menu_body(p, window, cx),
             super::queue::QUEUE_MENU => self.queue_menu_body(p, window, cx),
-            super::coordinator_board::BOARD_MENU => self.coordinator_board_menu_body(p, cx),
             super::session_details::SESSION_DETAILS_MENU => {
                 self.session_details_menu_body(p, window, cx)
             }

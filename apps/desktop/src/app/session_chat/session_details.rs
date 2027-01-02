@@ -152,16 +152,12 @@ impl GhostexGpuiApp {
 
     /// The header's Work row: the focused chat's Work panel opens or closes, and Session
     /// details makes way while it opens (one panel at a time beside the chat).
-    pub(crate) fn toggle_work_panel(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
+    pub(crate) fn toggle_work_panel(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(session_id) = self.session_details_target_session() else {
             return;
         };
         let anchor = self.session_details.work_button_bounds.get();
-        self.toggle_work_panel_for(session_id, anchor, window, cx);
+        self.toggle_work_panel_for(session_id, anchor, cx);
     }
 
     /// `session_id`'s chat's Work panel opens (under `anchor` when it can't dock) or closes; its
@@ -170,7 +166,6 @@ impl GhostexGpuiApp {
         &mut self,
         session_id: TerminalSessionId,
         anchor: gpui::Bounds<gpui::Pixels>,
-        window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(chat) = self.native_chat_view_for_shell_session(session_id) else {
@@ -197,7 +192,7 @@ impl GhostexGpuiApp {
             self.sync_session_details_chats(cx);
         }
         chat.update(cx, |chat, cx| {
-            chat.toggle_work_panel_from_header(anchor, details_put_away, window, cx)
+            chat.toggle_work_panel_from_header(anchor, details_put_away, cx)
         });
         cx.notify();
     }

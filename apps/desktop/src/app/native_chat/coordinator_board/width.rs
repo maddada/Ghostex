@@ -92,7 +92,7 @@ pub(crate) struct WidthDrag {
 }
 
 impl NativeChatView {
-    /// The docked column's width this frame, unscaled.
+    /// The panel's width this frame, unscaled.
     pub(in crate::app::native_chat) fn board_width(&self) -> f32 {
         if self.board.width > 0.0 {
             self.board.width
@@ -112,7 +112,12 @@ impl NativeChatView {
             }
             None => remembered().unwrap_or(BOARD_WIDTH),
         };
-        self.board.width = self.width_shown(wanted, p.scale);
+        self.board.width = if self.work_card_open() && !self.board_fits(p) {
+            let pane = self.session_details_pane_bounds().get().size.width.as_f32();
+            over_chat::card_width(pane / p.scale)
+        } else {
+            self.width_shown(wanted, p.scale)
+        };
     }
 
     fn width_shown(&self, wanted: f32, scale: f32) -> f32 {

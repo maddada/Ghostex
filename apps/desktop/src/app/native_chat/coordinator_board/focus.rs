@@ -49,12 +49,11 @@ const FOCUS_RING_FOR: std::time::Duration = std::time::Duration::from_millis(220
 const GROUP_BLINK_FOR: std::time::Duration = std::time::Duration::from_millis(1800);
 
 /// How far the outline sits outside the group on the left and right. The board's lists keep 10 pt
-/// of padding inside their scroll area (`render_coordinator_board_dock`,
-/// `coordinator_board_menu_body`), so the outline lands within it, never clipped. Its top and
-/// bottom are the group's own edges: the groups above and below start right there, so going past
-/// them would draw over their headers.
+/// of padding inside their scroll area (`render_coordinator_board_dock_body`), so the outline lands
+/// within it, never clipped. Its top and bottom are the group's own edges: the groups above and
+/// below start right there, so going past them would draw over their headers.
 pub(super) const GROUP_BLINK_ROOM: f32 = 10.0;
-/// The same for an Inbox section in the docked panel, whose rows reach the list's own sides.
+/// The same for an Inbox section in the panel, whose rows reach the list's own sides.
 const SECTION_BLINK_ROOM: f32 = 0.0;
 
 /// The outline's opacity at the top of each blink: a soft line, not a full white one.
@@ -110,7 +109,7 @@ fn inbox_section_of(group: &str) -> Option<&'static str> {
 }
 
 impl NativeChatView {
-    /// A jump to a group, or to a card in one, that the docked panel leaves to its Inbox points at
+    /// A jump to a group, or to a card in one, that the panel leaves to its Inbox points at
     /// that Inbox section instead, unfolded.
     fn focus_inbox_section(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.snapshot.clone();
@@ -142,7 +141,7 @@ impl NativeChatView {
         }
     }
 
-    /// An Inbox section of the docked panel, scrolled to and outlined while a jump points at it.
+    /// An Inbox section of the panel, scrolled to and outlined while a jump points at it.
     pub(in crate::app::native_chat) fn inbox_section_shown(
         &self,
         name: &str,
@@ -227,26 +226,7 @@ impl NativeChatView {
     }
 
     /// Opens the board for a board pill's click, the way the Board pill would, unless it is open.
-    pub(super) fn open_board_for_focus(
-        &mut self,
-        p: &ChatAppearance,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // A count on the dock's status line: the list floats over the chat at that group, the
-        // transcript staying as it is (the user's "when i click to see what's in progress let's
-        // show it floating, let's not expand it in the chat transcript").
-        if let Some(at) = self.board.float_at.take() {
-            if self.board.open {
-                self.board.open = false;
-            }
-            if !self.chat_menu_is_open(BOARD_TRIGGER) {
-                cx.defer_in(window, move |this, window, cx| {
-                    this.toggle_pill_menu(BOARD_MENU, at, window, cx);
-                });
-            }
-            return;
-        }
+    pub(super) fn open_board_for_focus(&mut self, p: &ChatAppearance, cx: &mut Context<Self>) {
         // Like the header's Work button, it docks in place of Session details: that panel's
         // width doesn't count against docking, and it goes away once Work docks.
         if self.session_details.wanted {
@@ -256,12 +236,12 @@ impl NativeChatView {
             self.board.open = true;
             self.work_panel_takes_the_spot(cx);
             self.focus_inbox_section(cx);
-        } else if !self.chat_menu_is_open(BOARD_TRIGGER) {
+        } else {
             // Under the header's Work button, as that button opens it (or the pane's corner).
-            let anchor = self.work_card_anchor();
-            cx.defer_in(window, move |this, window, cx| {
-                this.open_work_card_under(anchor, window, cx);
-            });
+            if !self.work_card_open() {
+                self.open_work_card_under(self.work_card_anchor(), cx);
+            }
+            self.focus_inbox_section(cx);
         }
     }
 }

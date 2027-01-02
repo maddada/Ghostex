@@ -31,16 +31,16 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) width_drag: Option<WidthDrag>,
     /// The row whose × was clicked once and waits for the second click (`REMOVE_ARMED_FOR`).
     pub(super) armed: Option<String>,
-    /// The floating card's list.
-    pub(super) menu_scroll: ScrollHandle,
+    /// The panel lies over the chat as a card, opened from here (over_chat.rs), and the press that
+    /// closed it last.
+    pub(super) card: Option<gpui::Bounds<gpui::Pixels>>,
+    pub(super) card_focus_pending: bool,
+    pub(super) card_closed: Option<crate::app::window::menu_press::MenuClosed>,
     /// The card a board pill in the chat asked to see (`focus` in the core's board), ringed for a
     /// moment once its list has scrolled to it.
     pub(super) focus: Option<BoardFocus>,
     /// The card whose menu is open (a right-click, or its ⋯), and where.
     pub(super) menu: Option<BoardCardMenu>,
-    /// Where a count on the dock's status line was clicked: the next focus opens the panel as its
-    /// floating card there, over the chat, even where it could dock (work_cards/).
-    pub(in crate::app::native_chat) float_at: Option<gpui::Bounds<gpui::Pixels>>,
     /// The Inbox on the chat box draws its list open (work_cards/dock.rs).
     pub(in crate::app::native_chat) dock_open_drawn: bool,
     /// The dock's top edge at its last paint, `None` while it is not drawn: the work items list
@@ -237,11 +237,10 @@ impl NativeChatView {
     }
 
     /// The dock header's work items button (work_cards/) was clicked: the docked column comes
-    /// or goes where there is room, else the floating card opens or shuts.
+    /// or goes where there is room, else the card over the chat opens or shuts.
     pub(in crate::app::native_chat) fn toggle_coordinator_board(
         &mut self,
         pill: gpui::Bounds<gpui::Pixels>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let p = ChatAppearance::current(&self.snapshot);
@@ -251,8 +250,10 @@ impl NativeChatView {
                 self.work_panel_takes_the_spot(cx);
             }
             cx.notify();
-        } else {
-            self.toggle_pill_menu(BOARD_MENU, pill, window, cx);
+        } else if self.work_card_open() {
+            self.close_work_card(cx);
+        } else if !self.work_card_just_closed() {
+            self.open_work_card_under(pill, cx);
         }
     }
 
@@ -343,6 +344,7 @@ impl NativeChatView {
 
     fn close_board_over_chat(&mut self, cx: &mut Context<Self>) {
         self.close_pill_menu(cx);
+        self.close_work_card(cx);
         cx.notify();
     }
 
@@ -380,7 +382,7 @@ impl NativeChatView {
             json!({"type": "insertBoardReference", "reference": reference, "text": self.draft, "start": start, "end": end}),
             cx,
         );
-        self.close_pill_menu(cx);
+        self.close_board_over_chat(cx);
         self.focus_requested = true;
         cx.notify();
     }
@@ -399,7 +401,7 @@ impl NativeChatView {
     }
 }
 
-/// Separate view for the docked Work/Board column so wheel-scrolling its list or
+/// Separate view for the Work panel's list, docked or over the chat, so wheel-scrolling its list or
 /// toggling local dock state repaints only the board column and never invalidates
 /// `NativeChatView` or re-renders `TranscriptHost`.
 pub(crate) struct CoordinatorBoardDockHost {

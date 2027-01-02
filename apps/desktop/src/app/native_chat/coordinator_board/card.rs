@@ -891,7 +891,7 @@ impl NativeChatView {
     /// the two-line card that opened in place (2026-11-06) and its opened body's click
     /// (2026-11-18): the dock's rows open their target on a click too.
     /// Enriches a board row's dock payload with any relayed approval card's command block and
-    /// reason note, shared by both `board_dock_card` rendering and `coordinator_board_menu_height`.
+    /// reason note (`board_dock_card`).
     pub(super) fn enrich_board_dock(&self, row: &Value) -> (Value, Option<Value>) {
         let relayed = Some(text(&row["openThread"], "sessionId"))
             .filter(|session| !session.is_empty())
