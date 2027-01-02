@@ -14,7 +14,6 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{flag, list, text};
-use super::widgets::detail;
 use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, px,
 };

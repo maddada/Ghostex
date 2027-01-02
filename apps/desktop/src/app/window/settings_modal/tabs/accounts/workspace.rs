@@ -1,7 +1,6 @@
 //! The workspace an account belongs to, and, outside Personal, whether it keeps its chats apart.
 //! The menu changes the same lists as Settings > Workspaces (server/src/accounts/membership.rs);
 //! the rules of keeping apart are the DECISION in server/src/accounts/apart.rs.
-use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ListItemStatus, Off, Options, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,

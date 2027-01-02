@@ -9,7 +9,7 @@ use super::model::SettingsTabId;
 use super::page::{PageBlock, settings_page};
 use super::store::SettingsStore;
 use ghostex_settings_catalog::built_in_extensions as built_in;
-use gpui::{Context, Entity, IntoElement, ParentElement as _, Render, Window, div};
+use gpui::{Context, Entity, IntoElement, Render, Window, div};
 use serde_json::json;
 
 pub(crate) struct OffPage {

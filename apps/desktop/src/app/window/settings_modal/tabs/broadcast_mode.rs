@@ -17,8 +17,7 @@ use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::{should_show_section, should_show_setting};
 use super::super::store::SettingsStore;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Window,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Window,
 };
 
 const TAB: SettingsTabId = SettingsTabId::BroadcastMode;

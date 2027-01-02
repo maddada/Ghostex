@@ -124,10 +124,7 @@ impl IntegrationsTab {
             if p.light { 0x000000 } else { 0xffffff },
             if p.light { 0.14 } else { 0.11 },
         );
-        let description = paragraph(
-            p,
-            "Google's gemini-api command lets any agent in Ghostex call Gemini from the shell. It runs on a Gemini API key, which Google bills separately from your Gemini subscription.",
-        );
+        let about = "Google's gemini-api command lets any agent in Ghostex call Gemini from the shell. It runs on a Gemini API key, which Google bills separately from your Gemini subscription.";
         let body = vec![
             part(vec![
                 heading(p, "What you get"),
@@ -148,7 +145,7 @@ impl IntegrationsTab {
             "gemini-api-explainer",
             &focus,
             "Gemini API CLI",
-            Some(description),
+            Some(about.into()),
             640.0,
             Some(max_height),
             24.0,

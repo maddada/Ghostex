@@ -9,7 +9,7 @@ use super::super::super::fields::{
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
-use gpui::{AnyElement, Context, Window};
+use gpui::{AnyElement, Context, SharedString, Window};
 use serde_json::json;
 
 fn sidebar_section(

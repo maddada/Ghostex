@@ -243,12 +243,7 @@ impl SecurityTab {
     ///
     /// CDXC:Security 2026-12-28 DECISION:
     /// User (Q5 of the page of layouts for Agent Permissions): "short", and "have an i next to approve wit that gives the text as today but in 2 paragraphs and bit cleaned up". The row says in one line what the picked choice does; the i, which always shows, has the whole text: one paragraph for each choice. Since 2027-01-02 that line is gone too (CDXC:Settings in fields/info.rs): the i says it. Supersedes 2026-11-10, which put the whole text in the card "so the page doesn't look so empty".
-    fn approve_with_row(
-        &mut self,
-        p: &SettingsPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn approve_with_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
         // CDXC:Settings 2026-11-26 SEE-ALSO: two named choices instead of a switch (Q5019) is on
         // `bool_segmented_field` in fields/segmented.rs.
         let (secure, asks_text) = if cfg!(target_os = "macos") {
@@ -496,13 +491,8 @@ impl SecurityTab {
     User, on the list of what always asks: "please clean up this area in agent permissions no one will read all of this!!! move this crap to docs and put link here". The section is one line, a link to the list in the docs and Approve with. Supersedes 2026-11-10 (Q2173) and 2026-12-28 (Q4 "on page"), which showed one row per kind of request. The rule itself is `ghostex_gx_protocol::approval::STILL_ASKS`; the docs' list follows it.
     */
     /// What always asks you: the link to the docs' list, and how the user approves.
-    fn always_asks_section(
-        &mut self,
-        p: &SettingsPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let rows = vec![self.approve_with_row(p, window, cx)];
+    fn always_asks_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+        let rows = vec![self.approve_with_row(p, cx)];
         let list = docs_link(
             p,
             "always-asks-docs",
@@ -711,7 +701,7 @@ impl SecurityTab {
             );
         }
         if shown("stillAsks")
-            && let Some(section) = self.always_asks_section(p, window, cx)
+            && let Some(section) = self.always_asks_section(p, cx)
         {
             blocks.push(PageBlock::section("stillAsks", section));
         }

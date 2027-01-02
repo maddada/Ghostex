@@ -554,7 +554,6 @@ impl CloudBoxesTab {
         &mut self,
         p: &SettingsPalette,
         summary: &StatusSummary,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let connected = self.rpc_available(cx);

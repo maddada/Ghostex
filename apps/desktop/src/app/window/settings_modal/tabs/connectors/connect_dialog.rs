@@ -14,11 +14,10 @@ use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{flag, list, text};
 use super::view::View;
-use super::widgets::detail;
 use crate::app::window::native_modal_kit::*;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, FontWeight, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Window, div, px,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::v_flex;

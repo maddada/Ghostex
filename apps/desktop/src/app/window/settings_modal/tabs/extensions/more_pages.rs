@@ -8,7 +8,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, SharedString};
+use gpui::{AnyElement, Context, IntoElement as _, SharedString};
 
 const TITLE: &str = "More settings";
 const DESCRIPTION: &str = "Things you haven't turned on or set up yet. Once you do, their page joins the list on the left. Search finds them too.";

@@ -12,7 +12,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::UpdatesTab;
 use super::this_version::RELEASES_URL;
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _};
+use gpui::{AnyElement, Context, IntoElement};
 
 impl UpdatesTab {
     pub(super) fn release_notes_section(

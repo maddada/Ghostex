@@ -6,6 +6,8 @@
 //! a key typed on the sheet from reaching the Settings search behind it.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
+use super::dialog::DIALOG_INFO_WIDTH;
+use super::info::InfoIcon;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, Bounds, Context, DispatchPhase, FocusHandle, FontWeight,
@@ -14,7 +16,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, anchored, canvas, deferred, div, point,
     px, size,
 };
-use gpui_component::v_flex;
+use gpui_component::{h_flex, v_flex};
 
 /// `[data-slot='dialog-overlay'] { background: rgb(0 0 0 / 65%) }`.
 const BACKDROP_ALPHA: f32 = 0.65;

@@ -146,9 +146,9 @@ impl CloudBoxesTab {
                     let error = self.agentbox_error(&summary)?;
                     Some(["AgentBox", error].join(": "))
                 });
-                self.status_row(p, &summary, window, cx)
+                self.status_row(p, &summary, cx)
             } else {
-                self.cloud_provider_row(p, id, label, window, cx)
+                self.cloud_provider_row(p, id, label, cx)
             };
             let form = self.connect_form(p, id, window, cx);
             if on {
@@ -380,7 +380,6 @@ impl CloudBoxesTab {
         p: &SettingsPalette,
         id: &'static str,
         label: &'static str,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let line = (self.failed_line(id)).unwrap_or_else(|| self.provider_line(id, cx));

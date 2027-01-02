@@ -37,7 +37,6 @@ impl VoiceAgentTab {
         };
         let hint = KeyHint {
             text: description,
-            longer: None,
             likely,
         };
         self.key_row(p, provider, row_key, hint, window, cx)

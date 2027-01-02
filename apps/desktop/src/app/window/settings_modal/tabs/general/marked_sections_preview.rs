@@ -242,11 +242,7 @@ impl GeneralTab {
             "marked-sections-preview",
             &focus,
             "Marked sections styles",
-            Some(
-                div()
-                    .child(ghostex_i18n::tr("The same reply in each style."))
-                    .into_any_element(),
-            ),
+            Some("The same reply in each style.".into()),
             1180.0,
             Some(max_height),
             24.0,

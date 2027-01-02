@@ -11,6 +11,7 @@
 //! The repository owner picked three short segments ("short names": Linear, GitHub, Jira) on the Jira mock; gxserver's `trackers` list says which are offered.
 //! SEE-ALSO: server/src/work_mode/tracker.rs, server/src/work_mode/github_projects.rs,
 //! server/src/server/route_http/work_tracker.rs.
+use super::super::super::fields::static_note;
 use super::super::super::store::{store_copy_to_clipboard, store_gxserver_rpc};
 use super::*;
 

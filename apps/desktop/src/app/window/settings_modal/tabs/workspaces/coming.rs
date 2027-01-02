@@ -11,7 +11,6 @@ use super::team::TeamConnectionState;
 use super::tracker::TrackerState;
 use super::*;
 use gpui_component::input::TextareaState;
-use gpui_component::v_flex;
 
 const STAND_IN: &str = "coming-";
 /// Marks the likely workspace that stands in for the default one.

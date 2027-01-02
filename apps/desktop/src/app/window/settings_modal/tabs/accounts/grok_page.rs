@@ -6,8 +6,8 @@
 //! User picked on the page of drawings (Q3687): "The Grok accounts your chats use" and "The logins of the Grok Bot page", both in Settings > Accounts. This is the second: the rows moved here from Settings > Grok Bot Embed, which keeps the start page. Names only, because grok.com's page is not read: no email, usage or signed-in state. Shown while the Grok Bot page can open (its extension on, the built-in browser installed) and the page shows this computer, whose app keeps the browser profiles. An empty setting is one login named Grok (id `default`); editing it saves it. The last login stays. Removing one drops it from the list; the Grok page clears its browser profile the next time it opens, as this window can't reach the browser engine.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, RowSpec, SettingsPage as _, SizedButtonSize, SizedButtonVariant, explained,
-    setting_row, settings_list_item, settings_section, settings_sized_button, settings_text_input,
+    FieldStates, RowSpec, SizedButtonSize, SizedButtonVariant, explained, setting_row,
+    settings_list_item, settings_section, settings_sized_button, settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;

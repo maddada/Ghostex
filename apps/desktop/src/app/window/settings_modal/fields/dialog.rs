@@ -6,6 +6,7 @@
 //! and page); clicking the backdrop or pressing Escape dismisses it, as Base UI's `onOpenChange`.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
+use super::info::InfoIcon;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, Context, FocusHandle, FontWeight, InteractiveElement as _,

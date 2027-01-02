@@ -400,20 +400,28 @@ impl GhostexGpuiApp {
             )
         };
         let p = SettingsPalette::resolve(&self.gpui_native_panel_palette());
+        // What the answer does, in view under the question.
+        body.insert(
+            0,
+            div()
+                .text_size(px(UI_TEXT_BODY))
+                .line_height(px(20.))
+                .text_color(hsla(p.muted))
+                .child(crate::app::screenshot_mode::masked_string(
+                    ghostex_i18n::tr(&words.line),
+                ))
+                .into_any_element(),
+        );
         Some(settings_dialog_sheet(
             &p,
             "mesh-dialog",
             focus,
             crate::app::screenshot_mode::masked_string(words.title),
-            Some(
-                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(&words.line))
-                    .into_any_element(),
-            ),
+            None,
             440.,
             None,
             20.,
-            // An empty body still has a gap on both sides.
-            if body.is_empty() { 8. } else { 16. },
+            12.,
             false,
             body,
             Some(

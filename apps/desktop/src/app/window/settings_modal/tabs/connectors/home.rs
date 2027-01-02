@@ -2,9 +2,8 @@
 //! agents, Built into your agents, and Approvals and sign-ins (CDXC:Connectors 2026-12-21 in
 //! view.rs).
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_list_item,
-    settings_list_item_wrapped_with_status, settings_note_row, settings_section,
-    settings_section_named,
+    ButtonVariant, ListItemStatus, settings_button, settings_list_item_wrapped_with_status,
+    settings_note_row, settings_section, settings_section_named,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
