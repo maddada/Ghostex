@@ -1,0 +1,1 @@
+../../../../../desktop/src/app/window/coordinator_control/suggestion.rs
