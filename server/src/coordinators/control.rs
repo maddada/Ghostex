@@ -1579,7 +1579,7 @@ struct Chosen {
 
 /// Resolve the implicit focused kind before looking up its computer, both at permission
 /// time and at launch. An explicit agent without a kind stays independent of Settings.
-pub(crate) fn launch_work<'a>(rule: &str, work: &'a str, agent: &str) -> &'a str {
+pub fn launch_work<'a>(rule: &str, work: &'a str, agent: &str) -> &'a str {
     if work.is_empty() && agent.is_empty() && matches!(rule, "" | "default") {
         "focused"
     } else {

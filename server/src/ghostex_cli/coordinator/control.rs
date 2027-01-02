@@ -366,7 +366,7 @@ pub(super) struct Launch {
 impl Launch {
     pub fn resolve(row: &Value, flags: &Flags, parsed: &ParsedArgs) -> CliResult<Self> {
         let mut body = request(row, "resolve", parsed);
-        let work = crate::coordinators::control::launch_work(
+        let work = crate::coordinators::launch_work(
             agents::text(&body, "rule"),
             agents::text(&body, "work"),
             &flag_text(&parsed.flags, "agent").unwrap_or_default(),
