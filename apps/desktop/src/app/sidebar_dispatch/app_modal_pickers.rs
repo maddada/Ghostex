@@ -209,24 +209,9 @@ impl GhostexGpuiApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            #[cfg(target_os = "windows")]
-            let picked_path =
-                match windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
-                    Ok(path) => path,
-                    Err(message) => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.dispatch_gpui_sidebar_toast(
-                                "warning",
-                                "Could not use that project folder",
-                                &message,
-                                cx,
-                            );
-                        });
-                        return;
-                    }
-                };
-            #[cfg(not(target_os = "windows"))]
-            let picked_path = path.to_string_lossy().to_string();
+            let Some(picked_path) = Self::picked_project_path(&this, &path, cx).await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
                 this.dispatch_open_gpui_app_modal_message(
                     serde_json::json!({
@@ -316,24 +301,39 @@ impl GhostexGpuiApp {
             return;
         };
         #[cfg(target_os = "windows")]
-        let project_path = if gpui_add_project_dialog_is_windows_absolute_path(&path) {
-            match windows_terminal_backend::wsl_path_for_windows_path(Path::new(&path)) {
-                Ok(path) => path,
-                Err(message) => {
-                    self.dispatch_gpui_first_launch_create_project_session_result(
-                        &request_id,
-                        false,
-                        Some(&message),
-                        cx,
-                    );
-                    return;
-                }
-            }
-        } else {
-            path
-        };
-        #[cfg(not(target_os = "windows"))]
-        let project_path = path;
+        if gpui_add_project_dialog_is_windows_absolute_path(&path) {
+            cx.spawn(async move |this, cx| {
+                let translated = cx
+                    .background_executor()
+                    .spawn(async move {
+                        windows_terminal_backend::wsl_path_for_windows_path(Path::new(&path))
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| match translated {
+                    Ok(path) => this.finish_first_launch_project(path, agent_id, request_id, cx),
+                    Err(message) => {
+                        this.dispatch_gpui_first_launch_create_project_session_result(
+                            &request_id,
+                            false,
+                            Some(&message),
+                            cx,
+                        );
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        self.finish_first_launch_project(path, agent_id, request_id, cx);
+    }
+
+    fn finish_first_launch_project(
+        &mut self,
+        project_path: String,
+        agent_id: String,
+        request_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let dispatched = self.dispatch_gpui_workspace_folder_picked_message(
             serde_json::json!({
                 "firstLaunchAgentId": agent_id,

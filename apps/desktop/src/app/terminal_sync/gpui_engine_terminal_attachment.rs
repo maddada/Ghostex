@@ -140,61 +140,70 @@ impl GhostexGpuiApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
+            let Ok(Some(path)) = this.update(cx, |this, cx| {
+                if !this.gpui_terminal_viewer_matches_entity(target.engine_target(), origin_view_id)
+                    || !this.gpui_terminal_attachment_target_matches_runtime(
+                        &target,
+                        runtime_session_id,
+                    )
+                {
+                    return None;
+                }
+                if let Some(machine) = this.gpui_terminal_attachment_remote_machine_id(&target) {
+                    this.upload_paths_to_remote_gpui_engine_terminal(
+                        target.clone(),
+                        runtime_session_id,
+                        machine,
+                        vec![path],
+                        cx,
+                    );
+                    return None;
+                }
+                Some(path)
+            }) else {
+                return;
+            };
+            // Keep the original viewer pinned while WSL wakes up. Never paste a late
+            // path into a replacement viewer or a different running session.
+            #[cfg(target_os = "windows")]
+            let reference = cx
+                .background_executor()
+                .spawn(async move { gpui_local_terminal_attachment_reference(&path) })
+                .await;
+            #[cfg(not(target_os = "windows"))]
+            let reference = gpui_local_terminal_attachment_reference(&path);
             let _ = this.update(cx, |this, cx| {
                 if !this.gpui_terminal_viewer_matches_entity(target.engine_target(), origin_view_id)
+                    || !this.gpui_terminal_attachment_target_matches_runtime(
+                        &target,
+                        runtime_session_id,
+                    )
+                    || this
+                        .gpui_terminal_attachment_remote_machine_id(&target)
+                        .is_some()
                 {
                     return;
                 }
-                this.attach_selected_path_to_gpui_engine_terminal(
-                    target,
-                    runtime_session_id,
-                    path,
-                    cx,
-                );
+                match reference {
+                    Ok(reference) => {
+                        let text = gpui_terminal_attachment_markdown_text(&[reference]);
+                        let _ = this.paste_text_into_gpui_engine_terminal_target(
+                            target.engine_target(),
+                            runtime_session_id,
+                            text.as_str(),
+                            cx,
+                        );
+                    }
+                    Err(message) => this.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        "Attachment unavailable",
+                        message.as_str(),
+                        cx,
+                    ),
+                }
             });
         })
         .detach();
-    }
-
-    pub(crate) fn attach_selected_path_to_gpui_engine_terminal(
-        &mut self,
-        target: GpuiTerminalAttachmentTarget,
-        runtime_session_id: AgentsTerminalRuntimeSessionId,
-        path: PathBuf,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if !self.gpui_terminal_attachment_target_matches_runtime(&target, runtime_session_id) {
-            return;
-        }
-
-        let Some(remote_machine_id) = self.gpui_terminal_attachment_remote_machine_id(&target)
-        else {
-            match gpui_local_terminal_attachment_reference(path.as_path()) {
-                Ok(reference) => {
-                    let text = gpui_terminal_attachment_markdown_text(&[reference]);
-                    let _ = self.paste_text_into_gpui_engine_terminal_target(
-                        target.engine_target(),
-                        runtime_session_id,
-                        text.as_str(),
-                        cx,
-                    );
-                }
-                Err(message) => self.dispatch_gpui_workspace_action_toast(
-                    "warning",
-                    "Attachment unavailable",
-                    message.as_str(),
-                    cx,
-                ),
-            }
-            return;
-        };
-        self.upload_paths_to_remote_gpui_engine_terminal(
-            target,
-            runtime_session_id,
-            remote_machine_id,
-            vec![path],
-            cx,
-        );
     }
 
     /// The remote machine whose terminal the target shows, or `None` when the
