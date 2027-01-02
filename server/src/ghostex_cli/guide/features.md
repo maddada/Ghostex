@@ -787,7 +787,7 @@ Unified updater for Ghostex, remote computers' Ghostex, enabled agent CLIs, Clau
 
 ### What's New
 
-After an update of Ghostex, the What's New window opens by itself once in Flow. Classic and Bots mode show a blue **What's New** button beside their Update button instead, until you click it or put it away with its ×. The window has pictures (arrow keys go left and right, a click makes one bigger), a short summary, and **Full changelog**; a release with only fixes shows its changelog. The arrows at its top right go through every version there was, and **Dismiss** closes it. It is always in the sidebar's menu > **Updates**, in the Mac's menu bar under **Ghostex**, and in **Settings > Updates > What's New**. The pictures and the oldest versions need internet; the rest doesn't.
+After an update of Ghostex, What's New opens by itself once in Flow, in the middle of the main window. Classic and Bots mode show a blue **What's New** button beside their Update button instead, until you click it or put it away with its ×. It has pictures (arrow keys go left and right, a click makes one bigger), a short summary, and **Full changelog**; a release with only fixes shows its changelog. The arrows at its top right go through every version there was, and **Dismiss** closes it. It is always in the sidebar's menu > **Updates**, in the Mac's menu bar under **Ghostex**, and in **Settings > Updates > What's New**. The pictures and the oldest versions need internet; the rest doesn't.
 
 Before an update, the **Update** button opens a window with the same pictures and short summary of the new version, with **Full changelog** folded in. If other updates wait too, the button opens the list first; click **Ghostex** in it. **Update all** installs without showing it.
 

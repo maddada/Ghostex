@@ -161,7 +161,7 @@ async fn wait_for_open_visual_page(
         }
         let Ok(still_wanted) = this.read_with(cx, |app, _| {
             app.pending_open_reading_restore.is_some()
-                && app.native_app_modal.is_none()
+                && app.native_app_modal_kind().is_none()
                 && app.inbox_run().is_none()
         }) else {
             return false;
@@ -604,7 +604,7 @@ impl GhostexGpuiApp {
                 // Never hijack if the user already opened another modal, page, or Inbox card,
                 // or if answers for this page are waiting in `pending_actions`.
                 if app.pending_open_reading_restore.take().is_none()
-                    || app.native_app_modal.is_some()
+                    || app.native_app_modal_kind().is_some()
                     || app.gx_air_page_shown(cx).is_some()
                     || app.inbox_run().is_some()
                     || crate::app::pending_actions::page_answers_wait(
@@ -705,7 +705,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        if self.native_app_modal.is_some() || self.inbox_run().is_some() {
+        if self.native_app_modal_kind().is_some() || self.inbox_run().is_some() {
             self.pending_open_reading_restore = None;
             return;
         }
@@ -786,7 +786,7 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        if self.native_app_modal.is_some() || self.inbox_run().is_some() {
+        if self.native_app_modal_kind().is_some() || self.inbox_run().is_some() {
             self.pending_open_reading_restore = None;
             return;
         }
