@@ -116,6 +116,9 @@ impl GhostexGpuiApp {
                         .await;
                     if readiness != windows_terminal_backend::WindowsWslReadiness::Ready {
                         let state = match readiness {
+                            windows_terminal_backend::WindowsWslReadiness::Failed(message) => {
+                                GpuiWindowsFirstRunSetupState::Failed(message)
+                            }
                             windows_terminal_backend::WindowsWslReadiness::MissingWsl => {
                                 GpuiWindowsFirstRunSetupState::MissingWsl
                             }

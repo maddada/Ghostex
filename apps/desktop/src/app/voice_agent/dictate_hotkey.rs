@@ -251,16 +251,17 @@ pub(crate) fn macos_input_source_conflict() -> bool {
     #[cfg(target_os = "macos")]
     {
         static CHECKED: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
-        let mut checked = CHECKED
+        if let Some((at, conflict)) = *CHECKED
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((at, conflict)) = *checked
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             && at.elapsed() < Duration::from_secs(60)
         {
             return conflict;
         }
         let conflict = mac::input_source_conflict();
-        *checked = Some((Instant::now(), conflict));
+        *CHECKED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), conflict));
         conflict
     }
     #[cfg(not(target_os = "macos"))]
@@ -306,27 +307,28 @@ fn keyboard_input_sources(sources: &serde_json::Value) -> usize {
 #[cfg(target_os = "macos")]
 mod mac {
     use std::process::Command;
+    use std::time::Duration;
+
+    fn run_bounded(mut command: Command, input: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        let output = crate::bounded_command::timed(
+            &mut command,
+            input,
+            Duration::from_secs(3),
+            8 * 1024 * 1024,
+        )
+        .ok()?;
+        output.status.success().then_some(output.stdout)
+    }
 
     /// A preferences domain as JSON (`defaults export` piped through `plutil`), or `None`.
     fn domain(name: &str) -> Option<serde_json::Value> {
-        let exported = Command::new("/usr/bin/defaults")
-            .args(["export", name, "-"])
-            .output()
-            .ok()
-            .filter(|output| output.status.success())?;
-        let mut child = Command::new("/usr/bin/plutil")
-            .args(["-convert", "json", "-o", "-", "-"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        {
-            use std::io::Write as _;
-            child.stdin.take()?.write_all(&exported.stdout).ok()?;
-        }
-        let output = child.wait_with_output().ok()?;
-        serde_json::from_slice(&output.stdout).ok()
+        let mut defaults = Command::new("/usr/bin/defaults");
+        defaults.args(["export", name, "-"]);
+        let exported = run_bounded(defaults, None)?;
+        let mut plutil = Command::new("/usr/bin/plutil");
+        plutil.args(["-convert", "json", "-o", "-", "-"]);
+        let json_bytes = run_bounded(plutil, Some(exported))?;
+        serde_json::from_slice(&json_bytes).ok()
     }
 
     pub(super) fn input_source_conflict() -> bool {

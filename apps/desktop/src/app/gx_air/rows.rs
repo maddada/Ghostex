@@ -23,6 +23,7 @@ use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::gbots_rows::{GbotLook, gbot_menu};
 use crate::app::native_sidebar::gbots_space::{gbot_face, row_tooltip};
 use crate::app::native_sidebar::menus::{MenuOwner, record_menu_owner};
+use crate::app::native_sidebar::sessions::name_with_id;
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::native_sidebar::tooltips::sidebar_style_tooltip;
 use crate::app::screenshot_mode::masked_string;
@@ -483,11 +484,14 @@ impl GhostexGpuiApp {
         let row_id = chat.row_id.clone();
         let tooltip = title.clone();
         let time = chat.last_at_ms.map(time_label).unwrap_or_default();
+        let mut label = format!("{title}{}", dot_words(chat.dot));
+        let short_id = self.sidebar_short_id(&chat.row_id, false, &mut label, appearance);
+        let show_time = !coordinator && (short_id.is_none() || !time.is_empty());
         let row = h_flex()
             .id(format!("gx-air-chat-{}", chat.row_id))
             .on_prepaint(record_menu_owner(&owner))
             .role(gpui::Role::Button)
-            .aria_label(format!("{title}{}", dot_words(chat.dot)))
+            .aria_label(label)
             .aria_selected(selected)
             .w_full()
             .h(px(match coordinator {
@@ -499,23 +503,27 @@ impl GhostexGpuiApp {
             .rounded(px(9.0 * scale))
             .map(|row| gx_air_row_fill(row, selected, appearance))
             .map(|row| match face {
-                Some(face) => row.child(face).child(two_lines(
-                    title,
-                    line.map(masked_string),
-                    13.5,
-                    12.5,
-                    appearance,
-                )),
+                Some(face) => row.child(face).child(
+                    two_lines(title, line.map(masked_string), 13.5, 12.5, appearance)
+                        .map(|name| name_with_id(name, short_id, px(12.0 * scale))),
+                ),
                 None => row
                     .text_size(px(13.0 * scale))
                     .text_color(match selected {
                         true => appearance.foreground,
                         false => appearance.muted,
                     })
-                    .child(div().flex_1().min_w_0().truncate().child(title)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(title)
+                            .map(|name| name_with_id(name, short_id, px(12.0 * scale))),
+                    ),
             })
             .children(dot(chat.dot, scale))
-            .when(!coordinator, |row| {
+            .when(show_time, |row| {
                 row.child(
                     div()
                         .flex_shrink_0()

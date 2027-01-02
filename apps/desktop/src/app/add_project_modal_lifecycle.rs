@@ -28,6 +28,11 @@ impl GhostexGpuiApp {
             ask_agent: message["askAgent"] == true,
             active_project_cwd: None,
             client_platform: gpui_add_project_dialog_local_platform().to_string(),
+            local_wsl: cfg!(target_os = "windows")
+                && matches!(
+                    crate::windows_terminal_backend::current_preference(),
+                    crate::windows_terminal_backend::WindowsTerminalBackendPreference::Wsl
+                ),
             palette: self.gpui_native_dialog_palette(),
             clone_job_poll_interval: AddProjectModalConfig::CLONE_JOB_POLL_INTERVAL,
             slow_operation_notice: AddProjectModalConfig::SLOW_OPERATION_NOTICE,
