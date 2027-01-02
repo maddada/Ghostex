@@ -465,7 +465,24 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.open_browser_url_door(message, remote_machine_id, true, window, cx);
+        let look = self.tailnet_look(&message.url, remote_machine_id.as_deref());
+        let Some(look) = look else {
+            self.open_browser_url_door(message, remote_machine_id, true, window, cx);
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { look.address() });
+            let mut message = message;
+            if let Some(found) = found.await {
+                message.url = found;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_browser_url_door(message, remote_machine_id, true, window, cx);
+            });
+        })
+        .detach();
     }
 
     /// `link_fallback`: without the web runtime, a link goes to the system browser (below).

@@ -719,7 +719,7 @@ impl GhostexGpuiApp {
             {
                 tab.remote_machine_id = None;
                 tab.runtime_page_title = site.title;
-                tab.runtime_favicon_image = site.favicon;
+                tab.runtime_favicon_image = site.tab_icon();
             }
             self.open_gpui_browser_action_url(site.url, window, cx);
             self.reveal_new_browser_tab(tab_id);
@@ -768,7 +768,7 @@ impl GhostexGpuiApp {
             {
                 tab.remote_machine_id = Some(machine_id);
                 tab.runtime_page_title = site.title;
-                tab.runtime_favicon_image = site.favicon;
+                tab.runtime_favicon_image = site.tab_icon();
             }
             self.open_gpui_browser_action_url(site.url, window, cx);
             self.reveal_new_browser_tab(tab_id);

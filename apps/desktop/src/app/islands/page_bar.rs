@@ -533,7 +533,40 @@ impl IslandsStage {
 }
 
 impl GhostexGpuiApp {
+    /// What was asked for on a page itself. Another computer's localhost that is typed there goes to
+    /// its Tailscale address (helpers/remote/tailnet_address.rs).
     pub(super) fn island_page_asked(&mut self, asked: &PageAsked, cx: &mut Context<Self>) {
+        let page = self.islands.contents.page(asked.page).cloned();
+        let shown = page.and_then(|page| {
+            let tab = self.browser_tabs_of(&page.project)?.tab(page.tab)?;
+            Some((page, tab.url.clone(), tab.remote_machine_id.clone()))
+        });
+        let (PageWish::Go(typed), Some((page, before, machine))) = (&asked.wish, shown) else {
+            return self.island_page_does(asked, cx);
+        };
+        let Some(look) = self.tailnet_look(typed, machine.as_deref()) else {
+            return self.island_page_does(asked, cx);
+        };
+        let (content, typed) = (asked.page, typed.clone());
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { look.address() });
+            let wish = PageWish::Go(found.await.unwrap_or(typed));
+            let _ = this.update(cx, |this, cx| {
+                let tabs = this.browser_tabs_of(&page.project);
+                let tab = tabs.and_then(|tabs| tabs.tab(page.tab));
+                // It was sent elsewhere meanwhile.
+                if tab.is_some_and(|tab| tab.url == before) {
+                    let page = content;
+                    this.island_page_does(&PageAsked { page, wish }, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn island_page_does(&mut self, asked: &PageAsked, cx: &mut Context<Self>) {
         let Some(page) = self.islands.contents.page(asked.page).cloned() else {
             return;
         };

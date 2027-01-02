@@ -68,6 +68,23 @@ impl GhostexGpuiApp {
             }
             return true;
         }
+        if let Some(look) = self.tailnet_look(&message.url, session.machine.remote_id()) {
+            let session = session.clone();
+            cx.spawn(async move |this, cx| {
+                let found = cx
+                    .background_executor()
+                    .spawn(async move { look.address() });
+                if let Some(found) = found.await {
+                    message.url = found;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    let near = this.near_session(&session, cx);
+                    this.islands_take_link(&message, near, cx);
+                });
+            })
+            .detach();
+            return true;
+        }
         let near = self.near_session(session, cx);
         self.islands_take_link(&message, near, cx)
     }
@@ -206,7 +223,7 @@ impl GhostexGpuiApp {
             if !seen {
                 let page = self.islands_run_unseen(page, cx);
                 let wish = PageWish::Go(url);
-                self.island_page_asked(&PageAsked { page, wish }, cx);
+                self.island_page_does(&PageAsked { page, wish }, cx);
                 return known;
             }
             // What the user has before them stays as it is.
@@ -317,7 +334,7 @@ impl GhostexGpuiApp {
         let on = machine.as_deref();
         if let Some(page) = self.page_to_reuse(&project, on, &url, reuse, &near, cx) {
             let wish = PageWish::Go(url);
-            self.island_page_asked(&PageAsked { page, wish }, cx);
+            self.island_page_does(&PageAsked { page, wish }, cx);
             let page = self.islands.contents.page(page).cloned()?;
             return Some(self.islands_put_page(page, near, go, cx));
         }

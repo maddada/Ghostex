@@ -1,6 +1,9 @@
 //! CDXC:Browser 2026-09-06 DECISION:
 //! User: name the native globe dropdown Dev servers and move the local servers here from Resources, with this computer always first, followed by remote computers with page titles and favicons.
-//! Its proportions now match Resources exactly through resources_style.rs, superseding the HTML mockup sizing.
+//!
+//! CDXC:Browser 2027-01-02 DECISION:
+//! User, of the cards with every button on each row: "let's show the actual buttons on the ones i hover on not on all of the servers. and please let's make the extra bnutttons show under 3 dots not right away"; of four drawn designs they picked "Clean list" with "Open, Stop and three dots", and: "if we can show favicons of each would be awesome", "instead of "open" do "url" and then open embedded, open externally, copy address". So a row is the site's own icon with its state as a dot, its name and its address, and says something in words only when something is off. Its buttons show while the pointer or the keyboard is on it. Supersedes the 2026-09-06 rule that its rows match Resources; the panel's width, frame and header still do (resources_style.rs).
+//! SEE-ALSO: helpers/remote/tailnet_address.rs (the address of a server on another computer).
 use super::resources_style::*;
 use crate::app::consts::*;
 use crate::app::core::*;
@@ -24,7 +27,6 @@ struct MachineGroup {
     id: String,
     local: bool,
     name: String,
-    transport: &'static str,
     connected: bool,
     loading: bool,
     error: Option<String>,
@@ -37,13 +39,36 @@ impl MachineGroup {
             id: String::new(),
             local: true,
             name: crate::host_name::local_computer_name(),
-            transport: "Local",
             connected: true,
             loading: false,
             error: None,
             sites: Vec::new(),
         }
     }
+}
+
+/// The menus of a row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowMenu {
+    Url,
+    More,
+}
+
+impl RowMenu {
+    /// The name of its button, for the press that closes it (menu_press.rs).
+    fn button(self, key: &str) -> String {
+        match self {
+            Self::Url => format!("url-{key}"),
+            Self::More => format!("more-{key}"),
+        }
+    }
+}
+
+struct OpenMenu {
+    key: String,
+    menu: RowMenu,
+    /// Above its button: there is no room below.
+    above: bool,
 }
 
 /// Where the Stop of one row is.
@@ -70,7 +95,13 @@ pub(crate) struct RemoteSitesPanel {
     local_checked_at: Option<std::time::Instant>,
     info_open: bool,
     copied: Option<(String, std::time::Instant)>,
-    expanded: HashSet<String>,
+    hovered: Option<String>,
+    menu: Option<OpenMenu>,
+    /// Where the button of the open menu is.
+    menu_button: Rc<Cell<Bounds<Pixels>>>,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Each row's place for the keyboard.
+    row_focus: HashMap<String, FocusHandle>,
     stop: Option<StopOfRow>,
     /// Ended from here: a scan that began before still has them.
     stopped: Vec<LocalDevServer>,
@@ -115,7 +146,11 @@ impl RemoteSitesPanel {
             local_checked_at: None,
             info_open: false,
             copied: None,
-            expanded: HashSet::new(),
+            hovered: None,
+            menu: None,
+            menu_button: Rc::default(),
+            bounds: Rc::default(),
+            row_focus: HashMap::new(),
             stop: None,
             stopped: Vec::new(),
             canceled: Arc::new(AtomicBool::new(false)),
@@ -148,13 +183,6 @@ impl RemoteSitesPanel {
                     id,
                     local: false,
                     name,
-                    transport: if machine.get("transport").and_then(serde_json::Value::as_str)
-                        == Some("easyConnect")
-                    {
-                        "Easy Connect"
-                    } else {
-                        "SSH"
-                    },
                     connected: false,
                     loading: false,
                     error: None,
@@ -177,11 +205,12 @@ impl RemoteSitesPanel {
                     let config = gpui_remote_machine_config_from_settings(settings.object(), &id)?;
                     let generation = app.remote_gxserver_connect_generations.get(&id).copied();
                     app.ensure_remote_browser_tunnel(&id, true, cx);
-                    Some((config, target, generation))
+                    let gxserver = app.gpui_remote_gxserver_request_target(&id);
+                    Some((config, target, generation, gxserver))
                 })
                 .ok()
                 .flatten();
-            let Some((config, target, generation)) = connection else {
+            let Some((config, target, generation, gxserver)) = connection else {
                 continue;
             };
             group.connected = true;
@@ -204,7 +233,7 @@ impl RemoteSitesPanel {
                 let result = match route {
                     Ok(tunnel) => {
                         let (tx, mut rx) = futures::channel::mpsc::unbounded();
-                        let mut work = background.spawn(async move { discover_remote_browser_sites(&config, &target, tunnel, canceled, tx) }).fuse();
+                        let mut work = background.spawn(async move { discover_remote_browser_sites(&config, &target, tunnel, canceled, tx, gxserver) }).fuse();
                         loop {
                             futures::select! {
                                 result = work => break result,
@@ -499,14 +528,12 @@ impl RemoteSitesPanel {
             ),
         };
         let (press_key, close_key) = (key.to_string(), key.to_string());
-        let cancel = site_button(
-            format!("stop-cancel-{key}"),
-            if asking { "Cancel" } else { "Close" },
-        )
-        .on_click(cx.listener(move |panel, _, _, cx| {
-            panel.stop.take_if(|stop| stop.key == close_key);
-            cx.notify();
-        }));
+        let cancel = row_button(format!("stop-cancel-{key}"))
+            .child(ghostex_i18n::tr(if asking { "Cancel" } else { "Close" }))
+            .on_click(cx.listener(move |panel, _, _, cx| {
+                panel.stop.take_if(|stop| stop.key == close_key);
+                cx.notify();
+            }));
         Some(
             h_flex()
                 .id(format!("stop-question-{key}"))
@@ -516,11 +543,10 @@ impl RemoteSitesPanel {
                 .items_center()
                 .gap(px(8.0))
                 // Under the row's own text, past its icon.
-                .pl(px(72.0))
-                .pr(px(8.0))
-                .py(px(9.0))
-                .border_t_1()
-                .border_color(resource_card_border())
+                .pl(px(ROW_PADDING + ICON_TILE + ROW_GAP))
+                .pr(px(ROW_PADDING))
+                .pt(px(4.0))
+                .pb(px(10.0))
                 .child(
                     v_flex()
                         .flex_1()
@@ -546,7 +572,8 @@ impl RemoteSitesPanel {
                 })
                 .when(asking, |this| {
                     this.child(
-                        site_button(format!("stop-confirm-{key}"), "Stop server")
+                        row_button(format!("stop-confirm-{key}"))
+                            .child(ghostex_i18n::tr("Stop server"))
                             .text_color(chrome_color(0xe28b88, 0xb43d39))
                             .on_click(cx.listener(move |panel, _, _, cx| {
                                 panel.stop_server(press_key.clone(), port, cx);
@@ -555,33 +582,6 @@ impl RemoteSitesPanel {
                 })
                 .into_any_element(),
         )
-    }
-
-    /// The Stop button of a row on this computer. A server Stop leaves alone says why.
-    fn render_stop_button(
-        &self,
-        key: &str,
-        server: &LocalDevServer,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let id = format!("stop-{key}");
-        if let Some(kept) = server.kept {
-            return resource_square_button(id)
-                .opacity(0.45)
-                .cursor_default()
-                .child(
-                    site_icon("titlebar/player-stop.svg", 12.0)
-                        .text_color(chrome_ink().opacity(0.65)),
-                )
-                .tooltip(move |window, cx| {
-                    crate::app::screenshot_mode::tooltip(kept.reason()).build(window, cx)
-                })
-                .into_any_element();
-        }
-        let (key, server) = (key.to_string(), server.clone());
-        site_icon_button(id, "titlebar/player-stop.svg", "Stop server")
-            .on_click(cx.listener(move |panel, _, _, cx| panel.ask_to_stop(&key, &server, cx)))
-            .into_any_element()
     }
 
     /// "…and close the dropdown", for the rows that open a site.
@@ -597,130 +597,164 @@ impl RemoteSitesPanel {
         );
     }
 
-    fn render_group(&self, group: &MachineGroup, cx: &mut gpui::Context<Self>) -> AnyElement {
-        let id = group.id.clone();
-        let connection = if group.loading {
-            if group.connected {
-                "Checking…"
+    fn toggle_menu(&mut self, key: &str, menu: RowMenu, cx: &mut gpui::Context<Self>) {
+        let button = menu.button(key);
+        let open = self.menu.take();
+        let was_open = open.is_some_and(|open| open.key == key && open.menu == menu);
+        if !was_open && !super::menu_press::closed_by_this_press(&button) {
+            self.menu = Some(OpenMenu {
+                key: key.to_string(),
+                menu,
+                above: false,
+            });
+            // One thing at a time is open in the list.
+            self.stop
+                .take_if(|stop| !matches!(stop.step, StopStep::Stopping));
+        }
+        cx.notify();
+    }
+
+    /// Escape closes the open menu or question first. `false` when there was none.
+    pub(super) fn dismiss(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let question = self
+            .stop
+            .take_if(|stop| !matches!(stop.step, StopStep::Stopping));
+        let dismissed = self.menu.take().is_some() || question.is_some();
+        if dismissed {
+            cx.notify();
+        }
+        dismissed
+    }
+
+    fn open_embedded(
+        &mut self,
+        machine_id: Option<String>,
+        site: RemoteBrowserSite,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        // Once this click is over: drawn inside the main window, the panel holds it.
+        defer_to_main_app(&self.main_app, cx, move |app, main_window, cx| {
+            if let Some(machine_id) = machine_id {
+                app.open_remote_browser_site(machine_id, site, main_window, cx);
             } else {
-                "Connecting…"
+                app.open_local_dev_server(site, main_window, cx);
             }
-        } else if group.connected {
-            group.transport
-        } else {
-            "Disconnected"
+        });
+        self.close(window, cx);
+    }
+
+    fn open_externally(
+        &mut self,
+        machine_id: Option<String>,
+        url: String,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        defer_to_main_app(&self.main_app, cx, move |app, _, cx| {
+            app.open_link_outside(&url, machine_id.as_deref(), cx);
+        });
+        self.close(window, cx);
+    }
+
+    fn copy_address(
+        &mut self,
+        key: String,
+        machine_id: Option<String>,
+        url: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        defer_to_main_app(&self.main_app, cx, move |app, _, cx| {
+            app.copy_page_address(url, machine_id.as_deref(), cx);
+        });
+        self.copied = Some((key, std::time::Instant::now()));
+        self.menu = None;
+        cx.notify();
+    }
+
+    fn render_group(
+        &self,
+        group: &MachineGroup,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let id = group.id.clone();
+        let note = |words: String| {
+            div()
+                .px(px(ROW_PADDING))
+                .py(px(6.0))
+                .text_size(px(12.0))
+                .line_height(px(16.2))
+                .text_color(chrome_ink().opacity(0.58))
+                .child(crate::app::screenshot_mode::masked_string(words))
         };
-        let mut rows = v_flex().w_full().gap(px(7.0));
-        if let Some(error) = &group.error {
-            rows = rows.child(
-                resource_row_frame().child(
-                    resource_row_content()
-                        .text_size(px(12.0))
-                        .text_color(chrome_color(0xd5ae6b, 0x8a5c16))
-                        .child(crate::app::screenshot_mode::masked_string(error.clone())),
-                ),
-            );
-        }
-        if !group.connected {
-            rows = rows.child(
-                resource_row_frame().child(
-                    resource_row_content()
-                        .child(
-                            h_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(div().flex_shrink_0().size(px(20.0)))
-                                .child(
-                                    resource_avatar_tile()
-                                        .child(site_icon(TITLEBAR_ICON_DEVICE_DESKTOP, 15.0)),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .gap(px(2.0))
-                                        .child(resource_name_text().child(if group.loading {
-                                            "Connecting to this computer…"
-                                        } else {
-                                            "Connect to see local sites"
-                                        }))
-                                        .child(resource_detail_text().child(group.transport)),
-                                ),
-                        )
-                        .when(!group.loading, |row| {
-                            row.child(site_button(format!("connect-{id}"), "Connect").on_click(
-                                cx.listener(move |panel, _, _, cx| panel.connect(id.clone(), cx)),
-                            ))
-                        }),
-                ),
-            );
-        } else if group.sites.is_empty() && group.error.is_none() && group.loading {
-            rows = rows.child(
-                resource_row_frame().child(
-                    resource_row_content()
-                        .text_size(px(12.0))
-                        .text_color(chrome_ink().opacity(0.58))
-                        .child("Checking this computer's local sites…"),
-                ),
-            );
-        } else if group.sites.is_empty() && group.error.is_none() {
-            // The header's Recheck all is the way to look again, so the card names it rather than
-            // adding a second button for the same thing; this computer's list rechecks by itself.
-            rows = rows.child(
-                super::native_modal_kit::NoticeCard::new(
-                    gpui::SharedString::from(format!("remote-sites-empty-{id}")),
-                    BROWSER_ICON_WORLD,
-                    "No dev servers found",
+        let name = if group.local {
+            ghostex_i18n::tr("This computer").to_string()
+        } else {
+            crate::app::screenshot_mode::masked_string(group.name.clone()).to_string()
+        };
+        // This computer is looked at again every few seconds, which needs no word.
+        let state = if group.local && !group.sites.is_empty() {
+            None
+        } else if group.loading {
+            Some(if group.connected {
+                ghostex_i18n::tr("Checking…")
+            } else {
+                ghostex_i18n::tr("Connecting…")
+            })
+        } else {
+            (!group.connected).then(|| ghostex_i18n::tr("Not connected"))
+        };
+        let heading = h_flex()
+            .h(px(30.0))
+            .items_center()
+            .gap(px(7.0))
+            .px(px(ROW_PADDING))
+            .text_size(px(12.0))
+            .text_color(chrome_ink().opacity(0.58))
+            .child(
+                site_icon(TITLEBAR_ICON_DEVICE_DESKTOP, 14.0)
+                    .text_color(chrome_ink().opacity(0.58)),
+            )
+            .child(div().min_w_0().truncate().child(name))
+            .child(div().flex_1())
+            .children(state.map(|state| div().flex_shrink_0().child(state)))
+            .when(!group.connected && !group.loading, |this| {
+                this.child(
+                    row_button(format!("connect-{id}"))
+                        .child("Connect")
+                        .on_click(
+                            cx.listener(move |panel, _, _, cx| panel.connect(id.clone(), cx)),
+                        ),
                 )
-                .body(if group.local {
-                    "Start a server on this computer and it shows up here."
-                } else {
-                    "Start a server on that computer, then press Recheck all."
-                })
-                .render(&resource_notice_colors()),
-            );
-        }
-        for site in &group.sites {
-            rows = rows.child(self.render_site(group, site, cx));
-        }
+            });
+        let none = group.connected && !group.loading && group.error.is_none();
         v_flex()
             .w_full()
             .flex_shrink_0()
-            .child(
-                resource_section_heading()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(group.name.to_uppercase()),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .text_color(chrome_ink().opacity(0.52))
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .child(status_dot(if group.connected {
-                                        0x9bb79f
-                                    } else {
-                                        0x666666
-                                    }))
-                                    .child(connection),
-                            )
-                            .child(
-                                div()
-                                    .text_color(chrome_ink().opacity(0.38))
-                                    .child(group.sites.len().to_string()),
-                            ),
-                    ),
+            .child(heading)
+            .children(
+                group
+                    .error
+                    .clone()
+                    .map(|error| note(error).text_color(chrome_color(0xd5ae6b, 0x8a5c16))),
             )
-            .child(rows)
+            .when(none && group.sites.is_empty(), |this| {
+                this.child(note(
+                    ghostex_i18n::tr(if group.local {
+                        "No dev servers found. Start one on this computer and it shows up here."
+                    } else {
+                        "No dev servers found. Start one on that computer, then press Check again."
+                    })
+                    .to_string(),
+                ))
+            })
+            .children(
+                group
+                    .sites
+                    .iter()
+                    .map(|site| self.render_site(group, site, window, cx)),
+            )
             .into_any_element()
     }
 
@@ -728,219 +762,406 @@ impl RemoteSitesPanel {
         &self,
         group: &MachineGroup,
         site: &RemoteBrowserSite,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let key = format!("{}-{}", group.id, site.port);
-        let machine_id = (!group.local).then(|| group.id.clone());
-        let open_site = site.clone();
-        let color = site.status_color();
-        let icon = if let Some(favicon) = &site.favicon {
-            resource_avatar_tile().child(img(favicon.image.clone()).size(px(15.0)))
-        } else {
-            resource_avatar_tile().child(site_icon(BROWSER_ICON_WORLD, 15.0))
-        };
-        let action_key = key.clone();
-        let copy_key = key.clone();
-        let copy_url = site.url.clone();
+        let focus = self.row_focus.get(&key);
+        let menu = self.menu.as_ref().filter(|menu| menu.key == key);
         let copied = self
             .copied
             .as_ref()
             .is_some_and(|(id, time)| id == &key && time.elapsed() < Duration::from_secs(2));
-        let evidence = if site.status.is_some() {
-            site.detail
-                .strip_prefix("HTTP ")
-                .unwrap_or(&site.detail)
-                .to_string()
-        } else {
-            "No HTTP".into()
+        let asking = self.stop.as_ref().is_some_and(|stop| stop.key == key);
+        let pointed = match &self.menu {
+            Some(_) => menu.is_some(),
+            None => self.hovered.as_ref() == Some(&key),
         };
-        let detail = site.detail.clone();
+        let active = pointed
+            || copied
+            || focus.is_some_and(|focus| {
+                window.last_input_was_keyboard() && focus.contains_focused(window, cx)
+            });
         let title = crate::app::screenshot_mode::masked_string(site.label());
         let full_title = title.clone();
-        let address = site
-            .url
-            .strip_prefix("http://")
-            .unwrap_or(&site.url)
-            .trim_end_matches('/')
-            .to_string();
+        let address = site_address(&site.url);
         let subtitle = crate::app::screenshot_mode::masked_string(match &site.process {
             Some(process) => format!("{address} · {process}"),
             None => address,
         });
-        let identity = h_flex()
-            .flex_1()
-            .min_w_0()
+        let icon = match &site.favicon {
+            Some(icon) => crate::data_url_image::sharp_picture(icon.image.clone(), 0.0, |_| 0.0)
+                .size(px(18.0))
+                .into_any_element(),
+            None => site_icon(BROWSER_ICON_WORLD, 15.0)
+                .text_color(chrome_ink().opacity(0.58))
+                .into_any_element(),
+        };
+        let tile = div()
+            .relative()
+            .flex_shrink_0()
+            .flex()
+            .size(px(ICON_TILE))
             .items_center()
-            .gap(px(8.0))
-            .child(div().flex_shrink_0().size(px(20.0)))
+            .justify_center()
+            .rounded(px(RESOURCE_CONTROL_RADIUS))
+            .bg(chrome_ink().opacity(0.08))
             .child(icon)
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.0))
-                    .child(
-                        resource_name_text()
-                            .id(format!("title-{key}"))
-                            .child(title)
-                            .tooltip(move |window, cx| {
-                                crate::app::screenshot_mode::tooltip(full_title.clone())
-                                    .build(window, cx)
-                            }),
-                    )
-                    .child(
-                        resource_detail_text()
-                            .id(format!("subtitle-{key}"))
-                            .child(subtitle.clone())
-                            .tooltip(move |window, cx| {
-                                crate::app::screenshot_mode::tooltip(subtitle.clone())
-                                    .build(window, cx)
-                            }),
-                    ),
+                // The ring parts the dot from the icon below it.
+                div()
+                    .absolute()
+                    .right(px(-3.0))
+                    .bottom(px(-3.0))
+                    .p(px(2.0))
+                    .rounded_full()
+                    .bg(titlebar_background())
+                    .child(status_dot(site.status_color())),
             );
-        let primary = site_action_slot().child(
-            site_icon_button(
-                format!("open-{key}"),
-                if site.can_open {
-                    "titlebar/focus-2.svg"
+        let text = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(1.0))
+            .child(
+                resource_name_text()
+                    .id(format!("title-{key}"))
+                    .child(title)
+                    .tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(full_title.clone()).build(window, cx)
+                    }),
+            )
+            .child(resource_detail_text().child(subtitle));
+        let buttons = active && !asking;
+        let words = self.row_words(group, site).filter(|_| !buttons && !asking);
+        let row = h_flex()
+            .id(format!("row-{key}"))
+            .h(px(50.0))
+            .w_full()
+            .items_center()
+            .gap(px(ROW_GAP))
+            .px(px(ROW_PADDING))
+            .child(tile)
+            .child(text)
+            .children(words.map(|(words, color)| {
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.0))
+                    .text_color(color)
+                    .child(words)
+            }))
+            .when(buttons, |row| {
+                row.child(self.render_buttons(group, site, &key, menu, copied, cx))
+            });
+        let hover_key = key.clone();
+        v_flex()
+            .id(format!("site-{key}"))
+            .flex_shrink_0()
+            .w_full()
+            .rounded(px(RESOURCE_CARD_RADIUS))
+            .when(active || asking, |this| this.bg(chrome_ink().opacity(0.07)))
+            .when_some(focus, |this, focus| {
+                this.track_focus(focus)
+                    .focus_visible(|this| this.shadow(row_focus_ring()))
+            })
+            .on_hover(cx.listener(move |panel, hovered: &bool, _, cx| {
+                if *hovered {
+                    panel.hovered = Some(hover_key.clone());
                 } else {
-                    TITLEBAR_ICON_INFO
-                },
-                if site.can_open {
-                    "Open in the embedded browser"
+                    panel.hovered.take_if(|key| *key == hover_key);
+                }
+                cx.notify();
+            }))
+            .child(row)
+            .children(self.render_stop(&key, site, cx))
+            .into_any_element()
+    }
+
+    /// The word at the end of a row: what is off, or why it has no Stop.
+    fn row_words(&self, group: &MachineGroup, site: &RemoteBrowserSite) -> Option<(String, Hsla)> {
+        let quiet: Hsla = chrome_ink().opacity(0.58).into();
+        if let Some(trouble) = site.trouble() {
+            let broken = matches!(site.status, Some(500..=599));
+            let color = if broken {
+                chrome_color(0xe28b88, 0xb43d39).into()
+            } else {
+                quiet
+            };
+            return Some((trouble, color));
+        }
+        if group.local && super::share_link_popover::is_port_shared(site.port) {
+            return Some((ghostex_i18n::tr("Shared").to_string(), quiet));
+        }
+        let kept = site.local_server.as_ref()?.kept?;
+        Some((kept.label().to_string(), quiet))
+    }
+
+    /// URL, Stop and ⋯, on the row the pointer or the keyboard is on.
+    fn render_buttons(
+        &self,
+        group: &MachineGroup,
+        site: &RemoteBrowserSite,
+        key: &str,
+        menu: Option<&OpenMenu>,
+        copied: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let menu_of = |kind: RowMenu| menu.filter(|menu| menu.menu == kind);
+        let url = site.can_open.then(|| {
+            let button = row_button(format!("url-{key}"))
+                .child(if copied {
+                    ghostex_i18n::tr("Copied")
                 } else {
-                    "Inspect web check"
-                },
+                    ghostex_i18n::tr("URL")
+                })
+                .child(
+                    site_icon(
+                        if copied {
+                            "titlebar/check.svg"
+                        } else {
+                            "titlebar/chevron-down.svg"
+                        },
+                        12.0,
+                    )
+                    .text_color(chrome_ink().opacity(0.58)),
+                );
+            let open = menu_of(RowMenu::Url);
+            let rows = open.map(|_| self.url_rows(group, site, key, cx));
+            self.menu_trigger(button, key, RowMenu::Url, open, rows, cx)
+        });
+        let server = site.local_server.as_ref();
+        let stop = server.filter(|server| server.kept.is_none()).map(|server| {
+            let (key, server) = (key.to_string(), server.clone());
+            row_button(format!("stop-{key}"))
+                .child(site_icon("titlebar/player-stop.svg", 13.0))
+                .child(ghostex_i18n::tr("Stop"))
+                .on_click(cx.listener(move |panel, _, _, cx| {
+                    panel.menu = None;
+                    panel.ask_to_stop(&key, &server, cx);
+                }))
+        });
+        // A server of another computer that answers has nothing left for it.
+        let more = (group.local || !site.can_open).then(|| {
+            let button = row_button(format!("more-{key}"))
+                .w(px(ROW_BUTTON_HEIGHT))
+                .px_0()
+                .aria_label(ghostex_i18n::tr("More"))
+                .child(site_icon(TITLEBAR_ICON_DOTS, 15.0));
+            let open = menu_of(RowMenu::More);
+            let rows = open.map(|_| self.more_rows(group, site, key, cx));
+            self.menu_trigger(button, key, RowMenu::More, open, rows, cx)
+        });
+        h_flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(4.0))
+            .children(url)
+            .children(stop)
+            .children(more)
+            .into_any_element()
+    }
+
+    /// A button with its menu, which is drawn over the panel.
+    fn menu_trigger(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        key: &str,
+        menu: RowMenu,
+        open: Option<&OpenMenu>,
+        rows: Option<Vec<AnyElement>>,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let click_key = key.to_string();
+        let button = button
+            .when(open.is_some(), |this| {
+                let bounds = self.menu_button.clone();
+                this.bg(chrome_ink().opacity(0.20))
+                    .on_prepaint(move |rect, _, _| bounds.set(rect))
+            })
+            .on_click(cx.listener(move |panel, _, _, cx| panel.toggle_menu(&click_key, menu, cx)));
+        let list = open.zip(rows).map(|(open, rows)| {
+            let closes = menu.button(key);
+            let (panel, trigger) = (self.bounds.clone(), self.menu_button.clone());
+            let above = open.above;
+            let this = cx.weak_entity();
+            gpui::deferred(
+                v_flex()
+                    .id("dev-server-menu")
+                    .absolute()
+                    .right_0()
+                    .map(|this| {
+                        let offset = px(ROW_BUTTON_HEIGHT + 4.0);
+                        if above {
+                            this.bottom(offset)
+                        } else {
+                            this.top(offset)
+                        }
+                    })
+                    .w(px(236.0))
+                    .p(px(5.0))
+                    .rounded(px(RESOURCE_PANEL_RADIUS))
+                    .border_1()
+                    .border_color(titlebar_popup_menu_border_color())
+                    .bg(popup_menu_surface())
+                    .shadow_lg()
+                    .occlude()
+                    .on_prepaint(move |rect, _, cx| {
+                        // Its height is known only now.
+                        if !above && rect.bottom() > panel.get().bottom() - px(6.0) {
+                            let this = this.clone();
+                            cx.defer(move |cx| {
+                                let _ = this.update(cx, |panel, cx| {
+                                    if let Some(menu) = &mut panel.menu {
+                                        menu.above = true;
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    })
+                    .on_mouse_down_out(cx.listener(
+                        move |panel, event: &gpui::MouseDownEvent, _, cx| {
+                            // The button closes it itself.
+                            if trigger.get().contains(&event.position) {
+                                return;
+                            }
+                            super::menu_press::note_menu_closed(closes.clone());
+                            panel.menu = None;
+                            cx.notify();
+                        },
+                    ))
+                    .children(rows),
+            )
+            .with_priority(crate::app::titlebar::in_window_popup::IN_WINDOW_POPUP_MENU_PRIORITY)
+        });
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(button)
+            .children(list)
+            .into_any_element()
+    }
+
+    fn url_rows(
+        &self,
+        group: &MachineGroup,
+        site: &RemoteBrowserSite,
+        key: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> Vec<AnyElement> {
+        let machine = (!group.local).then(|| group.id.clone());
+        let (embedded, embedded_site) = (machine.clone(), site.clone());
+        let (outside, outside_url) = (machine, site.url.clone());
+        vec![
+            menu_row("open-embedded", BROWSER_ICON_WORLD, "Open embedded")
+                .on_click(cx.listener(move |panel, _, window, cx| {
+                    panel.open_embedded(embedded.clone(), embedded_site.clone(), window, cx);
+                }))
+                .into_any_element(),
+            menu_row(
+                "open-externally",
+                TITLEBAR_ICON_EXTERNAL_LINK,
+                "Open externally",
             )
             .on_click(cx.listener(move |panel, _, window, cx| {
-                if open_site.can_open {
-                    let (machine_id, site) = (machine_id.clone(), open_site.clone());
-                    // Once this click is over: drawn inside the main window, the panel holds it.
-                    super::titlebar_panels::defer_to_main_app(
-                        &panel.main_app,
-                        cx,
-                        move |app, main_window, cx| {
-                            if let Some(machine_id) = machine_id {
-                                app.open_remote_browser_site(machine_id, site, main_window, cx);
-                            } else {
-                                app.open_local_dev_server(site, main_window, cx);
-                            }
-                        },
-                    );
-                    panel.close(window, cx);
-                } else {
-                    if !panel.expanded.remove(&action_key) {
-                        panel.expanded.insert(action_key.clone());
-                    }
-                    cx.notify();
-                }
-            })),
-        );
-        let secondary = site_action_slot().child(
-            site_icon_button(
-                format!("copy-{key}"),
-                if copied {
-                    "titlebar/check.svg"
-                } else {
-                    "titlebar/copy.svg"
-                },
-                if copied { "Copied" } else { "Copy URL" },
-            )
+                panel.open_externally(outside.clone(), outside_url.clone(), window, cx);
+            }))
+            .into_any_element(),
+            self.copy_row(group, site, key, cx),
+        ]
+    }
+
+    fn copy_row(
+        &self,
+        group: &MachineGroup,
+        site: &RemoteBrowserSite,
+        key: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let machine = (!group.local).then(|| group.id.clone());
+        let (key, url) = (key.to_string(), site.url.clone());
+        menu_row("copy-address", "titlebar/copy.svg", "Copy address")
             .on_click(cx.listener(move |panel, _, _, cx| {
-                gpui_copy_to_clipboard(ClipboardItem::new_string(copy_url.clone()), cx);
-                panel.copied = Some((copy_key.clone(), std::time::Instant::now()));
-                cx.notify();
-            })),
-        );
-        let share_slot = group.local.then(|| {
-            let port = site.port;
-            let share_title = site.label();
-            if let Some(reason) = crate::app::window::share_link_popover::is_port_share_blocked(
-                port,
-                site.process.as_deref(),
-            ) {
-                site_action_slot().child(
-                    resource_square_button(format!("share-blocked-{key}"))
-                        .opacity(0.45)
-                        .cursor_default()
-                        .child(
-                            site_icon("titlebar/lock.svg", 12.0)
-                                .text_color(chrome_ink().opacity(0.65)),
-                        )
-                        .tooltip(move |window, cx| {
-                            crate::app::screenshot_mode::tooltip(format!(
-                                "Protected port: {reason}"
-                            ))
-                            .build(window, cx)
-                        }),
+                panel.copy_address(key.clone(), machine.clone(), url.clone(), cx);
+            }))
+            .into_any_element()
+    }
+
+    fn more_rows(
+        &self,
+        group: &MachineGroup,
+        site: &RemoteBrowserSite,
+        key: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        let mut notes = Vec::new();
+        if !site.can_open {
+            rows.push(self.copy_row(group, site, key, cx));
+            notes.push(
+                ghostex_i18n::tr(
+                    "Something listens on this port, but it didn't answer with a web page.",
                 )
+                .to_string(),
+            );
+        }
+        if group.local {
+            let (port, title) = (site.port, site.label());
+            let blocked =
+                super::share_link_popover::is_port_share_blocked(port, site.process.as_deref());
+            if blocked.is_some() {
+                notes.push(ghostex_i18n::tr("This port can't be shared.").to_string());
             } else {
-                let shared = crate::app::window::share_link_popover::is_port_shared(port);
-                let icon_color = if shared {
-                    chrome_color(0x7acb9d, 0x287a48)
+                let label = if super::share_link_popover::is_port_shared(port) {
+                    "Manage share link…"
                 } else {
-                    chrome_ink().opacity(0.90)
+                    "Share link…"
                 };
-                site_action_slot().child(
-                    resource_square_button(format!("share-{key}"))
-                        .child(
-                            svg()
-                                .path(if shared {
-                                    "titlebar/world.svg"
-                                } else {
-                                    "titlebar/link.svg"
-                                })
-                                .size(px(12.0))
-                                .text_color(icon_color),
-                        )
-                        .tooltip(move |window, cx| {
-                            crate::app::screenshot_mode::tooltip(if shared {
-                                "Shared · Manage link…"
-                            } else {
-                                "Share link…"
-                            })
-                            .build(window, cx)
-                        })
-                        .on_click(cx.listener(move |_, _, window, cx| {
-                            crate::app::window::share_link_popover::open_share_link_popover(
-                                crate::app::window::share_link_popover::ShareLinkTarget::Port {
+                rows.push(
+                    menu_row("share-link", "titlebar/link.svg", label)
+                        .on_click(cx.listener(move |panel, _, window, cx| {
+                            panel.menu = None;
+                            cx.notify();
+                            super::share_link_popover::open_share_link_popover(
+                                super::share_link_popover::ShareLinkTarget::Port {
                                     port,
-                                    title: share_title.clone(),
+                                    title: title.clone(),
                                 },
                                 None,
                                 Some(gpui::Window::window_handle(window)),
                                 cx,
                             );
-                        })),
-                )
+                        }))
+                        .into_any_element(),
+                );
             }
-        });
-        let stop_slot = group.local.then(|| {
-            let server = site.local_server.as_ref();
-            site_action_slot()
-                .children(server.map(|server| self.render_stop_button(&key, server, cx)))
-        });
-        let status = match site.status_label() {
-            "Login required" => "Login",
-            "Certificate issue" => "Certificate",
-            "No web response" => "No HTTP",
-            label => label,
-        };
-        let status_detail = site.status_label();
-        resource_row_frame().flex_shrink_0()
-            .child(resource_row_content().child(identity).child(primary).child(secondary).children(share_slot).children(stop_slot)
-                .child(h_flex().flex_shrink_0().w(px(200.0)).gap(px(8.0))
-                    .child(resource_metric(86.0).id(format!("status-{key}"))
-                        .child(status_dot(color)).child(status)
-                        .when(status != status_detail, |this| this.tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(status_detail).build(window, cx))))
-                    .child(resource_metric(106.0).id(format!("evidence-{key}"))
-                        .child(evidence)
-                        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(detail.clone()).build(window, cx)))))
-            .when(self.expanded.contains(&key), |row| row.child(div().pb(px(8.0)).pr(px(8.0)).pl(px(64.0))
-                .text_size(px(12.0)).text_color(chrome_ink().opacity(0.58))
-                .child(format!("{}. This TCP port is listening, but the HTTP/HTTPS check did not return a web response. It may be a non-web service or still starting.", crate::app::screenshot_mode::mask_for_screen(&site.detail)))))
-            .children(self.render_stop(&key, site, cx))
-            .into_any_element()
+        }
+        if let Some(kept) = site.local_server.as_ref().and_then(|server| server.kept) {
+            notes.push(kept.reason().to_string());
+        } else if let Some(time) = site.answered_in {
+            notes.push(ghostex_i18n::tr_args(
+                "Answers in {time} ms",
+                &[("time", &time.as_millis().to_string())],
+            ));
+        }
+        if !rows.is_empty() && !notes.is_empty() {
+            let line = div()
+                .my(px(5.0))
+                .mx(px(4.0))
+                .h(px(1.0))
+                .bg(chrome_ink().opacity(0.10));
+            rows.push(line.into_any_element());
+        }
+        rows.extend(notes.into_iter().map(|note| {
+            div()
+                .px(px(9.0))
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .line_height(px(17.0))
+                .text_color(chrome_ink().opacity(0.58))
+                .child(note)
+                .into_any_element()
+        }));
+        rows
     }
 }
 
@@ -949,6 +1170,11 @@ impl Drop for RemoteSitesPanel {
         self.canceled.store(true, Ordering::Relaxed);
     }
 }
+
+const ROW_PADDING: f32 = 8.0;
+const ROW_GAP: f32 = 10.0;
+const ICON_TILE: f32 = 30.0;
+const ROW_BUTTON_HEIGHT: f32 = 26.0;
 
 fn site_icon(path: &'static str, size: f32) -> gpui::Svg {
     svg()
@@ -960,7 +1186,7 @@ fn site_icon(path: &'static str, size: f32) -> gpui::Svg {
 fn status_dot(color: u32) -> gpui::Div {
     div()
         .flex_shrink_0()
-        .size(px(5.0))
+        .size(px(7.0))
         .rounded_full()
         .bg(chrome_color(
             color,
@@ -973,42 +1199,59 @@ fn status_dot(color: u32) -> gpui::Div {
         ))
 }
 
-fn site_action_slot() -> gpui::Div {
-    div()
-        .flex_shrink_0()
-        .flex()
-        .w(px(24.0))
-        .items_center()
-        .justify_center()
+/// `url` as a row shows it.
+fn site_address(url: &str) -> String {
+    url.strip_prefix("http://")
+        .unwrap_or(url)
+        .trim_end_matches('/')
+        .to_string()
 }
 
-fn site_icon_button(
-    id: String,
-    icon: &'static str,
-    tooltip: &'static str,
-) -> gpui::Stateful<gpui::Div> {
-    resource_square_button(id)
-        .child(site_icon(icon, 12.0).text_color(chrome_ink().opacity(0.90)))
-        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(tooltip).build(window, cx))
+fn row_focus_ring() -> Vec<gpui::BoxShadow> {
+    super::native_modal_kit::ui_focus_ring(chrome_ink().into())
 }
 
-fn site_button(id: String, label: &'static str) -> gpui::Stateful<gpui::Div> {
+fn row_button(id: String) -> gpui::Stateful<gpui::Div> {
     h_flex()
         .id(id)
+        .role(gpui::Role::Button)
         .flex_shrink_0()
-        .h(px(22.0))
+        .h(px(ROW_BUTTON_HEIGHT))
         .items_center()
         .justify_center()
+        .gap(px(6.0))
+        .px(px(9.0))
         .rounded(px(RESOURCE_CONTROL_RADIUS))
-        .border_1()
-        .border_color(chrome_ink().opacity(0.13))
-        .bg(chrome_ink().opacity(0.08))
-        .px(px(8.0))
-        .text_size(px(11.0))
-        .text_color(chrome_ink().opacity(0.86))
+        .bg(chrome_ink().opacity(0.10))
+        .text_size(px(12.0))
+        .text_color(chrome_ink().opacity(0.90))
         .cursor_pointer()
-        .hover(|this| this.bg(chrome_ink().opacity(0.14)))
-        .child(label)
+        .hover(|this| this.bg(chrome_ink().opacity(0.18)))
+        .tab_index(0)
+        .focus_visible(|this| this.shadow(row_focus_ring()))
+}
+
+fn menu_row(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+) -> gpui::Stateful<gpui::Div> {
+    h_flex()
+        .id(id)
+        .role(gpui::Role::MenuItem)
+        .h(px(32.0))
+        .items_center()
+        .gap(px(10.0))
+        .px(px(9.0))
+        .rounded(px(RESOURCE_CARD_RADIUS))
+        .text_size(px(13.0))
+        .text_color(chrome_ink().opacity(0.90))
+        .cursor_pointer()
+        .hover(|this| this.bg(chrome_ink().opacity(0.08)))
+        .tab_index(0)
+        .focus_visible(|this| this.bg(chrome_ink().opacity(0.08)))
+        .child(site_icon(icon, 15.0).text_color(chrome_ink().opacity(0.62)))
+        .child(ghostex_i18n::tr(label))
 }
 
 fn toolbar_segment(id: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -1028,70 +1271,128 @@ fn toolbar_segment(id: &'static str) -> gpui::Stateful<gpui::Div> {
 }
 
 impl Render for RemoteSitesPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let total = self
-            .groups
-            .iter()
-            .map(|group| group.sites.len())
-            .sum::<usize>();
-        let connected = self
-            .groups
-            .iter()
-            .filter(|group| group.connected && !group.local)
-            .count();
-        let loading = self.groups.iter().any(|group| group.loading);
-        let checked = self
-            .groups
-            .iter()
-            .flat_map(|group| &group.sites)
-            .map(|site| site.checked_at)
-            .max();
-        let freshness = if loading {
-            "Checking…".to_string()
-        } else if let Some(checked) = checked {
-            let age = checked.elapsed().unwrap_or_default().as_secs();
-            if age < 5 {
-                "Checked just now".into()
-            } else if age < 60 {
-                format!("Checked {age}s ago")
-            } else {
-                format!("Checked {}m ago", age / 60)
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        for group in &self.groups {
+            for site in &group.sites {
+                self.row_focus
+                    .entry(format!("{}-{}", group.id, site.port))
+                    .or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true));
             }
-        } else {
-            "No sites checked".into()
+        }
+        // This computer is looked at every few seconds: only the first look counts here.
+        let loading = self
+            .groups
+            .iter()
+            .any(|group| group.loading && (!group.local || self.local_checked_at.is_none()));
+        let sites = self.groups.iter().flat_map(|group| &group.sites);
+        let checked = sites.map(|site| site.checked_at).max();
+        let check_again = match checked.map(|at| at.elapsed().unwrap_or_default().as_secs()) {
+            _ if loading => ghostex_i18n::tr("Checking…").to_string(),
+            Some(age @ 60..) => ghostex_i18n::tr_args(
+                "Check again (last checked {minutes} min ago)",
+                &[("minutes", &(age / 60).to_string())],
+            ),
+            _ => ghostex_i18n::tr("Check again").to_string(),
         };
-        resource_panel_frame().child(v_flex().size_full().overflow_hidden()
-            .child(resource_header()
-                .child(resource_heading()
-                    .child(site_icon(BROWSER_ICON_WORLD, 18.0).text_color(chrome_ink().opacity(0.96)))
-                    .child(div().truncate().child(ghostex_i18n::tr("Dev servers"))))
-                .child(toolbar_segment("remote-sites-info").px_0().w(px(TITLEBAR_POPUP_READING_HEADER_HEIGHT))
-                    .cursor_pointer().hover(|this| this.bg(chrome_ink().opacity(0.14)))
+        let bounds = self.bounds.clone();
+        let button = |id: &'static str, icon: &'static str| {
+            toolbar_segment(id)
+                .px_0()
+                .w(px(TITLEBAR_POPUP_READING_HEADER_HEIGHT))
+                .child(
+                    site_icon(icon, TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE)
+                        .text_color(chrome_ink().opacity(0.78)),
+                )
+        };
+        let header = resource_header()
+            .child(
+                resource_heading()
+                    .child(
+                        site_icon(BROWSER_ICON_WORLD, 18.0).text_color(chrome_ink().opacity(0.96)),
+                    )
+                    .child(div().truncate().child(ghostex_i18n::tr("Dev servers"))),
+            )
+            .child(
+                button("remote-sites-info", TITLEBAR_ICON_INFO)
+                    .cursor_pointer()
+                    .hover(|this| this.bg(chrome_ink().opacity(0.14)))
                     .when(self.info_open, |this| this.bg(chrome_ink().opacity(0.14)))
-                    .child(site_icon(TITLEBAR_ICON_INFO, TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE))
-                    .tooltip(|window, cx| crate::app::screenshot_mode::tooltip("About dev servers").build(window, cx))
-                    .on_click(cx.listener(|panel, _, _, cx| { panel.info_open = !panel.info_open; cx.notify(); })))
-                .child(toolbar_segment("remote-sites-refresh")
-                    .when(!loading, |this| this.cursor_pointer().hover(|this| this.bg(chrome_ink().opacity(0.14))))
-                    .when(loading, |this| this.text_color(chrome_ink().opacity(0.30)).opacity(0.55))
-                    .child(site_icon(BROWSER_ICON_RELOAD, TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE)
-                        .text_color(chrome_ink().opacity(if loading { 0.30 } else { 0.78 })))
-                    .child(if loading { "Checking…" } else { "Recheck all" })
-                    .on_click(cx.listener(|panel, _, _, cx| { if !panel.groups.iter().any(|group| group.loading) { panel.refresh(cx); } })))
-                .child(toolbar_segment("remote-sites-connected").px(px(12.0)).gap(px(5.0)).text_color(chrome_ink().opacity(0.72))
-                    .child(site_icon(TITLEBAR_ICON_DEVICE_DESKTOP, 13.0).text_color(chrome_ink().opacity(0.62)))
-                    .child(format!("{connected} remote"))))
-            .when(self.info_open, |panel| panel.child(div().flex_shrink_0().p(px(10.0)).border_b_1()
-                .border_color(chrome_ink().opacity(0.14)).bg(chrome_color(0x3a3a3a, 0xf0f0f0)).text_size(px(12.0)).line_height(px(16.2)).text_color(chrome_ink().opacity(0.62))
-                .child(ghostex_i18n::tr("Dev servers on this computer appear first and update automatically. Remote computers follow below. Open browses through the computer running that server; Copy URL copies its localhost address. Recheck all refreshes discovery and web checks."))))
-            .child(div().relative().w_full().min_h_0().flex_1()
-                .child(v_flex().id("remote-sites-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll)
-                    .p(px(10.0)).pt(px(8.0)).gap(px(8.0))
-                    .children(self.groups.iter().map(|group| self.render_group(group, cx))))
-                .child(Scrollbar::vertical(&self.scroll).thickness(px(TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH))))
-            .child(h_flex().flex_shrink_0().px(px(12.0)).py(px(7.0)).gap(px(8.0)).items_center()
-                .border_t_1().border_color(chrome_ink().opacity(0.12)).text_size(px(11.0)).text_color(chrome_ink().opacity(0.52))
-                .child(div().flex_1().min_w_0().truncate().child(ghostex_i18n::tr("Local first · Remote sites use their computer")))
-                .child(format!("{total} locations · {freshness}"))))
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip("About dev servers").build(window, cx)
+                    })
+                    .on_click(cx.listener(|panel, _, _, cx| {
+                        panel.info_open = !panel.info_open;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                button("remote-sites-refresh", BROWSER_ICON_RELOAD)
+                    .when(loading, |this| this.opacity(0.45))
+                    .when(!loading, |this| {
+                        this.cursor_pointer()
+                            .hover(|this| this.bg(chrome_ink().opacity(0.14)))
+                            .on_click(cx.listener(|panel, _, _, cx| {
+                                panel.menu = None;
+                                panel.refresh(cx);
+                            }))
+                    })
+                    .tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(check_again.clone()).build(window, cx)
+                    }),
+            );
+        let info = self.info_open.then(|| {
+            div()
+                .flex_shrink_0()
+                .px(px(14.0))
+                .py(px(10.0))
+                .border_b_1()
+                .border_color(chrome_ink().opacity(0.12))
+                .text_size(px(12.0))
+                .line_height(px(16.2))
+                .text_color(chrome_ink().opacity(0.62))
+                .child(ghostex_i18n::tr("Servers on this computer come first and keep themselves up to date. Press Check again to look at your other computers again. Their servers use the Tailscale address, which works in any browser of yours, when they answer there."))
+        });
+        let last = self.groups.len().saturating_sub(1);
+        let list = v_flex()
+            .id("remote-sites-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .p(px(8.0))
+            .children(self.groups.iter().enumerate().map(|(at, group)| {
+                v_flex()
+                    .flex_shrink_0()
+                    .child(self.render_group(group, window, cx))
+                    .when(at < last, |this| {
+                        this.child(
+                            div()
+                                .mx(px(ROW_PADDING))
+                                .my(px(6.0))
+                                .h(px(1.0))
+                                .bg(chrome_ink().opacity(0.07)),
+                        )
+                    })
+            }));
+        resource_panel_frame()
+            .on_prepaint(move |rect, _, _| bounds.set(rect))
+            .child(
+                v_flex()
+                    .size_full()
+                    .overflow_hidden()
+                    .child(header)
+                    .children(info)
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .min_h_0()
+                            .flex_1()
+                            .child(list)
+                            .child(
+                                Scrollbar::vertical(&self.scroll)
+                                    .thickness(px(TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH)),
+                            ),
+                    ),
+            )
     }
 }

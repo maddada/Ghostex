@@ -4,10 +4,12 @@ use crate::app::helpers::os_cli::command_exec::*;
 use crate::app::helpers::remote::browser_tunnel::*;
 use crate::app::helpers::remote::ports::*;
 use crate::app::helpers::remote::ssh_exec::*;
+use crate::app::helpers::remote::tailnet_address::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::windows::*;
 use crate::app::helpers::titlebar::urls_and_sessions::*;
 use crate::app::model::browser_tabs::types::*;
+use crate::app::model::runtime_state::GpuiRemoteGxserverRequestTarget;
 use crate::data_url_image::*;
 use crate::prelude::*;
 use gpui::http_client::Url;
@@ -22,6 +24,9 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// An app's own icon file is often larger than what a browser tab keeps.
+const ICON_MAX_BYTES: usize = 256 * 1024;
+
 #[derive(Clone)]
 pub(crate) struct RemoteBrowserSite {
     pub(crate) port: u16,
@@ -32,6 +37,8 @@ pub(crate) struct RemoteBrowserSite {
     pub(crate) status: Option<u16>,
     pub(crate) can_open: bool,
     pub(crate) detail: String,
+    /// How long its page took.
+    pub(crate) answered_in: Option<Duration>,
     pub(crate) checked_at: SystemTime,
     /// The process behind it, on this computer: what Stop ends (helpers/dev_server_stop.rs).
     pub(crate) local_server: Option<crate::app::helpers::dev_server_stop::LocalDevServer>,
@@ -44,20 +51,26 @@ impl RemoteBrowserSite {
             .or_else(|| self.process.clone())
             .unwrap_or_else(|| format!("Service on port {}", self.port))
     }
-    pub(crate) fn status_label(&self) -> &'static str {
-        match self.status {
-            Some(200..=299) => "Responding",
-            Some(300..=399) => "Redirect",
-            Some(401 | 403) => "Login required",
-            Some(500..=599) => "Server error",
-            Some(_) => "HTTP error",
-            None if self.can_open => "Certificate issue",
-            None => "No web response",
-        }
+    /// A Browser tab draws and keeps no SVG.
+    pub(crate) fn tab_icon(&self) -> Option<BrowserFaviconImage> {
+        let icon = self.favicon.clone();
+        icon.filter(|icon| icon.image.format() != ImageFormat::Svg)
+    }
+    /// What the row says when something is off.
+    pub(crate) fn trouble(&self) -> Option<String> {
+        let words = match self.status {
+            Some(200..=399) => return None,
+            Some(401 | 403) => ghostex_i18n::tr("Login needed"),
+            Some(500..=599) => ghostex_i18n::tr("Server error"),
+            Some(status) => return Some(format!("HTTP {status}")),
+            None if self.can_open => ghostex_i18n::tr("Certificate issue"),
+            None => ghostex_i18n::tr("No web page"),
+        };
+        Some(words.to_string())
     }
     pub(crate) fn status_color(&self) -> u32 {
         match self.status {
-            Some(200..=299) => 0x7acb9d,
+            Some(200..=399) => 0x7acb9d,
             Some(500..=599) => 0xe28b88,
             Some(_) => 0xd5ae6b,
             None if self.can_open => 0xd5ae6b,
@@ -73,6 +86,7 @@ pub(crate) fn discover_remote_browser_sites(
     tunnel: Arc<RemoteBrowserTunnel>,
     canceled: Arc<AtomicBool>,
     progress: futures::channel::mpsc::UnboundedSender<RemoteBrowserSite>,
+    gxserver: Option<GpuiRemoteGxserverRequestTarget>,
 ) -> Result<Vec<RemoteBrowserSite>, String> {
     let result = gpui_run_remote_ssh_in_execution_target(
         config,
@@ -87,6 +101,7 @@ pub(crate) fn discover_remote_browser_sites(
         );
     }
     let ports = gpui_parse_remote_listening_ports(&result.stdout);
+    let tailnet_ip = gxserver.as_ref().and_then(tailnet_ip);
     // Keep machines responsive even when several listeners never speak HTTP.
     let mut sites = Vec::new();
     for batch in ports.chunks(6) {
@@ -101,7 +116,14 @@ pub(crate) fn discover_remote_browser_sites(
                     let canceled = &canceled;
                     let progress = &progress;
                     scope.spawn(move || {
-                        let site = probe_browser_site(port, Some(tunnel.port), canceled);
+                        let mut site = probe_browser_site(port, Some(tunnel.port), canceled);
+                        // The address this computer's browsers reach it at too.
+                        let found = tailnet_ip
+                            .filter(|_| site.status.is_some())
+                            .and_then(|ip| tailnet_address(&site.url, ip));
+                        if let Some(found) = found {
+                            site.url = found;
+                        }
                         let _ = progress.unbounded_send(site.clone());
                         site
                     })
@@ -123,6 +145,7 @@ pub(crate) fn discover_remote_browser_sites(
     _: Arc<RemoteBrowserTunnel>,
     _: Arc<AtomicBool>,
     _: futures::channel::mpsc::UnboundedSender<RemoteBrowserSite>,
+    _: Option<GpuiRemoteGxserverRequestTarget>,
 ) -> Result<Vec<RemoteBrowserSite>, String> {
     Err("Remote port discovery is not available on this desktop platform yet.".into())
 }
@@ -226,6 +249,7 @@ pub(crate) fn probe_browser_site(
         status: None,
         can_open: false,
         detail: "Web protocol unknown".into(),
+        answered_in: None,
         checked_at: SystemTime::now(),
         local_server: None,
     };
@@ -251,11 +275,8 @@ pub(crate) fn probe_browser_site(
         site.url = url.clone();
         site.status = Some(response.status);
         site.can_open = true;
-        site.detail = format!(
-            "HTTP {} · {} ms",
-            response.status,
-            start.elapsed().as_millis()
-        );
+        site.detail = format!("HTTP {}", response.status);
+        site.answered_in = Some(start.elapsed());
         let mut document_url = Url::parse(&url).expect("constructed localhost URL");
         // Follow only same-port local redirects while identifying the page, without fetching an unrelated website's title.
         for _ in 0..3 {
@@ -297,37 +318,70 @@ pub(crate) fn probe_browser_site(
                     &text.split_whitespace().collect::<Vec<_>>().join(" "),
                 )
             });
-            let icon_url = html_find_first(&html.document, |node| {
-                html_element_named(node, local_name!("link"))
-                    && html_attr(node, local_name!("href")).is_some()
-                    && html_attr(node, local_name!("rel")).is_some_and(|rel| {
-                        rel.split_whitespace()
-                            .any(|part| part.eq_ignore_ascii_case("icon"))
-                    })
-            })
-            .and_then(|link| html_attr(&link, local_name!("href")))
-            .and_then(|href| document_url.join(&href).ok())
-            .unwrap_or_else(|| document_url.join("/favicon.ico").expect("root URL"));
-            if remote_browser_loopback_url(&icon_url)
-                && icon_url.port_or_known_default() == Some(port.port)
-                && let Ok(icon) = fetch_browser_page(icon_url.as_str(), proxy_port)
-                && (200..300).contains(&icon.status)
-                && icon.body.len() <= BROWSER_FAVICON_IMAGE_MAX_BYTES
-                && let Ok(format) =
-                    browser_favicon_http_image_format(Some(&icon.content_type), &icon.body)
-            {
-                if browser_favicon_validate_encoded_dimensions(format, &icon.body).is_err() {
-                    break;
-                }
-                site.favicon = Some(BrowserFaviconImage {
-                    image: Arc::new(Image::from_bytes(format, icon.body)),
-                });
-            }
+            site.favicon = page_icons(&html.document, &document_url)
+                .iter()
+                .find_map(|icon| site_icon_image(icon, port.port, proxy_port));
         }
         break;
     }
     site.checked_at = SystemTime::now();
     site
+}
+
+/// Where a page says its icon is, best first, then where browsers look without being told.
+fn page_icons(document: &Handle, page: &Url) -> Vec<Url> {
+    let link_of = |rel: &str| {
+        html_find_first(document, |node| {
+            html_element_named(node, local_name!("link"))
+                && html_attr(node, local_name!("href")).is_some()
+                && html_attr(node, local_name!("rel")).is_some_and(|rels| {
+                    rels.split_whitespace()
+                        .any(|part| part.eq_ignore_ascii_case(rel))
+                })
+        })
+        .and_then(|link| html_attr(&link, local_name!("href")))
+        .and_then(|href| page.join(href.trim()).ok())
+    };
+    let usual = page.join("/favicon.ico").ok();
+    [link_of("icon"), link_of("apple-touch-icon"), usual]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The picture at `icon`: one written into the page itself, or one the same server has.
+fn site_icon_image(icon: &Url, port: u16, proxy_port: Option<u16>) -> Option<BrowserFaviconImage> {
+    if icon.scheme() == "data" {
+        let data = icon.as_str();
+        let svg = data.starts_with("data:image/svg+xml") && data.len() <= ICON_MAX_BYTES;
+        return if svg {
+            image(data, false).map(|image| BrowserFaviconImage { image })
+        } else {
+            browser_favicon_image_from_data_url(data)
+        };
+    }
+    if !remote_browser_loopback_url(icon) || icon.port_or_known_default() != Some(port) {
+        return None;
+    }
+    let response = fetch_browser_page(icon.as_str(), proxy_port).ok()?;
+    if !(200..300).contains(&response.status)
+        || response.body.is_empty()
+        || response.body.len() > ICON_MAX_BYTES
+    {
+        return None;
+    }
+    let kind = response.content_type.split(';').next().unwrap_or_default();
+    let format = if kind.trim().eq_ignore_ascii_case("image/svg+xml") {
+        ImageFormat::Svg
+    } else {
+        let format =
+            browser_favicon_http_image_format(Some(&response.content_type), &response.body).ok()?;
+        browser_favicon_validate_encoded_dimensions(format, &response.body).ok()?;
+        format
+    };
+    Some(BrowserFaviconImage {
+        image: Arc::new(Image::from_bytes(format, response.body)),
+    })
 }
 
 /// First node in document order (`root` included) that `matches`, walking a `<template>`'s contents as part of the template and using a stack so a deeply nested page cannot overflow the thread.

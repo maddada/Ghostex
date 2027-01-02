@@ -244,7 +244,25 @@ impl GpuiTitlebarPopupWindow {
                     }))
                 }
                 GpuiTitlebarPopupContent::Reading(_) => None,
-                GpuiTitlebarPopupContent::RemoteSites(_) => None,
+                GpuiTitlebarPopupContent::RemoteSites(panel) => {
+                    let app = main_app.clone();
+                    let panel = panel.downgrade();
+                    Some(cx.intercept_keystrokes(move |event, window, cx| {
+                        let key = &event.keystroke;
+                        let target = gpui::Window::window_handle(window);
+                        if (target == owner_window || target == popup_window)
+                            && key.key == "escape"
+                            && !key.modifiers.modified()
+                            && !key_comes_again()
+                        {
+                            cx.stop_propagation();
+                            let dismissed = panel.update(cx, |panel, cx| panel.dismiss(cx));
+                            if !dismissed.unwrap_or(false) {
+                                close_titlebar_popup_window(&app, popup_window, kind, None, cx);
+                            }
+                        }
+                    }))
+                }
                 GpuiTitlebarPopupContent::CollabShare(_) => None,
                 GpuiTitlebarPopupContent::Jobs(_) => None,
                 GpuiTitlebarPopupContent::SessionLinks(_) => None,

@@ -40,6 +40,14 @@ pub(crate) enum KeptServer {
 }
 
 impl KeptServer {
+    /// On its row, in place of a Stop.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Ghostex => ghostex_i18n::tr("Used by Ghostex"),
+            Self::Agent => ghostex_i18n::tr("Used by an agent"),
+            Self::System => ghostex_i18n::tr("Part of the system"),
+        }
+    }
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::Ghostex => {
