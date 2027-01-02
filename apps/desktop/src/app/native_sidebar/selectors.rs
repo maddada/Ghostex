@@ -97,6 +97,11 @@ impl GhostexGpuiApp {
                     .flat_map(|row| [gap(SIDEBAR_SPACES_ROW_GAP).into_any_element(), row]),
             )
             .children(self.render_space_suggestion_here(appearance, cx))
+            .children(
+                self.render_native_sidebar_computers_line(snapshot, appearance, cx)
+                    .into_iter()
+                    .flat_map(|line| [gap(SIDEBAR_SPACES_ROW_GAP).into_any_element(), line]),
+            )
             .child(gap(SIDEBAR_TOP_LIST_GAP))
             .children(self.render_native_sidebar_chief(snapshot, appearance, false, cx))
             .into_any_element()

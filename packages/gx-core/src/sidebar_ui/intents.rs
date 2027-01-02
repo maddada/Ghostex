@@ -4,6 +4,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::sidebar_view::SectionId;
 
+/// What a press in a list of computers does to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MachinePick {
+    Toggle(String),
+    /// Shown whatever it was: the chat to open is on it.
+    Show(String),
+    /// Only this one of `machines`.
+    Only {
+        machine_id: String,
+        machines: Vec<String>,
+    },
+    All(Vec<String>),
+    None(Vec<String>),
+    Invert(Vec<String>),
+}
+
 /// One change to the sidebar's own state. Applied synchronously; nothing here waits on the daemon.
 ///
 /// New variants are added by later milestones; match with a wildcard arm.
@@ -46,11 +63,12 @@ pub enum SidebarUiIntent {
     ToggleMachineFold {
         key: String,
     },
-    /// Hide or show one computer's sessions in a project row that lists several computers (a
-    /// click on that computer's icon after the project's name).
-    ToggleProjectMachineHidden {
-        group_id: String,
-        machine_id: String,
+    /// Which computers a list shows (Sort & Filter › Computers, and a project's ⋯ › Computers):
+    /// one turned on or off, or all of `machines` at once. `group_id` is the project it is for;
+    /// without one it is the whole sidebar.
+    PickMachines {
+        group_id: Option<String>,
+        pick: MachinePick,
     },
     /// Filter the section the machine tab is on by a Space. The renderer's `selectSpace`.
     SelectSpace {

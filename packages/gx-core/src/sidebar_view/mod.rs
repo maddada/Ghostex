@@ -16,6 +16,7 @@ mod chief;
 mod close_after_done;
 pub(crate) mod close_successor;
 pub(crate) mod collections;
+mod computers;
 mod daemon_wait;
 mod draft_arrivals;
 mod drop_landing;
@@ -97,6 +98,7 @@ pub use close_successor::{
     close_project_successor_group_order, first_awake_successor_session_id, is_awake_successor_row,
 };
 pub use collections::{Collection, CollectionsState};
+pub use computers::{most_urgent, ListedComputer};
 pub use daemon_wait::{
     DAEMON_RETRY_INTERVAL_MS, SERVICE_START_FAILED_TITLE, SESSIONS_LOADING_DETAIL,
     SESSIONS_LOADING_TITLE,

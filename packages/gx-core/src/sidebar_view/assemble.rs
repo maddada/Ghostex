@@ -43,6 +43,9 @@ pub(crate) struct AssembleInput<'a> {
     pub(crate) active_facts: &'a ActiveFacts,
     /// The Ghostex AI chats its one row stands for, by its group (`chief.rs` `one_ghostex_ai_row`).
     pub(crate) ghostex_ai_not_drawn: &'a [(String, std::sync::Arc<SessionRow>)],
+    /// The groups only computers left out of the sidebar have (`computers.rs`).
+    pub(crate) left_out_groups: &'a BTreeSet<String>,
+    pub(crate) computers: Vec<super::computers::ListedComputer>,
     pub(crate) builds: &'a BTreeMap<String, GroupBuild>,
     pub(crate) meta: &'a ProjectMeta,
     pub(crate) ui: &'a SidebarUiState,
@@ -496,7 +499,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     };
     let mut left_out: Vec<GroupView> = Vec::new();
     for plan in input.plans {
-        if is_unlisted_group(&plan.group_id) {
+        if is_unlisted_group(&plan.group_id) || input.left_out_groups.contains(&plan.group_id) {
             continue;
         }
         let Some(build) = input.builds.get(&plan.group_id) else {
@@ -885,6 +888,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         // Filled by the caller from the merge (`merged.rs`).
         project_copies: Default::default(),
         merged_project_rows: Vec::new(),
+        computers: input.computers.clone(),
         active_facts: Default::default(),
         rows_wait_until_ms: None,
         show_all_projects_row: (empty_projects > 0).then_some(ShowAllProjectsRow {
@@ -1011,6 +1015,24 @@ fn empty_state(
         || input.host.recent_project_count > 0
         || !input.plans.is_empty()
         || (input.any_machine_draws_a_project)();
+    if known
+        && input.ui.selected_tag_filters.is_empty()
+        && input.computers.iter().any(|computer| computer.hidden)
+    {
+        let none = input.computers.iter().all(|computer| computer.hidden);
+        return EmptyState {
+            loading,
+            error,
+            can_add_project,
+            copy: match none {
+                true => "No computer is picked.",
+                false => "Nothing on the computers shown here.",
+            }
+            .to_string(),
+            detail: "Choose them in Sort & Filter > Computers".to_string(),
+            ..EmptyState::default()
+        };
+    }
     // CDXC:Sidebar 2026-10-31 DECISION:
     // User (Q853, issue #359, "hint and heading"): a tag filter that matches nothing says what happened and how to tag a session, with a Clear filter button, instead of reading "No projects". The reporter: "A short hint in the empty filter result ("No sessions tagged X. Right-click a session > Tag As") would help."
     if known && !input.ui.selected_tag_filters.is_empty() {

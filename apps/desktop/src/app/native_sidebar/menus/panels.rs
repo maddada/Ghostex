@@ -329,7 +329,14 @@ impl GhostexGpuiApp {
                 // A greyed out row whose `detail` says why (`saysWhy`) keeps that line readable:
                 // only its icon and name dim.
                 let says_why = disabled && item["saysWhy"] == true;
-                let dim = if says_why { 0.42 } else { 1.0 };
+                let dim = if says_why {
+                    0.42
+                } else if item["away"] == true {
+                    // An offline computer in a list of computers: it can still be picked.
+                    0.5
+                } else {
+                    1.0
+                };
                 let icon_color = icon_color.opacity(dim);
                 let selected = panel.selected == Some(item_index);
                 // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, space_row_fit.rs)
@@ -489,6 +496,20 @@ impl GhostexGpuiApp {
                                     .size(px(16.0 * scale))
                                     .flex_shrink_0(),
                             )
+                        })
+                        // A computer in a list of computers, by its id.
+                        .when_some(item["computerIcon"].as_str(), |row, machine| {
+                            let icon = crate::app::gx_chat::session_directory::machine_icon(machine);
+                            let here = machine == ghostex_gx_core::LOCAL_MACHINE_ID
+                                && crate::app::gx_chat::session_directory::mark_this_computer();
+                            row.child(super::super::computer_mark::computer_icon(
+                                icon,
+                                16.0 * scale,
+                                scale,
+                                icon_color.into(),
+                                here,
+                                icon_color.into(),
+                            ))
                         })
                         .when_some(image, |row, image| {
                             row.child(
@@ -949,6 +970,10 @@ impl GhostexGpuiApp {
                                 }))
                             },
                         )
+                        // A chat this row hides waits for the user.
+                        .when_some(item["wait"].as_str(), |row, wait| {
+                            row.child(super::super::computers_line::wait_dot(wait, scale))
+                        })
                         .when_some(item.get("only"), |row, only| {
                             let button = self.native_sidebar_menu_only_button(
                                 (panel_index, item_index),

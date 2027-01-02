@@ -12,6 +12,9 @@ pub(crate) struct NativeSidebarSnapshot {
     /// The selected remote machine is not connected: the list says why above what it holds.
     #[serde(skip)]
     pub(crate) machine_notice: Option<ghostex_gx_core::MachineNotice>,
+    /// How many computers show, while the user left some out (computers_line.rs).
+    #[serde(skip)]
+    pub(crate) computers_left_out: Option<super::computers_line::ComputersLeftOut>,
     /// The row after the list that brings the projects with no sessions back.
     #[serde(skip)]
     pub(crate) show_all_projects_row: Option<ghostex_gx_core::ShowAllProjectsRow>,
@@ -124,8 +127,7 @@ pub(crate) struct NativeSidebarGroup {
     #[serde(default)]
     pub(crate) nothing_to_unfold: bool,
     /// The machines a project the one-list sidebar merged is on (gx-core `GroupCore::machine_names`),
-    /// drawn after its name.
-    /// The chip draws that computer's icon (gx-core `MachineChip`, computer_icons.rs).
+    /// for its tooltip and for what it hides of them (computers_line.rs).
     #[serde(default)]
     pub(crate) machine_names: Vec<SidebarMachineChip>,
     /// The project's folder is missing: the slashed computer after its name and the popover it
@@ -364,12 +366,12 @@ pub(crate) struct NativeSidebarRenameRequest {
     pub(crate) request_id: u64,
 }
 
-/// One computer's icon after a project's name (gx-core `MachineChip`).
+/// One computer a project is on (gx-core `MachineChip`).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub(crate) struct SidebarMachineChip {
     pub(crate) name: String,
     pub(crate) machine_id: String,
-    /// The user hid this computer's sessions in this project (a click on the icon).
+    /// The user hid this computer's sessions in this project (its ⋯ menu's Computers).
     #[serde(default)]
     pub(crate) hidden: bool,
     /// While hidden, the most urgent wait among the rows it hides: `approval`, `question` or

@@ -150,8 +150,8 @@ impl GhostexGpuiApp {
     }
 
     /// New session, from its button, its key or an empty window: in the project of the strip in view,
-    /// on that computer, else where Classic starts one. When the picked Space has not got that, it is the
-    /// project used last in this one, or no project at Home.
+    /// on that computer while the sidebar shows it, else where Classic starts one. When the picked
+    /// Space has not got that, it is the project used last in this one, or no project at Home.
     pub(crate) fn gx_store_start_flow_chat(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store_start_flow_chat_for(true, cx);
     }
@@ -200,7 +200,13 @@ impl GhostexGpuiApp {
     ) -> Option<ProjectKey> {
         let here = self.islands_project_in_view(cx);
         let here = here.filter(|project| !self.gx_store_is_system_project(project));
-        here.or_else(|| self.gx_store_flow_project_to_start_in())
+        let project = here.or_else(|| self.gx_store_flow_project_to_start_in())?;
+        // On a computer the sidebar shows, unless that copy would take the window to another workspace.
+        let view = self.gx_store.sidebar_list.view();
+        let shown =
+            ProjectKey::parse_sidebar_group_id(&view.shown_copy(&project.to_sidebar_group_id()));
+        let shown = shown.filter(|copy| self.foreign_workspace_of_project(copy).is_none());
+        Some(shown.unwrap_or(project))
     }
 
     /// New coordinator asked for a chat and this empty one is it. One that is not drawn yet takes

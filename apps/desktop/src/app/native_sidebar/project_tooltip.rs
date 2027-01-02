@@ -203,14 +203,18 @@ fn computers_row(
     scale: f32,
     ink: Ink,
 ) -> gpui::Div {
+    // They go on to a second line in a narrow card; with more than four, three and how many others.
+    let named = if computers.len() > 4 { 3 } else { 4 };
     let value = h_flex()
         .flex_1()
         .min_w_0()
         .overflow_hidden()
-        .gap(px(10.0 * scale))
-        .children(computers.iter().map(|computer| {
+        .flex_wrap()
+        .gap_x(px(10.0 * scale))
+        .gap_y(px(ROW_GAP * scale))
+        .children(computers.iter().take(named).map(|computer| {
             h_flex()
-                .flex_none()
+                .max_w_full()
                 .items_center()
                 .gap(px(4.0 * scale))
                 .whitespace_nowrap()
@@ -221,10 +225,14 @@ fn computers_row(
                         .icon
                         .element(10.0 * scale, scale, ink.value.opacity(0.67)),
                 )
-                .child(computer.name.clone())
+                .child(div().min_w_0().truncate().child(computer.name.clone()))
                 .when(computer.hidden, |chip| {
                     chip.child(div().text_color(ink.quiet).child("hidden"))
                 })
-        }));
+        }))
+        .when(computers.len() > named, |row| {
+            let more = format!("+{}", computers.len() - named);
+            row.child(div().flex_none().text_color(ink.quiet).child(more))
+        });
     label_row("On", value, label_width, scale, ink)
 }

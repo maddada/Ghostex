@@ -984,6 +984,7 @@ impl SidebarViewModel {
         // Every machine's projects in this one list (`merged.rs`).
         let mut project_copies = std::collections::BTreeMap::new();
         let mut merged_project_rows = Vec::new();
+        let mut left_out = super::computers::LeftOutComputers::default();
         if merging {
             let (cache, retired_merge, outcome) = super::merged::merge_machines(
                 previous.as_mut().and_then(|previous| previous.merge.take()),
@@ -1018,6 +1019,7 @@ impl SidebarViewModel {
             listed_in.extend(outcome.merged_into);
             project_copies = outcome.copies;
             merged_project_rows = outcome.rows;
+            left_out = outcome.left_out;
         }
 
         // A coordinator's threads in its computer's other projects, under it (`thread_fold.rs`):
@@ -1076,6 +1078,7 @@ impl SidebarViewModel {
             }
             false => Vec::new(),
         };
+        left_out.take_chats(&mut plans);
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -1244,6 +1247,11 @@ impl SidebarViewModel {
             listed_in: &listed_in,
             active_facts: &active_facts,
             ghostex_ai_not_drawn: &ghostex_ai_not_drawn,
+            left_out_groups: &left_out.groups,
+            computers: match merging {
+                true => left_out.computers(effective),
+                false => Vec::new(),
+            },
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,
