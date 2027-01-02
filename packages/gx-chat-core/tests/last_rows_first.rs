@@ -49,7 +49,7 @@ impl Computer {
                         json!({"type": "text", "text": format!("Answer {turn}")}),
                     );
                 } else {
-                    let call = json!({"type": "toolCall", "callId": id.clone(), "name": "Bash",
+                    let call = json!({"type": "tool-call", "callId": id.clone(), "name": "Bash",
                         "input": {"command": format!("step {step}")}});
                     add(id, "assistant", call);
                 }

@@ -318,7 +318,8 @@ pub fn hides_a_send(state: &ChatState) -> bool {
 /// Runs after every event, in place of the boundary fill: what opens the turn is asked for by itself, and
 /// the rest when it may come or something needs it. `None` when nothing is owed.
 ///
-/// A few rows are often the middle of a long turn, of which Summary shows nothing at all.
+/// A few rows are often the middle of a long turn: its newest words, or only one line with what the agent
+/// does, and nothing that says what was asked.
 pub fn advance(state: &mut ChatState, context: &ChatContext) -> Option<Vec<Effect>> {
     if !owed(state) {
         return None;
