@@ -102,9 +102,12 @@ pub(crate) fn each_page_record(
         };
         if let Some(record) = fs::read(entry.path())
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         {
-            each(id, &record);
+            if record.get("questionCard").is_none() || entry.path().with_extension("html").is_file()
+            {
+                each(id, &record);
+            }
         }
     }
 }
@@ -128,18 +131,29 @@ pub(crate) fn prune_old_pages(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     super::gone::prune_notes(gxserver_state_dir, now);
-    let mut html_pages: Vec<(String, PathBuf)> = Vec::new();
+    let mut publications = HashMap::new();
     let mut stray_thumbnails: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if let Some(id) = name.strip_suffix(".html").filter(|id| is_page_id(id)) {
-            html_pages.push((id.to_string(), entry.path()));
+            publications.insert(id.to_string(), entry.path());
+        } else if let Some(id) = name.strip_suffix(".json").filter(|id| is_page_id(id)) {
+            // Buttons have only a record. For a page, use the HTML date as before.
+            publications
+                .entry(id.to_string())
+                .or_insert_with(|| entry.path());
         } else if let Some(id) = thumbnail_page_id(&name) {
             stray_thumbnails.push((id.to_string(), entry.path()));
         }
     }
     let mut surviving_ids = std::collections::HashSet::new();
-    for (id, page) in html_pages {
+    for (id, page) in publications {
+        if page.extension().is_some_and(|ext| ext == "json")
+            && !read_record_uncached(gxserver_state_dir, &id)
+                .is_some_and(|record| record.get("questionCard").is_some())
+        {
+            continue;
+        }
         let old = fs::metadata(&page)
             .is_ok_and(|metadata| is_older(&metadata, Since::Modified, PAGE_MAX_AGE, now));
         let retired = retired_past_limit(&dir.join(format!("{id}.json")), now);
@@ -274,26 +288,49 @@ pub(super) fn write_page_marked(
     source: Option<&Path>,
     marks: &[(&str, serde_json::Value)],
 ) -> std::io::Result<String> {
+    write_publication(
+        gxserver_state_dir,
+        title,
+        Some(html),
+        session_ref,
+        source,
+        marks,
+    )
+}
+
+/// A buttons-only publication keeps its replacement record without a page to open.
+pub(super) fn write_publication(
+    gxserver_state_dir: &Path,
+    title: &str,
+    html: Option<&str>,
+    session_ref: Option<&str>,
+    source: Option<&Path>,
+    marks: &[(&str, serde_json::Value)],
+) -> std::io::Result<String> {
     let dir = visual_pages_dir(gxserver_state_dir);
     fs::create_dir_all(&dir)?;
     let id = new_page_id();
     // A page published from now on may be pictured for its card before anyone opens it; pages
     // published before had no such mark and never are (`thumbnail.rs`).
     let html_path = dir.join(format!("{id}.html"));
-    fs::write(&html_path, html)?;
+    if let Some(html) = html {
+        fs::write(&html_path, html)?;
+    }
     let mut record = json!({
         "title": title,
         "createdAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        "pictureInBackground": true,
+        "pictureInBackground": html.is_some(),
         "sessionRef": session_ref
             .map(|value| clip_chars(value, VISUAL_PAGE_SESSION_REF_MAX_CHARS)),
     });
-    if let Some((len, secs, nanos)) = html_fingerprint(&html_path) {
-        let parsed_questions = super::questions::parse_questions(html);
-        record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
-        record["indexedHtmlLen"] = json!(len);
-        record["indexedHtmlMtimeSecs"] = json!(secs);
-        record["indexedHtmlMtimeNanos"] = json!(nanos);
+    if let Some(html) = html {
+        if let Some((len, secs, nanos)) = html_fingerprint(&html_path) {
+            let parsed_questions = super::questions::parse_questions(html);
+            record["indexedQuestionTags"] = json!(super::questions::tags_of(&parsed_questions));
+            record["indexedHtmlLen"] = json!(len);
+            record["indexedHtmlMtimeSecs"] = json!(secs);
+            record["indexedHtmlMtimeNanos"] = json!(nanos);
+        }
     }
     if let Some(source) = source {
         record["sourcePath"] = json!(source.to_string_lossy());

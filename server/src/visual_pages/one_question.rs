@@ -1,13 +1,11 @@
-//! A page that asks exactly one question the buttons card can hold is not put in front of the user:
-//! `ghostex show` files the question as the card `ghostex needs-you add` makes, and the page is kept
-//! without its question, one press away from that card when it says or shows more than the card does.
+//! Only a bare question goes out as the buttons card made by `ghostex needs-you add`.
 //!
 //! CDXC:LivePages 2027-01-01 DECISION:
 //! User: "if i see just 1 question in the live page then please let's not show the live page and send this one buttons like we do now". Done here, where a page is published, so every agent gets it without knowing.
-//! - The page keeps no question ([`without_question`]), so nothing on it can go stale and the card is the only place that asks. This is why it doesn't go against the 2026-12-15 DECISION in coordinators/ask_guard.rs (`live_page_pointer_refusal`): an agent's own card that points at a page is still refused.
-//! - It stays a page when buttons can't hold the question faithfully ([`card_of`]), or when the card would land in another chat than the page or lose what the reader already picked ([`publish`]). `ghostex show` tells the agent which.
 //!
-//! SEE-ALSO: ghostex_cli/show.rs (`oneQuestionCard`), packages/gx-chat-core/src/extras/work_cards/waiting.rs (`live_page_link`, the card's button).
+//! CDXC:LivePages 2027-01-02 DECISION:
+//! User (Q4305), narrowing the January 1 decision for everyone: "Pictures, explained choices or more text keep it a page. A bare question stays buttons."
+//! Keep the question with its context. Never shorten the text or put part of it behind a link to fit a card.
 
 use std::{ops::Range, path::Path, sync::Arc};
 
@@ -17,8 +15,7 @@ use super::{
     markup::{elements, rendered_markup, tokens, Token},
     prepare::decode_entities,
     questions::{attribute, parse_questions},
-    serve::VISUAL_PAGE_ROUTE_PREFIX,
-    store::{clip_chars, edit_record, page_source_path, read_record_shared},
+    store::{edit_record, page_source_path, read_record_shared},
 };
 use crate::{
     coordinators::{answers_refusal, SessionKey},
@@ -27,10 +24,10 @@ use crate::{
     session_needs_you::NewItem,
 };
 
-/// Where a page kept for a card names that card: `{projectId, sessionId, tag}`.
+/// How a replacement record identifies the card to withdraw: `{projectId, sessionId, tag}`.
 const CARD_KEY: &str = "questionCard";
-/// The most an answer's "i" holds (session_needs_you/answer_details.rs).
-const ANSWER_DETAIL_CHARS: usize = 200;
+/// A short line under the title, with the same limit as the title.
+const LEDE_CHARS: usize = super::store::VISUAL_PAGE_TITLE_MAX_CHARS;
 /// What only a picture, a drawing or a film can say.
 const SEEN: &[&str] = &[
     "img",
@@ -38,7 +35,6 @@ const SEEN: &[&str] = &[
     "video",
     "svg",
     "canvas",
-    "iframe",
     "gx-gallery",
     "gx-compare",
 ];
@@ -47,33 +43,17 @@ const PLAIN: &[&str] = &[
     "p", "br", "b", "strong", "em", "i", "span", "code", "small", "div",
 ];
 
-/// The one question of a page as a buttons card.
-struct Card {
-    title: String,
-    /// The card's text, the fullest first: the first one its checks let through is used.
-    details: Vec<String>,
-    answers: Vec<String>,
-    recommended: String,
-    answer_details: Vec<String>,
-    /// The page shows pictures or drawings.
-    pictures: bool,
-    /// The page says something the card does not.
-    more: bool,
-}
-
 /// What `ghostex show` is told of a question that went out as a card.
 pub(super) struct Published {
     pub(super) id: String,
     pub(super) tag: String,
     pub(super) answers: Vec<String>,
     pub(super) coordinator: bool,
-    pub(super) linked: bool,
 }
 
 /// The page's question as a card; `Err` is why it stays a page, empty for one that doesn't ask
 /// exactly one question.
-fn card_of(page_title: &str, html: &str) -> Result<Card, &'static str> {
-    let markup = rendered_markup(html);
+fn card_of(page_title: &str, html: &str) -> Result<NewItem, &'static str> {
     let questions = parse_questions(html);
     let [question] = questions.as_slice() else {
         return Err("");
@@ -83,16 +63,23 @@ fn card_of(page_title: &str, html: &str) -> Result<Card, &'static str> {
     if own.contains("ghostex.submit(") {
         return Err("the page sends answers of its own");
     }
+    let markup = rendered_markup(html);
+    // rendered_markup removes whole iframes, including the drawing itself.
+    if holds(&markup, SEEN)
+        || tokens(own).any(|token| matches!(token, Token::Start(tag) if tag.name == "iframe"))
+    {
+        return Err("it has a picture, drawing or video");
+    }
     if question.text {
         return Err("it is answered in words or with menus, not with a choice");
     }
     if question.multiple {
         return Err("it takes several picks");
     }
-    if question.choices.len() < 2 || answers_refusal(&labels(question)).is_some() {
+    let answers = labels(question);
+    if answers.len() < 2 || answers_refusal(&answers).is_some() {
         return Err("buttons hold two to four choices of at most 40 characters");
     }
-    let answers = labels(question);
     if (answers.iter().enumerate()).any(|(at, label)| {
         label.is_empty()
             || label.ends_with('*')
@@ -117,56 +104,42 @@ fn card_of(page_title: &str, html: &str) -> Result<Card, &'static str> {
     let Some(body) = elements(&markup, "gx-question").into_iter().next() else {
         return Err("");
     };
-    let mut answer_details = Vec::new();
-    let mut more = false;
-    for (choice, label) in elements(body.inner, "gx-choice").iter().zip(&answers) {
-        if holds(choice.inner, SEEN) {
-            return Err("its choices are pictures");
-        }
-        let small: Vec<String> = elements(choice.inner, "small")
+    for choice in elements(body.inner, "gx-choice") {
+        if elements(choice.inner, "small")
             .iter()
-            .map(|small| words(small.inner).replace('\n', " "))
-            .collect();
-        let small = small.join(" ");
-        if small.is_empty() {
-            continue;
-        }
-        if small.chars().count() > ANSWER_DETAIL_CHARS {
-            more = true;
-            let clipped = clip_chars(&small, ANSWER_DETAIL_CHARS - 1);
-            answer_details.push(format!("{label}={clipped}\u{2026}"));
-        } else {
-            answer_details.push(format!("{label}={small}"));
+            .any(|small| !words(small.inner).is_empty())
+        {
+            return Err("a choice has an explanation");
         }
     }
-    let lede = elements(&markup, "p")
-        .iter()
-        .find(|p| attribute(p.head, "class").is_some_and(|class| class.contains("gx-lede")))
-        .map(|p| words(p.inner))
-        .unwrap_or_default();
     let about = without(body.inner, &["gx-choice"]);
-    let rest = without(&markup, &["gx-question", "header", "h1", "title"]);
-    let pictures = holds(&markup, SEEN);
-    more |= pictures || !words(&rest).is_empty() || !only_plain(&about);
-    let about = words(&about);
-    let both = [lede.as_str(), about.as_str()]
-        .into_iter()
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    Ok(Card {
+    let rest = without(&markup, &["gx-question", "h1"]);
+    let lede = elements(&rest, "p").into_iter().find(|p| {
+        attribute(p.head, "class")
+            .is_some_and(|class| class.split_whitespace().any(|name| name == "gx-lede"))
+    });
+    let detail = lede.as_ref().map(|p| words(p.inner)).unwrap_or_default();
+    if !only_plain(&about)
+        || !words(&about).is_empty()
+        || words(&rest) != detail
+        || elements(&markup, "h1").len() > 1
+        || lede.is_some_and(|p| !only_plain(p.inner))
+        || detail.contains('\n')
+        || detail.chars().count() > LEDE_CHARS
+    {
+        return Err("there is more to read than the question and a short introduction");
+    }
+    Ok(NewItem {
         title: card_title(page_title, &question.title),
-        details: vec![both, about, lede, String::new()],
+        detail,
         recommended: question
             .choices
             .iter()
-            .find(|choice| choice.recommended)
-            .map(|choice| choice.label.clone())
+            .position(|choice| choice.recommended)
+            .map(|at| answers[at].clone())
             .unwrap_or_default(),
         answers,
-        answer_details,
-        pictures,
-        more,
+        ..NewItem::default()
     })
 }
 
@@ -314,6 +287,7 @@ pub(super) fn as_kept(record: &Value, html: String) -> String {
 
 /// Puts the page's one question in front of the user as a buttons card. `Err` is why it is to be
 /// published as a page, empty when there is nothing to say about it.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn publish(
     state: &Arc<AppState>,
     caller: &Principal,
@@ -322,9 +296,12 @@ pub(super) fn publish(
     session_ref: Option<&str>,
     source: Option<&Path>,
     replaces: &[String],
+    legacy: bool,
 ) -> Result<Published, String> {
-    let card = card_of(title, html)?;
-    let quiet = |_| String::new();
+    let new = card_of(title, html)?
+        .checked()
+        .map_err(|error| error.message)?;
+    let answers = new.answers.clone();
     let Some((Some(project_id), Some(session_id))) =
         session_ref.map(crate::agent_hooks::probing::parse_global_session_ref)
     else {
@@ -365,49 +342,23 @@ pub(super) fn publish(
         );
     }
 
-    let checked = |detail: &String| {
-        NewItem {
-            title: card.title.clone(),
-            detail: detail.clone(),
-            answers: card.answers.clone(),
-            recommended: card.recommended.clone(),
-            answer_details: card.answer_details.clone(),
-            ..NewItem::default()
-        }
-        .checked()
-    };
-    let mut refusal = None;
-    let mut found = None;
-    for (at, detail) in card.details.iter().enumerate() {
-        match checked(detail) {
-            Ok(new) => {
-                found = Some((new, *detail != card.details[0]));
-                break;
-            }
-            Err(error) if at == 0 => refusal = Some(error.message),
-            Err(_) => {}
-        }
-    }
-    let Some((mut new, shortened)) = found else {
-        return Err(refusal.unwrap_or_default());
-    };
-
     let owner_ref = crate::ids::create_global_session_ref(
         state.metadata.server_id.as_str(),
         &owner.0,
         &owner.1,
     );
-    let kept = super::section_numbers::number_sections(&without_question(html), None);
-    let id = super::store::write_page_marked(
+    // An older CLI requires a working page address even for buttons. New callers only
+    // need the source and tag record so republishing the file withdraws the previous card.
+    let kept = legacy.then(|| without_question(html));
+    let id = super::store::write_publication(
         root,
         title,
-        &kept,
+        kept.as_deref(),
         Some(&owner_ref),
         source,
         &[(CARD_KEY, json!({ "projectId": key.0, "sessionId": key.1 }))],
     )
-    .map_err(|error| quiet(error.to_string()))?;
-    super::videos::prepare_copies(&kept);
+    .map_err(|_| String::new())?;
     if thread.is_some() {
         let from = json!({
             "projectId": key.0,
@@ -420,21 +371,6 @@ pub(super) fn publish(
                 .and_then(|session| session["title"].as_str().map(str::to_string)),
         });
         let _ = super::store::note_thread_origin(root, &id, from, None);
-    }
-    let linked = card.more || shortened;
-    if linked {
-        let label = if card.pictures {
-            "See the pictures"
-        } else {
-            "See the page"
-        };
-        let url = format!(
-            "http://127.0.0.1:{}{VISUAL_PAGE_ROUTE_PREFIX}{id}",
-            state.metadata.port
-        );
-        new.detail = format!("{}\n\n[{label}]({url})", new.detail)
-            .trim()
-            .to_string();
     }
     let coordinator = thread.is_some();
     let added = crate::session_needs_you::add_checked(state, &db, &repository, &key, thread, new);
@@ -455,7 +391,13 @@ pub(super) fn publish(
         .collect();
     crate::coordinators::note_page_shown_with_replaced(&db, &key, title, source, &id, &titles);
     if !earlier.is_empty() {
-        super::retire::retire_for_caller(state, caller, &earlier, Some((&id, title)), false);
+        super::retire::retire_for_caller(
+            state,
+            caller,
+            &earlier,
+            legacy.then_some((&id, title)),
+            false,
+        );
     }
     if let Some(source) = source {
         super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
@@ -463,9 +405,8 @@ pub(super) fn publish(
     Ok(Published {
         id,
         tag,
-        answers: card.answers,
+        answers,
         coordinator,
-        linked,
     })
 }
 
@@ -523,4 +464,127 @@ pub(super) fn take_back_card(state: &AppState, db: &rusqlite::Connection, record
         &params,
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::visual_pages::{parts, prepare, store};
+
+    const ASK: &str = r#"<gx-question tag="auto" title="Which color should we use?"><gx-choice recommended>Blue</gx-choice><gx-choice>Green</gx-choice></gx-question>"#;
+
+    fn page(body: &str) -> String {
+        format!("<gx-questions>{body}</gx-questions>")
+    }
+
+    #[test]
+    fn bare_question_keeps_choices_recommendation_and_short_summary() {
+        let bare = card_of("Colors", &page(ASK)).unwrap();
+        assert!(bare.detail.is_empty());
+        assert_eq!(bare.answers, ["Blue", "Green"]);
+        assert_eq!(bare.recommended, "Blue");
+        let dir = tempfile::tempdir().unwrap();
+        let spec = json!({
+            "title": "Colors", "summary": "For the new toolbar.",
+            "parts": [{"question": {"ask": "Which color should we use?", "choices": ["Blue", "Green"]}}]
+        });
+        let source = parts::page::build(&spec, dir.path()).unwrap();
+        let prepared = prepare::prepare_page(&source, dir.path()).unwrap();
+        let card = card_of("Colors", &prepared.html).unwrap();
+        assert_eq!(card.detail, "For the new toolbar.");
+        assert!(card.checked().is_ok());
+    }
+
+    #[test]
+    fn pictures_and_drawings_anywhere_keep_the_page() {
+        for media in [
+            "<img src='drawing.png'>",
+            "<svg></svg>",
+            "<canvas></canvas>",
+            "<video></video>",
+            "<iframe></iframe>",
+            "<div class='gx-canvas'></div>",
+        ] {
+            for body in [
+                format!("{media}{ASK}"),
+                ASK.replace("Blue", &format!("Blue{media}")),
+            ] {
+                assert_eq!(
+                    card_of("Colors", &page(&body)).err(),
+                    Some("it has a picture, drawing or video")
+                );
+            }
+        }
+        assert!(card_of(
+            "Colors",
+            &page(&format!("<script>'<img>'</script><!-- <svg> -->{ASK}"))
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn even_a_short_choice_explanation_keeps_the_page() {
+        for why in ["Free".to_string(), "x".repeat(200), "x".repeat(201)] {
+            let ask = ASK.replace("Blue", &format!("Blue<small>{why}</small>"));
+            assert_eq!(
+                card_of("Colors", &page(&ask)).err(),
+                Some("a choice has an explanation")
+            );
+        }
+    }
+
+    #[test]
+    fn extra_text_inside_or_outside_the_question_keeps_the_page() {
+        for body in [
+            format!("<p>Context</p>{ASK}"),
+            format!("<header><h1>Colors</h1><p>Context</p></header>{ASK}"),
+            format!("<p class='gx-lede'>{}</p>{ASK}", "x".repeat(LEDE_CHARS + 1)),
+            format!("<p class='gx-lede'>One<br>Two</p>{ASK}"),
+            ASK.replace(
+                "<gx-choice recommended>",
+                "<p>Context</p><gx-choice recommended>",
+            ),
+        ] {
+            assert_eq!(
+                card_of("Colors", &page(&body)).err(),
+                Some("there is more to read than the question and a short introduction")
+            );
+        }
+    }
+
+    #[test]
+    fn multiple_questions_or_picks_stay_on_the_page() {
+        assert!(card_of("Colors", &page(&ASK.repeat(2))).is_err());
+        assert!(card_of("Colors", &page(&ASK.replace("tag=", "multiple tag="))).is_err());
+    }
+
+    #[test]
+    fn a_card_has_a_replacement_record_but_no_page_and_old_pages_still_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let source = root.join("colors.html");
+        let record = json!({"questionCard": {"tag":"Q1"}});
+        let id = store::write_publication(
+            root,
+            "Colors",
+            None,
+            None,
+            Some(&source),
+            &[(CARD_KEY, record[CARD_KEY].clone())],
+        )
+        .unwrap();
+        assert!(!store::visual_pages_dir(root)
+            .join(format!("{id}.html"))
+            .exists());
+        store::each_page_record(root, |_, _| panic!("card appeared in the Library"));
+        let original = page(&format!("<img src='old.png'>{ASK}"));
+        let kept = as_kept(&record, original.clone());
+        assert!(kept.contains("old.png"));
+        assert!(parse_questions(&kept).is_empty());
+        assert_eq!(as_kept(&json!({}), original.clone()), original);
+        assert_eq!(
+            store::earlier_pages_from(root, &source.to_string_lossy(), ""),
+            [id]
+        );
+    }
 }
