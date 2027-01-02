@@ -434,7 +434,8 @@ impl GhostexGpuiApp {
 
     /// A click on a coordinator's thread row nested from another computer whose rows are last
     /// run's copy: connects to that computer, then focuses the row once it is live. `false` when
-    /// the row's computer is live (or is this one), and the click goes on as usual.
+    /// the row's computer is live (or is this one), and the click goes on as usual; also while it is
+    /// being connected, when the click is kept as on any other row (app/row_wait.rs).
     ///
     /// CDXC:RemoteMachines 2026-11-04 WHY:
     /// The nested row sits in this computer's live group, so the sidebar's guard for a stale machine's rows (`group.is_stale`) does not stop its click, which then focused a session on a computer the app was not connected to. It now takes the Workers list's path.
@@ -456,6 +457,7 @@ impl GhostexGpuiApp {
             .presentation()
             .loaded_live(&key.machine)
             .is_some()
+            || self.is_connecting_to(machine_id)
         {
             return false;
         }

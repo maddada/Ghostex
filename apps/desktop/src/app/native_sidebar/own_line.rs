@@ -70,7 +70,7 @@ impl GhostexGpuiApp {
         let select = json!({ "type": "selectSession", "sessionId": session_id, "mode": "focus" });
         self.dispatch_native_sidebar_ui(select, cx);
         let _ = self.react_to_native_sidebar_session_click(session_id, cx);
-        self.reveal_floating_sessions(cx);
+        self.reveal_opened_session(session_id, cx);
     }
 
     /// The crown in the chevron's place (`is_chat`: the icon of a chat), which is the fold's button
@@ -103,7 +103,9 @@ impl GhostexGpuiApp {
             plain(threads::COORDINATOR_ROW_ICON)
         };
         let slot = lane_mark_slot(&group.group_id, scale);
-        let slot = slot.child(icon);
+        let waits =
+            lead.and_then(|lead| self.waiting_ring(&lead.row.sidebar_session_id, appearance));
+        let slot = slot.child(waits.unwrap_or(icon));
         if !folds {
             return slot.into_any_element();
         }

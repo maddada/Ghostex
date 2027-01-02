@@ -65,6 +65,16 @@ release_gpui_assert_size_budget() {
 	node "$script_dir/size-guard.mjs" check-file "$file"
 }
 
+# Names large data that sits in a program more than once (CDXC:Build in size-guard.mjs). Only a
+# notice: it never stops a release.
+release_gpui_report_repeated_data() {
+	local program="$1"
+	local script_dir
+	script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+	node "$script_dir/size-guard.mjs" check-repeats "$program" ||
+		echo "Could not look for repeated data in $program" >&2
+}
+
 release_gpui_assert_dmg_budget() {
 	release_gpui_assert_size_budget "$1"
 }
