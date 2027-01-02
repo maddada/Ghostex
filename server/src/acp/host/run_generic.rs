@@ -170,9 +170,15 @@ pub(super) fn run_generic(
     let stderr = child.stderr.take();
 
     let transport = Arc::new(AcpTransport::new(stdin, &spool_session_id));
+    let needs_native_auto = initial_explicit_level
+        .is_some_and(|level| super::antigravity_review::runs_native_auto_at(spec.family, level));
     let state = Arc::new(Mutex::new(HostState::new(
         spec.family,
-        initial_explicit_level.unwrap_or(AcpApprovalLevel::Ask),
+        if needs_native_auto {
+            AcpApprovalLevel::Ask
+        } else {
+            initial_explicit_level.unwrap_or(AcpApprovalLevel::Ask)
+        },
         parsed.read_only,
         cwd_path.clone(),
         writable_roots,
@@ -1026,6 +1032,13 @@ pub(super) fn run_generic(
             &mode_sync_lock,
             target_level,
         ) {
+            if needs_native_auto {
+                let message = format!("Antigravity could not start with Full permissions. Choose Ask and try again. {err}");
+                eprintln!("{message}");
+                report_driver_startup_error(endpoint.as_ref(), spec.family, &message, false);
+                stop_child_gracefully(&transport, &mut child, &mut child_lifetime, &child_pid);
+                return 1;
+            }
             eprintln!("[Native] Warning: could not sync initial native mode: {err}");
         }
     } else {

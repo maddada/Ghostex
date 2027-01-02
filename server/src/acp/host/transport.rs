@@ -285,6 +285,20 @@ fn read_answer(answer: Value) -> Result<Value, String> {
 mod tests {
     use super::*;
 
+    fn command_decision(state: &HostState) -> PermissionDecision {
+        evaluate_permission(
+            state.approval_level,
+            &json!({"toolCall":{"kind":"execute","title":"Run a command"}}),
+            &[AcpPermissionOption {
+                option_id: "once".into(),
+                name: "Allow once".into(),
+                kind: "allow_once".into(),
+            }],
+            &state.writable_roots,
+            &state.cwd,
+        )
+    }
+
     #[test]
     fn a_shared_chat_must_leave_before_its_mode_changes() {
         for failed_step in [None, Some(1), Some(2)] {
@@ -307,6 +321,10 @@ mod tests {
             state.default_native_mode = Some("default".into());
             state.current_mode = Some("auto".into());
             state.working = true;
+            assert!(matches!(
+                command_decision(&state),
+                PermissionDecision::AutoApprove { .. }
+            ));
             let state = Arc::new(Mutex::new(state));
             let reader = BufReader::new(link.stdout.take().unwrap());
             let (wire, chat) = (transport.clone(), state.clone());
@@ -316,7 +334,15 @@ mod tests {
                     let request: Value = serde_json::from_str(&line).unwrap();
                     let id = request["id"].as_u64().unwrap();
                     calls.push(request);
-                    assert_eq!(chat.lock().unwrap().approval_level, AcpApprovalLevel::Ask);
+                    {
+                        let active = chat.lock().unwrap();
+                        assert!(active.working);
+                        assert_eq!(active.approval_level, AcpApprovalLevel::Ask);
+                        assert!(matches!(
+                            command_decision(&active),
+                            PermissionDecision::AskUser { .. }
+                        ));
+                    }
                     let answer = if Some(id) == failed_step {
                         json!({"error": {"message": "refused"}})
                     } else {
@@ -340,6 +366,10 @@ mod tests {
             );
             assert_eq!(result.is_err(), failed_step.is_some());
             assert!(state.lock().unwrap().stopped_for_permissions.is_some());
+            assert!(matches!(
+                command_decision(&state.lock().unwrap()),
+                PermissionDecision::AskUser { .. }
+            ));
             if result.is_err() {
                 assert!(transport.start_prompt(json!({})).is_err());
             }

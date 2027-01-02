@@ -116,6 +116,11 @@ fn apply_approval_level_and_sync_native_mode_locked(
 ) -> Result<(), String> {
     let family_sync = {
         let s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if s.native_session_id.is_none()
+            && super::antigravity_review::runs_native_auto_at(&s.family, target_level)
+        {
+            return Err("Antigravity did not open a session for Auto mode.".into());
+        }
         super::family_options::level_sync(
             &s.family,
             target_level,
