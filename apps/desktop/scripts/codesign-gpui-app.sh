@@ -205,7 +205,7 @@ sign_plain_macho() {
 # Order stays inside-out: every parallel batch finishes before the bundle that contains it is signed.
 SIGN_JOBS="${GHOSTEX_GPUI_SIGN_JOBS:-8}"
 export -f signature_stamp_path signature_fingerprint reuse_signature codesign_retrying_timestamp sign_code requires_v8_runtime_entitlements sign_plain_macho
-export APP_PATH CEF_ENTITLEMENTS CODE_SIGN_TIMESTAMP_FLAG CODE_SIGN_IDENTITY SIGNATURE_CACHE_DIR SIGNATURE_RECIPE
+export APP_PATH CEF_ENTITLEMENTS CODE_SIGN_TIMESTAMP_FLAG CODE_SIGN_IDENTITY CODE_SIGN_PAGE_SIZE SIGNATURE_CACHE_DIR SIGNATURE_RECIPE
 
 # Signs every Mach-O among the NUL-separated paths on stdin, several at a time.
 sign_plain_machos_in_parallel() {

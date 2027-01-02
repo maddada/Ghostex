@@ -57,10 +57,11 @@ use crate::app::helpers::menu_letters::menu_letter_reader;
 use crate::app::helpers::web_runtime::{
     web_runtime_download_failure, web_runtime_download_failure_line,
     web_runtime_download_failure_title, web_runtime_loading, web_runtime_loading_message,
-    web_runtime_start_failure_text, web_runtime_try_again_label,
+    web_runtime_start_failure, web_runtime_try_again_label,
 };
 use crate::app::helpers::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
+use crate::app::render::web_runtime_prompt::web_runtime_details_button_label;
 use crate::*;
 use ghostex_gx_chat_core::PageStep;
 use gpui::{
@@ -316,6 +317,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// Turns `slow_open` on after `SLOW_OPEN_AFTER`, then asks for the page again until it arrives.
     _slow_open_timer: Option<Task<()>>,
     error: Option<String>,
+    /// Whether the Details button under a failed web runtime's notice has the exact reason open.
+    runtime_details_shown: bool,
     focus_handle: FocusHandle,
     /// The page's id on the gxserver that serves it, for Refresh.
     page_id: Option<String>,
@@ -535,6 +538,7 @@ impl GpuiVisualPageModalWindow {
             html_ready: false,
             _slow_open_timer: None,
             error: None,
+            runtime_details_shown: false,
             focus_handle,
             page_id,
             remote,
@@ -599,10 +603,10 @@ impl GpuiVisualPageModalWindow {
             self.create_surface(window, cx);
             return;
         }
-        // The window has no Retry or Details, so it says the failure and its exact reason at once.
-        if let Some(failure) = web_runtime_start_failure_text() {
+        // A failed start is drawn from the runtime's own state (the body's failure notice), so the
+        // page is still created if the runtime starts after a Retry elsewhere.
+        if web_runtime_start_failure().is_some() {
             open_timing::finish("webRuntimeFailed");
-            self.error = Some(failure);
         }
         cx.notify();
     }
@@ -1424,7 +1428,7 @@ impl GpuiVisualPageModalWindow {
         let spinner = (!self.loaded
             && self.error.is_none()
             && web_runtime_download_failure().is_none()
-            && web_runtime_start_failure_text().is_none())
+            && web_runtime_start_failure().is_none())
         .then(|| modal_spinner(glass.icon));
         let notice = self.notice.clone().map(|notice| {
             div()
@@ -1677,15 +1681,46 @@ impl Render for GpuiVisualPageModalWindow {
                             ),
                     ),
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
-                    // Opened after the runtime had already failed to start: nothing will start it
-                    // for this window (`request_cef_runtime` starts only an installed runtime).
-                    None => match web_runtime_start_failure_text() {
-                        Some(failure) => this.child(
-                            div()
-                                .px(px(28.0))
-                                .text_center()
-                                .child(crate::app::screenshot_mode::masked_string(failure)),
-                        ),
+                    // The runtime failed to start: its plain notice, and the exact reason only
+                    // behind Details (CDXC decision 2026-11-03: raw output only behind Details).
+                    None => match web_runtime_start_failure() {
+                        Some((notice, details)) => {
+                            let shown = self.runtime_details_shown;
+                            let details_available = details.is_some();
+                            this.child(
+                                v_flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .px(px(28.0))
+                                    .text_center()
+                                    .child(crate::app::screenshot_mode::masked_string(notice))
+                                    .when_some(details.filter(|_| shown), |this, details| {
+                                        this.child(div().text_size(px(12.0)).child(
+                                            crate::app::screenshot_mode::masked_string(details),
+                                        ))
+                                    })
+                                    .when(details_available, |this| {
+                                        this.child(
+                                            div()
+                                                .id("visual-page-web-runtime-details")
+                                                .cursor_pointer()
+                                                .text_size(px(12.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(hsla(p.foreground))
+                                                .underline()
+                                                .hover(|this| this.opacity(0.8))
+                                                .child(ghostex_i18n::tr(
+                                                    web_runtime_details_button_label(shown),
+                                                ))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.runtime_details_shown =
+                                                        !this.runtime_details_shown;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    }),
+                            )
+                        }
                         None => this.child(opening_message()),
                     },
                 }

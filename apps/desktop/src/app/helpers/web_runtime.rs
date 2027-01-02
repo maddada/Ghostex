@@ -79,7 +79,18 @@ pub(crate) fn web_runtime_start_failure_notice(
 ) -> String {
     use crate::cef_component_window::{CefLoadRefusal, CefRuntimeProblemKind, cef_load_refusal};
     if let Some(CefLoadRefusal::CodeSignatureInvalid) = cef_load_refusal(detail) {
-        return "macOS refused to load the web runtime because its code signature is not valid on this Mac. Reinstall Ghostex; if you built it yourself, sign it again on this Mac (codesign --force --deep --sign - on the app), then restart Ghostex.".to_string();
+        // What fixes it depends on where the refused framework lives; Retry then loads it again
+        // (or, for the downloaded component, downloads a clean copy first).
+        let fix = if crate::cef_component_window::cef_runtime_is_bundled() {
+            "Reinstall Ghostex. If you built it yourself, sign the app again on this Mac (codesign --force --deep --sign - on the app), then press Retry."
+        } else if crate::cef_component_window::cef_runtime_is_downloaded_component() {
+            "Press Retry to download a clean copy."
+        } else {
+            "Sign the web runtime in the folder Ghostex was pointed at again on this Mac (codesign --force --deep --sign - on its framework), then press Retry."
+        };
+        return format!(
+            "macOS refused to load the web runtime because its code signature is not valid on this Mac. {fix}"
+        );
     }
     match kind {
         CefRuntimeProblemKind::FilesUnusable => {
@@ -137,24 +148,22 @@ pub(crate) fn set_web_runtime_failure(notice: String, details: String) {
     }
 }
 
-/// What a window that has no Retry or Details (a Live page window) says once the runtime failed to
-/// start: the notice, then the exact reason when there is one. `None` while it has not failed.
-pub(crate) fn web_runtime_start_failure_text() -> Option<String> {
+/// Once the runtime failed to start: the plain notice the web views show, and the exact reason
+/// when there is one, which a window shows only behind its Details button (CDXC decision
+/// 2026-11-03: raw output only behind Details). `None` while it has not failed.
+pub(crate) fn web_runtime_start_failure() -> Option<(String, Option<String>)> {
     match web_runtime_state() {
         WebRuntimeState::Failed(notice) => {
             let details = WEB_RUNTIME_FAILURE_DETAILS
                 .lock()
                 .ok()
                 .and_then(|details| details.clone());
-            Some(match details {
-                Some(details) => format!("{notice}\n\n{details}"),
-                None => notice,
-            })
+            Some((notice, details))
         }
-        WebRuntimeState::Unavailable(notice) => Some(match crate::cef::runtime_start_error() {
-            Some(error) if !notice.contains(&error) => format!("{notice}\n\n{error}"),
-            _ => notice,
-        }),
+        WebRuntimeState::Unavailable(notice) => {
+            let error = crate::cef::runtime_start_error().filter(|error| !notice.contains(error));
+            Some((notice, error))
+        }
         _ => None,
     }
 }
@@ -284,14 +293,19 @@ pub(crate) fn web_runtime_try_again_label(failure: WebRuntimeDownloadFailure) ->
 /// cannot show pages: that it failed to start, with the reason, when it did; that the download
 /// failed (and how it is tried again) when it did; otherwise that it is still loading.
 pub(crate) fn web_runtime_not_ready_agent_message() -> std::borrow::Cow<'static, str> {
-    if let Some(failure) = web_runtime_start_failure_text() {
+    // Removed counts while Chromium still runs until the next launch, too, and comes first: the
+    // page then opens in the default browser even after a failed start.
+    let removed = super::web_runtime_removed::web_runtime_removed();
+    if !removed && let Some((notice, details)) = web_runtime_start_failure() {
+        let reason = details
+            .map(|details| format!(" Reason: {details}"))
+            .unwrap_or_default();
         return format!(
-            "The Browser's web runtime failed to start, so the page cannot open, and Ghostex does not try again by itself. {failure}"
+            "The Browser's web runtime failed to start, so the page cannot open, and Ghostex does not try again by itself. {notice}{reason}"
         )
         .into();
     }
-    // Removed counts while Chromium still runs until the next launch, too.
-    let failure = if super::web_runtime_removed::web_runtime_removed() {
+    let failure = if removed {
         Some(WebRuntimeDownloadFailure::Removed)
     } else {
         web_runtime_download_failure()

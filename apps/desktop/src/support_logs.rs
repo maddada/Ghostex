@@ -351,9 +351,8 @@ pub fn append_always(log: GpuiSupportLog, event: &str, details: serde_json::Valu
 }
 
 /// `append_always` for a failure whose own message is what a reader needs: `error` is kept under
-/// `"error"` the way a panic's message is (`redact_crash_text`: each word holding a path becomes
-/// `[path]`, up to 1,000 characters), while the rest of `details` goes through the generic
-/// sanitizer as usual.
+/// `"error"` (`redact_error_text`), while the rest of `details` goes through the generic sanitizer
+/// as usual.
 ///
 /// CDXC:CefRuntime 2027-01-01 WHY: the generic sanitizer replaces any text holding a slash or
 /// longer than 120 characters with `[redacted]`, and every load error names a file, so
@@ -369,12 +368,82 @@ pub fn append_always_with_error(
     crate::crash_report::note_event(event);
     let mut details = sanitize_json_value(details, 0);
     if let Some(object) = details.as_object_mut() {
-        object.insert(
-            "error".to_string(),
-            redact_crash_text(error, MAX_CRASH_MESSAGE_CHARS).into(),
-        );
+        object.insert("error".to_string(), redact_error_text(error).into());
     }
     write_entry(log, event, details);
+}
+
+/// A failure's message as the log keeps it: the app's own location becomes its name, every
+/// remaining path becomes `[path]` whole (`redact_path_runs`), then `redact_crash_text` as for a
+/// panic's message (up to 1,000 characters).
+fn redact_error_text(error: &str) -> String {
+    let mut text = error.to_string();
+    if let Some(app) = own_app_location() {
+        let shown = app.display().to_string();
+        if let Some(name) = app
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        {
+            text = text.replace(&shown, &name);
+        }
+    }
+    redact_crash_text(&redact_path_runs(&text), MAX_CRASH_MESSAGE_CHARS)
+}
+
+/// The app bundle this process runs from on macOS (`….app`), else its executable's folder.
+fn own_app_location() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    executable
+        .ancestors()
+        .find(|folder| {
+            folder
+                .extension()
+                .is_some_and(|extension| extension == "app")
+        })
+        .or_else(|| executable.parent())
+        .map(Path::to_path_buf)
+}
+
+/// Replaces each path in `text` with `[path]`, from its start (`/`, `~/`, `\\` or a drive
+/// letter, at the start of the text or after a space, quote or bracket) to the quote, bracket,
+/// comma, semicolon or `": "` that ends it, so a folder name with spaces in it is dropped whole.
+/// The word-level pass in `redact_crash_text` alone would keep the words after each space.
+fn redact_path_runs(text: &str) -> String {
+    const OPENERS: [char; 6] = [' ', '\'', '"', '(', '<', '\t'];
+    const CLOSERS: [char; 8] = ['\'', '"', '(', ')', '<', '>', ',', ';'];
+    let chars: Vec<char> = text.chars().collect();
+    let starts_path = |index: usize| {
+        let rest = &chars[index..];
+        let after_opener = index == 0 || OPENERS.contains(&chars[index - 1]);
+        after_opener
+            && (rest.first() == Some(&'/')
+                || rest.starts_with(&['~', '/'])
+                || rest.starts_with(&['\\', '\\'])
+                || (rest.len() > 2
+                    && rest[0].is_ascii_alphabetic()
+                    && rest[1] == ':'
+                    && (rest[2] == '\\' || rest[2] == '/')))
+    };
+    let mut redacted = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        if !starts_path(index) {
+            redacted.push(chars[index]);
+            index += 1;
+            continue;
+        }
+        let mut end = index + 1;
+        while end < chars.len()
+            && !CLOSERS.contains(&chars[end])
+            && !(chars[end] == ':' && chars.get(end + 1) == Some(&' '))
+            && !chars[end].is_control()
+        {
+            end += 1;
+        }
+        redacted.push_str("[path]");
+        index = end;
+    }
+    redacted
 }
 
 fn append_unconditionally(log: GpuiSupportLog, event: &str, details: serde_json::Value) {
@@ -1003,7 +1072,25 @@ fn civil_from_epoch(epoch_seconds: i64) -> (i64, u32, u32, u32, u32, u32) {
 
 #[cfg(test)]
 mod crash_text_tests {
-    use super::{panic_crash_details, redact_crash_text};
+    use super::{panic_crash_details, redact_crash_text, redact_path_runs};
+
+    #[test]
+    fn a_path_with_spaces_is_dropped_whole() {
+        assert_eq!(
+            redact_path_runs(
+                "loaded from /Users/me/Client Acme Work/x.dylib: errno 85; dlopen(/Users/me/Client Acme Work/x.dylib, 0x0105): tried: '/Users/me/Client Acme Work/x.dylib' (no such file)"
+            ),
+            "loaded from [path]: errno 85; dlopen([path], 0x0105): tried: '[path]' (no such file)"
+        );
+        assert_eq!(
+            redact_path_runs("open C:\\Users\\Jane Doe\\x.dll failed"),
+            "open [path]"
+        );
+        assert_eq!(
+            redact_path_runs("code signature invalid"),
+            "code signature invalid"
+        );
+    }
 
     #[test]
     fn an_exception_reason_survives_and_paths_do_not() {
