@@ -133,6 +133,9 @@ pub(super) fn state_value(
         let saved = registry.accounts.iter().find(|a| Some(a.id.as_str()) == id);
         row["keepApart"] = json!(saved.is_some_and(|a| a.keep_apart));
     }
+    if !titlebar {
+        super::last_reset::describe(repository.db, &mut rows);
+    }
     // Pausing a saved login must not bring its duplicate hub meter back.
     // A signed-out (but enabled) login still yields to its working hub twin.
     let swap_logins: Vec<Value> = rows
