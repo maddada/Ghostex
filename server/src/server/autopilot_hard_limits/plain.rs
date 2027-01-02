@@ -902,7 +902,9 @@ fn may_hold_more(request: &Request, commands: &[&Command]) -> bool {
         || (request.text.split_whitespace()).any(|word| word == "case")
         || commands.iter().any(|command| {
             let Some((name, after)) = run(command) else {
-                return true;
+                // A `do` or `then` alone on its line runs nothing itself.
+                return !(command.words.iter())
+                    .all(|word| matches!(word.text.as_str(), "do" | "then" | "else"));
             };
             !matches!(name.as_str(), "git" | "gh")
                 && !DELETES.contains(&name.as_str())
@@ -1212,6 +1214,15 @@ mod tests {
             )
             .named
         );
+        // The same words whether a loop or an `if` is on one line or several.
+        for (text, named) in [
+            ("if true; then\n  rm -rf /w1736/old\nfi", true),
+            ("if true; then rm -rf /w1736/old; fi", true),
+            ("for f in /w1736/*; do\n  rm -rf \"$f\"\ndone", false),
+            ("for f in /w1736/*; do rm -rf \"$f\"; done", false),
+        ] {
+            assert_eq!(held("bash", text).named, named, "{text}");
+        }
         let steps = "npm run build\ngit commit -m 'rm it, git push later'\ngit push origin main";
         assert_eq!(held("bash", steps).marked, [2]);
         assert!(!held("bash", "nice rm -rf \"$A\"; rm -rf /w1736/old").named);
