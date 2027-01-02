@@ -293,6 +293,8 @@ pub fn queue_drop_place(kinds: &[QueueRowKind], from: usize, to: usize) -> usize
 
 /// The row that goes out next: gxserver's `deliverable_head` (server/src/session_chat_queue.rs),
 /// read from what it says of each row. `None` while every one is paused, not sent or held back.
+/// One difference: gxserver also passes over a suggestion while its Undo is offered (`is_held`, at
+/// most a minute), which is not in what it sends, so such a row can be called next until then.
 pub fn next_in_queue(rows: &[crate::document::QueuedPrompt]) -> Option<usize> {
     use crate::composer::queue_press::BEHIND_FAILED_WAIT_LABEL;
     rows.iter().position(|row| {
