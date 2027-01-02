@@ -16,7 +16,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription,
     Window, px,
 };
-use gpui_component::input::{InputEvent, TextareaState};
+use gpui_component::input::{InputEvent, Position, TextareaState};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
@@ -884,6 +884,7 @@ impl ControlPanel {
     ) {
         self.finish_row(true, cx);
         let value = was.as_ref().map(words_of).unwrap_or_default();
+        let last_line = value.split('\n').count().saturating_sub(1) as u32;
         let hint = match (is_rules(list), self.fresh()) {
             (true, _) => "What must it do?",
             (false, true) => "Add a note, or just tell it in the chat",
@@ -909,7 +910,10 @@ impl ControlPanel {
                     _ => {}
                 },
             );
-        input.update(cx, |input, cx| input.focus(window, cx));
+        // With the keyboard, to go on writing behind what is there.
+        input.update(cx, |input, cx| {
+            input.set_cursor_position(Position::new(last_line, u32::MAX), window, cx)
+        });
         self.edit = Some(RowEdit {
             list,
             was,

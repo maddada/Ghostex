@@ -157,13 +157,17 @@ impl GhostexGpuiApp {
         }
         let words = format!("{} ", ghostex_i18n::tr("Change your Control panel:"));
         #[cfg(ghostex_web)]
-        if let Some((_, view)) = self.native_chats.get(session) {
-            let view = view.clone();
-            view.update(cx, |view, cx| view.append_prompt(&words, cx));
-        }
+        self.add_to_native_panel_coordinator_draft(session, &words, cx);
+        // In Flow, in Classic or in its own window; a chat that is still opening gets them once its box is there.
         #[cfg(not(ghostex_web))]
-        if let Some(shell) = self.session_popup_shell_session(session) {
-            self.append_to_session_chat_composer(shell, &words, cx);
+        match self
+            .session_on_show(session)
+            .or_else(|| self.session_popup_shell_session(session))
+        {
+            Some(shell) => self.append_to_session_chat_composer(shell, &words, cx),
+            None => {
+                self.hold_for_chat_composer_of(crate::app::islands::workspace_key(session), &words)
+            }
         }
     }
 }
