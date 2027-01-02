@@ -194,11 +194,12 @@ pub(super) fn resolve_launch(
     if !launch.auto() {
         return Ok((launch, None));
     }
-    let (pick, _) = thread_pick(&launch, view, flags)?;
-    let agent_id = agents::text(&pick, "agentId").to_string();
     let light = parsed.flags.truthy("light");
-    let (row, ()) =
-        free_computers::pick(states.as_deref(), light, |row| fits(row, Some(&agent_id)))?;
+    let (row, ()) = free_computers::pick(states.as_deref(), light, |row| {
+        let there = free_computers::flags_for(row, flags);
+        let (pick, _) = thread_pick(&launch, view, flags, &there)?;
+        fits(row, Some(agents::text(&pick, "agentId")))
+    })?;
     let mut named = parsed.clone();
     named
         .flags
@@ -324,7 +325,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         (None, Some(_)) => remote_project_like(&coordinator_row, &flags)?,
     };
     // `--work`: the shared setup's pick for that kind of work (work_pick.rs).
-    let (pick, why) = thread_pick(&launch, &view, &local_flags)?;
+    let (pick, why) = thread_pick(&launch, &view, &local_flags, &flags)?;
     let agent_id = agents::text(&pick, "agentId").to_string();
     let agent_row =
         agents::require_launchable_agent(&agent_id, parsed.flags.truthy("allowHidden"), &flags)?;
@@ -1634,10 +1635,12 @@ pub(super) fn thread_pick(
     launch: &super::control::Launch,
     view: &Value,
     local_flags: &crate::ghostex_cli::args::Flags,
+    target_flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<(Value, String)> {
     let parsed = &launch.parsed;
     let coordinator = &view["coordinator"];
-    let work_pick = super::work_pick::resolve(parsed, view, local_flags, &launch.pick)?;
+    let work_pick =
+        super::work_pick::resolve(parsed, view, local_flags, target_flags, &launch.pick)?;
     let given = |name: &str| flag_text(&parsed.flags, name);
     let agent_id = given("agent")
         .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))

@@ -468,7 +468,7 @@ pub fn apply_controls(
     Ok(())
 }
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
-    let row = read_metadata(db, &storage(k))?;
+    let row = super::setup::read_part(db, &storage(k))?.unwrap_or_else(|| json!({}));
     let mut config: Config =
         serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
             .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
@@ -489,7 +489,8 @@ pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
             config.mirror_cases();
         }
         // Saved by a Ghostex from before kinds of work.
-        Err(_) => config.take_cases(),
+        Err(_) if row.get(OWN_ROWS).is_none() => config.take_cases(),
+        Err(_) => return Err(bad("Could not read the coordinator’s settings.")),
     }
     Ok(config)
 }
@@ -504,13 +505,14 @@ pub(crate) fn computer_rules(
         return Ok(BTreeMap::new());
     }
     let rules = config(db, k)?.computer_rules;
-    Ok(rules
+    rules
         .into_iter()
-        .filter_map(|(id, row)| {
-            let rule = crate::free_computers::rules::Rule::from_word(&row.rule)?;
-            Some((id, (row.name, rule)))
+        .map(|(id, row)| {
+            let rule = crate::free_computers::rules::Rule::from_word(&row.rule)
+                .ok_or_else(|| bad("Could not read the coordinator’s computer rule."))?;
+            Ok((id, (row.name, rule)))
         })
-        .collect())
+        .collect()
 }
 
 /// Whether finished workers close, for the coordinators whose Control panel says so instead of

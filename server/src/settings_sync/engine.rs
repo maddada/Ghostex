@@ -75,6 +75,13 @@ pub(super) fn with_engine<T>(
     let existed = SyncStore::exists(&db)?;
     let mut loaded = SyncStore::load(&db)?;
     let loaded_text = loaded.saved_text().ok();
+    use super::categories::WORK_KINDS;
+    if let (Some(baseline), Some(work)) = (
+        loaded.value_baselines.get_mut("coordinator"),
+        loaded.work_kinds_baseline.take(),
+    ) {
+        baseline.insert(WORK_KINDS.into(), work);
+    }
     // Forget old values and undo actions together. Leaving a baseline would export a deletion.
     use super::categories::is_permission_setting;
     loaded.entries.retain(|key, _| !is_permission_setting(key));
@@ -103,6 +110,11 @@ pub(super) fn with_engine<T>(
     let result = step(&mut engine)?;
     // Skills make the stored row a few megabytes; a step that changed nothing doesn't rewrite it.
     let told = [engine.what_to_tell(), engine.not_seen_to_tell()];
+    engine.store.work_kinds_baseline = engine
+        .store
+        .value_baselines
+        .get_mut("coordinator")
+        .and_then(|baseline| baseline.remove(WORK_KINDS));
     if engine.store.saved_text().ok() != loaded_text {
         engine.store.save(&db)?;
     }

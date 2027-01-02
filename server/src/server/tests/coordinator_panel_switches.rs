@@ -581,3 +581,37 @@ async fn the_cloud_switch_stays_out_of_config_and_survives_a_save_without_it() {
     panel.call(&user, "save", with).await.expect("save");
     assert_eq!(panel.shown("cloud-subworkers").await, ("on".into(), true));
 }
+
+#[tokio::test]
+async fn a_missing_rule_allows_the_default_but_an_unreadable_panel_stops_a_start() {
+    let panel = Panel::new();
+    let caller = crate::security::Principal::Session {
+        project_id: panel.project.clone(),
+        session_id: panel.coordinator.clone(),
+        role: SessionRole::Coordinator,
+    };
+    let body = json!({"params":{"startCheck":{"ownRule":"always"}}});
+    let check = || crate::free_computers::check_create(&panel.state, &caller, &body);
+    assert_eq!(check(), None);
+    let db = crate::storage::open_gxserver_database(&panel.state.paths).unwrap();
+    let key = format!(
+        "coordinatorControl/v1/{}/{}",
+        panel.project, panel.coordinator
+    );
+    let save = |value: Value| {
+        db.execute(
+            "INSERT OR REPLACE INTO metadata(key, value, updatedAt) VALUES (?1, ?2, '')",
+            rusqlite::params![key, value.to_string()],
+        )
+        .unwrap();
+    };
+    save(
+        json!({"ownRows":{"computerRules":{ (panel.state.metadata.server_id.clone()):{"rule":"never"} }}}),
+    );
+    assert!(check().is_some());
+    save(json!({"ownRows":{"computerRules":false}}));
+    assert_eq!(
+        check().as_deref(),
+        Some(crate::free_computers::RULES_UNAVAILABLE)
+    );
+}

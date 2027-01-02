@@ -181,6 +181,7 @@ pub(super) fn resolve(
     parsed: &ParsedArgs,
     view: &Value,
     flags: &Flags,
+    target_flags: &Flags,
     launch: &Value,
 ) -> CliResult<Option<WorkPick>> {
     let named_agent = flag_text(&parsed.flags, "agent");
@@ -240,7 +241,9 @@ pub(super) fn resolve(
     if models.is_empty() {
         return Ok(None);
     }
-    let room = usage_room::read(view, flags);
+    // Settings and who did the work belong to the coordinator. The available accounts
+    // belong to the computer that will actually run the selected model.
+    let room = usage_room::read(view, target_flags);
     let ordered = if kind["mostLeft"] == true {
         most_left_first(
             &models,
