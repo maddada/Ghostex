@@ -647,6 +647,11 @@ mod tests {
             format!("[See the pictures]({url})"),
             format!("See the buttons here:\n```\n{url}\n```"),
             "Look at the pictures in a Live page first.".to_string(),
+            "See Live page for screenshots.".to_string(),
+            "Screenshots are in a Live page.".to_string(),
+            "Pictures: /visual/0123456789abcdef.".to_string(),
+            format!("{url}/asset/image.png"),
+            format!("{url}?focus=colors"),
         ] {
             let refusal = crate::coordinators::ask_refusal(&ask().title, &detail, &[]).unwrap();
             assert!(refusal.contains("one Live page"));
@@ -678,6 +683,12 @@ mod tests {
                 .unwrap()
                 .message
                 .contains("one Live page"));
+        }
+        for example in [
+            "Should we allow pictures in a Live page?",
+            "Compare /tmp/visual/0123456789abcdef.png with the original.",
+        ] {
+            assert!(crate::coordinators::live_page_pointer_refusal([example]).is_none());
         }
         let standalone = NewItem {
             detail: "The toolbar is at https://example.org/toolbar.".into(),

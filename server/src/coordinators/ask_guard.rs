@@ -33,6 +33,7 @@ const DIRECT_POINTER_PHRASES: &[&str] = &[
     "on the live page",
     "in the live page",
     "see the live page",
+    "see live page",
     "open the live page",
     "check the live page",
     "answer the live page",
@@ -98,11 +99,11 @@ const EXPLICIT_SURFACE_LEADS: &[&[&str]] = &[
     &["check", "the"],
     &["review", "the"],
     &["use", "the"],
-    &["pictures", "in"],
-    &["pictures", "on"],
-    &["screenshots", "in"],
-    &["screenshots", "on"],
-    &["look", "at", "the"],
+    &["look", "at"],
+    &["see", "pictures"],
+    &["see", "screenshots"],
+    &["pictures", "are"],
+    &["screenshots", "are"],
 ];
 
 const ANY_SURFACE_TARGETS: &[&[&str]] = &[
@@ -204,6 +205,7 @@ const EXPLICIT_DIRECT_POINTER_PHRASES: &[&str] = &[
     "on the live page",
     "in the live page",
     "see the live page",
+    "see live page",
     "open the live page",
     "check the live page",
     "answer the live page",
@@ -251,10 +253,12 @@ fn links_live_page(text: &str) -> bool {
         .skip(1)
         .any(|tail| {
             let id_len = tail.bytes().take_while(u8::is_ascii_hexdigit).count();
+            let suffix = &tail.as_bytes()[id_len..];
+            // Ignore file extensions, but allow sentence punctuation after a page link.
             (16..=64).contains(&id_len)
-                && tail
-                    .as_bytes()
-                    .get(id_len)
+                && !matches!(suffix, [b'.', next, ..] if next.is_ascii_alphanumeric())
+                && suffix
+                    .first()
                     .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-'))
         })
 }

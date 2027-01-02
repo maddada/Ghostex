@@ -1129,9 +1129,9 @@ Never ask separately with needs-you add or item ask. If the pictures are already
 add the question there with `ghostex show --replaces <page-id> <page.json>`.
 For a short standalone decision, --answer (repeated) puts each choice on its own button instead of a single
 Done ("Keep jump", "No jump"; "Works", "Something's off"), and --recommended "<label>" stars the
-one you recommend. Keep each label a short choice. The optional --answer-detail
-"<label>=<one or two sentences>" (repeated, up to 200 characters each) puts it behind a small "i" on
-that button, which the user hovers (or taps on the phone) to read. Never type the choices into
+one you recommend. Use --answer-detail "<label>=<short hint>" (repeatable, up to 200 characters)
+only for optional hints behind the small "i" on a button. When the user needs the explanations to
+compare choices, put them and the question on one Live page. Never type the choices into
 --detail, not even as ``` blocks to copy back: --detail says what each choice does and why you
 recommend one. A to-do whose title asks a question
 or a decision (ends with "?", or starts with Decide, Choose, Pick, Should, Which, Do you want,
