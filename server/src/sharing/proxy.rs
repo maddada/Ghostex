@@ -1131,19 +1131,15 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
         let app = crate::server::tests::helpers::test_app_state(paths);
-        let mut html = String::from(
-            "<!doctype html><html><head><meta name=\"ghostex-page\" content=\"v2\">\
-             <title>Shared Live Page</title></head><body>",
-        );
-        for i in 0..300 {
-            html.push_str(&format!(
-                "<section><h2>Section {i}</h2><p>Shared Live page gzip compression check \
-                 payload repeated across sections to exceed the threshold.</p></section>"
-            ));
-        }
-        html.push_str("</body></html>");
-        let id = publish_page(&app, "Shared Live Page", &html, None, None, false).unwrap();
+        // The two WebP covers dominate a small, unprepared page. Measure the same
+        // prepared HTML report as the direct and relayed routes, with both covers intact.
+        let id =
+            crate::server::tests::live_page_compression::publish_compression_report(&app).await;
         let shared = shared_page(&app.paths.root_dir, &id).unwrap();
+        assert_eq!(
+            shared.html.matches("url(data:image/webp;base64,").count(),
+            2
+        );
         let expected_raw = shared.html.as_bytes().to_vec();
 
         let gunzip = |bytes: &[u8]| {
@@ -1190,8 +1186,13 @@ mod tests {
             gz_hdrs.get("content-encoding").map(String::as_str),
             Some("gzip")
         );
-        assert!(gz_body.len() * 3 < raw_body.len());
         assert_eq!(gunzip(&gz_body), expected_raw);
+        assert!(
+            gz_body.len() * 3 < raw_body.len(),
+            "shared report: {} raw bytes, {} gzipped",
+            raw_body.len(),
+            gz_body.len()
+        );
 
         // Warm OnceLock cache hit + q=0 exclusion + Range fallback.
         let (gz2_st, gz2_hdrs, gz2_body) =
