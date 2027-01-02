@@ -91,6 +91,7 @@ pub(crate) mod start;
 mod start_failed;
 mod switch;
 mod tabs;
+mod terminal_computer;
 mod terminal_pane;
 mod terminals;
 mod typed_early;

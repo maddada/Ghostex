@@ -218,23 +218,34 @@ mod tests {
 
         /// The runtime settings a chat stored like this starts with.
         fn starts_with(&self, account: u32, flag: &str) -> Result<Value, String> {
+            self.start_on("codex", "xswap", account, flag, "--yolo --share-history")
+        }
+
+        fn start_on(
+            &self,
+            provider: &str,
+            helper: &str,
+            account: u32,
+            flag: &str,
+            args: &str,
+        ) -> Result<Value, String> {
             let db = self.db();
             let repository = DomainRepository::new(&db, "server");
             let folder = tempfile::tempdir_in(&self.home).unwrap().keep();
             let project = repository
                 .create_project(json!({ "name": "P", "path": folder }).as_object().unwrap())
                 .unwrap();
-            let command = format!("xswap run '{account}' {flag} -- --yolo --share-history");
+            let command = format!("{helper} run '{account}' {flag} -- {args}");
             let session = repository
                 .create_session(
                     json!({
-                        "agentId": "codex", "kind": "agent", "projectId": project["projectId"],
+                        "agentId": provider, "kind": "agent", "projectId": project["projectId"],
                         "title": "Plan",
                         "runtimeSettings": {
-                            "agentName": "codex", "accountProvider": "codex",
-                            "accountId": format!("codex-{account}"), "accountName": "Home",
+                            "agentName": provider, "accountProvider": provider,
+                            "accountId": format!("{provider}-{account}"), "accountName": "Home",
                             "accountSlot": account.to_string(), "agentSessionId": CHAT,
-                            "accountBaseCommand": "codex --yolo --share-history",
+                            "accountBaseCommand": format!("{provider} {args}"),
                             "agentCommand": command, "accountCommand": command,
                         },
                         "launchSettings": { "agentResumePlan": { "command": command } },
@@ -354,6 +365,37 @@ mod tests {
         // One that fits is left as it is, its plan included.
         let started = computer.starts_with(2, WORK).unwrap();
         assert!(started["launchSettings"].get("agentResumePlan").is_some());
+    }
+
+    #[test]
+    fn an_older_private_claude_command_is_rewritten_before_launch() {
+        let computer = Computer::new();
+        let root = crate::accounts::claude_resets::swap_root(&computer.home);
+        fs::create_dir_all(&root).unwrap();
+        let list = json!({"accounts":{"2":{"email":"work@example.test","organizationUuid":"org"}}});
+        fs::write(root.join("sequence.json"), list.to_string()).unwrap();
+        let bin = computer.home.join(".local/bin");
+        fs::copy(bin.join("xswap"), bin.join("cswap")).unwrap();
+        let db = computer.db();
+        let mut registry = store::read(&db).unwrap();
+        registry.accounts.push(serde_json::from_value(json!({
+            "id":"claude-2","provider":"claude","selector":"2","identity":"work@example.test:org",
+            "name":"Work","color":"neutral","eligible":true,"sharedHistory":true
+        })).unwrap());
+        store::write(&db, &registry).unwrap();
+        apart::save(&db, "claude-2", true).unwrap();
+        drop(db);
+
+        let started = computer
+            .start_on("claude", "cswap", 2, WORK, "--model opus")
+            .unwrap();
+        let (account, command) = account_and_command(&started);
+        assert_eq!(account, "claude-2");
+        assert!(
+            command.ends_with("run '2' --no-share-history --require-session -- --model opus"),
+            "{command}"
+        );
+        assert!(started["launchSettings"].get("agentResumePlan").is_none());
     }
 
     #[test]

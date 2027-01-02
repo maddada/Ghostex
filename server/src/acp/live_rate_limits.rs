@@ -331,6 +331,7 @@ mod tests {
         .unwrap();
         let profile = AcpLaunchProfile {
             account_wrapper: Some(AcpAccountWrapper {
+                require_session: false,
                 bin: "cswap".into(),
                 slot: "5".into(),
             }),

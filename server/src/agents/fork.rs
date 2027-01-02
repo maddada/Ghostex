@@ -306,6 +306,8 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
             Some(crate::acp::spec::AcpAccountWrapper {
                 bin,
                 slot: slot.to_string(),
+                require_session: fam == "claude"
+                    && plan.get("acpRequireSession").and_then(Value::as_bool) == Some(true),
             })
         });
     let hub_id = plan
@@ -746,6 +748,13 @@ pub(crate) fn build_agent_fork_plan(
             plan.insert("acpApprovalLevel".to_string(), json!(level.as_str()));
         }
         insert_optional_string(&mut plan, "acpForkReference", acp_fork_reference);
+        if profile
+            .account_wrapper
+            .as_ref()
+            .is_some_and(|w| w.require_session)
+        {
+            plan.insert("acpRequireSession".into(), json!(true));
+        }
         insert_optional_string(
             &mut plan,
             "acpAccountSlot",

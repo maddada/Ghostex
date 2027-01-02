@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+#[cfg(not(ghostex_web))]
+use ghostex_gx_core::flow_lanes::{FlowChatMove, FlowEdit, FlowNames, flow_chat_ref};
 use ghostex_gx_core::flow_lanes::{FlowDocument, FlowEditContext};
 use ghostex_gx_core::{
     ProjectKey, RowWork, SessionKey, SessionPlace, SessionPlaceLands, SidebarUndoStep,
@@ -231,6 +233,64 @@ impl GhostexGpuiApp {
             steps,
         };
         self.gx_store_send_chat_place(change, Some(notice), cx);
+    }
+
+    /// `row` stands for a terminal that belongs in the strip `lane`, whose project its computer
+    /// doesn't have.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn gx_store_row_goes_in_lane(&mut self, row: &SessionKey, lane: String) {
+        self.gx_store.flow_lanes.put.insert(row.clone(), lane);
+    }
+
+    /// That row is the session `real` now: it is shown in the strip, and under its project in
+    /// Classic's list, on every computer. Without a notice, since the user picked only a computer.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn gx_store_row_in_lane_was_made(
+        &mut self,
+        row: &SessionKey,
+        real: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(lane) = self.gx_store.flow_lanes.put.remove(row) else {
+            return;
+        };
+        self.gx_store
+            .flow_lanes
+            .put
+            .insert(real.clone(), lane.clone());
+        let loaded = self.gx_store.core.presentation().loaded(&real.machine);
+        let server = loaded.map(|loaded| loaded.server_id.clone());
+        let (Some(server), Some(places)) = (server, self.gx_store.chat_places.saved.clone()) else {
+            return;
+        };
+        let chat = flow_chat_ref(&server, &real.project_id, &real.session_id);
+        let mut names = FlowNames::from([(
+            chat.clone(),
+            ghostex_gx_core::DEFAULT_TERMINAL_SESSION_TITLE.to_string(),
+        )]);
+        let list = self.gx_store_flow_list();
+        if let Some(strip) = list.as_ref().and_then(|list| list.lane(&lane)) {
+            names.insert(lane.clone(), strip.name.clone());
+        }
+        let edits = vec![FlowEdit::PutChats {
+            lane: Some(lane),
+            chats: vec![FlowChatMove {
+                chat,
+                home: Some(super::flow_lanes::NO_PROJECT_STRIP.to_string()),
+            }],
+        }];
+        let context = FlowEditContext {
+            token: "shown",
+            ..FlowEditContext::default()
+        };
+        match places.apply(&edits, &names, &context) {
+            Ok(applied) => self.gx_store_set_chat_places(Some(applied.document), cx),
+            Err(reason) => {
+                log::warn!("a terminal could not be shown in its strip: {reason}");
+                return;
+            }
+        }
+        self.gx_store_send_chat_place(json!({ "edits": edits, "names": names }), None, cx);
     }
 
     /// What the notice says. gxserver's words are Ghostex Flow's, and there are no lanes here.
