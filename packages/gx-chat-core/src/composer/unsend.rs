@@ -70,7 +70,7 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::composer::attaching::{AttachingHold, AttachmentSlot};
-use crate::composer::delivery::KeptUnsent;
+use crate::composer::delivery::{KeptUnsent, Uncertain};
 use crate::composer::queue::DraftVersion;
 use crate::composer::queue_take_back::{QueueTakeBack, QueueTakeBackStage};
 use crate::composer::send::SendPhase;
@@ -217,6 +217,9 @@ struct Cancel {
 struct Kept {
     id: String,
     text: String,
+    /// A reader can type the literal placeholder too. Only older records lack this flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_masked: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     version: Option<DraftVersion>,
     /// Its bubble in `state.pending.sends`. One that was leaving when the app closed is kept with
@@ -1475,6 +1478,14 @@ fn settle_rpc(
                 &left.text,
                 left.echo.is_none(),
                 left.paused,
+                if left
+                    .text_masked
+                    .unwrap_or_else(|| left.text.contains(crate::composer::secret_like::MASK))
+                {
+                    Uncertain::Masked
+                } else {
+                    Uncertain::Whole
+                },
             );
             return Vec::new();
         }
@@ -1642,9 +1653,11 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                     .copy_until_ms
                     .map(|until| (ticket.copy_name.clone(), until))
             });
+            let text = masked(submission.typed_text());
             Some(Kept {
                 id: id.clone(),
-                text: masked(submission.typed_text()),
+                text_masked: Some(text != submission.typed_text()),
+                text,
                 version: submission.version.clone(),
                 echo: submission.pending_id.clone(),
                 paused: crate::composer::queue_early::paused(state, Some(id)),
@@ -1668,6 +1681,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                 .send_request_id
                 .clone()
                 .unwrap_or_else(|| unsent.echo.id.clone()),
+            text_masked: Some(!whole || unsent.uncertain == Some(Uncertain::Masked)),
             text,
             version: None,
             echo: None,
@@ -1678,21 +1692,26 @@ fn kept(state: &ChatState) -> Vec<Kept> {
             moved: None,
         }
     });
-    let waiting = composer.unsend.waiting.iter().map(|waiting| Kept {
-        id: waiting.id.clone(),
-        text: masked(text_of(&waiting.action)),
-        version: version_of(&waiting.action),
-        echo: waiting.pending_id.clone(),
-        // Only a real server deadline matters here. A moving hover deadline would write
-        // storage every second. A nonzero value also marks an unsent wait on an older server.
-        paused: crate::composer::queue_early::paused(state, Some(&waiting.id)),
-        until_ms: match waiting.copy {
-            Copy::Kept { until_ms, .. } => until_ms,
-            Copy::Owed | Copy::None => 1,
-        },
-        copy: matches!(waiting.copy, Copy::Kept { .. }).then(|| copy_name(waiting)),
-        unsent: None,
-        moved: None,
+    let waiting = composer.unsend.waiting.iter().map(|waiting| {
+        let typed = text_of(&waiting.action);
+        let text = masked(typed);
+        Kept {
+            id: waiting.id.clone(),
+            text_masked: Some(text != typed),
+            text,
+            version: version_of(&waiting.action),
+            echo: waiting.pending_id.clone(),
+            // Only a real server deadline matters here. A moving hover deadline would write
+            // storage every second. A nonzero value also marks an unsent wait on an older server.
+            paused: crate::composer::queue_early::paused(state, Some(&waiting.id)),
+            until_ms: match waiting.copy {
+                Copy::Kept { until_ms, .. } => until_ms,
+                Copy::Owed | Copy::None => 1,
+            },
+            copy: matches!(waiting.copy, Copy::Kept { .. }).then(|| copy_name(waiting)),
+            unsent: None,
+            moved: None,
+        }
     });
     composer
         .unsend
@@ -1776,6 +1795,7 @@ pub fn hand_over(
             Some(Kept {
                 id: echo.id.clone(),
                 text: echo.text.clone(),
+                text_masked: Some(false),
                 version: None,
                 echo: None,
                 until_ms: 0,

@@ -1244,7 +1244,11 @@ mod held_countdown {
     #[test]
     fn an_interrupted_delivery_never_looks_like_a_safe_unsend_even_after_reopening() {
         let mut host = Host::new();
-        host.type_in("a");
+        // This placeholder was typed literally. It must not disable Retry on reopening.
+        host.act(
+            json!({"type":"send", "text":"Explain [key removed]", "sendRequestId":"a",
+            "unsendMs":5000, "draftVersion":{"draftId":"d","revision":1}}),
+        );
         host.hold(0);
         host.unreachable = true;
         let id = host.counting()[0]["id"].clone();

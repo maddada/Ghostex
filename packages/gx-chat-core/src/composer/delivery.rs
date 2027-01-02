@@ -339,17 +339,13 @@ pub(super) fn keep_uncertain(
     text: &str,
     queued: bool,
     paused: bool,
+    status: Uncertain,
 ) {
     let id = crate::session::sends::begin_send(state, context, text, &[]);
     let Some(at) = state.pending.sends.iter().position(|entry| entry.id == id) else {
         return;
     };
     let echo = state.pending.sends.remove(at);
-    let status = if text.contains(crate::composer::secret_like::MASK) {
-        Uncertain::Masked
-    } else {
-        Uncertain::Whole
-    };
     push_failed_unsent_row(
         state,
         UnsentSend {

@@ -145,6 +145,7 @@ pub(super) fn settle(
             super::text_of(&waiting.action),
             waiting.pending_id.is_none(),
             paused,
+            crate::composer::delivery::Uncertain::Whole,
         );
         state.core.request_render();
         return Some(effects);
