@@ -65,6 +65,12 @@ impl Computer {
         }
     }
 
+    fn is_call(&self, id: &str) -> bool {
+        let row = self.rows.iter().find(|row| row["id"] == id);
+        row.unwrap_or_else(|| panic!("the computer has no {id}"))["blocks"][0]["type"]
+            == "tool-call"
+    }
+
     /// A turn without its work, as a snapshot and a page by turns bring it.
     fn folded(rows: &[Value], before: u64) -> Vec<Value> {
         let mut turn = vec![rows[0].clone()];
@@ -281,13 +287,19 @@ impl Phone {
             .collect()
     }
 
-    /// What stands in the list, top to bottom: rows, and a finished turn's line with its reply under it.
-    fn drawn(&self) -> Vec<String> {
+    /// What stands in the list, top to bottom: rows with words, a line for the calls between them, and a
+    /// finished turn's line with its reply under it.
+    fn drawn(&self, computer: &Computer) -> Vec<String> {
         let mut drawn = Vec::new();
         for item in self.core.state().transcript_view.items.iter() {
             match item {
                 TranscriptItem::Message { message } => {
-                    drawn.push(format!("row {}", message["id"].as_str().unwrap()));
+                    let id = message["id"].as_str().unwrap();
+                    drawn.push(if computer.is_call(id) {
+                        "calls".to_string()
+                    } else {
+                        format!("row {id}")
+                    });
                 }
                 TranscriptItem::CompletedWork { final_message, .. } => {
                     drawn.push("a finished turn's line".to_string());
@@ -319,6 +331,10 @@ impl Phone {
 
     /// Everything the app draws, and what `change` changes of it.
     fn changes(&mut self, change: impl FnOnce(&mut Self)) -> Vec<&'static str> {
+        // The upper rows are worked in right after the others, whatever comes next.
+        while self.core.state().transcript_view.has_pending_backfill() {
+            self.event(Event::Tick);
+        }
         let drawn = self.core.frame(0).revision;
         let document = |phone: &Self| serde_json::to_value(phone.core.document()).unwrap();
         let before = document(self);
@@ -345,6 +361,15 @@ impl Phone {
             .map(|row| row["id"].as_str().unwrap().to_string())
             .collect()
     }
+}
+
+/// How many rows of the chat a saved copy stands for: a folded turn stands for the ones it holds back.
+fn reach(saved: &Option<String>) -> u64 {
+    let saved: Value = serde_json::from_str(saved.as_deref().expect("a saved copy")).unwrap();
+    let rows = saved["snapshot"]["messages"].as_array().expect("its rows");
+    rows.iter()
+        .map(|row| 1 + row["deferredWork"]["messageCount"].as_u64().unwrap_or(0))
+        .sum()
 }
 
 /// The same chat as an app without the switch has it.
@@ -457,13 +482,13 @@ fn nothing_drawn_moves_while_older_rows_come() {
             let mut phone = short();
             phone.answer(&computer);
             phone.act(json!({"type": "loadOlder"}));
-            let mut shown = phone.drawn();
+            let mut shown = phone.drawn(&computer);
             assert!(!shown.is_empty(), "{turns:?}");
             let line = phone.core.state().transcript_view.worked_line.is_some();
             assert_eq!(line, !working, "{turns:?}");
             while !phone.asked.is_empty() {
                 let page = phone.answer(&computer);
-                let now = phone.drawn();
+                let now = phone.drawn(&computer);
                 assert!(
                     now.ends_with(&shown),
                     "{turns:?}, working {working}, {page}: {shown:#?} became {now:#?}"
@@ -482,18 +507,15 @@ fn the_end_of_a_long_turn_is_drawn_as_the_whole_turn_will_be() {
     let mut computer = Computer::new(&[10, 20, 100]);
     let mut phone = short();
     phone.answer(&computer);
-    assert_eq!(phone.drawn(), ["a finished turn's line", "reply t2-100"]);
-    // While the agent works its steps are rows, as ever.
+    assert_eq!(
+        phone.drawn(&computer),
+        ["a finished turn's line", "reply t2-100"]
+    );
+    // While the agent works nothing is folded into a finished turn.
     computer.working = true;
     let mut phone = short();
     phone.answer(&computer);
-    let drawn = phone.drawn();
-    assert!(
-        drawn.iter().all(|piece| piece.starts_with("row ")),
-        "{drawn:?}"
-    );
-    assert_eq!(drawn.last().unwrap(), "row t2-100");
-    assert!(!drawn.contains(&"row turn-start".to_string()));
+    assert_eq!(phone.drawn(&computer), ["calls", "row t2-100"]);
 }
 
 #[test]
@@ -536,7 +558,7 @@ fn a_saved_copy_stays_above_the_last_rows_and_is_confirmed() {
     phone.answer_all(&computer);
     assert!(!phone.owed());
     phone.wait(60_000.0);
-    assert!(phone.saved_rows().len() >= there.len());
+    assert!(reach(&phone.saved) >= reach(&before.saved));
 }
 
 #[test]
@@ -569,7 +591,7 @@ fn the_saved_copy_never_gets_shorter_by_opening_a_chat() {
         .saved_rows()
         .iter()
         .any(|id| id.starts_with("later-t0")));
-    assert!(phone.saved_rows().len() > FIRST);
+    assert!(reach(&phone.saved) >= reach(&before.saved));
 }
 
 #[test]
@@ -759,8 +781,12 @@ fn a_search_looks_through_the_whole_window() {
 fn a_message_from_before_is_found_above_the_last_rows() {
     let mut computer = Computer::new(&[10, 20, 30]);
     let mut before = at_once(&computer);
-    before.act(json!({"type": "submit", "text": "And one more thing", "mode": "send"}));
-    before.wait(60_000.0);
+    before.act(
+        json!({"type": "send", "text": "And one more thing", "sendRequestId": "send-1",
+        "draftVersion": {"draftId": "draft-1", "revision": 1}}),
+    );
+    // Long enough for the copy, and not so long that it counts as never recorded.
+    before.wait(5_000.0);
     let saved = before.saved.clone().unwrap();
     assert!(
         saved.contains("And one more thing"),
@@ -836,16 +862,22 @@ fn the_whole_window_that_comes_meanwhile_moves_nothing_below() {
                 .position(|(id, _)| !id.contains('-'))
                 .unwrap_or(0);
             computer.epoch += 1;
-            phone.snapshot(&computer, 300);
+            let mut without = Phone::open(None, None);
+            for phone in [&mut phone, &mut without] {
+                phone.snapshot(&computer, 300);
+            }
             assert!(!phone.owed(), "{turns:?}");
             let now = phone.window();
+            assert_eq!(now, without.window(), "{turns:?} {up} {pages}");
             let below = &shown[first..];
             let at = now.iter().position(|row| *row == below[0]);
             let at = at.unwrap_or_else(|| panic!("{turns:?}: {:?} is gone", below[0]));
             assert_eq!(&now[at..], below, "{turns:?} {up} {pages}");
-            // Nothing that was on its way for the short window is mixed in.
+            // Nothing that was on its way for the short window is mixed in: only what that app gets too, the
+            // start of the turn its window begins in.
             phone.answer_all(&computer);
-            assert_eq!(phone.window(), now, "{turns:?} {up} {pages}");
+            without.answer_all(&computer);
+            assert_eq!(phone.window(), without.window(), "{turns:?} {up} {pages}");
         }
     }
 }
