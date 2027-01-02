@@ -108,7 +108,7 @@ impl AccountUsagePanel {
                 .iter()
                 .find(|w| w["id"] == "spend")
                 .and_then(|w| w["usedPercent"].as_f64())
-                .map(|n| format!("{}% used", n.round()))
+                .map(used_label)
                 .unwrap_or_else(|| "Not reported".into());
             card = card.child(row("Extra usage").child(label(
                 extra,
@@ -236,12 +236,7 @@ impl AccountUsagePanel {
                         .text_size(px(13.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(p.ink)
-                        .child(if text(&self.account, "provider") != "claude" {
-                            format!("{}%", percent.round())
-                        } else {
-                            let used = percent.round();
-                            format!("{used}% used · {}% left", (100.0 - used).max(0.0))
-                        }),
+                        .child(used_label(percent)),
                 )
                 .when(!reset.is_empty(), |this| {
                     this.child(div().ml(px(4.0)).child(format!("\u{b7} {reset}")))
@@ -325,6 +320,15 @@ impl AccountUsagePanel {
             })
             .into_any_element()
     }
+}
+
+/// CDXC:AgentProviders 2027-01-02 DECISION:
+/// User: Everywhere in Ghostex, show only how much of a limit is used. Leave out the percentage remaining.
+fn used_label(percent: f64) -> String {
+    ghostex_i18n::tr_args(
+        "{percent}% used",
+        &[("percent", &percent.round().to_string())],
+    )
 }
 
 /// The hairline between the limits and the rows under them.
