@@ -12,9 +12,11 @@ use ghostex_gx_protocol::StartupDelivery;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::composer::submission::SubmissionMode;
+use crate::composer::unsend::unanswered;
 use crate::effect::Effect;
 use crate::event::Event;
-use crate::state::{ChatContext, ChatState, PendingSend};
+use crate::state::{ChatContext, ChatState, FailedSend, PendingSend, UnsentSend};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
 /// The id every held message carries, so the queue's Remove reaches [`cancel`] instead.
@@ -22,6 +24,7 @@ pub const HELD_PREFIX: &str = "held-";
 const TIMER_HELD_POLL: &str = "a:computer-held-poll";
 const TIMER_CHECK: &str = "a:computer-check";
 const TIMER_RETRY: &str = "a:computer-retry";
+const TIMER_SEND_WAIT: &str = "a:computer-send-wait";
 /// How long Retry shows that it is trying: a failed connect is known after about 8 s.
 const RETRY_SHOWN_MS: f64 = 10_000.0;
 /// How often the held messages are read again while any wait, so one that went out disappears.
@@ -29,6 +32,11 @@ const HELD_POLL_MS: f64 = 5_000.0;
 /// A message that got no answer this long has the computer checked (Q1838 "check fast"): the link
 /// to a computer that was switched off still looks up for 45 to 60 s.
 const CHECK_AFTER_MS: f64 = 10_000.0;
+/// A wait that is over by this much ended while the app was asleep: its timer fires on time.
+const SLEPT_MS: f64 = 5_000.0;
+
+/// How many ids of cancelled holds are remembered: answers are late by seconds, not by messages.
+const TAKEN_OFF_KEPT: usize = 20;
 
 /// What the host knows about the computer the session runs on ([`Event::ComputerChanged`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -57,10 +65,18 @@ pub struct SessionComputer {
     /// The app's own id for it, which this computer's gxserver also knows it by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
-    /// When the host's last check of the computer ([`Effect::HostAction`] `checkComputer`) got an
-    /// answer: a slow agent, not a computer that is off.
+    /// When the computer last gave the host a sign: it answered a check ([`Effect::HostAction`]
+    /// `checkComputer`), so the agent is slow and the computer not off, or its connection was made
+    /// or checked anew.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answered_at_ms: Option<f64>,
+    /// How long a message keeps going to the computer itself, under its one id, before it is held,
+    /// milliseconds. The phone tells it: its connection is gone for a moment on every change of
+    /// network, and often no other computer of its own could hold the message, which was then given
+    /// up although the new connection was already there. Hosts that hold on their own gxserver
+    /// leave it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_wait_ms: Option<f64>,
 }
 
 /// One message this computer holds for the session's computer.
@@ -72,6 +88,47 @@ pub struct HeldMessage {
     pub held_at_ms: i64,
     /// Its delivery is running now.
     pub sending: bool,
+    pub send_request_id: Option<String>,
+}
+
+/// A `holdSessionChatSend` call in flight.
+#[derive(Clone, Debug, PartialEq)]
+struct Hold {
+    request: u64,
+    /// The local id of the row it draws.
+    local_id: String,
+    /// The message, for the row it becomes when nothing can hold it.
+    unsent: UnsentSend,
+    /// It went to the computer itself already, past what is held.
+    past_held: bool,
+}
+
+/// How many times the list of held messages has to come without a message before it counts as not
+/// held: the first ones may have been read before its hold arrived.
+const LISTS_UNTIL_SURE: u8 = 4;
+/// The last of them comes this much later: a hold that left over a connection that was given up
+/// can still be on its way for that long.
+const LAST_LIST_MS: f64 = 120_000.0;
+
+/// A message that is being taken off hold.
+#[derive(Clone, Debug, PartialEq)]
+struct Cancel {
+    request: u64,
+    held_id: String,
+    send_request_id: Option<String>,
+    /// It came back unsent, and these words of it go back to the chat box.
+    returned: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct UnsureHold {
+    /// The message's `sendRequestId`.
+    id: String,
+    lists: u8,
+    /// Lists before that don't count.
+    look_at_ms: f64,
+    /// The reader took the message back (Edit, Remove, Cancel): it comes off hold when it shows.
+    revoked: bool,
 }
 
 /// The computer's part of the chat state.
@@ -83,13 +140,22 @@ pub struct ComputerState {
     pub checking_since_ms: Option<f64>,
     /// Retry was pressed and nothing has come of it yet.
     pub retrying: bool,
-    /// `holdSessionChatSend` calls in flight: the request and the local id of the row it draws.
-    holds: Vec<(u64, String)>,
+    /// Since when the computer is known to be offline; `None` while it is not, and when it was
+    /// before this chat opened and nobody knows since when.
+    offline_since_ms: Option<f64>,
+    holds: Vec<Hold>,
     list_request: Option<u64>,
     /// `cancelHeldSessionChatSend` calls in flight, and whether the text goes back to the box.
-    cancels: Vec<(u64, bool)>,
+    cancels: Vec<Cancel>,
+    /// Messages whose hold got no answer, so another computer may hold them all the same.
+    unsure_holds: Vec<UnsureHold>,
     /// Returned messages already put back in the box, so a second read does not do it twice.
     returned_seen: Vec<String>,
+    /// The held ids a cancel took off, the last [`TAKEN_OFF_KEPT`]. The other computer never uses
+    /// one again, so an answer that still names one is older than the cancel.
+    taken_off: Vec<String>,
+    /// The computer gave a sign while the head message's call was out ([`is_there`]).
+    there_while_out: bool,
     local_counter: u64,
 }
 
@@ -115,10 +181,123 @@ pub fn holds_sends(state: &ChatState) -> bool {
     remote(state).is_some_and(|computer| computer.offline)
 }
 
+/// Whether the session's computer can be asked something.
+pub(crate) fn reachable(state: &ChatState) -> bool {
+    remote(state).is_some_and(|computer| !computer.offline)
+}
+
+/// Whether messages sent earlier are still held for the computer.
+pub(crate) fn holds_earlier(state: &ChatState) -> bool {
+    remote(state).is_some() && !state.session.computer.held.is_empty()
+}
+
 /// Whether a refused send should be held: the session is on another computer and the call never
 /// reached it.
 pub fn holds_refusal(state: &ChatState, code: Option<&str>) -> bool {
     remote(state).is_some() && matches!(code, None | Some("unreachable" | "computerUnreachable"))
+}
+
+/// Whether the head message still goes to the computer itself instead of being held: the host gives
+/// it time ([`SessionComputer::send_wait_ms`]) and that is not over. It counts from the message's
+/// first call, and from the moment the computer went offline when that was later or when no call
+/// has left yet: a computer away for longer gets none.
+pub(crate) fn may_try(state: &ChatState, context: &ChatContext) -> bool {
+    let Some(wait) = remote(state).and_then(|computer| computer.send_wait_ms) else {
+        return false;
+    };
+    let owed_since = state
+        .composer
+        .submitting
+        .as_ref()
+        .and_then(|submission| submission.unanswered_since)
+        .map(|since| since as f64);
+    let away_since = state.session.computer.offline_since_ms;
+    match (owed_since, away_since) {
+        (Some(owed), away) => {
+            let waited = context.now_ms - away.map_or(owed, |away| owed.max(away));
+            waited < wait || waited > wait + SLEPT_MS
+        }
+        (None, Some(since)) => context.now_ms - since < wait,
+        (None, None) => !holds_sends(state),
+    }
+}
+
+/// The phone's clock goes on while the app is in the background, where nothing connects. The time
+/// of a waiting message counts from the moment the chat is on screen again.
+fn count_anew(state: &mut ChatState, context: &ChatContext, shown: bool) {
+    let Some(wait) = remote(state).and_then(|computer| computer.send_wait_ms) else {
+        return;
+    };
+    let away = state.session.computer.offline_since_ms.unwrap_or(0.0);
+    let Some(submission) = state.composer.submitting.as_mut() else {
+        return;
+    };
+    let Some(owed) = submission.unanswered_since else {
+        return;
+    };
+    let waited = context.now_ms - away.max(owed as f64);
+    if shown || waited > wait + SLEPT_MS {
+        submission.unanswered_since = Some(context.now_millis());
+        state.core.timers.arm(TIMER_SEND_WAIT, context.now_ms, wait);
+    }
+}
+
+/// Retry: the computer gets its whole time once more. `None` on a host that holds at once.
+pub(crate) fn count_from_now(state: &mut ChatState, context: &ChatContext) -> Option<i64> {
+    let wait = remote(state).and_then(|computer| computer.send_wait_ms)?;
+    state.core.timers.arm(TIMER_SEND_WAIT, context.now_ms, wait);
+    Some(context.now_millis())
+}
+
+/// Retry on a message whose computer is away: the host connects to it.
+pub(crate) fn reconnect(state: &ChatState) -> Option<Effect> {
+    holds_sends(state).then(|| Effect::HostAction {
+        action: "reconnectComputer".to_string(),
+        params: Box::new(json!({})),
+    })
+}
+
+/// The message taken back may still wait on the host for a connection: it must not go out on it.
+/// Only a host that waits is told ([`SessionComputer::send_wait_ms`]).
+pub(crate) fn give_up_send(state: &ChatState) -> Option<Effect> {
+    remote(state).filter(|computer| computer.send_wait_ms.is_some())?;
+    let submission = state.composer.submitting.as_ref()?;
+    submission.request?;
+    Some(Effect::HostAction {
+        action: "giveUpSend".to_string(),
+        params: Box::new(json!({
+            "sendRequestId": submission.send_request_id,
+            "draftVersion": submission.version,
+        })),
+    })
+}
+
+/// The head message's call left: from now the computer owes it an answer.
+pub(crate) fn call_left(state: &mut ChatState, context: &ChatContext) {
+    let Some(wait) = remote(state).and_then(|computer| computer.send_wait_ms) else {
+        return;
+    };
+    let Some(submission) = state.composer.submitting.as_mut() else {
+        return;
+    };
+    if submission.unanswered_since.is_none() {
+        submission.unanswered_since = Some(context.now_millis());
+        state.core.timers.arm(TIMER_SEND_WAIT, context.now_ms, wait);
+    }
+}
+
+/// What a message says while it waits for the connection to its computer.
+pub(crate) fn waiting_words(state: &ChatState, code: Option<&str>) -> Option<String> {
+    remote(state)
+        .filter(|computer| {
+            computer.send_wait_ms.is_some() && matches!(code, None | Some("unreachable"))
+        })
+        .map(|_| {
+            format!(
+                "Connecting to {}. This sends when it’s connected.",
+                name(state)
+            )
+        })
 }
 
 /// What a call nobody answered says for a session on another computer, in place of the words for
@@ -262,41 +441,136 @@ fn changed_rows(state: &mut ChatState) {
 }
 
 /// Holds one message: drawn at once, and handed to this computer's gxserver.
-pub fn hold(
+pub(crate) fn hold(
     state: &mut ChatState,
     context: &ChatContext,
-    text: &str,
-    image_paths: &[String],
-    send_request_id: Option<&str>,
+    unsent: UnsentSend,
+    past_held: bool,
 ) -> Vec<Effect> {
     let computer = &mut state.session.computer;
+    // Taken back once under this id and sent again: from here on it is wanted.
+    let mut unsure = computer.unsure_holds.iter_mut();
+    if let Some(note) = unsure.find(|note| Some(&note.id) == unsent.send_request_id.as_ref()) {
+        note.revoked = false;
+    }
     computer.local_counter += 1;
     let local_id = format!("{HELD_PREFIX}local-{}", computer.local_counter);
     computer.held.push(HeldMessage {
         id: local_id.clone(),
-        text: text.to_string(),
-        image_paths: image_paths.to_vec(),
+        text: unsent.text.clone(),
+        image_paths: unsent.image_paths.clone(),
         held_at_ms: context.now_millis(),
         sending: false,
+        send_request_id: unsent.send_request_id.clone(),
     });
     computer.checking_since_ms = None;
     state.core.timers.cancel(TIMER_CHECK);
     let request_id = state.core.allocate_request_id();
-    state.session.computer.holds.push((request_id, local_id));
     let mut params = computer_params(state);
-    params["text"] = json!(text);
-    if !image_paths.is_empty() {
-        params["imagePaths"] = json!(image_paths);
+    params["text"] = json!(unsent.text);
+    if !unsent.image_paths.is_empty() {
+        params["imagePaths"] = json!(unsent.image_paths);
     }
-    if let Some(id) = send_request_id {
+    if let Some(id) = &unsent.send_request_id {
         params["sendRequestId"] = json!(id);
     }
+    state.session.computer.holds.push(Hold {
+        request: request_id,
+        local_id,
+        unsent,
+        past_held,
+    });
     changed_rows(state);
     vec![Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::HoldSessionChatSend,
         params: Box::new(params),
     }]
+}
+
+/// The messages that wait for an answer whether another computer holds them, for this device's
+/// record (`composer/unsend.rs`): until then nothing else has them.
+pub(crate) fn holding(state: &ChatState) -> impl Iterator<Item = &UnsentSend> {
+    let computer = &state.session.computer;
+    computer
+        .holds
+        .iter()
+        .filter(move |hold| computer.held.iter().any(|held| held.id == hold.local_id))
+        .map(|hold| &hold.unsent)
+}
+
+/// The computer itself has the message after all: nothing needs to hold it for it any more.
+pub(crate) fn arrived(state: &mut ChatState, send_request_id: &str) -> Vec<Effect> {
+    unwanted(state, Some(send_request_id));
+    let held = &mut state.session.computer.held;
+    let Some(at) = held
+        .iter()
+        .position(|held| held.send_request_id.as_deref() == Some(send_request_id))
+    else {
+        return Vec::new();
+    };
+    let held = held.remove(at);
+    changed_rows(state);
+    // A hold still on its way is cancelled once it answers (`settle_call`).
+    if held.id.starts_with(&format!("{HELD_PREFIX}local-")) {
+        return Vec::new();
+    }
+    vec![cancel_call(state, held.id, held.send_request_id, None)]
+}
+
+/// The hold of a message got no answer, so the computer that was asked may have it: its list is
+/// read until it says so.
+fn doubt_hold(state: &mut ChatState, context: &ChatContext, id: Option<&str>, revoked: bool) {
+    let Some(id) = id else {
+        return;
+    };
+    let unsure = &mut state.session.computer.unsure_holds;
+    unsure.retain(|hold| hold.id != id);
+    unsure.push(UnsureHold {
+        id: id.to_string(),
+        lists: LISTS_UNTIL_SURE,
+        look_at_ms: context.now_ms,
+        revoked,
+    });
+    arm_poll(state, context);
+}
+
+/// If another computer may hold the message, that copy comes off hold when the list shows it.
+/// Whether one may.
+pub(crate) fn unwanted(state: &mut ChatState, id: Option<&str>) -> bool {
+    let unsure = &mut state.session.computer.unsure_holds;
+    let hold = unsure.iter_mut().find(|hold| Some(hold.id.as_str()) == id);
+    hold.map(|hold| hold.revoked = true).is_some()
+}
+
+/// The reader took the message back: a copy on hold would go out hours later.
+pub(crate) fn revoke_hold(state: &mut ChatState, id: Option<&str>) -> Vec<Effect> {
+    if unwanted(state, id) {
+        read_held(state)
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether this chat is sending a message under this id, or having it held.
+fn on_its_way(state: &ChatState, id: &str) -> bool {
+    let composer = &state.composer;
+    let sends = composer.submitting.iter().chain(&composer.waiting);
+    sends
+        .map(|submission| &submission.send_request_id)
+        .chain(holding(state).map(|unsent| &unsent.send_request_id))
+        .any(|used| used.as_deref() == Some(id))
+}
+
+/// Whether a message goes under this id again, or waits on hold under it: then it is no longer one
+/// that was taken back.
+pub(crate) fn goes_under(state: &ChatState, id: &str) -> bool {
+    let rows = state.composer.unsent.iter();
+    let held = state.session.computer.held.iter();
+    on_its_way(state, id)
+        || (rows.map(|row| &row.send_request_id))
+            .chain(held.map(|held| &held.send_request_id))
+            .any(|used| used.as_deref() == Some(id))
 }
 
 /// Cancel on a held message (the queue's Remove for a [`HELD_PREFIX`] id): it is taken off hold
@@ -311,27 +585,59 @@ pub fn cancel(state: &mut ChatState, id: &str) -> Vec<Effect> {
     }
     let held = computer.held.remove(index);
     changed_rows(state);
-    let mut effects = vec![restore(&held.text)];
+    let send_id = held.send_request_id;
+    let mut effects = vec![restore(state, held.text, send_id.clone())];
     // A hold still on its way to gxserver is cancelled once it answers (`settle`).
     if held.id.starts_with(&format!("{HELD_PREFIX}local-")) {
         return effects;
     }
-    effects.push(cancel_call(state, &held.id, false));
+    effects.push(cancel_call(state, held.id, send_id, None));
     effects
 }
 
-fn cancel_call(state: &mut ChatState, id: &str, restores: bool) -> Effect {
+/// Whether `outcome` came from the computer that holds messages, so it says nothing about whether
+/// the chat's own is there. On the desktop that is Ghostex's service on this computer, whose answer
+/// does say that the service is there; a phone (`send_wait_ms`) asks another computer.
+pub(crate) fn from_holder(state: &ChatState, request_id: u64, outcome: &RpcOutcome) -> bool {
+    let computer = &state.session.computer;
+    let phone = remote(state).is_some_and(|computer| computer.send_wait_ms.is_some());
+    if matches!(outcome, RpcOutcome::Ok { .. }) && !phone {
+        return false;
+    }
+    computer.list_request == Some(request_id)
+        || computer.holds.iter().any(|hold| hold.request == request_id)
+        || (computer.cancels.iter()).any(|cancel| cancel.request == request_id)
+}
+
+fn cancel_call(
+    state: &mut ChatState,
+    held_id: String,
+    send_request_id: Option<String>,
+    returned: Option<String>,
+) -> Effect {
     let request_id = state.core.allocate_request_id();
-    state.session.computer.cancels.push((request_id, restores));
+    let params = json!({ "id": held_id });
+    state.session.computer.cancels.push(Cancel {
+        request: request_id,
+        held_id,
+        send_request_id,
+        returned,
+    });
     Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::CancelHeldSessionChatSend,
-        params: Box::new(json!({ "id": id })),
+        params: Box::new(params),
     }
 }
 
-/// The text goes back to the chat box, the way a refused send's does.
-fn restore(text: &str) -> Effect {
+/// The text goes back to the chat box, the way a refused send's does. A first copy may have reached
+/// the computer: sent again unchanged, it is the same message.
+fn restore(state: &mut ChatState, text: String, send_request_id: Option<String>) -> Effect {
+    state.composer.failed_send = send_request_id.map(|send_request_id| FailedSend {
+        text: text.clone(),
+        mode: SubmissionMode::Send,
+        send_request_id,
+    });
     Effect::HostAction {
         action: "submissionFailed".to_string(),
         params: Box::new(json!({ "method": "send", "text": text })),
@@ -359,14 +665,27 @@ pub fn changed(
     context: &ChatContext,
     computer: Option<SessionComputer>,
 ) -> Vec<Effect> {
+    count_anew(state, context, false);
     let first = state.session.computer.computer.is_none();
     let was_offline = holds_sends(state);
+    let answered_before = remote(state).and_then(|computer| computer.answered_at_ms);
     if state.session.computer.computer == computer {
         return Vec::new();
     }
     state.session.computer.computer = computer;
     state.core.request_publish();
     let mut effects = Vec::new();
+    if !holds_sends(state) {
+        state.session.computer.offline_since_ms = None;
+    } else if first {
+        state.session.computer.offline_since_ms =
+            remote(state).and_then(|computer| computer.last_seen_ms);
+    } else if !was_offline {
+        state.session.computer.offline_since_ms = Some(context.now_ms);
+        if let Some(wait) = remote(state).and_then(|computer| computer.send_wait_ms) {
+            state.core.timers.arm(TIMER_SEND_WAIT, context.now_ms, wait);
+        }
+    }
     if !holds_sends(state) {
         state.session.computer.retrying = false;
         state.core.timers.cancel(TIMER_RETRY);
@@ -386,13 +705,51 @@ pub fn changed(
         state.session.computer.checking_since_ms = None;
         // A message still waiting on the dead link is held instead (Q1838): a send keeps its id,
         // so a copy that did reach the computer is answered there from the first attempt.
-        effects.extend(crate::composer::send::hold_in_flight(state, context));
+        if !may_try(state, context) {
+            effects.extend(crate::composer::send::hold_in_flight(state, context));
+        }
+    }
+    let gave_sign = remote(state)
+        .and_then(|computer| computer.answered_at_ms)
+        .is_some_and(|at| answered_before.is_none_or(|before| at > before));
+    let there = if holds_sends(state) {
+        gave_sign && may_try(state, context)
+    } else {
+        gave_sign || was_offline
+    };
+    if there && remote(state).is_some_and(|computer| computer.send_wait_ms.is_some()) {
+        effects.extend(is_there(state, context));
     }
     // The first news, and every return, shows what this computer still holds for it.
     if first || (was_offline && !holds_sends(state)) {
         effects.extend(read_held(state));
     }
     effects
+}
+
+/// The computer is there again, as far as the host can tell: a message waiting for its next try goes
+/// now. A call that is still out may be on the connection before this one: when it breaks off, the
+/// message goes again at once ([`broke_off`]).
+///
+/// CDXC:SessionChat 2026-12-31 WHY:
+/// The host notices only at its next look at the list that a computer is gone. Until then the chat
+/// does not count it as offline, so its return was no news here, and a message waited out its own
+/// step, up to 15 s, on a connection that was already back.
+fn is_there(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    state.session.computer.there_while_out = crate::composer::send::delivering(state);
+    crate::composer::send::go_again(state, context)
+}
+
+/// A call of the head message leaves: a sign from before says nothing about it, also when it was
+/// given during the message ahead of this one.
+pub(crate) fn new_call(state: &mut ChatState) {
+    state.session.computer.there_while_out = false;
+}
+
+/// Whether the head message's call, which just broke off, goes again at once: the computer gave a
+/// sign while it was out. Each sign is good for one such try.
+pub(crate) fn broke_off(state: &mut ChatState) -> bool {
+    std::mem::take(&mut state.session.computer.there_while_out)
 }
 
 /// A delivering call left for the computer: check it if no answer comes in time.
@@ -408,6 +765,11 @@ pub fn arm_check(state: &mut ChatState, context: &ChatContext) {
 /// Family a's settle for the computer: its calls' answers and its two timers.
 pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
     let mut effects = Vec::new();
+    count_anew(
+        state,
+        context,
+        matches!(event, Event::Visibility { shown: true }),
+    );
     if state.core.timer_fired(TIMER_CHECK) {
         if crate::composer::send::delivering(state) && !holds_sends(state) {
             state.session.computer.checking_since_ms = Some(context.now_ms);
@@ -424,6 +786,9 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         state.session.computer.checking_since_ms = None;
         state.core.request_publish();
     }
+    if state.core.timer_fired(TIMER_SEND_WAIT) && holds_sends(state) && !may_try(state, context) {
+        effects.extend(crate::composer::send::end_wait(state, context));
+    }
     if state.core.timer_fired(TIMER_RETRY) {
         state.session.computer.retrying = false;
         state.core.request_publish();
@@ -438,6 +803,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     {
         effects.extend(settle_call(state, *request_id, outcome, context));
     }
+    effects.extend(crate::composer::arrived::settle(state, event, context));
     effects
 }
 
@@ -448,12 +814,17 @@ fn settle_call(
     context: &ChatContext,
 ) -> Vec<Effect> {
     let computer = &mut state.session.computer;
-    if let Some(at) = computer.holds.iter().position(|(id, _)| *id == request_id) {
-        let (_, local_id) = computer.holds.remove(at);
-        let still_shown = computer.held.iter().position(|held| held.id == local_id);
+    if let Some(at) = (computer.holds.iter()).position(|hold| hold.request == request_id) {
+        let hold = computer.holds.remove(at);
+        let still_shown = (computer.held.iter()).position(|held| held.id == hold.local_id);
         return match (outcome, still_shown) {
             (RpcOutcome::Ok { result }, Some(index)) => {
                 if let Some(held) = held_of(&result["held"]) {
+                    // The same message from before, which its cancel took off meanwhile.
+                    if computer.taken_off.contains(&held.id) {
+                        computer.held.remove(index);
+                        return self::hold(state, context, hold.unsent, hold.past_held);
+                    }
                     computer.held[index] = held;
                 }
                 arm_poll(state, context);
@@ -461,40 +832,111 @@ fn settle_call(
                 Vec::new()
             }
             // Cancelled before gxserver answered: take it off hold there too.
-            (RpcOutcome::Ok { result }, None) => result["held"]["id"]
-                .as_str()
-                .map(|id| vec![cancel_call(state, &id.to_string(), false)])
-                .unwrap_or_default(),
-            (RpcOutcome::Err { message, .. }, index) => {
-                let mut effects = Vec::new();
-                if let Some(index) = index {
-                    let held = computer.held.remove(index);
-                    effects.push(restore(&held.text));
+            (RpcOutcome::Ok { result }, None) => {
+                let id = hold.unsent.send_request_id.as_deref();
+                if id.is_some_and(|id| goes_under(state, id)) {
+                    // Sent again meanwhile: once it is there, this copy is not needed.
+                    doubt_hold(state, context, id, false);
+                    return Vec::new();
                 }
-                state.core.fail(format!("Not sent: {message}"), None);
+                let send_id = hold.unsent.send_request_id;
+                result["held"]["id"]
+                    .as_str()
+                    .map(|id| vec![cancel_call(state, id.to_string(), send_id, None)])
+                    .unwrap_or_default()
+            }
+            (RpcOutcome::Err { code, .. }, None) => {
+                state.core.claim_refusal();
+                let id = hold.unsent.send_request_id.as_deref();
+                if !unanswered(code.as_deref()) {
+                    return Vec::new();
+                }
+                if id.is_some_and(|id| goes_under(state, id)) {
+                    doubt_hold(state, context, id, false);
+                    return Vec::new();
+                }
+                doubt_hold(state, context, id, true);
+                read_held(state)
+            }
+            (RpcOutcome::Err { message, code, .. }, Some(index)) => {
+                computer.held.remove(index);
+                state.core.claim_refusal();
                 changed_rows(state);
-                effects
+                // Nothing holds it, and the computer is there: it goes itself, once.
+                if !holds_sends(state) && !hold.past_held {
+                    if unanswered(code.as_deref()) {
+                        let id = hold.unsent.send_request_id.as_deref();
+                        doubt_hold(state, context, id, false);
+                    }
+                    return crate::composer::delivery::resend(state, context, hold.unsent, true);
+                }
+                let unheld = matches!(
+                    code.as_deref(),
+                    None | Some("noHoldComputer" | "unreachable" | "computerUnreachable")
+                );
+                let reason = if unheld {
+                    crate::composer::delivery_words::cant_reach(&name(state))
+                } else {
+                    message.clone()
+                };
+                if unanswered(code.as_deref()) {
+                    let id = hold.unsent.send_request_id.as_deref();
+                    doubt_hold(state, context, id, false);
+                }
+                crate::composer::delivery::keep_away(state, hold.unsent, &reason);
+                Vec::new()
             }
         };
     }
     if computer.list_request == Some(request_id) {
         computer.list_request = None;
         let RpcOutcome::Ok { result } = outcome else {
+            // Read again by itself; whatever was pressed is not refused by it.
+            state.core.claim_refusal();
             arm_poll(state, context);
             return Vec::new();
         };
         return adopt_list(state, result, context);
     }
-    if let Some(at) = computer
-        .cancels
-        .iter()
-        .position(|(id, _)| *id == request_id)
-    {
-        let (_, restores) = computer.cancels.remove(at);
-        if let (true, RpcOutcome::Ok { result }) = (restores, outcome) {
-            if let Some(text) = result["text"].as_str() {
-                return vec![restore(text)];
+    if let Some(at) = (computer.cancels.iter()).position(|cancel| cancel.request == request_id) {
+        let cancel = computer.cancels.remove(at);
+        let taken_off = matches!(outcome, RpcOutcome::Ok { result } if result["cancelled"] == true);
+        if taken_off {
+            computer.taken_off.push(cancel.held_id.clone());
+            let over = computer.taken_off.len().saturating_sub(TAKEN_OFF_KEPT);
+            computer.taken_off.drain(..over);
+            // Sent again meanwhile, and that hold got the copy this cancel took off.
+            let again = (computer.held.iter()).position(|held| held.id == cancel.held_id);
+            if let Some(at) = again {
+                let held = computer.held.remove(at);
+                changed_rows(state);
+                return vec![restore(state, held.text, held.send_request_id)];
             }
+        }
+        match outcome {
+            // Without a text another device of the user took the words first.
+            RpcOutcome::Ok { result } if cancel.returned.is_some() => {
+                if let Some(text) = result["text"].as_str() {
+                    let text = text.to_string();
+                    return vec![restore(state, text, cancel.send_request_id)];
+                }
+            }
+            // It may be on hold still, or again once the delivery that runs now has failed.
+            RpcOutcome::Err { code, .. }
+                if cancel.returned.is_some()
+                    || unanswered(code.as_deref())
+                    || code.as_deref() == Some("heldSendInProgress") =>
+            {
+                state.core.claim_refusal();
+                let id = cancel.send_request_id.as_deref();
+                let wanted = id.is_some_and(|id| goes_under(state, id));
+                doubt_hold(state, context, id, !wanted);
+                // If it did come off there, these are the only words left of it.
+                if let Some(text) = cancel.returned {
+                    return vec![restore(state, text, cancel.send_request_id)];
+                }
+            }
+            _ => {}
         }
     }
     Vec::new()
@@ -513,6 +955,7 @@ fn held_of(value: &Value) -> Option<HeldMessage> {
             .collect(),
         held_at_ms: value["heldAtMs"].as_i64().unwrap_or_default(),
         sending: value["sending"] == true,
+        send_request_id: value["sendRequestId"].as_str().map(str::to_string),
     })
 }
 
@@ -521,13 +964,38 @@ fn held_of(value: &Value) -> Option<HeldMessage> {
 fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> Vec<Effect> {
     let mut effects = Vec::new();
     let mut held = Vec::new();
+    // Doubtful ones that stay on this list.
+    let mut there = Vec::new();
     for row in result["sends"].as_array().into_iter().flatten() {
         let Some(message) = held_of(row) else {
             continue;
         };
+        let computer = &state.session.computer;
+        if computer.taken_off.contains(&message.id) {
+            continue;
+        }
+        let mut cancels = computer.cancels.iter();
+        // Shown all the same when it was sent again: the other computer keeps one id for both.
+        if cancels.any(|cancel| cancel.held_id == message.id)
+            && !computer.held.iter().any(|held| held.id == message.id)
+        {
+            continue;
+        }
         match row["returned"].as_str() {
             Some(reason) => {
-                if state.session.computer.returned_seen.contains(&message.id) {
+                let id = message.send_request_id.as_deref();
+                let mut unsure = state.session.computer.unsure_holds.iter();
+                let revoked = unsure.any(|hold| hold.revoked && Some(hold.id.as_str()) == id)
+                    && !id.is_some_and(|id| goes_under(state, id));
+                if revoked || state.session.computer.returned_seen.contains(&message.id) {
+                    // Its words are in the chat box or were removed; only the cancel got lost.
+                    there.extend(message.send_request_id.clone());
+                    effects.push(cancel_call(
+                        state,
+                        message.id,
+                        message.send_request_id,
+                        None,
+                    ));
                     continue;
                 }
                 state
@@ -538,11 +1006,47 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
                 state
                     .core
                     .fail(reason.to_string(), Some("heldReturned".to_string()));
-                effects.push(cancel_call(state, &message.id, true));
+                effects.push(cancel_call(
+                    state,
+                    message.id,
+                    message.send_request_id,
+                    Some(message.text),
+                ));
             }
-            None => held.push(message),
+            None => {
+                if let Some(id) = &message.send_request_id {
+                    // This chat draws it as the message it is sending.
+                    if on_its_way(state, id) {
+                        there.push(id.clone());
+                        continue;
+                    }
+                    let unsure = &mut state.session.computer.unsure_holds;
+                    let at = unsure.iter().position(|hold| hold.id == *id);
+                    let revoked = at.is_some_and(|at| unsure.remove(at).revoked);
+                    if revoked && !goes_under(state, id) {
+                        let send_id = message.send_request_id;
+                        effects.push(cancel_call(state, message.id, send_id, None));
+                        continue;
+                    }
+                    // Its hold got no answer, or an earlier run of this chat never read it.
+                    crate::composer::arrived::held_elsewhere(state, id);
+                }
+                held.push(message);
+            }
         }
     }
+    state.session.computer.unsure_holds.retain_mut(|hold| {
+        if there.contains(&hold.id) {
+            hold.lists = LISTS_UNTIL_SURE;
+            hold.look_at_ms = context.now_ms;
+        } else if context.now_ms >= hold.look_at_ms {
+            hold.lists -= 1;
+            if hold.lists == 1 {
+                hold.look_at_ms = context.now_ms + LAST_LIST_MS;
+            }
+        }
+        hold.lists > 0
+    });
     // Rows held on this side whose hold has not answered yet stay drawn.
     let local = format!("{HELD_PREFIX}local-");
     held.extend(
@@ -563,13 +1067,21 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
 }
 
 fn arm_poll(state: &mut ChatState, context: &ChatContext) {
-    if state.session.computer.held.is_empty() {
-        state.core.timers.cancel(TIMER_HELD_POLL);
+    let computer = &state.session.computer;
+    let unsure = computer.unsure_holds.iter();
+    let next = unsure
+        .map(|hold| hold.look_at_ms)
+        .fold(f64::INFINITY, f64::min);
+    let wait = if computer.held.is_empty() {
+        (next - context.now_ms).max(HELD_POLL_MS)
     } else {
-        state
-            .core
-            .timers
-            .arm(TIMER_HELD_POLL, context.now_ms, HELD_POLL_MS);
+        HELD_POLL_MS
+    };
+    let timers = &mut state.core.timers;
+    if wait.is_finite() {
+        timers.arm(TIMER_HELD_POLL, context.now_ms, wait);
+    } else {
+        timers.cancel(TIMER_HELD_POLL);
     }
 }
 

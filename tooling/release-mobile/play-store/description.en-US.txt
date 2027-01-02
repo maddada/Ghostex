@@ -1,36 +1,20 @@
-When a coding agent stops to ask a question, you can answer from your phone. Ghostex shows you what the agent has done, which files it changed and what it needs from you.
+Start a coding task at your desk and pick it up on your Android device. Ghostex lets you follow AI coding agents running on your computer, review their changes and tell them what to do next.
 
-You need Ghostex on a computer
-Install Ghostex on your Mac, Windows or Linux computer from ghostex.dev and set up a coding agent such as Claude Code, Codex or OpenCode. The agent runs on your computer, so leave it on and connected. You may need an account with the agent's provider.
+See what needs you
+Open your Inbox to find questions and approval requests across projects. Read the proposed command before you allow or deny it. When an agent offers design options, compare them on a Live page and tap your choice.
 
-Want to look around first? Tap “Try demo experience” on the first screen to explore sample chats without a computer.
+Follow a project from one chat
+Give a Ghostex coordinator a goal and follow the work it assigns to other agents. See which tasks are underway, which are blocked and which are ready to review. Open any thread to read the conversation, check the files an agent edited or send a follow-up.
 
-Follow the work
-• See chats by project and spot which agents are working or waiting for you.
-• Check your Inbox for questions and requests for approval.
-• Read the commands an agent ran. Allow or deny the next step when it asks.
-• Reply with a message, photo or file. You can also dictate a reply once you set up voice input.
-• Stop an agent if it goes in the wrong direction.
+Show the agent what you mean
+Attach a screenshot of a layout problem, send a file or dictate a reply. When the fix is ready, open Web Preview to try the site running on your computer. You can also browse project files and review changes one file at a time.
 
-Start new work
-• Start a chat in a project and choose an agent. Pick a model when the agent offers a choice.
-• Add a project from a folder on your computer or clone a repository from GitHub.
-• Search your chats or find a prompt you sent before.
+Work across computers
+Switch between projects on different computers, search past chats or start a new session. Open a terminal with Esc, Ctrl, Tab and arrow keys above the keyboard. Pinch to adjust the text size.
 
-Check the result
-• Compare designs on a Live page and send your choice back to the agent.
-• Preview a website running on your computer.
-• Browse project files, read documents and review code changes file by file.
+Get connected
+Ghostex is a free, open-source companion to the Ghostex desktop app. To work on your own projects, install Ghostex from ghostex.dev on a Mac, Windows or Linux computer and set up a coding agent such as Claude Code, Codex or OpenCode. Your agent may require a separate account. Leave the computer on and connected while you work remotely.
 
-Use the terminal
-• Open a terminal on your computer from your phone.
-• Use Esc, Ctrl, Tab and arrow keys above the keyboard. Pinch to change the text size.
+On your computer, open the Ghostex menu and choose Connect a Phone. Tap Scan the code in the app, then compare the PINs on both screens before approving the connection. You can also connect with Tailscale or SSH.
 
-Connect your phone
-1. On your computer, open the Ghostex menu and click Connect a Phone.
-2. On your phone, tap Scan the code and point the camera at the code on your computer.
-3. Compare the PIN on both screens. Click Approve on your computer only if the PINs match.
-
-You can add more than one computer. You can also connect with Tailscale or SSH.
-
-Ghostex is open source. You can read the code on GitHub and report problems from the app.
+Want to explore first? Choose “Try demo experience” on the welcome screen to browse sample chats without connecting a computer.

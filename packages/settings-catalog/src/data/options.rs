@@ -689,6 +689,17 @@ pub const AGENT_IDLE_COMPACT_ABOVE_OPTIONS: &[Opt] = &[
     opt("500K", "500000"),
 ];
 
+/// The size Claude coordinators and their threads compact at
+/// (server/src/agents/claude_idle_compaction.rs).
+pub const CLAUDE_COORDINATOR_COMPACT_ABOVE_OPTIONS: &[Opt] = &[
+    opt("100K", "100000"),
+    opt("200K", "200000"),
+    opt("300K", "300000"),
+    opt("400K", "400000"),
+    opt("500K", "500000"),
+    opt("Never", "never"),
+];
+
 /// What a message sent to a busy OMP or Pi does (server/src/session_chat_queue_runtime/pi_channel_send.rs, where the user's decision is).
 pub const PI_MESSAGES_WHILE_WORKING_OPTIONS: &[Opt] =
     &[opt("Steer", "steer"), opt("After yield", "followUp")];

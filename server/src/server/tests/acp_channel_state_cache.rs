@@ -884,7 +884,7 @@ async fn coordinator_compaction_deduplicates_channel_state_per_tick() {
         &settings_path,
         serde_json::to_string(&json!({
             "claudeIdleCompaction": true,
-            "claudeCodeIdleCompactAbove": 200_000,
+            "claudeCoordinatorCompactAbove": "200000",
         }))
         .unwrap(),
     )

@@ -7,7 +7,7 @@
 //! inbox of an idle session with nothing to start it (seen with OpenCode 2.6.5), while the chat had been
 //! told it was accepted. So a prompt is accepted only once OpenCode holds it, and is then followed
 //! until the conversation shows it:
-//! - One parked in an idle session is started (`/interrupt?resume=true`, which on an idle session
+//! - Unless the user pressed Stop, one parked in an idle session is started (`/interrupt?resume=true`, which on an idle session
 //!   only runs what waits), as Claude Code runs what was sent into a turn that was stopped.
 //! - One OpenCode holds nowhere goes again under its own id, once. OpenCode answers a known id with
 //!   the prompt it already has, so this can't send it twice.
@@ -30,10 +30,12 @@ const LOOK_AGAIN_AFTER: Duration = Duration::from_millis(250);
 
 const NOT_KEPT: &str = "OpenCode did not keep the message, so it was not sent.";
 
+#[derive(Clone)]
 struct AcceptedPrompt {
     id: String,
     body: Value,
     started_again: bool,
+    stopped: bool,
 }
 
 #[derive(Default)]
@@ -43,6 +45,12 @@ pub(super) struct AcceptedPrompts {
 }
 
 impl AcceptedPrompts {
+    pub(super) fn prevent_replay(&mut self) {
+        for prompt in &mut self.waiting {
+            prompt.stopped = true;
+        }
+    }
+
     pub(super) fn count(&self) -> usize {
         self.waiting.len()
     }
@@ -119,6 +127,7 @@ pub(super) fn deliver(
                 id,
                 body,
                 started_again: false,
+                stopped: false,
             });
         }
     }
@@ -129,30 +138,41 @@ pub(super) fn deliver(
 pub(super) fn settle(http: &OpenCodeHttp, state: &Arc<Mutex<OpenCodeState>>) -> bool {
     let (session_id, waiting) = {
         let s = state.lock().unwrap_or_else(|p| p.into_inner());
-        let waiting: Vec<(String, Value, bool)> = s
-            .accepted
-            .waiting
-            .iter()
-            .map(|prompt| (prompt.id.clone(), prompt.body.clone(), prompt.started_again))
-            .collect();
-        (s.session_id.clone(), waiting)
+        (s.session_id.clone(), s.accepted.waiting.clone())
     };
     let (Some(session_id), false) = (session_id, waiting.is_empty()) else {
         return false;
     };
     let places: Vec<(String, Value, bool, Place)> = waiting
         .into_iter()
-        .map(|(id, body, again)| {
+        .filter_map(|prompt| {
+            let AcceptedPrompt {
+                id,
+                body,
+                started_again,
+                stopped,
+            } = prompt;
             let place = find(http, &session_id, &id);
-            (id, body, again, place)
-        })
-        .filter(|(id, _, _, place)| {
-            if *place == Place::Conversation {
-                forget(state, id);
+            if place == Place::Conversation || stopped {
+                // Resuming even one prompt runs the whole inbox. Withdraw a stopped one first.
+                if withdraw(http, &session_id, &id, place) {
+                    forget(state, &id);
+                }
+                return None;
             }
-            *place != Place::Conversation
+            Some((id, body, started_again, place))
         })
         .collect();
+    if state
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .accepted
+        .waiting
+        .iter()
+        .any(|prompt| prompt.stopped)
+    {
+        return true;
+    }
     if places.is_empty() {
         return false;
     }
@@ -209,20 +229,7 @@ pub(super) fn settle(http: &OpenCodeHttp, state: &Arc<Mutex<OpenCodeState>>) -> 
         for (id, _, _, place) in &places {
             // Left in the inbox, the next prompt would take it along after its Retry.
             // Not known to be gone, it could still run: it stays followed until OpenCode answers.
-            let gone = match place {
-                Place::Inbox => http
-                    .session(
-                        &session_id,
-                        &format!("/inbox/{id}"),
-                        "DELETE",
-                        None,
-                        HTTP_TIMEOUT,
-                    )
-                    .is_ok(),
-                Place::Unknown => false,
-                Place::Nowhere | Place::Conversation => true,
-            };
-            if gone {
+            if withdraw(http, &session_id, id, *place) {
                 forget(state, id);
             }
         }
@@ -233,6 +240,22 @@ pub(super) fn settle(http: &OpenCodeHttp, state: &Arc<Mutex<OpenCodeState>>) -> 
         .accepted
         .count()
         > 0
+}
+
+fn withdraw(http: &OpenCodeHttp, session_id: &str, id: &str, place: Place) -> bool {
+    match place {
+        Place::Inbox => http
+            .session(
+                session_id,
+                &format!("/inbox/{id}"),
+                "DELETE",
+                None,
+                HTTP_TIMEOUT,
+            )
+            .is_ok(),
+        Place::Unknown => false,
+        Place::Nowhere | Place::Conversation => true,
+    }
 }
 
 fn forget(state: &Mutex<OpenCodeState>, id: &str) {

@@ -82,6 +82,7 @@ pub fn with_sigpipe_ignored<T>(action: impl FnOnce() -> T) -> T {
 /// Commands whose own `-h/--help` handling must not be swallowed by the
 /// global help gate.
 pub const HELP_GATE_EXCLUDED: &[&str] = &[
+    "phone-log",
     "account-login",
     "app",
     "clear-command",
@@ -402,6 +403,7 @@ pub fn is_known_command(name: &str) -> bool {
         "features",
         "notifications",
         "open-page",
+        "phone-log",
         "phones",
         "spaces",
         "computers",

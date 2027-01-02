@@ -1,8 +1,8 @@
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
 use crate::server::{
-    domain_error_response, read_runtime_text, routed_json, session_observer_key, AppState,
-    RoutedResponse,
+    domain_error_response, read_runtime_text, reading, routed_json, session_observer_key, AppState,
+    ReadingLane, RoutedResponse,
 };
 use crate::session_chat_follower::{
     is_session_chat_followable_session, session_chat_display_agent_for_session,
@@ -577,6 +577,17 @@ pub(crate) fn decode_pictures_for_read(
     }
 }
 
+/// The session's rows, on threads no hung call can hold (server/reading_lane.rs).
+async fn read_rows(
+    work: impl FnOnce() -> Result<SessionChatReadResolution, DomainStateError> + Send + 'static,
+) -> Result<SessionChatReadResolution, DomainStateError> {
+    reading(ReadingLane::Rows, work).await.unwrap_or_else(|| {
+        Err(DomainStateError::corrupt_state(
+            "The chat could not be read.",
+        ))
+    })
+}
+
 /// `owner_view` is false for a reader who cannot answer secret requests (a Collab guest).
 /// `sign_in_link` is true only for callers the server counts as the user's own, the readers that
 /// get a chat's sign-in page address and sign-in id (Q216).
@@ -655,14 +666,14 @@ pub(crate) async fn handle_read_session_chat_http(
         .map(str::to_string);
 
     // CDXC:SessionChat 2026-12-05 WHY:
-    // The session's rows are read off the async threads (`blocking_section`), here, in the long
+    // The session's rows are read off the async threads (`read_rows`), here, in the long
     // poll below and for `current_working`: SQLite waits up to seconds on a locked database, and
     // after a restart every open chat reads at once, which with a slow Git read beside it left
     // gxserver answering nothing for 30 s and more on a MacBook short on memory (2026-12-05).
     let read_state = state.clone();
     let read_project_id = project_id.clone();
     let read_session_id = session_id.clone();
-    let mut resolution = match crate::server::blocking_section(move || {
+    let mut resolution = match read_rows(move || {
         resolve_session_chat_read_state(&read_state, &read_project_id, &read_session_id, None)
     })
     .await
@@ -697,29 +708,33 @@ pub(crate) async fn handle_read_session_chat_http(
         let history_session = session_id.clone();
         // CDXC:SessionChat 2026-09-24 DECISION:
         // The user asked that reading a whole thread not need a live read first, so a history read without a cursor starts at the transcript's end (the newest turn).
-        let history = tokio::task::spawn_blocking(move || match (history_agent, path) {
-            (Some(agent), Some(path)) => crate::session_chat_history::read_history_with_pictures(
-                agent,
-                &path,
-                match before_offset {
-                    Some(before) => before,
-                    None => std::fs::metadata(&path)?.len(),
-                },
-                limit,
-                detail,
-                preserve,
-                &history_project,
-                &history_session,
-                pictures,
-            ),
-            _ => Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "The session transcript is unavailable.",
-            )),
+        let history = reading(ReadingLane::Transcripts, move || {
+            match (history_agent, path) {
+                (Some(agent), Some(path)) => {
+                    crate::session_chat_history::read_history_with_pictures(
+                        agent,
+                        &path,
+                        match before_offset {
+                            Some(before) => before,
+                            None => std::fs::metadata(&path)?.len(),
+                        },
+                        limit,
+                        detail,
+                        preserve,
+                        &history_project,
+                        &history_session,
+                        pictures,
+                    )
+                }
+                _ => Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "The session transcript is unavailable.",
+                )),
+            }
         })
         .await;
         return match history {
-            Ok(Ok(mut value)) => {
+            Some(Ok(mut value)) => {
                 if let Some(page) = value.as_object_mut() {
                     crate::session_chat_mention_paths::annotate_result(
                         page,
@@ -746,9 +761,8 @@ pub(crate) async fn handle_read_session_chat_http(
                 DomainStateError {
                     code: "internalError",
                     message: match outcome {
-                        Ok(Err(error)) => error.to_string(),
-                        Err(error) => error.to_string(),
-                        _ => unreachable!(),
+                        Some(Err(error)) => error.to_string(),
+                        _ => "The session transcript could not be read.".to_string(),
                     },
                 },
             ),
@@ -767,7 +781,7 @@ pub(crate) async fn handle_read_session_chat_http(
                 let poll_project_id = project_id.clone();
                 let poll_session_id = session_id.clone();
                 let prev_resolution = resolution;
-                resolution = match crate::server::blocking_section(move || {
+                resolution = match read_rows(move || {
                     resolve_session_chat_read_state(
                         &poll_state,
                         &poll_project_id,
@@ -1192,7 +1206,7 @@ pub(crate) async fn handle_read_session_chat_http(
                         );
                     let (stored_project, stored_session) = (project_id.clone(), session_id.clone());
                     let stored_agent = terminal_agent.clone();
-                    cached.options = tokio::task::spawn_blocking(move || {
+                    cached.options = reading(ReadingLane::Rows, move || {
                         let db = open_gxserver_database(&paths).ok()?;
                         let repository = DomainRepository::new(&db, server_id.as_str());
                         crate::session_chat_options::detect_session_chat_stored_options(
@@ -1204,7 +1218,6 @@ pub(crate) async fn handle_read_session_chat_http(
                         )
                     })
                     .await
-                    .ok()
                     .flatten();
                 }
                 cached
@@ -1214,7 +1227,7 @@ pub(crate) async fn handle_read_session_chat_http(
         let work_server_id = state.metadata.server_id.clone();
         let work_project_id = project_id.clone();
         let work_session_id = session_id.clone();
-        let current_working = crate::server::blocking_section(move || {
+        let current_working = reading(ReadingLane::Rows, move || {
             open_gxserver_database(&work_paths).ok().and_then(|db| {
                 DomainRepository::new(&db, work_server_id.as_str())
                     .get_session(&work_project_id, &work_session_id)
@@ -1223,7 +1236,8 @@ pub(crate) async fn handle_read_session_chat_http(
                     .map(|session| session_chat_hook_working(&session))
             })
         })
-        .await;
+        .await
+        .flatten();
         if let Some(current_working) = current_working {
             working = current_working;
             result.insert("working".to_string(), json!(working));
@@ -1357,7 +1371,7 @@ pub(crate) async fn handle_read_session_chat_http(
             crate::session_chat_options::session_chat_hook_state_directory(&state.paths);
         let (stored_project, stored_session) = (project_id.clone(), session_id.clone());
         let stored_agent = terminal_agent.clone();
-        let stored = tokio::task::spawn_blocking(move || {
+        let stored = reading(ReadingLane::Rows, move || {
             let db = open_gxserver_database(&paths).ok()?;
             let repository = DomainRepository::new(&db, server_id.as_str());
             crate::session_chat_options::detect_session_chat_stored_options(
@@ -1369,7 +1383,6 @@ pub(crate) async fn handle_read_session_chat_http(
             )
         })
         .await
-        .ok()
         .flatten();
         if let Some(stored) = stored {
             result.insert("selectedOptions".to_string(), stored.to_value());
@@ -1378,13 +1391,12 @@ pub(crate) async fn handle_read_session_chat_http(
         // its runs are on disk, so they are read without the running gate.
         if agent.as_deref() == Some("claude") {
             let path = agent_session_path.clone();
-            if let Some(workflows) = tokio::task::spawn_blocking(move || {
+            if let Some(workflows) = reading(ReadingLane::Rows, move || {
                 crate::session_chat_claude_workflow_cards::read_session_chat_workflows(
                     path.as_deref(),
                 )
             })
             .await
-            .ok()
             .flatten()
             {
                 result.insert("workflows".to_string(), workflows.to_value());
@@ -1398,7 +1410,7 @@ pub(crate) async fn handle_read_session_chat_http(
         ) {
             let (paths, server_id) = (state.paths.clone(), state.metadata.server_id.clone());
             let (card_project, card_session) = (project_id.clone(), session_id.clone());
-            if let Some(cards) = tokio::task::spawn_blocking(move || {
+            if let Some(cards) = reading(ReadingLane::Rows, move || {
                 let db = open_gxserver_database(&paths).ok()?;
                 let session = DomainRepository::new(&db, server_id.as_str())
                     .get_session(&card_project, &card_session)
@@ -1406,7 +1418,6 @@ pub(crate) async fn handle_read_session_chat_http(
                 crate::session_chat_antigravity_fleet::read_antigravity_helper_cards(&session)
             })
             .await
-            .ok()
             .flatten()
             {
                 result.insert("workflows".to_string(), cards.to_value());
@@ -1558,7 +1569,7 @@ pub(crate) async fn handle_read_session_chat_http(
 
     let archive_project = project_id.clone();
     let archive_session = session_id.clone();
-    let archived = tokio::task::spawn_blocking(move || {
+    let archived = reading(ReadingLane::Rows, move || {
         crate::session_chat_local_command::load_session_chat_local_commands(
             &archive_project,
             &archive_session,

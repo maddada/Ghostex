@@ -785,6 +785,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("grokIdleCompaction", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-30 SEE-ALSO: each agent's own Compact chats above for its idle compaction; "inherit" (and a missing key) follows `claudeIdleCompactAbove`, the size every agent shares (server/src/agents/idle_compaction.rs, where the user's decision is).
     ("claudeCodeIdleCompactAbove", J::Str("inherit")),
+    // CDXC:AgentProviders 2027-01-02 SEE-ALSO: the one size Claude coordinators and their threads compact at, or "never" (server/src/agents/claude_idle_compaction.rs, where the user's decision is).
+    ("claudeCoordinatorCompactAbove", J::Str("300000")),
     ("antigravityIdleCompactAbove", J::Str("inherit")),
     ("opencodeIdleCompactAbove", J::Str("inherit")),
     ("grokIdleCompactAbove", J::Str("inherit")),

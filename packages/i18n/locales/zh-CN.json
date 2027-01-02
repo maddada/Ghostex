@@ -13695,5 +13695,10 @@
   "{first} and {last}": "{first}和{last}",
   "{limit} ({used}% used)": "{limit}（已用 {used}%）",
   "{model}'s week": "{model} 的一周",
-  "{used}, on {computer}": "{used}，在 {computer} 上"
+  "{used}, on {computer}": "{used}，在 {computer} 上",
+  "Compact coordinators and workers above": "压缩超过此大小的协调器和工作智能体",
+  "The size at which Claude coordinators and their worker threads are compacted, while they work and, with Compact idle chats on, while they sit idle. Larger chats use up your limit faster.\n\nWith Never, Ghostex sets no size and Claude decides by itself, in a 1M chat at about 367K. 400K and 500K let a chat grow past that. Applies to Claude sessions started or resumed after you change it.": "Claude 协调器及其工作智能体达到此大小时会被压缩：工作时适用；开启“压缩空闲聊天”后，空闲时也适用。聊天越大，用量上限消耗得越快。\n\n选择“从不”时，Ghostex 不设定大小，由 Claude 自行决定，在 1M 聊天中约为 367K。选择 400K 和 500K 时，聊天可以超过这个大小。适用于更改后启动或恢复的 Claude 会话。",
+  "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly big workers are compacted: Claude's from the size in Compact coordinators and workers above, other agents' from Compact chats above under For every agent.": "当工作智能体空闲了一段时间后，Ghostex 会在协调器向它发送新内容之前先压缩它。这样可以节省用量。你自己的消息从不等待。\n\n只有较大的工作智能体才会被压缩：Claude 的按“压缩超过此大小的协调器和工作智能体”的大小，其他智能体的按“所有智能体通用”下“压缩超过此大小的聊天”的大小。",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.": "聊天被视为较长的大小阈值（达到及超过时），适用于每个智能体：空闲聊天会被压缩，Ghostex 会在重启或用量上限重置后继续会话之前先压缩。智能体的行可为其空闲压缩设置自己的大小；那里的“继承”跟随此项。",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction.": "聊天被视为较长的大小阈值（达到及超过时），适用于每个智能体：空闲聊天会被压缩，Ghostex 会在重启或用量上限重置后继续会话之前先压缩。智能体的行可为空闲压缩设置自己的大小。"
 }
