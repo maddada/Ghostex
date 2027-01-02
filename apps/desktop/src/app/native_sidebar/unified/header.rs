@@ -169,14 +169,13 @@ impl GhostexGpuiApp {
     /// project, machine or Space, from the same builders, so its rows run the same actions.
     ///
     /// CDXC:Sidebar 2026-11-01 DECISION:
-    /// User: "please show 3 dots to the left of the x button that we show here" and "allow right clicking on one of these options here to show the same context menu we show for it in the projects sidebar". A project row opens its Project sidebar header's menu (a repository on several machines: its main checkout here, else elsewhere), a remote machine row its tab's menu, and a Space row the Space icon's menu while that Space is on the machine the Project sidebar has selected, which is where its Edit and Sleep act. The menu opens beside the dropdown, which stays open under it.
+    /// User: "please show 3 dots to the left of the x button that we show here" and "allow right clicking on one of these options here to show the same context menu we show for it in the projects sidebar". A project row opens its Project sidebar header's menu (a repository on several machines: its main checkout here, else elsewhere), a remote machine row that computer's menu, and a Space row the Space icon's menu while that Space is on the machine the Project sidebar has selected, which is where its Edit and Sleep act. The menu opens beside the dropdown, which stays open under it.
     pub(in crate::app::native_sidebar) fn unified_filter_row_menu(
         &mut self,
         row_menu: &Value,
     ) -> Option<Value> {
         let (kind, key) = (row_menu["kind"].as_str()?, row_menu["key"].as_str()?);
-        // A remote computer's row has its menu in the Project sidebar too: the folded computers
-        // button lists them (native_sidebar/machines.rs).
+        // Another computer's menu opens only here (native_sidebar/machines.rs).
         if kind == "machine" {
             return (key != ghostex_gx_core::LOCAL_MACHINE_ID)
                 .then(|| self.native_machine_tab_menu(key));
@@ -187,7 +186,6 @@ impl GhostexGpuiApp {
         }
         match kind {
             "repo" => self.gx_store_unified_project_menu(unified.repo_menu_groups.get(key)?),
-            "machine" => Some(self.native_machine_tab_menu(key)),
             "space" => Some(self.native_space_menu(key.split_once('|')?.1)),
             _ => None,
         }

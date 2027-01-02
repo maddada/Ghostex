@@ -20,7 +20,6 @@ pub(crate) struct NativeSidebarSnapshot {
     pub(crate) hud: std::sync::Arc<Value>,
     pub(crate) groups: Vec<NativeSidebarGroup>,
     pub(crate) selected_machine_id: String,
-    pub(crate) machines: Vec<NativeSidebarMachine>,
     pub(crate) spaces: Vec<NativeSidebarSpace>,
     pub(crate) spaces_enabled: bool,
     /// The project headers draw no icons (gx-core `SidebarView::hide_project_icons`).
@@ -263,27 +262,6 @@ impl NativeSidebarSession {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct NativeSidebarMachine {
-    pub(crate) working_count: usize,
-    pub(crate) attention_count: usize,
-    #[serde(default)]
-    pub(crate) background_work_count: usize,
-    #[serde(default)]
-    pub(crate) question_count: usize,
-    /// Rows waiting for approval: the red dot (gx-core `SessionRow::needs_you`).
-    #[serde(default)]
-    pub(crate) approval_count: usize,
-    /// Rows with the red failed dot, not waiting for approval (gx-core `TileStatus::Failed`).
-    #[serde(default)]
-    pub(crate) failed_count: usize,
-    pub(crate) id: String,
-    pub(crate) label: String,
-    pub(crate) state: String,
-    pub(crate) message: Option<String>,
-}
-
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSidebarSpace {
@@ -328,20 +306,6 @@ pub(crate) struct NativeSidebarSpace {
 
 impl NativeSidebarSpace {
     /// What the Space's tile dot and tooltip draw (status.rs `TileCounts`).
-    pub(crate) fn tile_counts(&self) -> super::status::TileCounts {
-        super::status::TileCounts {
-            approval: self.approval_count,
-            failed: self.failed_count,
-            question: self.question_count,
-            attention: self.attention_count,
-            working: self.working_count,
-            background_work: self.background_work_count,
-        }
-    }
-}
-
-impl NativeSidebarMachine {
-    /// What the computer's tile dot and tooltip draw (status.rs `TileCounts`).
     pub(crate) fn tile_counts(&self) -> super::status::TileCounts {
         super::status::TileCounts {
             approval: self.approval_count,

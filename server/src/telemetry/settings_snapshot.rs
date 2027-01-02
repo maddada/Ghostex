@@ -209,11 +209,6 @@ pub const FIELDS: &[Field] = &[
     field("sidebar_session_links", "sidebarSessionLinks", Kind::Choice),
     field("sidebar_spaces", "sidebarSpacesEnabled", Kind::Toggle),
     field(
-        "sidebar_separate_by_machine",
-        "sidebarSeparateByMachine",
-        Kind::Toggle,
-    ),
-    field(
         "sidebar_merge_repository_copies",
         "sidebarMergeRepositoryCopies",
         Kind::Toggle,

@@ -16,16 +16,13 @@ use std::sync::Arc;
 
 use ghostex_gx_protocol::PresentationSession;
 
-use crate::keys::{MachineId, ProjectKey, SessionKey};
+use crate::keys::{MachineId, SessionKey};
 use crate::presentation_store::{MachinePresentation, PresentationStore};
 
-use super::collections::CollectionsState;
 use super::groups::GroupPlan;
-use super::inputs::{SidebarHostInputs, SidebarUiState, LOCAL_MACHINE_ID};
-use super::membership::project_members;
-use super::rows::side_chat_needs;
+use super::inputs::SidebarHostInputs;
 use super::threads::with_ancestors;
-use super::view::{tile_status, with_crew, MachineSummary, TileStatus};
+use super::view::{tile_status, TileStatus};
 
 /// Whether `machine`'s rows are held while its stream is not live, so they draw faded. Never this
 /// computer.
@@ -219,147 +216,6 @@ fn sessions_with_working_crew<'a>(
         .collect()
 }
 
-/// The working and attention counts of one machine's tab.
-///
-/// CDXC:Sidebar 2026-09-20 WHY:
-/// This is the cheap way to ask a cheap question and it is still O(projects x groups): every
-/// project calls `project_members`, which scans the machine's whole group list. At thirty-five
-/// projects that is about 1.2k group scans per recount, and a recount runs whenever that machine's
-/// rows move. It is only ever paid for a machine the list is NOT built for (the selected one's
-/// counts come out of its built groups), and it is cached until that machine's rows move, which is
-/// what keeps it off a one-machine sidebar entirely. Measure it before optimising it: the first
-/// machine anyone enables will say whether a per-machine session index is worth its invalidation.
-pub(crate) fn machine_tab_summary(
-    store: &PresentationStore,
-    machine_id: &MachineId,
-    parked: &BTreeSet<String>,
-    ui: &SidebarUiState,
-    collections: &CollectionsState,
-) -> MachineSummary {
-    let mut summary = MachineSummary::default();
-    let Some(machine) = store.machine(machine_id) else {
-        return summary;
-    };
-    let side_chat_needs = side_chat_needs(store, machine_id);
-    let working_crews = sessions_with_working_crew(store, machine, machine_id);
-    let drawn = drawn_project_ids(machine, parked);
-    let section_key = match machine_id.remote_id() {
-        None => LOCAL_MACHINE_ID.to_string(),
-        Some(remote) => format!("remote:{remote}"),
-    };
-    let collection_id_by_project =
-        hidden_collection_lookup(machine, parked, ui, collections, &section_key, &drawn);
-    let home_project = machine.loaded().and_then(|loaded| {
-        loaded
-            .projects()
-            .iter()
-            .find(|project| project.is_home && !project.is_help_home)
-            .map(|project| {
-                (
-                    project.project_id.as_str(),
-                    ProjectKey {
-                        machine: machine_id.clone(),
-                        project_id: project.project_id.clone(),
-                    }
-                    .to_sidebar_group_id(),
-                )
-            })
-    });
-    for project_id in drawn {
-        // Autopilot's supervisor project is never drawn on its own; its sessions live in Main Hub
-        // while Main Hub is on and stay out of the counts while Main Hub is off.
-        let is_autopilot = machine
-            .loaded()
-            .and_then(|loaded| loaded.project(project_id))
-            .is_some_and(|project| project.autopilot_supervisor_project);
-        let (counted_project_id, group_id) = if is_autopilot {
-            let Some((home_id, home_group_id)) = home_project.as_ref() else {
-                continue;
-            };
-            (*home_id, home_group_id.clone())
-        } else {
-            (
-                project_id,
-                ProjectKey {
-                    machine: machine_id.clone(),
-                    project_id: project_id.to_string(),
-                }
-                .to_sidebar_group_id(),
-            )
-        };
-        // A project the user hid, or one filed in a collection the user hid, adds nothing to the
-        // tab's dots (`assemble::counts_toward_dots`).
-        if !super::assemble::counts_toward_dots(
-            ui,
-            &section_key,
-            &group_id,
-            collection_id_by_project
-                .as_ref()
-                .and_then(|lookup| lookup.get(counted_project_id))
-                .map(String::as_str),
-        ) {
-            continue;
-        }
-        if machine.project_is_muted(project_id) {
-            continue;
-        }
-        let members = project_members(store, machine, machine_id, project_id);
-        let session_ids = members.session_ids.iter().chain(
-            members
-                .subgroups
-                .iter()
-                .flat_map(|subgroup| subgroup.session_ids.iter()),
-        );
-        for session_id in session_ids {
-            let Some(session) = machine.effective_session(project_id, session_id) else {
-                continue;
-            };
-            let session = session.quieted();
-            let side_chats = side_chat_needs
-                .get(&(session.project_id.clone(), session.session_id.clone()))
-                .copied()
-                .unwrap_or_default();
-            // A worker counts only its red dot while it waits on the user alone
-            // (`SessionRow::counted_tile_status`, CDXC:Coordinators 2026-12-07 in view.rs).
-            if super::rows::session_is_worker(&session) {
-                if super::rows::needs_user_only(&session, side_chats.approval) {
-                    summary.count(Some(if session.awaiting_approval || side_chats.approval {
-                        super::view::TileStatus::Approval
-                    } else {
-                        super::view::TileStatus::Failed
-                    }));
-                }
-                continue;
-            }
-            // A coordinator counts as working for its workers (`SessionView::counted_tile_status`).
-            let crew_working = !is_autopilot
-                && super::rows::session_counts_its_crew(&session)
-                && working_crews
-                    .contains(&(session.project_id.as_str(), session.session_id.as_str()));
-            // `SessionRow::tile_status`, after the same side-chat rollup as the row. The Autopilot
-            // supervisor counts only its red and pink dots (`SessionRow::mark_autopilot_supervisor`),
-            // a coordinator no finished turn while a worker works (`SessionRow::hold_finished_turn`).
-            let held = crew_working && super::rows::session_has_unseen_finished_turn(&session);
-            let own = tile_status(
-                session.awaiting_approval || side_chats.approval,
-                super::rows::session_failed(&session),
-                ghostex_gx_protocol::session_has_question(
-                    session.pending_question_count + side_chats.questions,
-                    session.awaiting_answer || side_chats.awaiting_answer,
-                ),
-                if is_autopilot || held {
-                    "idle"
-                } else {
-                    session.activity.as_str()
-                },
-                !is_autopilot && session.background_work_detected_at.is_some(),
-            );
-            summary.count(with_crew(own, crew_working));
-        }
-    }
-    summary
-}
-
 /// Whether `session` is a coordinator whose finished turn waits for a worker under it that works
 /// (`SessionRow::hold_finished_turn`), for what draws a session's dot off the store.
 pub fn finished_turn_waits_for_crew(
@@ -373,40 +229,6 @@ pub fn finished_turn_waits_for_crew(
             sessions_with_working_crew(store, machine, &key.machine)
                 .contains(&(key.project_id.as_str(), key.session_id.as_str()))
         })
-}
-
-/// The collection each of a machine's drawn projects is filed in (a worktree by its parent's), as
-/// the list files them (`CollectionsState::collection_id_by_project`). `None` while none of the
-/// machine's collections is hidden, or Show hidden is on: then no collection keeps a project out
-/// of the counts, and the worktree parents, which take the machine's project facts, are not
-/// worked out.
-fn hidden_collection_lookup(
-    machine: &MachinePresentation,
-    parked: &BTreeSet<String>,
-    ui: &SidebarUiState,
-    collections: &CollectionsState,
-    section_key: &str,
-    drawn: &[&str],
-) -> Option<std::collections::BTreeMap<String, String>> {
-    let any_hidden = !ui.show_hidden
-        && collections.collections.iter().any(|collection| {
-            ui.hidden_items
-                .hides_collection(&format!("{section_key}:{}", collection.collection_id))
-        });
-    if !any_hidden {
-        return None;
-    }
-    let meta = super::projects::build_project_meta(machine, &[], parked);
-    let project_ids: Vec<String> = drawn.iter().map(|id| id.to_string()).collect();
-    Some(collections.collection_id_by_project(
-        &project_ids,
-        &|project_id| Some(project_id.to_string()),
-        &|project_id| {
-            meta.overlay(project_id)
-                .and_then(|overlay| overlay.worktree.as_ref())
-                .map(|worktree| worktree.parent_project_id.clone())
-        },
-    ))
 }
 
 /// Whether ANY machine the store holds draws a project group, which is what the empty state's
