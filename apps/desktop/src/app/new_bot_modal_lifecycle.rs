@@ -60,10 +60,11 @@ impl GhostexGpuiApp {
             }
         };
         let computer = (!local).then(|| {
-            snapshot
-                .machines
+            self.gx_store
+                .remote
+                .tabs()
                 .iter()
-                .find(|machine| machine.id == machine_id)
+                .find(|machine| machine.machine_id == machine_id)
                 .map(|machine| machine.label.clone())
                 .unwrap_or_else(|| "that computer".to_string())
         });
