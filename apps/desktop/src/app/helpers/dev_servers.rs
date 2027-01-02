@@ -1,4 +1,5 @@
 //! Machine-wide development server discovery for the native Dev servers dropdown.
+use crate::app::helpers::dev_server_stop::*;
 use crate::app::helpers::remote::browser_sites::*;
 use crate::app::helpers::remote::ports::*;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -39,6 +40,8 @@ pub(crate) fn discover_local_dev_servers(
                 .map(|cwd| (*pid, cwd))
         })
         .collect::<HashMap<_, _>>();
+    let table = ProcessTable::read();
+    let servers = local_dev_server_processes(&table, &pids, &cwds);
     let mut sites = Vec::new();
     for batch in listeners.chunks(6) {
         if canceled.load(Ordering::Relaxed) {
@@ -51,9 +54,10 @@ pub(crate) fn discover_local_dev_servers(
                     let canceled = &canceled;
                     let progress = &progress;
                     let cwd = cwds.get(&listener.pid);
+                    let args = table.command(listener.pid);
+                    let server = servers.get(&listener.pid).cloned();
                     scope.spawn(move || {
-                        let args = local_process_arguments(listener.pid);
-                        let framework = dev_server_framework(&args).unwrap_or(&listener.command);
+                        let framework = dev_server_framework(args).unwrap_or(&listener.command);
                         let project = cwd.and_then(|path| dev_server_project_name(path));
                         let process = match project {
                             Some(project) => format!("{project} · {framework}"),
@@ -65,7 +69,8 @@ pub(crate) fn discover_local_dev_servers(
                             process: Some(process),
                             remotely_reachable: false,
                         };
-                        let site = probe_browser_site(&port, None, canceled);
+                        let mut site = probe_browser_site(&port, None, canceled);
+                        site.local_server = server;
                         let _ = progress.unbounded_send(site.clone());
                         site
                     })
@@ -81,8 +86,44 @@ pub(crate) fn discover_local_dev_servers(
     Ok(sites)
 }
 
-#[cfg(not(target_os = "windows"))]
+/// The development servers of this computer, one for each port.
 fn local_dev_listeners() -> Result<Vec<DevListener>, String> {
+    let mut ports = std::collections::BTreeMap::new();
+    for listener in local_listeners()? {
+        if is_dev_server_command(&listener.command) {
+            ports.entry(listener.port).or_insert(listener);
+        }
+    }
+    Ok(ports.into_values().collect())
+}
+
+/// Every process that has `port` now.
+pub(crate) fn port_holders(port: u16) -> Result<Vec<u32>, String> {
+    let listeners = local_listeners()?.into_iter();
+    Ok(pids_on(port, listeners))
+}
+
+/// Those of them that the list shows.
+pub(crate) fn dev_server_holders(port: u16) -> Result<Vec<u32>, String> {
+    let listeners = local_listeners()?.into_iter();
+    Ok(pids_on(
+        port,
+        listeners.filter(|listener| is_dev_server_command(&listener.command)),
+    ))
+}
+
+fn pids_on(port: u16, listeners: impl Iterator<Item = DevListener>) -> Vec<u32> {
+    let mut pids = listeners
+        .filter(|listener| listener.port == port)
+        .map(|listener| listener.pid)
+        .collect::<Vec<_>>();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+#[cfg(not(target_os = "windows"))]
+fn local_listeners() -> Result<Vec<DevListener>, String> {
     #[cfg(target_os = "macos")]
     let executable = "/usr/sbin/lsof";
     #[cfg(not(target_os = "macos"))]
@@ -98,7 +139,7 @@ fn local_dev_listeners() -> Result<Vec<DevListener>, String> {
     }
     let mut pid = None;
     let mut command = String::new();
-    let mut ports = std::collections::BTreeMap::new();
+    let mut listeners = Vec::new();
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         if let Some(value) = line.strip_prefix('p') {
             pid = value.parse::<u32>().ok();
@@ -107,34 +148,48 @@ fn local_dev_listeners() -> Result<Vec<DevListener>, String> {
             command = value.to_string();
         } else if let Some(value) = line.strip_prefix('n') {
             let Some(pid) = pid else { continue };
-            if !is_dev_server_command(&command) {
-                continue;
-            }
             let Some((_, port)) = value.rsplit_once(':') else {
                 continue;
             };
             let Ok(port) = port.parse::<u16>() else {
                 continue;
             };
-            ports.entry(port).or_insert_with(|| DevListener {
+            listeners.push(DevListener {
                 pid,
                 port,
                 command: command.clone(),
             });
         }
     }
-    Ok(ports.into_values().collect())
+    #[cfg(target_os = "linux")]
+    for listener in &mut listeners {
+        if let Some(program) = program_behind_thread_name(listener.pid, &listener.command) {
+            listener.command = program;
+        }
+    }
+    Ok(listeners)
+}
+
+/// CDXC:Browser 2027-01-01 WHY:
+/// On Linux lsof gives the name of a process's first thread, and newer Node versions name theirs (`node-MainThread`, seen with 26.13), so their servers were missing from the list. The program's own file says what it is.
+#[cfg(target_os = "linux")]
+fn program_behind_thread_name(pid: u32, name: &str) -> Option<String> {
+    if !name.ends_with("MainThread") {
+        return None;
+    }
+    let program = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some(program.file_name()?.to_string_lossy().into_owned())
 }
 
 /// CDXC:Browser 2026-10-05 WHY:
 /// Native PowerShell mode runs agents and their dev servers as Win32 processes and has no WSL distribution to ask, so Windows listeners always come from the system TCP table; the WSL scan is added only when the WSL environment is selected.
 #[cfg(target_os = "windows")]
-fn local_dev_listeners() -> Result<Vec<DevListener>, String> {
-    let mut ports = std::collections::BTreeMap::new();
+fn local_listeners() -> Result<Vec<DevListener>, String> {
+    let mut found = Vec::new();
     if windows_terminal_backend::current_preference()
         == windows_terminal_backend::WindowsTerminalBackendPreference::Wsl
     {
-        local_wsl_dev_listeners(&mut ports)?;
+        found = local_wsl_listeners()?;
     }
     let listeners = gpui_read_windows_resource_servers()?;
     let names = gpui_read_windows_process_names(
@@ -143,49 +198,35 @@ fn local_dev_listeners() -> Result<Vec<DevListener>, String> {
             .map(|listener| listener.pid)
             .collect::<Vec<_>>(),
     );
-    for listener in listeners {
-        let Some(command) = names.get(&listener.pid) else {
-            continue;
-        };
-        if is_dev_server_command(command) {
-            ports.entry(listener.port).or_insert_with(|| DevListener {
-                pid: listener.pid,
-                port: listener.port,
-                command: command.clone(),
-            });
-        }
-    }
-    Ok(ports.into_values().collect())
+    found.extend(listeners.into_iter().filter_map(|listener| {
+        Some(DevListener {
+            pid: listener.pid,
+            port: listener.port,
+            command: names.get(&listener.pid)?.clone(),
+        })
+    }));
+    Ok(found)
 }
 
 #[cfg(target_os = "windows")]
-fn local_wsl_dev_listeners(
-    ports: &mut std::collections::BTreeMap<u16, DevListener>,
-) -> Result<(), String> {
+fn local_wsl_listeners() -> Result<Vec<DevListener>, String> {
     let output = windows_terminal_backend::resource_server_snapshot()
         .ok_or_else(|| "Could not inspect local WSL listening ports.".to_string())?;
     let processes = gpui_read_native_resource_processes();
-    for listener in gpui_parse_native_resource_servers(&output) {
-        let Some(process) = processes.iter().find(|process| process.pid == listener.pid) else {
-            continue;
-        };
-        let command = process
-            .command
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .rsplit('/')
-            .next()
-            .unwrap_or_default();
-        if is_dev_server_command(command) {
-            ports.entry(listener.port).or_insert_with(|| DevListener {
+    let listeners = gpui_parse_native_resource_servers(&output).into_iter();
+    Ok(listeners
+        .filter_map(|listener| {
+            let process = processes
+                .iter()
+                .find(|process| process.pid == listener.pid)?;
+            let program = process.command.split_whitespace().next()?;
+            Some(DevListener {
                 pid: listener.pid,
                 port: listener.port,
-                command: command.into(),
-            });
-        }
-    }
-    Ok(())
+                command: program.rsplit('/').next()?.into(),
+            })
+        })
+        .collect())
 }
 
 fn is_dev_server_command(command: &str) -> bool {
@@ -209,23 +250,6 @@ fn is_dev_server_command(command: &str) -> bool {
             | "gunicorn"
             | "puma"
     )
-}
-
-fn local_process_arguments(pid: u32) -> String {
-    #[cfg(not(target_os = "windows"))]
-    let output = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "args="])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
-    #[cfg(target_os = "windows")]
-    let output = gpui_read_native_resource_processes()
-        .into_iter()
-        .find(|process| process.pid == pid)
-        .map(|process| process.command);
-    output.unwrap_or_default()
 }
 
 fn dev_server_framework(arguments: &str) -> Option<&'static str> {

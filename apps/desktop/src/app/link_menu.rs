@@ -37,21 +37,45 @@ pub(crate) fn open_link(url: &str, computer: Option<String>, cx: &mut App) {
 /// whose project or session it was written on: its own localhost is not this one's
 /// (open_link_outside.rs).
 fn open_link_in_browser(url: &str, computer: Option<String>, cx: &mut App) {
-    let on_computer = computer
-        .filter(|_| crate::app::helpers::remote::browser_sites::gpui_remote_link_is_loopback(url));
-    let Some(computer) = on_computer else {
+    let Some(computer) = computer_of_localhost(url, computer) else {
         open_link_in_default_browser(url);
         return;
     };
     let url = url.to_string();
+    with_app(cx, move |app, cx| {
+        app.open_link_outside(&url, Some(&computer), cx)
+    });
+}
+
+/// Another computer's localhost is copied as this computer's browser reaches it
+/// (helpers/remote/outside_address.rs).
+fn copy_link_address(url: &str, computer: Option<String>, cx: &mut App) {
+    let url = url.to_string();
+    let Some(computer) = computer_of_localhost(&url, computer) else {
+        cx.write_to_clipboard(ClipboardItem::new_string(url));
+        return;
+    };
+    with_app(cx, move |app, cx| {
+        app.copy_page_address(url, Some(&computer), cx)
+    });
+}
+
+/// The other computer `url` names with its localhost.
+fn computer_of_localhost(url: &str, computer: Option<String>) -> Option<String> {
+    computer
+        .filter(|_| crate::app::helpers::remote::browser_sites::gpui_remote_link_is_loopback(url))
+}
+
+fn with_app(
+    cx: &mut App,
+    then: impl FnOnce(&mut crate::GhostexGpuiApp, &mut gpui::Context<crate::GhostexGpuiApp>) + 'static,
+) {
     // Deferred: a click handled inside the app's own update must not update the app there.
     cx.defer(move |cx| {
         let app = crate::app::workspace_windows::active_workspace_window(cx)
             .and_then(|(_, app)| app.upgrade());
         if let Some(app) = app {
-            app.update(cx, |app, cx| {
-                app.open_link_outside(&url, Some(&computer), cx)
-            });
+            app.update(cx, then);
         }
     });
 }
@@ -78,12 +102,12 @@ pub(crate) fn with_link_rows(
     } else {
         menu
     };
-    let open = url.clone();
+    let (open, on) = (url.clone(), computer.clone());
     menu.menu_with_callback(OPEN_LINK_IN_DEFAULT_BROWSER, false, move |_, cx| {
-        open_link_in_browser(&open, computer.clone(), cx);
+        open_link_in_browser(&open, on.clone(), cx);
     })
     .menu_with_callback(COPY_LINK_ADDRESS, false, move |_, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        copy_link_address(&url, computer.clone(), cx);
     })
 }
 

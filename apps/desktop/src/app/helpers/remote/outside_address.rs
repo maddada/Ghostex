@@ -2,7 +2,8 @@
 //! at a port here that leads there over the computer's connection
 //! (`browser_tunnel/passed_on_port.rs`).
 //!
-//! It replaced asking at the computer's saved address (its Tailscale name), which answered for
+//! The computer's Tailscale address comes first, where the page answers there
+//! (`tailnet_address.rs`). This way is for the rest. It replaced asking only at the computer's saved address (its Tailscale name), which answered for
 //! about half of the usual dev servers: the others listen only to their own computer.
 
 use std::{net::Ipv4Addr, time::Duration};
@@ -15,7 +16,9 @@ use ureq::unversioned::{
 };
 
 use crate::GhostexGpuiApp;
+use crate::app::helpers::os_cli::notifications::gpui_copy_to_clipboard;
 use crate::app::helpers::remote::config::gpui_remote_machine_is_off;
+use crate::app::open_outside_notice::OutsideAddress;
 use crate::app::remote_browser::{another_computer_had_port, remember_passed_on_port};
 use crate::app::window::share_link_popover::ports_with_share_links;
 use crate::shared_settings::shared_sidebar_settings_snapshot;
@@ -68,6 +71,37 @@ impl GhostexGpuiApp {
     }
 }
 
+impl GhostexGpuiApp {
+    /// Copies the address of a page so that it opens in this computer's browser too. `machine_id` is
+    /// the computer the page is on, `None` for this one.
+    pub(crate) fn copy_page_address(
+        &mut self,
+        url: String,
+        machine_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let copy = |url: String, cx: &mut Context<Self>| {
+            gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(url), cx);
+        };
+        let (machine_id, computer) = match self.browser_tab_outside_address(&url, machine_id) {
+            OutsideAddress::Opens(url) => return copy(url, cx),
+            OutsideAddress::OnComputer { machine_id, name } => (machine_id, name),
+        };
+        let written = url.clone();
+        let name = computer.clone();
+        self.look_for_address_from_here(url, machine_id, computer, cx, move |app, found, cx| {
+            if let Some(found) = found {
+                return copy(found, cx);
+            }
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(written));
+            let title = ghostex_i18n::tr("Address copied");
+            let words =
+                ghostex_i18n::tr_args("It only works on {computer}.", &[("computer", &name)]);
+            app.dispatch_gpui_app_modal_toast("warning", title, &words, cx);
+        });
+    }
+}
+
 /// `url` as this computer's browser reaches it, when something answers there.
 async fn address_from_here(
     app: WeakEntity<GhostexGpuiApp>,
@@ -75,6 +109,15 @@ async fn address_from_here(
     machine_id: String,
     cx: &mut AsyncApp,
 ) -> Option<String> {
+    let look = app.update(cx, |app, _| app.tailnet_look(&url, Some(&machine_id)));
+    if let Some(look) = look.ok().flatten() {
+        let found = cx
+            .background_executor()
+            .spawn(async move { look.address() });
+        if let Some(found) = found.await {
+            return Some(found);
+        }
+    }
     let mut url = Url::parse(url.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;

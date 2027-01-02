@@ -13,6 +13,7 @@ pub(crate) mod clipboard_image;
 pub(crate) mod clipboard_read;
 pub(crate) mod clock;
 pub(crate) mod copy_picture;
+pub(crate) mod dev_server_stop;
 pub(crate) mod dev_servers;
 pub(crate) mod download_button;
 pub(crate) mod download_names;

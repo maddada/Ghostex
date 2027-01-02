@@ -37,8 +37,9 @@ pub(crate) fn gpui_parse_native_resource_processes(
         .collect()
 }
 
+/// Every process of this computer as `ps` lists it. On Windows it is the sampled list below.
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn gpui_read_native_resource_processes() -> Vec<GpuiNativeResourceProcess> {
+pub(crate) fn gpui_list_native_processes() -> Vec<GpuiNativeResourceProcess> {
     let Ok(output) = Command::new("/bin/ps")
         .args(["-axo", "pid=,ppid=,pcpu=,rss=,command="])
         .stdout(Stdio::piped())
@@ -50,9 +51,18 @@ pub(crate) fn gpui_read_native_resource_processes() -> Vec<GpuiNativeResourcePro
     if !output.status.success() {
         return Vec::new();
     }
+    gpui_parse_native_resource_processes(&String::from_utf8_lossy(&output.stdout), |pid| pid)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn gpui_list_native_processes() -> Vec<GpuiNativeResourceProcess> {
+    gpui_read_native_resource_processes()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn gpui_read_native_resource_processes() -> Vec<GpuiNativeResourceProcess> {
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut processes =
-        gpui_parse_native_resource_processes(&String::from_utf8_lossy(&output.stdout), |pid| pid);
+    let mut processes = gpui_list_native_processes();
     /*
     CDXC:Resources 2026-08-19-12:10:
     `ps rss` is resident-set size, which charges every shared page to each

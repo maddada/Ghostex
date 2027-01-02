@@ -100,7 +100,7 @@ impl GhostexGpuiApp {
                     InputEvent::PressEnter { .. } => {
                         this.browser_address_input_editing.remove(&pane_id);
                         if let Some(url) = normalize_address(input.read(cx).value().as_ref()) {
-                            this.commit_browser_address_for_pane(pane_id, url, cx);
+                            this.go_to_typed_address(pane_id, url, cx);
                         } else {
                             this.request_browser_content_focus(pane_id);
                             cx.notify();
@@ -510,6 +510,40 @@ impl GhostexGpuiApp {
 
     pub(crate) fn commit_browser_address(&mut self, url: String, cx: &mut gpui::Context<Self>) {
         self.commit_browser_address_for_pane(self.browser_tabs.focused_pane, url, cx);
+    }
+
+    /// Another computer's localhost goes to its Tailscale address
+    /// (helpers/remote/tailnet_address.rs).
+    fn go_to_typed_address(
+        &mut self,
+        pane_id: BrowserPaneId,
+        url: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let page = move |this: &Self| {
+            let tab = this.browser_tabs.active_tab_for_pane(pane_id)?;
+            Some((tab.id, tab.url.clone()))
+        };
+        let tab = self.browser_tabs.active_tab_for_pane(pane_id);
+        let machine = tab.and_then(|tab| tab.remote_machine_id.clone());
+        let Some(look) = self.tailnet_look(&url, machine.as_deref()) else {
+            self.commit_browser_address_for_pane(pane_id, url, cx);
+            return;
+        };
+        let before = page(self);
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { look.address() });
+            let url = found.await.unwrap_or(url);
+            let _ = this.update(cx, |this, cx| {
+                // Another tab is there now, or it was sent elsewhere.
+                if page(this) == before {
+                    this.commit_browser_address_for_pane(pane_id, url, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn commit_browser_address_for_pane(
