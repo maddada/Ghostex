@@ -135,8 +135,10 @@ pub fn take_tail(
     let transcript = &mut state.messages;
     let older = &mut transcript.older;
     let was_live = std::mem::replace(&mut older.live, true);
-    // A page on its way belongs to the window before. What opens the turn is asked for anew as well.
-    if older.page.take().is_some_and(|page| page.turn_start) {
+    // A page on its way belongs to the window before, unless that one goes on below.
+    let page = older.page.take();
+    let began = older.from.clone();
+    if page.as_ref().is_some_and(|page| page.turn_start) {
         older.turn_start_at = None;
     }
     older.failures = 0;
@@ -204,6 +206,18 @@ pub fn take_tail(
         if !was_live || older.above == Above::Nothing {
             older.above = if at > 0 { Above::Joins } else { Above::Nothing };
         }
+    }
+    // The same rows once more, or newer ones below them: the page still ends where it was to end.
+    let there = |id: &str| {
+        held.rows[..at].iter().any(|row| row.id == id)
+            || messages.iter().any(|message| message.id == id)
+    };
+    let goes_on = was_live && older.from == began && there(&began);
+    if let Some(page) = page.filter(|page| goes_on && there(&page.until)) {
+        if page.turn_start {
+            older.turn_start_at = Some(page.before_offset);
+        }
+        older.page = Some(page);
     }
     if at == 0 {
         return None;

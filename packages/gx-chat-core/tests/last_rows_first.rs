@@ -581,6 +581,36 @@ fn a_window_that_comes_while_a_page_is_on_its_way_does_not_mix_with_it() {
     assert!(work.len() >= 299);
 }
 
+/// A computer where nobody has the chat open sends its last rows up to two times more. The page that is on
+/// its way meanwhile counts, and is not loaded a second time.
+#[test]
+fn the_same_rows_once_more_do_not_send_a_page_back() {
+    for turns in CHATS {
+        let computer = Computer::new(turns);
+        let mut once = short();
+        once.answer(&computer);
+        once.act(json!({"type": "loadOlder"}));
+        let pages = once.answer_all(&computer);
+
+        let mut again = computer.clone();
+        (again.epoch, again.seq) = (0, 0);
+        let mut phone = short();
+        phone.answer(&again);
+        phone.act(json!({"type": "loadOlder"}));
+        (again.epoch, again.seq) = (7, 1);
+        let mut asked = Vec::new();
+        while !phone.asked.is_empty() {
+            phone.snapshot(&again, FIRST);
+            again.seq += 1;
+            asked.push(phone.answer(&again));
+            assert!(asked.len() < 40, "{turns:?}: it never ends: {asked:?}");
+        }
+        assert_eq!(asked, pages, "{turns:?}");
+        assert_eq!(phone.window(), once.window(), "{turns:?}");
+        assert!(!phone.owed(), "{turns:?}");
+    }
+}
+
 #[test]
 fn scrolling_up_says_it_loads_and_gets_the_window_first() {
     let computer = Computer::new(&[12; 60]);
