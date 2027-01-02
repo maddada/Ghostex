@@ -50,8 +50,8 @@ impl GhostexGpuiApp {
             ))
     }
 
-    /// The rail's pin: filled while the rail is kept open, and then only there while the pointer is
-    /// on the row, so the sidebar looks as it did.
+    /// The rail's pin: filled while the rail is kept open, and then visible on row hover
+    /// or when the pin itself has focus.
     pub(super) fn render_native_sidebar_rail_pin(
         &self,
         appearance: &SidebarAppearance,
@@ -68,6 +68,7 @@ impl GhostexGpuiApp {
             .when(kept, |button| {
                 button
                     .opacity(0.0)
+                    .focus(|button| button.opacity(1.0))
                     .group_hover(TOP_ROW_GROUP, |button| button.opacity(1.0))
             })
             .on_click(cx.listener(|app, _, _, cx| {

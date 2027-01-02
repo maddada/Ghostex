@@ -134,13 +134,14 @@ impl GhostexGpuiApp {
 const TOP_ROW_GAP: f32 = 4.0;
 const TOP_ROW_TIGHT_GAP: f32 = 2.0;
 
-/// How the top row's buttons share the room right of Toggle sidebar.
+/// How the top row's buttons share the room past the window controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TopRowFit {
     /// Whether Collapse All stays in the row; it folds into the menu when the row cannot hold
     /// every button at its narrowest (the menu lists it only then: `native_sidebar_more_menu_now`).
     fold_all: bool,
     gap: f32,
+    button_scale: f32,
     /// The row's right padding, which gives way last, only so the menu never runs past the edge.
     trailing: f32,
 }
@@ -157,8 +158,8 @@ fn top_row_holds(room: f32, scale: f32) -> usize {
     ((room + TOP_ROW_TIGHT_GAP * scale) / slot).max(0.0) as usize
 }
 
-/// `room` is the row's width less its leading padding and Toggle sidebar, `buttons` how many sit
-/// right of it counting Collapse All, `toggle` whether Toggle sidebar is there (its gap counts),
+/// `room` excludes the leading padding and any fixed Back and Forward pair.
+/// `buttons` counts all flexible buttons, including Toggle sidebar when present and Collapse All,
 /// `trailing` the right padding the row wants. All in window points, at `scale`.
 ///
 /// CDXC:Sidebar 2026-11-11 WHY:
@@ -170,6 +171,7 @@ fn top_row_fit(room: f32, buttons: usize, trailing: f32, scale: f32) -> TopRowFi
     if need(buttons, SIDEBAR_TOP_ROW_BUTTON_WIDTH, TOP_ROW_GAP) + trailing <= room {
         return TopRowFit {
             fold_all: true,
+            button_scale: scale,
             gap: TOP_ROW_GAP,
             trailing,
         };
@@ -178,14 +180,19 @@ fn top_row_fit(room: f32, buttons: usize, trailing: f32, scale: f32) -> TopRowFi
     if narrowest(buttons) + trailing <= room {
         return TopRowFit {
             fold_all: true,
+            button_scale: scale,
             gap: TOP_ROW_TIGHT_GAP,
             trailing,
         };
     }
+    // Past the Mac traffic lights even the toggle, pin, bell and menu can be too wide at
+    // high zoom. Limit just the buttons once Collapse All and the right padding are gone.
+    let required = buttons - 1;
     TopRowFit {
         fold_all: false,
+        button_scale: scale.min(room.max(0.0) / top_row_narrowest(required, 1.0)),
         gap: TOP_ROW_TIGHT_GAP,
-        trailing: trailing.min((room - narrowest(buttons - 1)).max(0.0)),
+        trailing: trailing.min((room - narrowest(required)).max(0.0)),
     }
 }
 
@@ -478,13 +485,10 @@ impl GhostexGpuiApp {
             } else {
                 self.native_sidebar_side_insets(scale).right
             };
-            let toggle_width = match rail_hidden {
-                true => (SIDEBAR_TOP_ROW_BUTTON_WIDTH + TOP_ROW_TIGHT_GAP) * scale,
-                false => 0.0,
-            };
-            let room = width - leading - toggle_width - back_forward_width;
-            // The menu, the rail's pin and the bell. Collapse All gives way before the extensions' buttons do.
-            let others = 1 + usize::from(rail_pin) + usize::from(bell_visible);
+            let room = width - leading - back_forward_width;
+            // The toggle shrinks alongside the pin, bell and menu.
+            let others =
+                1 + usize::from(rail_hidden) + usize::from(rail_pin) + usize::from(bell_visible);
             let extension_modes = ExtensionModeRow::new(
                 extension_modes,
                 top_row_holds(room, scale).saturating_sub(others),
@@ -492,7 +496,11 @@ impl GhostexGpuiApp {
             let buttons = 1 + others + extension_modes.buttons();
             (top_row_fit(room, buttons, trailing, scale), extension_modes)
         };
-        let gap = fit.gap * scale;
+        let appearance = &SidebarAppearance {
+            scale: fit.button_scale,
+            ..appearance.clone()
+        };
+        let gap = fit.gap * fit.button_scale;
         let fold_all = fit.fold_all;
         h_flex()
             .id("native-sidebar-top-row")
@@ -588,6 +596,7 @@ impl GhostexGpuiApp {
                     .menu
                     .as_ref()
                     .is_some_and(|menu| menu.opened_by(super::menus::SIDEBAR_MORE_TRIGGER));
+                let button_scale = fit.button_scale;
                 row.child(
                     div()
                         .id("native-sidebar-more")
@@ -595,12 +604,12 @@ impl GhostexGpuiApp {
                         .aria_label("Sidebar menu")
                         .aria_expanded(more_open)
                         .when(cfg!(target_os = "windows"), |button| button.occlude())
-                        .h(px(SIDEBAR_TOP_ROW_BUTTON_HEIGHT * scale))
-                        .w(px(SIDEBAR_TOP_ROW_BUTTON_WIDTH * scale))
-                        .rounded(px(SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
+                        .h(px(SIDEBAR_TOP_ROW_BUTTON_HEIGHT * button_scale))
+                        .w(px(SIDEBAR_TOP_ROW_BUTTON_WIDTH * button_scale))
+                        .rounded(px(SIDEBAR_TOP_ROW_BUTTON_RADIUS * button_scale))
                         .flex()
                         .flex_shrink(1.0)
-                        .min_w(px(SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH * scale))
+                        .min_w(px(SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH * button_scale))
                         .items_center()
                         .justify_center()
                         .cursor_default()
@@ -608,7 +617,7 @@ impl GhostexGpuiApp {
                         .hover(|row| row.bg(appearance.hover))
                         .child(titlebar_svg_icon(
                             "titlebar/menu-2.svg",
-                            15.0 * scale,
+                            15.0 * button_scale,
                             appearance.chrome_icon,
                         ))
                         .on_prepaint({
