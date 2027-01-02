@@ -37,7 +37,7 @@ pub(super) fn panel(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         let view = super::command::read_view(&row, &flags)?;
         let (launch, _) = super::threads::resolve_launch(&row, &view, &flags, parsed)?;
         let (target, remote) = super::threads::thread_computer_flags(&launch.parsed, &flags)?;
-        let (pick, reason) = super::threads::thread_pick(&launch, &view, &flags)?;
+        let (pick, reason) = super::threads::thread_pick(&launch, &view, &flags, &target)?;
         agents::require_launchable_agent(
             agents::text(&pick, "agentId"),
             parsed.flags.truthy("allowHidden"),
