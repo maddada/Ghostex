@@ -42,6 +42,9 @@ impl Computer {
                 "user",
                 json!({"type": "text", "text": format!("Question {turn}")}),
             );
+            let prompt = rows.last_mut().unwrap();
+            prompt["messageNumber"] = json!(turn + 1);
+            prompt["messageRef"] = json!(format!("G1.M{}", turn + 1));
             for step in 1..=*work {
                 let id = format!("t{turn}-{step}");
                 if step == *work {
@@ -63,6 +66,17 @@ impl Computer {
             seq: 3,
             working: false,
         }
+    }
+
+    /// The computer before it has given the chat's messages their numbers.
+    fn without_numbers(&self) -> Self {
+        let mut bare = self.clone();
+        for row in &mut bare.rows {
+            let row = row.as_object_mut().unwrap();
+            row.remove("messageNumber");
+            row.remove("messageRef");
+        }
+        bare
     }
 
     fn is_call(&self, id: &str) -> bool {
@@ -358,6 +372,31 @@ impl Phone {
             changed.push("document");
         }
         changed
+    }
+
+    /// Whether the message `id` is drawn with Copy reference.
+    fn can_be_referred_to(&self, id: &str) -> bool {
+        let items = serde_json::to_value(&*self.core.state().transcript_view.items).unwrap();
+        fn find<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
+            match value {
+                Value::Object(map) if map.get("id").is_some_and(|own| own == id) => Some(value)
+                    .filter(|_| map.contains_key("referenceLink"))
+                    .or_else(|| map.values().find_map(|inner| find(inner, id))),
+                Value::Object(map) => map.values().find_map(|inner| find(inner, id)),
+                Value::Array(all) => all.iter().find_map(|inner| find(inner, id)),
+                _ => None,
+            }
+        }
+        find(&items, id).is_some()
+    }
+
+    /// The numbers the saved copy has, by row.
+    fn saved_number(&self, id: &str) -> Value {
+        let saved: Value =
+            serde_json::from_str(self.saved.as_deref().expect("a saved copy")).unwrap();
+        let rows = saved["snapshot"]["messages"].as_array().expect("its rows");
+        let row = rows.iter().find(|row| row["id"] == id);
+        row.map_or(Value::Null, |row| row["messageNumber"].clone())
     }
 
     fn saved_rows(&self) -> Vec<String> {
@@ -991,4 +1030,109 @@ fn a_connection_that_drops_before_the_older_rows_leaves_no_gap() {
         );
         assert!(turns.len() >= 20, "{up} {pages}: {turns:?}");
     }
+}
+
+/// A chat never opened before whose newest turn is longer than the first rows, over a line on which the rest
+/// isn't asked for: what opens the turn is there, and the computer is still giving out the numbers.
+fn opened_before_the_numbers(computer: &Computer) -> Phone {
+    let bare = computer.without_numbers();
+    let mut phone = short();
+    phone.answer(&bare);
+    phone.answer(&bare);
+    assert!(phone.rows().contains(&"t2".to_string()) && phone.owed());
+    phone
+}
+
+#[test]
+fn a_page_without_its_numbers_gets_them_by_itself() {
+    let computer = Computer::new(&[10, 20, 100]);
+    // The window of the last rows comes once more with the numbers, or not at all: none of its rows has one.
+    for once_more in [true, false] {
+        let mut phone = opened_before_the_numbers(&computer);
+        if once_more {
+            phone.snapshot(&computer, FIRST);
+        }
+        assert!(!phone.can_be_referred_to("t2") && phone.asked.is_empty());
+        let (rows, drawn) = (phone.window(), phone.drawn(&computer));
+        phone.wait(2_000.0);
+        let page = phone.answer(&computer);
+        assert_eq!(
+            (&page["historyMode"], &page["limit"]),
+            (&json!("turns"), &json!(1))
+        );
+        assert!(phone.can_be_referred_to("t2"), "once more: {once_more}");
+        assert_eq!((phone.window(), phone.drawn(&computer)), (rows, drawn));
+        // And that was all of it.
+        phone.wait(60_000.0);
+        assert!(phone.asked.is_empty() && phone.owed());
+    }
+}
+
+#[test]
+fn a_chat_from_before_the_numbers_asks_for_one_page_more() {
+    let bare = Computer::new(CHATS[0]).without_numbers();
+    let mut phone = short();
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer_all(&bare);
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer_all(&bare);
+    assert!(!phone.owed());
+    let mut more = 0;
+    for _ in 0..30 {
+        phone.wait(2_000.0);
+        more += phone.answer_all(&bare).len();
+    }
+    assert_eq!(more, 1);
+}
+
+#[test]
+fn every_page_that_came_too_early_gets_its_numbers() {
+    let computer = Computer::new(CHATS[0]);
+    let bare = computer.without_numbers();
+    let mut phone = short();
+    phone.answer(&bare);
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer_all(&bare);
+    assert!(!phone.owed());
+    phone.snapshot(&computer, FIRST);
+    let missing = |phone: &Phone| {
+        let list = &phone.core.state().messages.list;
+        let prompts = list.iter().filter(|row| !row.id.contains('-'));
+        prompts.filter(|row| row.message_number.is_none()).count()
+    };
+    assert!(missing(&phone) > 0);
+    phone.wait(2_000.0);
+    phone.answer_all(&computer);
+    assert_eq!(missing(&phone), 0);
+    phone.wait(60_000.0);
+    assert!(phone.asked.is_empty());
+    let oldest = phone.rows().into_iter().find(|id| !id.contains('-'));
+    assert!(phone.saved_number(&oldest.unwrap()).is_u64());
+}
+
+#[test]
+fn numbers_that_came_with_a_later_page_are_not_asked_for() {
+    let computer = Computer::new(&[10, 20, 100]);
+    let mut phone = opened_before_the_numbers(&computer);
+    phone.act(json!({"type": "loadOlder"}));
+    phone.answer_all(&computer);
+    assert!(!phone.owed() && phone.can_be_referred_to("t2"));
+    phone.wait(60_000.0);
+    assert!(phone.asked.is_empty());
+}
+
+#[test]
+fn a_read_for_the_numbers_that_fails_is_tried_a_few_times() {
+    let computer = Computer::new(&[10, 20, 100]);
+    let mut phone = opened_before_the_numbers(&computer);
+    let mut tries = 0;
+    for _ in 0..60 {
+        phone.wait(2_000.0);
+        if !phone.asked.is_empty() {
+            tries += 1;
+            phone.fail();
+        }
+    }
+    assert_eq!(tries, 3);
+    assert!(phone.rows().contains(&"t2".to_string()) && phone.owed());
 }

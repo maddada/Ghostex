@@ -25,6 +25,7 @@ pub mod frame_publish;
 pub mod markers;
 pub mod merge;
 pub mod older_rows;
+pub mod page_numbers;
 pub mod pagination;
 pub mod pending;
 pub mod persistence;

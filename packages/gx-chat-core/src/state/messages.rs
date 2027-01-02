@@ -59,6 +59,8 @@ pub struct MessagesState {
     pub loading_earlier: bool,
     /// What of the window is still to come, in a chat that opens with its last rows.
     pub older: crate::session::older_rows::OlderRows,
+    /// The user's messages that a page of them brought before they had their number.
+    pub page_numbers: crate::session::page_numbers::PageNumbers,
     /// The epoch the detail-mode history prefix belongs to, or `None` when no prefix is held.
     pub history_epoch: Option<i64>,
     /// How many rows of that prefix are held, so the read window can exclude them.

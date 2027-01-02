@@ -24,6 +24,7 @@ use crate::session::constants::{
     unreachable_retry_delay_ms, INITIAL_LIMIT, TIMER_OLDER_ROWS_RETRY,
 };
 use crate::session::fold::FoldedSnapshot;
+use crate::session::page_numbers::{self, PageSpan};
 use crate::session::pagination::{page_has_more, PageBoundary};
 use crate::session::reads::arm_read_deadline;
 use crate::state::{ChatContext, ChatRow, ChatState, OutstandingRead, ReadKind};
@@ -60,6 +61,7 @@ pub struct OlderPage {
     pub turn_start: bool,
     /// The newest turn's rows, whole.
     pub whole: bool,
+    pub limit: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -440,20 +442,37 @@ fn issue(
     turn_start: bool,
     whole: bool,
 ) -> Effect {
-    let request_id = state.core.allocate_request_id();
     let left = INITIAL_LIMIT.saturating_sub(state.messages.older.examined);
     let limit = if turn_start {
         1
     } else {
         left.clamp(1, PAGE_ROWS)
     };
+    let span = PageSpan {
+        before_offset,
+        limit,
+        whole,
+    };
+    let (request_id, effect) = read_page(state, context, span);
     state.messages.older.page = Some(OlderPage {
         request_id,
         before_offset,
         until,
         turn_start,
         whole,
+        limit,
     });
+    effect
+}
+
+/// Reads one page of older rows.
+pub fn read_page(state: &mut ChatState, context: &ChatContext, span: PageSpan) -> (u64, Effect) {
+    let PageSpan {
+        before_offset,
+        limit,
+        whole,
+    } = span;
+    let request_id = state.core.allocate_request_id();
     state.messages.reads.push(OutstandingRead {
         request_id,
         kind: ReadKind::Older,
@@ -481,15 +500,19 @@ fn issue(
         "historyMode",
         Value::from(if whole { "detail" } else { "turns" }),
     );
-    Effect::SendRpc {
+    let effect = Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::ReadSessionChat,
         params: Box::new(Value::Object(params)),
-    }
+    };
+    (request_id, effect)
 }
 
 /// A page failed: it is asked for again a few times, and after that only when somebody needs it.
 pub fn page_failed(state: &mut ChatState, context: &ChatContext, request_id: u64) {
+    if page_numbers::failed(state, context, request_id) {
+        return;
+    }
     let older = &mut state.messages.older;
     let Some(page) = older.page.take_if(|page| page.request_id == request_id) else {
         return;
@@ -531,6 +554,9 @@ pub fn page_settled(
         page_failed(state, context, request_id);
         return Vec::new();
     }
+    if let Some(effects) = page_numbers::settled(state, read, request_id, context) {
+        return effects;
+    }
     let Some(page) = state
         .messages
         .older
@@ -539,6 +565,12 @@ pub fn page_settled(
     else {
         return Vec::new();
     };
+    let span = PageSpan {
+        before_offset: page.before_offset,
+        limit: page.limit,
+        whole: page.whole,
+    };
+    page_numbers::page_came(state, context, span, &read.messages);
     let more = page_has_more(
         PageBoundary {
             message_count: read.messages.len(),

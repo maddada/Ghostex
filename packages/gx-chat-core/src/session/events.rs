@@ -803,6 +803,7 @@ pub fn resubscribe(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> 
     state.messages.island_loaded = false;
     state.messages.loading_earlier = false;
     crate::session::older_rows::restarted(state);
+    crate::session::page_numbers::restarted(state, context);
     state.messages.resync = Default::default();
     state.messages.last_frame_at_ms = context.now_ms;
     state.messages.last_watchdog_resync_at_ms = 0.0;
@@ -1273,6 +1274,12 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .timer_fired(crate::session::constants::TIMER_OLDER_ROWS_RETRY)
     {
         effects.extend(crate::session::older_rows::retry(state, context));
+    }
+    if state
+        .core
+        .timer_fired(crate::session::constants::TIMER_PAGE_NUMBERS)
+    {
+        effects.extend(crate::session::page_numbers::due(state, context));
     }
     if state.core.timer_fired(TIMER_RESYNC_RETRY) {
         effects.extend(request_resync(state, context));
