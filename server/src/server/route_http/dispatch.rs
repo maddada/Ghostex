@@ -203,22 +203,14 @@ async fn route_http_unboxed(
     }
 
     if method == Method::GET && path.starts_with(crate::visual_pages::VISUAL_PAGE_ROUTE_PREFIX) {
-        let host = parts
-            .headers
-            .get(axum::http::header::HOST)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
         let query = parts.uri.query().map(str::to_string);
-        let in_app = crate::visual_pages::saves::opened_in_app(&parts.headers);
         crate::visual_pages::number_opened_page(&state, &path).await;
         return crate::visual_pages::serve(
             state.paths.clone(),
             state.metadata.server_id.as_str().to_string(),
             path,
             query,
-            host,
             linked_port,
-            in_app,
             parts.headers,
         )
         .await;

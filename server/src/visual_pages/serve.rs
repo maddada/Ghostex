@@ -64,11 +64,14 @@ pub(crate) async fn serve(
     server_id: String,
     path: String,
     query: Option<String>,
-    host: Option<String>,
     linked_port: Option<u16>,
-    in_app: bool,
     request_headers: HeaderMap,
 ) -> RoutedResponse {
+    let host = request_headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let in_app = super::saves::opened_in_app(&request_headers);
     let gxserver_state_dir: PathBuf = paths.root_dir.clone();
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
