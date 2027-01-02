@@ -1,5 +1,6 @@
-//! Offscreen preview of the frosted Share link popover (Live pages & local ports) for visual
-//! verification (`GHOSTEX_NATIVE_MODAL_DEMO=share-link-popover`).
+//! The Share window for visual verification (`GHOSTEX_NATIVE_MODAL_DEMO=share-link-popover`), drawn
+//! by the app's own `window/share_link_popover/view.rs`, in every state beside each other. A click
+//! on a place or an account works on its card.
 
 use gpui::{
     App, AppContext as _, Context, FontWeight, IntoElement, ParentElement as _, Render,
@@ -8,367 +9,192 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 
 use super::native_modal_kit::*;
+use super::share_link_view::*;
 
-const POPOVER_W: f32 = 396.0;
-
-struct ShareLinkPopoverDemo {
+struct ShareCardDemo {
     palette: ModalPalette,
-    expiry_index: usize,
-    passcode_on: bool,
+    model: ShareModel,
 }
 
-const EXPIRY_ITEMS: [ModalSegmentedItem; 4] = [
-    ModalSegmentedItem {
-        icon: None,
-        label: "1h",
-    },
-    ModalSegmentedItem {
-        icon: None,
-        label: "24h",
-    },
-    ModalSegmentedItem {
-        icon: None,
-        label: "7d",
-    },
-    ModalSegmentedItem {
-        icon: None,
-        label: "Until stopped",
-    },
-];
-
-impl ShareLinkPopoverDemo {
-    fn render_card(&self, active: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette;
-        let green = rgb(0x34d399);
-        let fill = hsla(p.surface);
-        let border = hsla(p.hairline);
-        let header = h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(28.0))
-                            .rounded(px(8.0))
-                            .bg(hsla(p.raised))
-                            .border_1()
-                            .border_color(hsla(p.hairline))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                svg()
-                                    .path(if active {
-                                        "titlebar/world.svg"
-                                    } else {
-                                        "titlebar/link.svg"
-                                    })
-                                    .size(px(15.0))
-                                    .text_color(if active {
-                                        green.into()
-                                    } else {
-                                        hsla(p.foreground)
-                                    }),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .gap(px(1.0))
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(14.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(hsla(p.foreground))
-                                            .child(if active {
-                                                "Shared link"
-                                            } else {
-                                                "Share link"
-                                            }),
-                                    )
-                                    .child(if active {
-                                        h_flex()
-                                            .items_center()
-                                            .gap(px(4.0))
-                                            .px(px(6.0))
-                                            .py(px(1.0))
-                                            .rounded_full()
-                                            .bg(gpui::Hsla::from(green).opacity(0.15))
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(green)
-                                            .child(div().size(px(6.0)).rounded_full().bg(green))
-                                            .child("Live")
-                                            .into_any_element()
-                                    } else {
-                                        div().into_any_element()
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(hsla(p.muted))
-                                    .child("Release Readiness Sign-Off"),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .size(px(26.0))
-                    .rounded(px(7.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        svg()
-                            .path("titlebar/x.svg")
-                            .size(px(14.0))
-                            .text_color(hsla(p.muted)),
-                    ),
-            );
-
-        let privacy = div()
-            .w_full()
-            .px(px(10.0))
-            .py(px(8.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .bg(hsla(p.panel))
-            .text_size(px(12.0))
-            .line_height(px(17.0))
-            .text_color(hsla(p.muted))
-            .child("Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name.");
-
-        let body = if active {
-            v_flex()
-                .w_full()
-                .gap(px(12.0))
-                .child(privacy)
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap(px(6.0))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .child(modal_section_title(&p, "Public URL"))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(hsla(p.muted))
-                                        .child("Expires in 24 h"),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .gap(px(8.0))
-                                .items_center()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h(px(32.0))
-                                        .px(px(10.0))
-                                        .rounded(px(8.0))
-                                        .border_1()
-                                        .border_color(hsla(p.hairline))
-                                        .bg(hsla(p.raised))
-                                        .flex()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .font_family(MODAL_MONO_FONT)
-                                                .text_size(px(12.0))
-                                                .text_color(hsla(p.foreground))
-                                                .child(
-                                                    "https://5b10d844.4ero2wvq7hxb.opentunnel.xyz",
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .h(px(32.0))
-                                        .px(px(12.0))
-                                        .rounded(px(8.0))
-                                        .bg(hsla(p.primary_button_fills().rest))
-                                        .text_color(hsla(p.primary_button_text()))
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(5.0))
-                                        .child(
-                                            svg()
-                                                .path("titlebar/copy.svg")
-                                                .size(px(13.0))
-                                                .text_color(hsla(p.primary_button_text())),
-                                        )
-                                        .child("Copy link"),
-                                ),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .px(px(12.0))
-                        .py(px(8.0))
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.panel))
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    svg()
-                                        .path("titlebar/lock.svg")
-                                        .size(px(14.0))
-                                        .text_color(hsla(p.muted)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .text_color(hsla(p.muted))
-                                        .child("Passcode"),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(MODAL_MONO_FONT)
-                                        .text_size(px(14.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(hsla(p.foreground))
-                                        .child("482915"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .px(px(9.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
-                                .bg(hsla(p.raised))
-                                .border_1()
-                                .border_color(hsla(p.hairline))
-                                .text_size(px(12.0))
-                                .text_color(hsla(p.foreground))
-                                .child("Copy"),
-                        ),
-                )
-                .child(modal_action_button(
-                    &p,
-                    "demo-stop",
-                    "Stop sharing",
-                    None,
-                    ModalButtonTone::Danger,
-                    false,
-                    |_, _, _| {},
-                    cx,
-                ))
-        } else {
-            v_flex()
-                .w_full()
-                .gap(px(12.0))
-                .child(privacy)
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap(px(6.0))
-                        .child(modal_section_title(&p, "Link expires"))
-                        .child(modal_segmented_control(
-                            &p,
-                            "demo-expiry",
-                            &EXPIRY_ITEMS,
-                            self.expiry_index,
-                            |_, _, _, _| {},
-                            cx,
-                        )),
-                )
-                .child(modal_panel(&p).child(modal_panel_row(
-                    &p,
-                    "Require passcode",
-                    Some("Ask visitors for a 6-digit code before opening."),
-                    modal_switch(&p, self.passcode_on, false),
-                    false,
-                )))
-                .child(modal_action_button(
-                    &p,
-                    "demo-create",
-                    "Create share link",
-                    None,
-                    ModalButtonTone::Primary,
-                    false,
-                    |_, _, _| {},
-                    cx,
-                ))
-        };
-
-        v_flex()
-            .font_family(MODAL_UI_FONT)
-            .w(px(POPOVER_W))
-            .p(px(16.0))
-            .gap(px(14.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(border)
-            .bg(fill)
-            .text_color(hsla(p.foreground))
-            .child(header)
-            .child(body)
+impl ShareView for ShareCardDemo {
+    fn act(&mut self, act: ShareAct, cx: &mut Context<Self>) {
+        match (act, &mut self.model.body) {
+            (ShareAct::Pick(place), _) => self.model.place = place,
+            (ShareAct::ToggleAccounts, ShareBody::ClaudeNew(pick)) => pick.open = !pick.open,
+            (ShareAct::PickAccount(index), ShareBody::ClaudeNew(pick)) => {
+                (pick.picked, pick.open) = (index, false);
+            }
+            (ShareAct::Expiry(index), ShareBody::New { expiry, .. }) => *expiry = index,
+            (ShareAct::Passcode, ShareBody::New { passcode, .. }) => *passcode = !*passcode,
+            _ => {}
+        }
+        cx.notify();
     }
 }
 
-impl Render for ShareLinkPopoverDemo {
+impl Render for ShareCardDemo {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let surface = ShareSurface {
+            radius: UI_RADIUS_PANEL,
+            border: hsla(p.hairline),
+            fill: hsla(p.solid_surface),
+        };
+        div()
+            .w(px(SHARE_WIDTH))
+            .child(share_card(&p, surface, &self.model, cx))
+    }
+}
+
+struct ShareCardsDemo {
+    light: bool,
+    cards: Vec<gpui::Entity<ShareCardDemo>>,
+}
+
+impl Render for ShareCardsDemo {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(if self.palette.light {
-                rgb(0xe5e6ea)
-            } else {
-                rgb(0x131313)
-            })
+            .p(px(20.0))
+            .bg(rgb(if self.light { 0xe5e6ea } else { 0x131313 }))
             .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(36.0))
-            .child(self.render_card(false, cx))
-            .child(self.render_card(true, cx))
+            .flex_wrap()
+            .items_start()
+            .content_start()
+            .gap(px(20.0))
+            .children(self.cards.iter().cloned())
     }
+}
+
+fn account(name: &str, plan: &str) -> ClaudeAccount {
+    ClaudeAccount {
+        id: name.to_string(),
+        name: name.to_string(),
+        plan: Some(plan.to_string()),
+    }
+}
+
+/// Every state, as the app's `ShareLinkPopoverWindow::model` makes them.
+fn models() -> Vec<ShareModel> {
+    let pick = |open| AccountPick {
+        accounts: vec![
+            account("Mara", "Max 20x"),
+            account("Work", "Team"),
+            account("Studio Nine", "Pro"),
+        ],
+        picked: 0,
+        open,
+    };
+    let link = |url: &str, until: &str, passcode: Option<&str>| LinkShown {
+        url: url.to_string(),
+        who: "Anyone with the link can open it".to_string(),
+        until: until.to_string(),
+        passcode: passcode.map(str::to_string),
+        notes: Vec::new(),
+        live: true,
+    };
+    let new = |replaces| ShareBody::New {
+        expiry: 1,
+        passcode: false,
+        replaces,
+        notes: Vec::new(),
+    };
+    let model = |place, body| ShareModel {
+        title: "Spring prices".to_string(),
+        place,
+        places: [Place::Computer, Place::GitHub, Place::Claude]
+            .into_iter()
+            .map(|one| {
+                let linked = matches!(
+                    body,
+                    ShareBody::Link(_)
+                        | ShareBody::ClaudeLink { .. }
+                        | ShareBody::ClaudeOnlyYou { .. }
+                );
+                (one, linked && one == place)
+            })
+            .collect(),
+        body,
+        error: None,
+        busy: false,
+        copied: None,
+        files: true,
+        pdf: true,
+    };
+    let claude_link = "https://claude.ai/artifact/1evDc7wxMade-up-link-of-a-page";
+    vec![
+        model(Place::Claude, ShareBody::ClaudeNew(pick(false))),
+        model(Place::Claude, ShareBody::ClaudeNew(pick(true))),
+        model(Place::Claude, ShareBody::ClaudeMaking),
+        model(
+            Place::Claude,
+            ShareBody::ClaudeOnlyYou {
+                looking: false,
+                older: false,
+            },
+        ),
+        ShareModel {
+            copied: Some("link"),
+            ..model(
+                Place::Claude,
+                ShareBody::ClaudeLink {
+                    link: link(claude_link, "", None),
+                    account: Some("Mara".to_string()),
+                    older: true,
+                },
+            )
+        },
+        model(
+            Place::Claude,
+            ShareBody::ClaudeFailed {
+                reason: "This Claude account is signed out on this computer.".to_string(),
+                sign_in: true,
+                earlier: false,
+                accounts: pick(false),
+            },
+        ),
+        model(
+            Place::Claude,
+            ShareBody::ClaudePrivate {
+                what: "A password under Big service".to_string(),
+                earlier: false,
+            },
+        ),
+        model(Place::Computer, new(None)),
+        model(Place::GitHub, new(Some(Place::Computer))),
+        model(
+            Place::GitHub,
+            ShareBody::Link(link(
+                "https://mara.github.io/ghostex-pages/#9fK2",
+                "Expires in 24 h",
+                Some("482913"),
+            )),
+        ),
+        model(
+            Place::GitHub,
+            ShareBody::Unavailable("Needs the GitHub CLI on this computer.".to_string()),
+        ),
+        ShareModel {
+            title: "Shop (:5173)".to_string(),
+            places: vec![(Place::Computer, false)],
+            files: false,
+            pdf: false,
+            ..model(Place::Computer, new(None))
+        },
+    ]
 }
 
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let palette = demo.palette;
+    let light = palette.light;
     let _ = super::open_modal_window(
-        1650.0,
-        962.0,
+        1700.0,
+        1700.0,
         move |_, cx| {
-            cx.new(|_| ShareLinkPopoverDemo {
-                palette,
-                expiry_index: 1,
-                passcode_on: false,
-            })
+            let cards = (models().into_iter())
+                .map(|model| cx.new(|_| ShareCardDemo { palette, model }))
+                .collect();
+            cx.new(|_| ShareCardsDemo { light, cards })
         },
         cx,
     );

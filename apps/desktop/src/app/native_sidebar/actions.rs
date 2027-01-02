@@ -45,12 +45,10 @@ impl GhostexGpuiApp {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]
             self.run_islands_menu_command(&action.command, window, cx);
-        } else if action.command["type"] == "spaceHolds" {
-            // Accounts and connectors in a Space tile's menu (flow/space_panel.rs).
+        } else if action.command["type"] == "homeHolds" {
+            // Accounts and connectors in Home's menu (space_editor_modal_lifecycle.rs).
             #[cfg(not(ghostex_web))]
-            if let Some(space) = action.command["space"].as_str() {
-                self.open_flow_space_panel(space, cx);
-            }
+            self.open_gpui_home_holds(cx);
         } else if action.command["type"] == "chief" {
             // Chief's row and menu (native_sidebar/chief.rs).
             self.run_native_sidebar_chief_command(&action.command, window, cx);

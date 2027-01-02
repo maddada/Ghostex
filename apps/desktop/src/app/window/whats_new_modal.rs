@@ -1,6 +1,9 @@
 //! The What's New window: a release's notice (release_notice.rs), arrows to the versions before it,
 //! and the way out for whom the release doesn't work as the last line.
 //!
+//! It draws inside the main window, always in its middle (CDXC:AppModal 2027-01-01 in
+//! in_window_modal.rs).
+//!
 //! CDXC:Updates 2026-12-30 DECISION:
 //! User, of its place and size: "It should be a little bit less wide so we see more text. The height of it needs to match the default height of a live page ... The same center placement in the middle of the main window". So it is as high as a page (`VisualPage` in app/model/app_modal_kind.rs) and as wide as the update window.
 //!
@@ -15,10 +18,10 @@ use crate::whats_new::Page;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px, size,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Size,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -68,9 +71,10 @@ pub(crate) struct WhatsNewModalWindow {
     load_all: Option<PagesLoader>,
     /// This computer can go back to an older version from here.
     downgrades: bool,
-    /// The height the window opened with, before a version with only fixes made it smaller.
-    height: f32,
-    fit: ModalFit,
+    /// The most it may take of the window it is in.
+    panel: Rc<Cell<Size<Pixels>>>,
+    /// It keeps its full height also for a version with only fixes.
+    steady: bool,
     focus_handle: FocusHandle,
 }
 
@@ -95,14 +99,11 @@ impl WhatsNewModalWindow {
             load,
             load_all: Some(load_all),
             downgrades: false,
-            height: window.viewport_size().height.into(),
-            fit: ModalFit::fixed(),
+            panel: Rc::new(Cell::new(window.viewport_size())),
+            steady: false,
             focus_handle,
         };
         this.show(0, cx);
-        if this.notice.is_none() {
-            this.fit = ModalFit::new();
-        }
         this
     }
 
@@ -128,16 +129,17 @@ impl WhatsNewModalWindow {
                 host(WhatsNewCommand::ShowBig { pictures, index }, cx)
             });
             let (palette, load) = (self.palette, self.load.clone());
-            let around = Rc::new(Cell::new(AROUND));
+            let (around, panel) = (Rc::new(Cell::new(AROUND)), self.panel.clone());
             cx.new(|cx| {
                 ReleaseNotice::new(release, changelog, palette, &load, around, show_big, cx)
+                    .in_panel(panel)
             })
         });
         cx.notify();
     }
 
     /// To the version before (`older`) or the one after.
-    pub(crate) fn go(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn go(&mut self, older: bool, cx: &mut Context<Self>) {
         let to = match older {
             true => self.at + 1,
             false => self.at.wrapping_sub(1),
@@ -145,12 +147,8 @@ impl WhatsNewModalWindow {
         if to >= self.pages.len() {
             return;
         }
-        // From here on the window keeps one height, so the arrows stay under the pointer.
-        self.fit = ModalFit::fixed();
-        let now = window.viewport_size();
-        if f32::from(now.height) < self.height {
-            window.resize(size(now.width, px(self.height)));
-        }
+        // From here on it keeps one height, so the arrows stay under the pointer.
+        self.steady = true;
         self.show(to, cx);
         if self.at + 3 >= self.pages.len() {
             self.get_all(cx);
@@ -187,17 +185,16 @@ impl WhatsNewModalWindow {
         .detach();
     }
 
-    fn close_and_send(
-        &mut self,
-        command: WhatsNewCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.remove_window();
+    /// Whether it is no higher than its words: a version with only fixes, until an arrow is used.
+    fn as_high_as_its_words(&self) -> bool {
+        self.notice.is_none() && !self.steady
+    }
+
+    fn send(&mut self, command: WhatsNewCommand, cx: &mut Context<Self>) {
         (self.host)(command, cx);
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.modifiers.modified() {
             return;
         }
@@ -207,7 +204,7 @@ impl WhatsNewModalWindow {
             }
         };
         match event.keystroke.key.as_str() {
-            "escape" => self.close_and_send(WhatsNewCommand::Close, window, cx),
+            "escape" => self.send(WhatsNewCommand::Close, cx),
             "left" => picture(self, -1, cx),
             "right" => picture(self, 1, cx),
             _ => return,
@@ -248,7 +245,7 @@ impl WhatsNewModalWindow {
                     true => this
                         .cursor_pointer()
                         .hover(move |this| this.bg(hovered))
-                        .on_press(cx, move |this, window, cx| this.go(older, window, cx)),
+                        .on_press(cx, move |this, _, cx| this.go(older, cx)),
                     false => this.opacity(0.3),
                 })
                 .child(modal_icon(icon, 16.0, p.foreground))
@@ -275,7 +272,7 @@ impl WhatsNewModalWindow {
             .into_any_element()
     }
 
-    fn fixes(&self, window: &Window) -> AnyElement {
+    fn fixes(&self) -> AnyElement {
         let page = self.pages.get(self.at);
         let words = page.map(|page| page.news.changelog.as_str()).unwrap_or("");
         let words = match words.is_empty() {
@@ -288,15 +285,14 @@ impl WhatsNewModalWindow {
             MarkdownBox::new(format!("whats-new-fixes-{version}"), words, &self.palette)
                 .scrolls_within(room)
         };
-        match self.fit.is_fixed() {
-            false => text(FIXES_MAX_HEIGHT).into_any_element(),
-            true => div()
+        let room = (f32::from(self.panel.get().height) - AROUND).max(160.0);
+        match self.as_high_as_its_words() {
+            true => text(room.min(FIXES_MAX_HEIGHT)).into_any_element(),
+            false => div()
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .child(text(
-                    (f32::from(window.viewport_size().height) - AROUND).max(160.0),
-                ))
+                .child(text(room))
                 .into_any_element(),
         }
     }
@@ -317,12 +313,12 @@ impl WhatsNewModalWindow {
                     false => "Report a bug",
                 },
                 ModalButtonTone::Neutral,
-                |this: &mut Self, window, cx| {
+                |this: &mut Self, _, cx| {
                     let command = match this.downgrades {
                         true => WhatsNewCommand::Downgrade,
                         false => WhatsNewCommand::Report,
                     };
-                    this.close_and_send(command, window, cx)
+                    this.send(command, cx)
                 },
                 cx,
             ))
@@ -332,9 +328,7 @@ impl WhatsNewModalWindow {
                 "whats-new-dismiss",
                 "Dismiss",
                 ModalButtonTone::Primary,
-                |this: &mut Self, window, cx| {
-                    this.close_and_send(WhatsNewCommand::Close, window, cx)
-                },
+                |this: &mut Self, _, cx| this.send(WhatsNewCommand::Close, cx),
                 cx,
             ))
             .into_any_element()
@@ -342,7 +336,7 @@ impl WhatsNewModalWindow {
 }
 
 impl Render for WhatsNewModalWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let version = self.pages.get(self.at).map(|page| page.version.as_str());
         let title = ghostex_i18n::tr_args(
@@ -357,25 +351,44 @@ impl Render for WhatsNewModalWindow {
                 .w_full()
                 .child(notice.clone())
                 .into_any_element(),
-            None => self.fixes(window),
+            None => self.fixes(),
         };
         let footer = self.footer(cx);
-        modal_shell(
-            &p,
-            "ghostex-gpui-whats-new-modal",
-            &self.focus_handle,
-            &self.fit,
-            Self::on_key_down,
-            vec![header, body],
-            footer,
-            None,
-            cx,
-        )
+        v_flex()
+            .id("ghostex-gpui-whats-new-modal")
+            .w_full()
+            .when(!self.as_high_as_its_words(), |this| this.h_full())
+            .overflow_hidden()
+            .rounded(px(MODAL_RADIUS_SECTION))
+            .bg(hsla(p.surface))
+            .p(px(MODAL_WINDOW_PADDING))
+            .gap(px(MODAL_SECTION_GAP))
+            .font_family(MODAL_UI_FONT)
+            .text_size(px(14.0))
+            .line_height(px(20.0))
+            .text_color(hsla(p.foreground))
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .child(header)
+            .child(body)
+            .child(footer)
+    }
+}
+
+impl InWindowModal for WhatsNewModalWindow {
+    fn take_room(&mut self, room: Size<Pixels>) -> (Pixels, Option<Pixels>) {
+        let most = size(
+            room.width.min(px(WHATS_NEW_MODAL_WIDTH)),
+            room.height.min(px(WHATS_NEW_MODAL_HEIGHT)),
+        );
+        self.panel.set(most);
+        let height = (!self.as_high_as_its_words()).then_some(most.height);
+        (most.width, height)
     }
 }
 
 impl ModalCornerClose for WhatsNewModalWindow {
-    fn close_from_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_and_send(WhatsNewCommand::Close, window, cx);
+    fn close_from_corner(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.send(WhatsNewCommand::Close, cx);
     }
 }
