@@ -271,32 +271,37 @@ mod tests {
 
     #[test]
     fn the_row_says_which_relay_leads_here() {
+        let about = |relay: TailcatRelay, custom_open| {
+            let RelayDetail::About(text) = relay_detail(&relay, custom_open) else {
+                panic!("A relay explanation belongs in the tooltip");
+            };
+            text
+        };
         assert!(
-            relay_detail(
-                &relay("ghostex", Some("relay-eu.ghostex.dev"), Some(true)),
+            about(
+                relay("ghostex", Some("relay-eu.ghostex.dev"), Some(true)),
                 false
             )
             .starts_with(
                 "Phones and your other computers reach this one through Ghostex's relay first"
             )
         );
+        let offline = relay("ghostex", Some("relay-eu.ghostex.dev"), Some(false));
+        let RelayDetail::Now(status) = relay_detail(&offline, false) else {
+            panic!("An unreachable relay must be visible in the row");
+        };
         assert_eq!(
-            relay_detail(
-                &relay("ghostex", Some("relay-eu.ghostex.dev"), Some(false)),
-                false
-            ),
+            status,
             "Ghostex's relay isn't answering, so Tailscale's public relays are used for now."
         );
         assert_eq!(
-            relay_detail(&relay("public", None, None), false),
+            about(relay("public", None, None), false),
             "Phones and your other computers reach this one through Tailscale's public relays only."
         );
         assert!(
-            relay_detail(&relay("custom", Some("relay.example.com"), None), false)
+            about(relay("custom", Some("relay.example.com"), None), false)
                 .contains("through relay.example.com first")
         );
-        assert!(
-            relay_detail(&relay("ghostex", None, None), true).starts_with("Enter the hostname")
-        );
+        assert!(about(relay("ghostex", None, None), true).starts_with("Enter the hostname"));
     }
 }
