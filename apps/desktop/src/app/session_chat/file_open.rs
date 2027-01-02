@@ -22,6 +22,7 @@ use crate::app::model::titlebar_mode::*;
 use crate::app::session_chat_context_menu::{
     GpuiResolvedSessionChatFile, GpuiSessionChatFileResolutionError, resolve_session_chat_file,
 };
+use crate::app::switch_requests::AgentShow;
 use crate::app::window::toast::*;
 use crate::gpui_remote_link_is_loopback;
 use crate::prelude::*;
@@ -287,6 +288,7 @@ impl GhostexGpuiApp {
             column,
             requested_view,
             Some(session_id),
+            None,
             window,
             cx,
         );
@@ -307,6 +309,7 @@ impl GhostexGpuiApp {
         column: Option<u32>,
         requested_view: Option<shared_settings::SharedChatFileOpenView>,
         origin: Option<TerminalSessionId>,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -318,6 +321,7 @@ impl GhostexGpuiApp {
                     column,
                     requested_view,
                     origin,
+                    agent_show.clone(),
                     window,
                     cx,
                 );
@@ -325,7 +329,7 @@ impl GhostexGpuiApp {
         }
         let file_path = resolved.file_path;
         let root = resolved.project_root;
-        let session_project_id = Some(resolved.project_id);
+        let project_id = resolved.project_id;
         let project_relative_path = file_path
             .strip_prefix(&root)
             .ok()
@@ -350,12 +354,21 @@ impl GhostexGpuiApp {
             }
             target => target,
         };
+        if let Some(show) = &agent_show
+            && !self.agent_show_allows_file(show, &project_id, target.clone(), window, cx)
+        {
+            self.restore_show(Some(show.clone()), cx);
+            return;
+        }
+        let session_project_id = Some(project_id);
         match &target {
             // HTML, SVG and PDF open in a browser by default (CDXC:SessionChat 2026-12-05 in
             // server/src/project_docs/browser_link.rs): where web links open.
             shared_settings::SharedFileOpenTarget::Browser => {
-                let external =
-                    !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app();
+                // A `--show` press targets Ghostex's Browser even when Open links in says the
+                // system browser; a press by the user keeps following that setting.
+                let external = agent_show.is_none()
+                    && !shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app();
                 let session = origin.and_then(|session_id| {
                     match self.workspace_terminal_key_for_shell_session(session_id)? {
                         GpuiWorkspaceTerminalSessionKey::Local(key) => Some(key.session_id),
@@ -367,6 +380,7 @@ impl GhostexGpuiApp {
                     session,
                     file_path,
                     external,
+                    agent_show.clone(),
                     window,
                     cx,
                 );
@@ -446,6 +460,7 @@ impl GhostexGpuiApp {
                 "Files and VS Code views are not available for this project.",
                 cx,
             );
+            self.restore_show(agent_show, cx);
             return;
         }
 
@@ -467,6 +482,7 @@ impl GhostexGpuiApp {
                     Ok(path) => path,
                     Err(error) => {
                         self.report_session_chat_file_open_failure(&error, cx);
+                        self.restore_show(agent_show, cx);
                         return;
                     }
                 }

@@ -298,8 +298,9 @@ impl PermissionsTab {
             rows.push(toggle_field_with(
                 p,
                 "permissionsOpenPages",
-                RowSpec::new("Open preview pages in the Browser")
-                    .description("Let agents open and switch Browser pages without asking."),
+                RowSpec::new("Let agents open pages without asking").description(
+                    "When Agents open pages in is your default browser, an agent's page opens there right away, and an extension's view opens in the side panel without asking. Pages in Ghostex's Browser open in the background. A page or file you asked an agent to show comes to the front by itself when its project is on screen. The same switch as Settings > Browser.",
+                ),
                 values.bool(OPEN_PAGES),
                 None,
                 |page: &mut Self, checked, _, cx| {

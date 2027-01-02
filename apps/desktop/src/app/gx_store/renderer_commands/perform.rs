@@ -28,6 +28,7 @@ use crate::app::consts::{
 use crate::app::helpers::{
     GpuiTitlebarActionRunMode, GpuiTitlebarActionType, gpui_sidebar_open_browser_url_from_json,
 };
+use crate::app::switch_requests::AgentShow;
 
 /// `{ ghostexId, projectId, sessionId }`, the session block of the old runtime's answers.
 fn session_json(session: &RendererSession) -> Value {
@@ -45,22 +46,24 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Result<Value, RendererCommandError> {
-        self.gx_store_perform_renderer_command_inner(command, false, window, cx)
+        self.gx_store_perform_renderer_command_inner(command, false, None, window, cx)
     }
 
     pub(crate) fn gx_store_perform_renderer_command_allowing_rename_hop(
         &mut self,
         command: &RendererCommand,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Result<Value, RendererCommandError> {
-        self.gx_store_perform_renderer_command_inner(command, true, window, cx)
+        self.gx_store_perform_renderer_command_inner(command, true, agent_show, window, cx)
     }
 
     fn gx_store_perform_renderer_command_inner(
         &mut self,
         command: &RendererCommand,
         allow_rename_focus_hop: bool,
+        agent_show: Option<AgentShow>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Result<Value, RendererCommandError> {
@@ -131,6 +134,7 @@ impl GhostexGpuiApp {
                         external_url: None,
                         external_browser: None,
                         background_open: None,
+                        agent_show: None,
                         created_at: command.created_at.clone(),
                     };
                     self.show_gpui_switch_request_toast(session.key.machine.clone(), request, cx);
@@ -561,7 +565,7 @@ impl GhostexGpuiApp {
                 }))
             }
             RendererVerb::OpenPaths { mode, targets } => {
-                self.gx_store_open_cli_paths(mode, targets, cx);
+                self.gx_store_open_cli_paths(mode, targets, agent_show, cx);
                 let mode = match mode {
                     OpenPathsMode::Open => "open",
                     OpenPathsMode::Edit => "edit",

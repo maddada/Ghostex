@@ -212,6 +212,12 @@ impl GhostexGpuiApp {
         terminals.filter_map(IslandTerminal::record)
     }
 
+    /// Whether a terminal in the strip has the keyboard, whatever island is focused.
+    pub(crate) fn island_terminal_has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.island_terminal_records()
+            .any(|record| record.view.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     pub(crate) fn island_terminal_osc_states_mut(
         &mut self,
     ) -> &mut HashMap<AgentsTerminalRuntimeSessionId, GpuiTerminalRuntimeOscState> {

@@ -194,6 +194,26 @@ impl GhostexGpuiApp {
         chats.map(|chat| (chat.shell_session_id, &chat.view))
     }
 
+    /// The chat in the strip whose box has the keyboard, whatever island is focused.
+    pub(crate) fn island_chat_with_composer_focus(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<ContentId> {
+        self.islands.chats.iter().find_map(|(id, chat)| {
+            chat.view
+                .read(cx)
+                .composer_focus_handle(cx)
+                .is_some_and(|input| input.is_focused(window))
+                .then_some(*id)
+        })
+    }
+
+    /// Whether a chat box in the strip has the keyboard, whatever island is focused.
+    pub(crate) fn island_chat_composer_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.island_chat_with_composer_focus(window, cx).is_some()
+    }
+
     /// The sessions of the strip that can be read, so what they finished counts as seen: not the
     /// small ones of the overview, or on the way there. A popup says so itself of the ones in it.
     pub(crate) fn island_keys_read(&self, cx: &gpui::App) -> Vec<SessionKey> {
@@ -403,6 +423,13 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn islands_focus_moved(&mut self, cx: &mut Context<Self>) {
+        if self
+            .islands
+            .agent_shown_page
+            .is_some_and(|id| self.islands.focused != Some(id))
+        {
+            self.islands.agent_shown_page = None;
+        }
         let focused = self
             .islands
             .focused

@@ -1615,6 +1615,7 @@ pub fn prepare_focus_session_renderer_command(
     let lifecycle = read_lifecycle_params(params)?;
     let session = require_session(repository, &lifecycle)?;
     let mut payload = params.clone();
+    crate::switch_requests::take_show_flag(&mut payload);
     payload.insert("projectId".to_string(), json!(lifecycle.project_id));
     payload.insert("sessionId".to_string(), json!(lifecycle.session_id));
     Ok((session, payload))

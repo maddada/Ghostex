@@ -210,6 +210,9 @@ pub struct SwitchRequest {
     /// Absent from older servers and on other toasts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_open: Option<bool>,
+    /// Server-authored agent session ref for an allowed `--show` request; never from the caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_show: Option<String>,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub created_at: String,
 }
