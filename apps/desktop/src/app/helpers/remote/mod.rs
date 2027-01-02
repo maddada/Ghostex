@@ -26,6 +26,8 @@ pub(crate) mod knock;
 pub(crate) mod link_log;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_credentials;
+#[cfg(target_os = "windows")]
+pub(crate) mod machine_editor_front;
 pub(crate) mod machine_urls;
 pub(crate) mod network_change;
 pub(crate) mod outside_address;

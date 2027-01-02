@@ -836,7 +836,7 @@ fn track_pointer_presence(
     let set_outside = set_inside.clone();
     let set_scrolled = set_inside.clone();
     let scrolled = hitbox.clone();
-    window.on_mouse_event(move |_: &gpui::ScrollWheelEvent, phase, window, cx| {
+    window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, window, cx| {
         if phase == gpui::DispatchPhase::Capture && scrolled.is_hovered(window) {
             set_scrolled(!cx.has_active_drag(), cx);
         }
