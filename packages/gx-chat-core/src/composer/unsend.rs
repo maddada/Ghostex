@@ -1658,7 +1658,11 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         let text = masked(&unsent.typed);
         // A Retry must send what was typed, so words that are kept masked come back into the
         // chat box instead, for the reader to put right.
-        let whole = text == unsent.typed && masked(&unsent.text) == unsent.text;
+        let whole = text == unsent.typed
+            && masked(&unsent.text) == unsent.text
+            && masked(&unsent.echo.text) == unsent.echo.text;
+        let row = (whole || unsent.uncertain.is_some())
+            .then(|| KeptUnsent::of(unsent, (!whole).then_some(text.as_str())));
         Kept {
             id: unsent
                 .send_request_id
@@ -1670,7 +1674,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
             until_ms: 0,
             copy: None,
             paused: unsent.paused,
-            unsent: whole.then(|| KeptUnsent::of(unsent)),
+            unsent: row,
             moved: None,
         }
     });

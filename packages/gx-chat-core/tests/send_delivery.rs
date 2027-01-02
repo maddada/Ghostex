@@ -981,6 +981,7 @@ mod held_countdown {
         fn reopen(&self) -> Self {
             let mut reopened = Self::new();
             reopened.now_ms = self.now_ms;
+            reopened.record.clone_from(&self.record);
             reopened.copies.clone_from(&self.copies);
             reopened.interrupted = self.interrupted;
             reopened.drive(Event::StorageLoaded {
@@ -1183,6 +1184,63 @@ mod held_countdown {
         assert!(host.delivered.is_empty());
     }
 
+    fn check_warning(host: &mut Host, masked: bool) -> String {
+        let rows = host.rows();
+        assert_eq!(rows.len(), 1);
+        let id = rows[0].1["promptId"].as_str().unwrap();
+        let card = &host.core.document().delivery_cards[id];
+        assert_eq!(card["title"], "Delivery uncertain");
+        assert_eq!(card["level"], "needs");
+        let sentence = card["sentence"].as_str().unwrap();
+        assert!(sentence.contains("Check the chat"));
+        assert_eq!(sentence.contains("hidden"), masked);
+        let offers_retry = |list: &str| {
+            card[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|button| button["id"] == "retry")
+        };
+        assert!(!offers_retry("buttons"));
+        assert_eq!(offers_retry("menu"), !masked);
+        id.to_string()
+    }
+
+    #[test]
+    fn masked_uncertainty_survives_reopening_without_retry_or_the_original_words() {
+        let mut host = Host::new();
+        let synthetic = ["ghp_", "Invented707", "Marker123456789"].concat();
+        host.act(
+            json!({"type":"send", "text":format!("Check {synthetic}"), "sendRequestId":"a",
+            "unsendMs":5000, "draftVersion":{"draftId":"d","revision":1}}),
+        );
+        host.hold(0);
+        host.unreachable = true;
+        host.act(json!({"type":"unsend"}));
+        host.wait(10_000.0);
+        host.copies.clear();
+        host.interrupted = true;
+        host.unreachable = false;
+        let mut before = host.reopen();
+        host.wait(6_000.0);
+        check_warning(&mut host, false);
+        let saved = host.record.as_ref().unwrap();
+        assert!(!saved.contains(&synthetic));
+        assert!(saved.contains("[key removed]"));
+        let mut after = host.reopen();
+        for chat in [&mut before, &mut after] {
+            chat.wait(6_000.0);
+            let id = check_warning(chat, true);
+            assert_eq!(chat.returned_drafts, 0);
+            chat.act(json!({"type":"retryQueue","promptId":id}));
+            assert!(chat.delivered.is_empty());
+            let mut again = chat.reopen();
+            check_warning(&mut again, true);
+            assert_eq!(again.returned_drafts, 0);
+            assert!(again.checks.is_empty());
+        }
+    }
+
     #[test]
     fn an_interrupted_delivery_never_looks_like_a_safe_unsend_even_after_reopening() {
         let mut host = Host::new();
@@ -1202,14 +1260,9 @@ mod held_countdown {
             assert!(chat.counting().is_empty());
             assert_eq!(chat.returned_drafts, 0);
             assert!(chat.delivered.is_empty());
-            let rows = chat.rows();
-            assert_eq!(rows.len(), 1);
-            assert!(rows[0].1["errorMessage"]
-                .as_str()
-                .unwrap()
-                .starts_with("Delivery uncertain"));
+            let id = check_warning(chat, false);
             let mut again = chat.reopen();
-            assert_eq!(again.rows(), rows);
+            assert_eq!(check_warning(&mut again, false), id);
             assert_eq!(again.returned_drafts, 0);
         }
     }

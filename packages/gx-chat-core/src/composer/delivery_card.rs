@@ -307,6 +307,28 @@ fn card(
     })
 }
 
+/// A delivery with no answer is not a refusal. Make checking the chat the first
+/// action and keep a deliberate Retry in the menu only for a complete message.
+fn uncertain_card(prompt_id: &str, status: super::delivery::Uncertain) -> Value {
+    let mut menu = vec![edit(prompt_id), remove(prompt_id)];
+    if status == super::delivery::Uncertain::Whole {
+        menu.push(Item {
+            id: "retry",
+            label: "Retry",
+            icon: Some("refresh"),
+            command: Some(json!({ "type": "retryQueue", "promptId": prompt_id })),
+        });
+    }
+    card(
+        prompt_id,
+        "needs",
+        "Delivery uncertain",
+        status.sentence(),
+        &[terminal_view()],
+        &menu,
+    )
+}
+
 /// The card for one message's delivery, or `None` while it only needs the spinner beside it.
 fn delivery_card(
     delivery: &StartupDelivery,
@@ -530,17 +552,22 @@ pub fn project(state: &ChatState) -> (BTreeMap<String, Value>, Option<String>) {
             .retried_prompt_ids
             .iter()
             .any(|id| id == prompt_id);
-        let Some(card) = delivery_card(
-            delivery,
-            raw_reason(state, delivery),
-            notice.as_ref().filter(|_| stands_for),
-            retried,
-            state.composer.delivery_details_open.as_deref() == Some(prompt_id),
-            can_remove,
-            offers_send_now(prompt_id),
-            state.session.is_native(),
-            start,
-        ) else {
+        let Some(card) = super::delivery::uncertain(state, prompt_id)
+            .map(|status| uncertain_card(prompt_id, status))
+            .or_else(|| {
+                delivery_card(
+                    delivery,
+                    raw_reason(state, delivery),
+                    notice.as_ref().filter(|_| stands_for),
+                    retried,
+                    state.composer.delivery_details_open.as_deref() == Some(prompt_id),
+                    can_remove,
+                    offers_send_now(prompt_id),
+                    state.session.is_native(),
+                    start,
+                )
+            })
+        else {
             continue;
         };
         let mut card = card;

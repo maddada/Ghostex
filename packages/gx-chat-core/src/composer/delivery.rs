@@ -253,6 +253,7 @@ pub fn keep_unsent(
         UnsentSend {
             echo,
             paused,
+            uncertain: None,
             typed: submission.typed_text().to_string(),
             text: submission.text.clone(),
             mode: submission.mode,
@@ -296,10 +297,38 @@ pub(crate) fn keep_failed_combined_send(
             send_request_id,
             interrupt: false,
             paused: false,
+            uncertain: None,
         },
         message,
         code,
     );
+}
+
+/// The agent may already have the message. A masked record cannot be retried verbatim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Uncertain {
+    Whole,
+    Masked,
+}
+
+impl Uncertain {
+    pub(super) fn sentence(self) -> &'static str {
+        match self {
+            Self::Whole => "The agent may already have this message. Check the chat before sending it again.",
+            Self::Masked => "Check the chat before sending this again. Some text was hidden when the message was saved.",
+        }
+    }
+}
+
+pub(super) fn uncertain(state: &ChatState, prompt_id: &str) -> Option<Uncertain> {
+    let id = prompt_id.strip_prefix(UNSENT_PROMPT_PREFIX)?;
+    state
+        .composer
+        .unsent
+        .iter()
+        .find(|row| row.echo.id == id)?
+        .uncertain
 }
 
 /// A safety copy was being delivered when its server stopped. Leave a visible
@@ -316,14 +345,29 @@ pub(super) fn keep_uncertain(
         return;
     };
     let echo = state.pending.sends.remove(at);
+    let status = if text.contains(crate::composer::secret_like::MASK) {
+        Uncertain::Masked
+    } else {
+        Uncertain::Whole
+    };
     push_failed_unsent_row(
         state,
         UnsentSend {
-            echo, typed: text.to_string(), text: text.to_string(),
-            mode: if queued || paused { SubmissionMode::Queue } else { SubmissionMode::Send },
-            image_paths: Vec::new(), send_request_id: None, interrupt: false, paused,
+            echo,
+            typed: text.to_string(),
+            text: text.to_string(),
+            mode: if queued || paused {
+                SubmissionMode::Queue
+            } else {
+                SubmissionMode::Send
+            },
+            image_paths: Vec::new(),
+            send_request_id: None,
+            interrupt: false,
+            paused,
+            uncertain: Some(status),
         },
-        "Delivery uncertain. Check the chat before retrying. The agent may already have this message.",
+        status.sentence(),
         Some("sendOutcomeUnknown"),
     );
 }
@@ -356,6 +400,7 @@ fn push_failed_unsent_row(
     // gxserver could not say what became of that attempt, so the id can never be sent again.
     if code == Some("sendOutcomeUnknown") {
         unsent.send_request_id = None;
+        unsent.uncertain.get_or_insert(Uncertain::Whole);
     }
     state.composer.unsent.push(unsent);
     state.messages.new_composition_identity();
@@ -381,12 +426,32 @@ pub(crate) struct KeptUnsent {
     interrupt: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uncertain: Option<Uncertain>,
     /// The row's own words for why.
     error: String,
 }
 
 impl KeptUnsent {
-    pub(crate) fn of(unsent: &UnsentSend) -> Self {
+    pub(super) fn of(unsent: &UnsentSend, masked: Option<&str>) -> Self {
+        if let Some(text) = masked {
+            // Keep the warning and the row's position. No original words, paths or
+            // server error are needed to render this non-retryable copy.
+            let mut row = KeptSend::of(&unsent.echo);
+            row.text = text.to_string();
+            row.image_paths.clear();
+            return Self {
+                row,
+                text: None,
+                mode: unsent.mode,
+                image_paths: Vec::new(),
+                send_request_id: None,
+                interrupt: false,
+                paused: unsent.paused,
+                uncertain: Some(Uncertain::Masked),
+                error: Uncertain::Masked.sentence().to_string(),
+            };
+        }
         Self {
             row: KeptSend::of(&unsent.echo),
             text: (unsent.text != unsent.typed).then(|| unsent.text.clone()),
@@ -395,6 +460,7 @@ impl KeptUnsent {
             send_request_id: unsent.send_request_id.clone(),
             interrupt: unsent.interrupt,
             paused: unsent.paused,
+            uncertain: unsent.uncertain,
             error: unsent
                 .echo
                 .startup_delivery
@@ -435,6 +501,7 @@ pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: Str
         send_request_id: kept.send_request_id,
         interrupt: kept.interrupt,
         paused: kept.paused,
+        uncertain: kept.uncertain,
     });
     state.messages.new_composition_identity();
     state.core.request_publish();
@@ -470,6 +537,7 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
                 send_request_id: None,
                 interrupt: false,
                 paused: false,
+                uncertain: None,
                 echo,
             }
         }
@@ -482,6 +550,9 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
 /// Retry on a row that was not sent: the same message goes again, under its first id when
 /// gxserver can still take that once, as the row it is.
 pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &str) -> Vec<Effect> {
+    if uncertain(state, prompt_id) == Some(Uncertain::Masked) {
+        return Vec::new();
+    }
     let Some(unsent) = take_unsent(state, prompt_id) else {
         return Vec::new();
     };

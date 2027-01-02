@@ -206,6 +206,7 @@ pub struct UnsentSend {
     pub send_request_id: Option<String>,
     pub interrupt: bool,
     pub paused: bool,
+    pub uncertain: Option<crate::composer::delivery::Uncertain>,
 }
 
 /// The `/`, `$` and `@` popup's own state.
