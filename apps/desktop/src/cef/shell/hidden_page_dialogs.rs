@@ -23,6 +23,8 @@ thread_local! {
     /// When a real person last pressed a key or mouse button on each page, by the page's native
     /// view: the presses the app's own views receive, which DevTools input never reaches.
     static REAL_PRESSES: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
+    /// The latest of them, on whichever page.
+    static LAST_REAL_PRESS: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 
     /// The press on each page that a download already came from, as in `REAL_PRESSES`.
     static DOWNLOAD_PRESSES: RefCell<HashMap<usize, Instant>> = RefCell::new(HashMap::new());
@@ -137,6 +139,11 @@ pub(crate) fn ghostex_page_path(url: &str) -> Option<String> {
     .then(|| path.to_string())
 }
 
+/// Whether a real person pressed a key or mouse button on any page after `then`.
+pub(crate) fn page_pressed_since(then: Instant) -> bool {
+    LAST_REAL_PRESS.with(|last| last.get().is_some_and(|at| at > then))
+}
+
 /// A real person pressed a key or mouse button on `native_view` (macOS: native_view.rs and the
 /// app's `sendEvent:` observer; Windows: the thread's input hooks in cef/windows.rs; Linux: the XI2
 /// presses in linux_x11_pointer_focus.rs). Views that are not a page are ignored, so a caller may
@@ -149,7 +156,9 @@ pub(crate) fn note_real_user_press(native_view: *mut c_void) {
     if !CEF_BROWSERS_BY_NATIVE_VIEW.with(|browsers| browsers.borrow().contains_key(&key)) {
         return;
     }
-    REAL_PRESSES.with(|presses| presses.borrow_mut().insert(key, Instant::now()));
+    let now = Instant::now();
+    REAL_PRESSES.with(|presses| presses.borrow_mut().insert(key, now));
+    LAST_REAL_PRESS.with(|last| last.set(Some(now)));
 }
 
 /// The page of `native_view` closed: its press record goes with it.

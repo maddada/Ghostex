@@ -43,8 +43,7 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
     config.listeners.local.port = if live {
         crate::ghostex_cli::rpc::local_gxserver_api_port()
     } else {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
-        listener.local_addr().expect("port").port()
+        crate::test_home::shared_refusing_port()
     };
     config.listeners.local.host = "127.0.0.1".to_string();
     let metadata = crate::protocol::RuntimeMetadata {

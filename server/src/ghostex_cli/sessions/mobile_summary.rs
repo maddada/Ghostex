@@ -321,6 +321,9 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("projectSessionOrder".to_string(), json!(order));
     }
+    if settings.get("groupWorkingSessions") == Some(&Value::Bool(true)) {
+        map.insert("groupWorkingSessions".to_string(), Value::Bool(true));
+    }
     // CDXC:Worktrees 2026-11-06 SEE-ALSO: packages/gx-core/src/sidebar_view/worktree_fold.rs; the phone's Project list follows the computer's Worktree sessions show in their project (apps/mobile/app/src/contract/grouping.ts). Sent only when off (the default is on).
     if settings
         .get("worktreeSessionsInProject")
@@ -1004,6 +1007,15 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     // CDXC:Drafts 2026-11-02 SEE-ALSO: apps/mobile/app/src/contract/sessionDrafts.ts and draftArrivals.ts need the draft marker and creation clock to put every unsent session into Drafts and to open Drafts when a new one lands there (packages/gx-core/src/sidebar_view/draft_arrivals.rs); the composer-text flag draws the row's draft dot.
     insert_js(&mut map, "createdAt", &[s("createdAt")]);
     insert_js(&mut map, "forkedFromSessionId", &[s("forkedFromSessionId")]);
+    // CDXC:SideChats 2027-01-01 WHY:
+    // Use the live chat's sideChatOf shape. Older phones hide sideChatParentSessionId rows
+    // without moving their approval and question dots to the parent in the Project list.
+    if let Some(parent) = s(crate::side_chats::PARENT_KEY).and_then(Value::as_str) {
+        map.insert(
+            "sideChatOf".to_string(),
+            json!({ "parentSessionId": parent }),
+        );
+    }
     insert_js(&mut map, "isDraft", &[s("isDraft")]);
     insert_js(&mut map, "hasComposerDraft", &[s("hasComposerDraft")]);
     insert_js(&mut map, "activity", &[s("activity")]);

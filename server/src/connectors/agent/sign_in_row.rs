@@ -63,7 +63,7 @@ impl Wanted {
     fn named(name: &str, command: String) -> Self {
         Self {
             title: format!("Sign in to {name}"),
-            detail: format!("The agent needs {name}, and its sign-in has ended or was never finished. Sign in opens {name}'s own page in the browser on this computer; the chat goes on by itself afterwards."),
+            detail: ghostex_gx_chat_core::extras::connect_card::sign_in_detail(name),
             command,
         }
     }
