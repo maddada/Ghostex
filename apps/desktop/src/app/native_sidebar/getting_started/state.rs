@@ -42,7 +42,7 @@ impl Board {
         self.earned.iter().all(|earned| *earned)
     }
 
-    /// Whether only the last row (Connect phone, Feedback or Bug) is left of the card.
+    /// Whether only the footer (Connect phone, Feedback or Bug) is left of the card.
     pub(super) fn ended(&self) -> bool {
         self.removed || self.all_done()
     }

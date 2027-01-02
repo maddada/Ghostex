@@ -1,4 +1,4 @@
-//! The card itself: open, folded to a line, or only its last row.
+//! The card itself: open, folded to a line, or only its footer.
 
 use super::super::appearance::SidebarAppearance;
 use super::super::github_star::card_fill;
@@ -37,10 +37,10 @@ impl GhostexGpuiApp {
             with_state(|state| (state.board.clone(), state.unanswered, state.opened_over));
         let phone = self.native_sidebar_offers_phone(cx);
         let Some(board) = board.filter(|board| !board.ended()) else {
-            // Nothing until gxserver first answered, so the row never turns into a card.
+            // Nothing until gxserver first answered, so the footer never turns into a card.
             let known = unanswered || with_state(|state| state.board.is_some());
             let row = known
-                .then(|| self.getting_started_last_row_alone(phone, appearance, cx))
+                .then(|| self.getting_started_footer_alone(phone, appearance, cx))
                 .flatten();
             return notice.into_iter().chain(row).collect();
         };
@@ -244,7 +244,7 @@ impl GhostexGpuiApp {
                     .h(px(1.0))
                     .bg(appearance.foreground.opacity(0.12)),
             )
-            .child(self.getting_started_last_row(phone, true, appearance, cx))
+            .child(self.getting_started_footer(phone, true, appearance, cx))
             .into_any_element()
     }
 
@@ -312,8 +312,9 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// Connect phone and Feedback or Bug, side by side.
-    fn getting_started_last_row(
+    /// CDXC:Achievements 2027-01-02 DECISION:
+    /// Keep Connect phone above Feedback or Bug in the same card and after the steps are gone. Side by side, their labels overlap in a narrow sidebar.
+    fn getting_started_footer(
         &self,
         phone: bool,
         feedback: bool,
@@ -321,15 +322,12 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
         let scale = appearance.scale;
-        h_flex()
-            .flex_1()
+        v_flex()
             .min_w_0()
-            // Longer words go on a second line instead of being cut off.
-            .flex_wrap()
-            .gap(px(1.0 * scale))
+            .gap(px(2.0 * scale))
             .when(phone, |row| {
                 row.child(
-                    last_row_button(
+                    footer_button(
                         "native-sidebar-connect-phone",
                         PHONE_ICON,
                         PHONE_LABEL,
@@ -343,7 +341,7 @@ impl GhostexGpuiApp {
             })
             .when(feedback, |row| {
                 row.child(
-                    last_row_button(
+                    footer_button(
                         "native-sidebar-feedback",
                         FEEDBACK_ICON,
                         FEEDBACK_LABEL,
@@ -357,9 +355,9 @@ impl GhostexGpuiApp {
             })
     }
 
-    /// What stays once the steps are done or removed: the last row, until its × hides it. What was
+    /// What stays once the steps are done or removed: the footer, until its × hides it. What was
     /// hidden on the bars it replaced stays hidden.
-    fn getting_started_last_row_alone(
+    fn getting_started_footer_alone(
         &self,
         phone: bool,
         appearance: &SidebarAppearance,
@@ -381,7 +379,10 @@ impl GhostexGpuiApp {
                 .mr(px((insets.right - 5.0 * scale).max(0.0)))
                 .my(px(3.0 * scale))
                 .occlude()
-                .child(self.getting_started_last_row(phone, feedback, appearance, cx))
+                .child(
+                    self.getting_started_footer(phone, feedback, appearance, cx)
+                        .flex_1(),
+                )
                 .child(
                     icon_button(
                         "native-sidebar-last-row-hide",
@@ -389,7 +390,6 @@ impl GhostexGpuiApp {
                         "Hide (still in the ☰ menu)",
                         appearance,
                     )
-                    // Narrow, so both labels fit beside it at the sidebar's usual width.
                     .w(px(16.0 * scale))
                     .on_click(cx.listener(
                         move |app, event: &gpui::ClickEvent, window, cx| {
@@ -504,7 +504,7 @@ fn icon_button(
         .child(titlebar_svg_icon(icon, 13.0 * scale, appearance.muted))
 }
 
-fn last_row_button(
+fn footer_button(
     id: &'static str,
     icon: &'static str,
     label: &'static str,
@@ -517,18 +517,24 @@ fn last_row_button(
         .id(id)
         .role(gpui::Role::Button)
         .aria_label(label)
-        .flex_auto()
-        .min_w_0()
-        .h(px(26.0 * scale))
-        .px(px(1.0 * scale))
-        .gap(px(4.0 * scale))
-        .justify_center()
+        .w_full()
+        .flex_shrink_0()
+        .min_h(px(26.0 * scale))
+        .px(px(5.0 * scale))
+        .py(px(3.0 * scale))
+        .gap(px(7.0 * scale))
         .rounded(px(6.0 * scale))
-        // Both labels fit side by side at the sidebar's usual width.
-        .text_size(px(11.5 * scale))
+        .text_size(px(12.5 * scale))
         .text_color(appearance.muted)
         .cursor_pointer()
         .hover(move |button| button.bg(hover))
-        .child(titlebar_svg_icon(icon, 12.0 * scale, appearance.muted))
-        .child(div().min_w_0().truncate().child(label))
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(px(21.0 * scale))
+                .flex()
+                .justify_center()
+                .child(titlebar_svg_icon(icon, 14.0 * scale, appearance.muted)),
+        )
+        .child(div().flex_1().min_w_0().whitespace_normal().child(label))
 }
