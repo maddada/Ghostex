@@ -1,4 +1,4 @@
-//! Send to Claude on a Live page: this computer's gxserver hands the page to a new chat with the user's
+//! Open as a chat in the Share window, for when the link can't be made there: this computer's gxserver hands the page to a new chat with the user's
 //! Claude, which puts it on claude.ai as a private artifact (server/src/visual_pages/claude_copy.rs, with
 //! the user's decision). Here the press starts it and opens that chat.
 
@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc_with_timeout;
 
-/// The page and its videos may come from another computer first, as for Export page.
+/// The page and its videos may come from another computer first, as for Share's Web page.
 const TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
 impl GhostexGpuiApp {
