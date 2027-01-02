@@ -927,99 +927,25 @@ fn report_terminal_find_opened() {
         });
 }
 
+/// CDXC:PromptSearch 2027-01-02 WHY:
+/// Installed copies ship gxserver under the CLI name. Link the viewer like Find so history works without a second executable or a source checkout.
 pub fn history_command(args: &[String]) -> CliResult<()> {
-    /*
-    Forward all args to ghostex-history so --agent, --list, --home, and future
-    transcript-viewer flags stay owned by the Rust TUI. `gx h` resumes with the
-    same Accept All policy that `gx find` passes to Zehn.
-    */
-    let launch = resolve_ghostex_history_launch()?;
-    let history_args = resolve_ghostex_history_args(args);
-    let mut full_args = launch.args.clone();
-    full_args.extend(history_args);
-    run_interactive_process(
-        &launch.command,
-        &full_args,
-        launch.cwd.as_deref(),
-        &launch.env,
-    )?;
-    Ok(())
-}
-
-pub fn resolve_ghostex_history_launch() -> CliResult<Launch> {
-    let explicit_bin = std::env::var("GHOSTEX_HISTORY_BIN")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if !explicit_bin.is_empty() {
-        return Ok(Launch {
-            command: explicit_bin,
-            args: Vec::new(),
-            cwd: None,
-            env: Vec::new(),
-        });
+    if crate::ghostex_cli::args::asks_for_help(args) {
+        ghostex_history::print_help("ghostex history");
+        return Ok(());
     }
-    let cli_dir = cli_dir();
-    for root in default_launch_roots(&cli_dir) {
-        if let Some(launch) = resolve_ghostex_history_launch_from_root(&root) {
-            return Ok(launch);
+    let history_args = resolve_zehn_search_args(args);
+    if let Ok(bin) = std::env::var("GHOSTEX_HISTORY_BIN") {
+        if !bin.trim().is_empty() {
+            run_interactive_process(bin.trim(), &history_args, None, &[])?;
+            return Ok(());
         }
     }
-    Err(CliError::Other(
-        "ghostex-history was not found. Build or reinstall Ghostex so Web/bin/ghostex-history is staged, run from a source checkout with apps/history-cli/Cargo.toml, or set GHOSTEX_HISTORY_BIN.".to_string(),
-    ))
-}
-
-pub fn resolve_ghostex_history_launch_from_root(root: &Path) -> Option<Launch> {
-    let plain = |command: &Path| Launch {
-        command: command.to_string_lossy().to_string(),
-        args: Vec::new(),
-        cwd: None,
-        env: Vec::new(),
-    };
-    let bundled_bin = root.join("bin").join("ghostex-history");
-    if file_exists_sync(&bundled_bin) {
-        return Some(plain(&bundled_bin));
-    }
-    let manifest_path = root.join("apps").join("history-cli").join("Cargo.toml");
-    if file_exists_sync(&manifest_path) {
-        /*
-        Local `gx h` should reflect source edits immediately. Prefer Cargo over
-        target/debug when a source manifest is present so a stale development
-        binary cannot mask transcript UI fixes during verification.
-        */
-        return Some(Launch {
-            command: "cargo".to_string(),
-            args: vec![
-                "run".to_string(),
-                "--quiet".to_string(),
-                "--manifest-path".to_string(),
-                manifest_path.to_string_lossy().to_string(),
-                "--".to_string(),
-            ],
-            cwd: None,
-            env: Vec::new(),
-        });
-    }
-    let debug_bin = root
-        .join("apps")
-        .join("history-cli")
-        .join("target")
-        .join("debug")
-        .join("ghostex-history");
-    let release_bin = root
-        .join("apps")
-        .join("history-cli")
-        .join("target")
-        .join("release")
-        .join("ghostex-history");
-    if file_exists_sync(&release_bin) {
-        return Some(plain(&release_bin));
-    }
-    if file_exists_sync(&debug_bin) {
-        return Some(plain(&debug_bin));
-    }
-    None
+    let scope = crate::agent_data_access::session_scope(&crate::paths::get_gxserver_paths(None));
+    ghostex_history::run(&history_args, &|path| scope.allows_file(path), &|id| {
+        scope.allows(id)
+    })
+    .map_err(|error| CliError::Other(error.to_string()))
 }
 
 fn read_agent_accept_all_enabled() -> bool {
@@ -1036,13 +962,6 @@ fn read_agent_accept_all_enabled() -> bool {
 }
 
 pub fn resolve_zehn_search_args(args: &[String]) -> Vec<String> {
-    if has_zehn_accept_all_override(args) {
-        return args.to_vec();
-    }
-    apply_zehn_accept_all_args(args, read_agent_accept_all_enabled())
-}
-
-pub fn resolve_ghostex_history_args(args: &[String]) -> Vec<String> {
     if has_zehn_accept_all_override(args) {
         return args.to_vec();
     }
@@ -1450,44 +1369,6 @@ mod tests {
         )));
         assert!(!is_existing_bare_path_argument("--flag"));
         assert!(!is_existing_bare_path_argument(""));
-    }
-
-    #[test]
-    fn history_launch_prefers_bundled_then_manifest_then_targets() {
-        let root_dir = temp_root("history");
-        let root = root_dir.path();
-        assert!(resolve_ghostex_history_launch_from_root(&root).is_none());
-
-        let release = root
-            .join("apps")
-            .join("history-cli")
-            .join("target")
-            .join("release")
-            .join("ghostex-history");
-        touch(&release);
-        let launch = resolve_ghostex_history_launch_from_root(&root).expect("release launch");
-        assert_eq!(launch.command, release.to_string_lossy());
-        assert!(launch.args.is_empty());
-
-        let manifest = root.join("apps").join("history-cli").join("Cargo.toml");
-        touch(&manifest);
-        let launch = resolve_ghostex_history_launch_from_root(&root).expect("cargo launch");
-        assert_eq!(launch.command, "cargo");
-        assert_eq!(
-            launch.args,
-            vec![
-                "run",
-                "--quiet",
-                "--manifest-path",
-                manifest.to_string_lossy().as_ref(),
-                "--"
-            ]
-        );
-
-        let bundled = root.join("bin").join("ghostex-history");
-        touch(&bundled);
-        let launch = resolve_ghostex_history_launch_from_root(&root).expect("bundled launch");
-        assert_eq!(launch.command, bundled.to_string_lossy());
     }
 
     #[test]

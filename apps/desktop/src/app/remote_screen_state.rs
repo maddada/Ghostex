@@ -414,7 +414,6 @@ impl GhostexGpuiApp {
                     }
                 }
                 this.publish_remote_machine_connect_states(cx);
-                this.refresh_native_machine_card(&machine_id);
                 cx.notify();
             });
         })

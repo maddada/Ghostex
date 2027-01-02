@@ -84,7 +84,9 @@ pub(super) async fn handle_http_request_inner(
         .path()
         .starts_with(crate::ghostex_apps::APP_ROUTE_PREFIX);
     let request_id = request_id(&headers);
-    let gzip_wanted = super::link_compression::wants_gzip(&headers);
+    let gzip_wanted = super::link_compression::wants_gzip(&headers)
+        && request.method() != axum::http::Method::HEAD
+        && !headers.contains_key(axum::http::header::RANGE);
     // Who asked, for the security log (server/src/audit/caller.rs).
     let caller = crate::audit::Caller::from_headers(
         &headers,

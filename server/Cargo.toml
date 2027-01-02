@@ -79,6 +79,7 @@ ghostex-first-use = { path = "../packages/first-use" }
 ghostex-gx-cloud = { path = "../packages/gx-cloud" }
 ghostex-docs = { path = "../packages/project-docs" }
 ghostex-find = { path = "../packages/find" }
+ghostex-history = { path = "../apps/history-cli" }
 ghostex-settings-catalog = { path = "../packages/settings-catalog" }
 # CDXC:SettingsSync 2026-11-06 SEE-ALSO:
 # Settings sync's merge rules and the Spaces mapping (`settings_sync`), shared with the phone, and

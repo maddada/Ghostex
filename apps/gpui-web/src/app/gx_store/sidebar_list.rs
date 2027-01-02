@@ -170,10 +170,9 @@ impl SidebarList {
                 this_computer: false,
             }];
         }
-        // One list for every machine unless Separate by machine (gx-core `sidebar_view/merged.rs`);
-        // the page has only this computer, so it merges the clones of one repository.
-        self.last_inputs.host.merge_machines =
-            ghostex_gx_core::project_list_merges_machines(&self.last_inputs);
+        // One list for every machine (gx-core `sidebar_view/merged.rs`); the page has only this
+        // computer, so it merges the clones of one repository.
+        self.last_inputs.host.merge_machines = true;
         let joining = ghostex_gx_core::ProjectJoining::of(&self.last_inputs.settings);
         self.changes.merge(core.set_project_joining(joining));
         let changes = std::mem::take(&mut self.changes);

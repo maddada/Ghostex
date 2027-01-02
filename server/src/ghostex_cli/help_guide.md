@@ -213,7 +213,7 @@ they ask for one.
    from `ghostex sessions --computer <name>`); a chat can move
    to another computer from the pill above its chat box that names the
    project (click it, then the computer: the same chat goes on there); and projects and sessions share one
-   sidebar unless Computers (`sidebarSeparateByMachine`) is set to A tab each.
+   sidebar.
 
 8. When the user wants an app connected ("connect my Slack", "can you read my
    Gmail?", "set up Linear for my agents"), follow `ghostex guide connectors`:

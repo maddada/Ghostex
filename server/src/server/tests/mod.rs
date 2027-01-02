@@ -40,6 +40,7 @@ mod kept_apart_stays;
 mod left_workers;
 mod limit_carry_on;
 mod limit_hold;
+pub(crate) mod live_page_compression;
 mod live_page_gone;
 mod live_page_linked_rows;
 mod live_page_pings;

@@ -20,7 +20,7 @@ use crate::GhostexGpuiApp;
 /// HEAD`, untracked files listed, ahead/behind from the local upstream refs), so no new poll and no
 /// fetch. With nothing to show the button keeps the word "Commit", so it is never empty.
 /// Then: the same colours and look as the sidebar's numbers, and only while the sidebar is not
-/// already drawing them for that project (with Separate by machine off it draws none); when it
+/// already drawing them for that project; when it
 /// is, the button stays the plain "Commit".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WorkareaHeaderGitSummary {
