@@ -302,7 +302,13 @@ pub(crate) fn gpui_create_remote_command_terminal(
     pane spawns this ssh itself, so it needs the saved-password askpass helper
     or ssh prompts for the password inside the Action's own pane.
     */
-    let plan = gpui_prepare_remote_attach_terminal_plan(config, target, &reference, false, true)?;
+    let plan = gpui_prepare_remote_attach_terminal_plan(
+        config,
+        target,
+        &reference,
+        RemoteAttachMode::Attach,
+        true,
+    )?;
     Ok((reference, plan))
 }
 

@@ -114,7 +114,15 @@ impl GhostexGpuiApp {
                 AgentsWorkspaceNewTerminalPlacement::Tab
             };
             self.begin_gpui_remote_attach_terminal_open(
-                reference, config, target, None, placement, cx,
+                reference,
+                config,
+                target,
+                super::attach_terminal::RemoteOpen {
+                    pane: None,
+                    placement,
+                    workspace_restore: false,
+                },
+                cx,
             );
             if let Some(front) = beside {
                 self.split_remote_beside(&key, front, cx);

@@ -359,6 +359,7 @@ pub(super) fn tell(
     let row = crate::session_chat_queue::with_write_tx(db, |db| {
         use crate::session_chat_queue::{enqueue_answer, enqueue_session_chat_prompt};
         let row = if from_user {
+            crate::server::stop_all_agents::resume_chat(repository, &key.0, &key.1)?;
             enqueue_answer(db, &key.0, &key.1, message)?
         } else {
             enqueue_session_chat_prompt(db, &key.0, &key.1, message, wakes)?

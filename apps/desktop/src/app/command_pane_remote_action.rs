@@ -404,7 +404,7 @@ impl GhostexGpuiApp {
                         &config,
                         &target,
                         &prepare_reference,
-                        true,
+                        RemoteAttachMode::Wake,
                         true,
                     )
                 })

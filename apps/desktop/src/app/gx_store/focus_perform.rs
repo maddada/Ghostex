@@ -285,7 +285,9 @@ impl GhostexGpuiApp {
                 startup_restore: false,
                 keep_view: options.keep_view || changes_project,
                 wake_sleeping,
-                keep_sleeping,
+                // Keep the origin even when Click to Wake is off. An automatic wake
+                // must never count as the user's Resume after Quit All Agents.
+                keep_sleeping: keep_sleeping || options.keep_sleeping,
             },
             cx,
         );

@@ -82,6 +82,24 @@ async fn stop_all_agents_keeps_waiting_messages_asleep_until_the_user_resumes() 
 }
 
 #[tokio::test]
+async fn stop_all_agents_allows_start_but_not_edit_on_a_first_message() {
+    let chat = Chat::new("claude", json!({"quitAllAgents":true}));
+    let owner = Principal::Owner {
+        device_id: "test".into(),
+    };
+    let body = json!({"params":{"projectId":chat.project,"sessionId":chat.session}});
+    for (action, held) in [
+        ("/api/editSessionChatFirstMessage", true),
+        ("/api/startSessionChatFirstMessage", false),
+    ] {
+        crate::server::stop_all_agents::resume(&chat.state, &owner, action, &body)
+            .await
+            .unwrap();
+        assert_eq!(crate::server::stop_all_agents::held(&chat.stored()), held);
+    }
+}
+
+#[tokio::test]
 async fn stop_all_agents_refuses_the_shared_token_from_a_named_pane() {
     let chat = Chat::new("claude", json!({}));
     let named = crate::audit::Caller::SharedToken {

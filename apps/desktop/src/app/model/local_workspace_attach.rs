@@ -26,13 +26,24 @@ pub(crate) struct GpuiLocalWorkspaceSessionKey {
 pub(crate) enum GpuiLocalWorkspaceAttachIntent {
     Attach,
     Wake,
+    RestoreWake,
 }
 
 impl GpuiLocalWorkspaceAttachIntent {
     pub(crate) fn rpc_path(self) -> &'static str {
         match self {
             Self::Attach => "/api/attachSessionMetadata",
-            Self::Wake => "/api/wakeSession",
+            Self::Wake | Self::RestoreWake => "/api/wakeSession",
+        }
+    }
+
+    pub(crate) fn for_focus(self, message: &GpuiSidebarWorkspaceTerminalFocusMessage) -> Self {
+        if !message.wake_sleeping && self == Self::Attach {
+            Self::Attach
+        } else if message.keep_sleeping || message.startup_restore {
+            Self::RestoreWake
+        } else {
+            Self::Wake
         }
     }
 }

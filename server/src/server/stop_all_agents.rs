@@ -93,7 +93,8 @@ pub(super) async fn resume(
         "/api/sendSessionChatMessage" => params["key"].is_null(),
         "/api/queueSessionChatPrompt" => params["comesBack"] != true,
         "/api/updateSessionChatQueuedPrompt" => params["retry"] == true,
-        "/api/sendSessionChatQueuedPrompt"
+        "/api/startSessionChatFirstMessage"
+        | "/api/sendSessionChatQueuedPrompt"
         | "/api/answerSessionChatPrompt"
         | "/api/reloadSessionAgent"
         | "/api/switchSessionAgent"
@@ -119,17 +120,27 @@ pub(super) async fn resume(
     blocking_section(move || {
         let db = open_gxserver_database(&state.paths).map_err(db_error)?;
         let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        if let Some(row) = repo.get_session(&project, &session)? {
-            if held(&row) && stopping(&repo) {
-                return Err(DomainStateError::bad_request(
-                    "Agents are still stopping. Try again in a moment.",
-                ));
-            }
-            set_hold(&repo, &row, false)?;
-        }
-        Ok(())
+        resume_chat(&repo, &project, &session)
     })
     .await
+}
+
+// A card addressed to a coordinator can actually send the answer to its worker.
+// Release only the recipient, once an authenticated user action has selected it.
+pub(crate) fn resume_chat(
+    repo: &DomainRepository<'_>,
+    project: &str,
+    session: &str,
+) -> Result<(), DomainStateError> {
+    if let Some(row) = repo.get_session(project, session)? {
+        if held(&row) && stopping(repo) {
+            return Err(DomainStateError::bad_request(
+                "Agents are still stopping. Try again in a moment.",
+            ));
+        }
+        set_hold(repo, &row, false)?;
+    }
+    Ok(())
 }
 
 fn db_error(e: impl std::fmt::Display) -> DomainStateError {

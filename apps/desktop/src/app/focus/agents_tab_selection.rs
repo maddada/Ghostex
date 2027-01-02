@@ -1,7 +1,6 @@
 //! Focusing an agents pane, selecting an agents tab, attention acknowledgement and terminal placeholders.
 
 use crate::app::core::*;
-use crate::app::helpers::agents_hub::workspace_agent_actions::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
@@ -167,7 +166,7 @@ impl GhostexGpuiApp {
                         session_id: key.session_id,
                     },
                     Some(pane_id),
-                    AgentsWorkspaceNewTerminalPlacement::Tab,
+                    false,
                     cx,
                 );
             } else {
@@ -222,7 +221,7 @@ impl GhostexGpuiApp {
                     session_id: key.session_id,
                 },
                 Some(pane_id),
-                AgentsWorkspaceNewTerminalPlacement::Tab,
+                false,
                 cx,
             );
             return;

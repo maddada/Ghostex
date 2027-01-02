@@ -849,7 +849,7 @@ impl GhostexGpuiApp {
             self.stage_mapped_local_session_tab(&key, pane_id, session_id, keeps_view, cx);
         }
         if keeps_view {
-            self.select_local_workspace_terminal_keeping_view(&key, message.wake_sleeping, cx);
+            self.select_local_workspace_terminal_keeping_view(&key, message, cx);
             return;
         }
         // macOS TerminalFocusDebugLog parity (scenario native.terminal.focus):
@@ -922,11 +922,7 @@ impl GhostexGpuiApp {
         let mapped_attach_intent = self.local_workspace_attach_intent_for_key(&key);
         // A session the sidebar knows is asleep wakes through this one plan (`wake_sleeping` on the message), whether
         // or not it still has a mapped tab to read a Sleeping presentation state from.
-        let attach_intent = if message.wake_sleeping {
-            GpuiLocalWorkspaceAttachIntent::Wake
-        } else {
-            mapped_attach_intent
-        };
+        let attach_intent = mapped_attach_intent.for_focus(message);
         // A mapped tab with nothing live behind it is re-attached where it is, so it is brought to
         // the focused pane first, as the focus-existing path above does (session_pane_placement.rs).
         if !force_requested_pane_placement
