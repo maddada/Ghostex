@@ -72,19 +72,23 @@ pub(crate) fn files_line_number_size() -> f32 {
 /// Static Inter faces linked into the app once and shared with both GPUI text rendering and
 /// the Files embed page (`cef/shell/request_handling.rs`) so the embed bundle does not ship a
 /// second copy of Inter.
-pub(crate) const INTER_LIGHT_TTF: &[u8] =
+///
+/// CDXC:Build 2026-12-31 WHY:
+/// `static`, not `const`, for every large embedded file: a `const` is copied into each compile unit that uses it, and the compiler picks the units. 15.1.0 had three Inter sets on Linux and two on the Mac and Windows; a Mac trial build of the same night had three.
+/// SEE-ALSO: tooling/release-gpui/size-guard.mjs (`check-repeats`).
+pub(crate) static INTER_LIGHT_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Light.ttf");
-pub(crate) const INTER_REGULAR_TTF: &[u8] =
+pub(crate) static INTER_REGULAR_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Regular.ttf");
-pub(crate) const INTER_MEDIUM_TTF: &[u8] =
+pub(crate) static INTER_MEDIUM_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Medium.ttf");
-pub(crate) const INTER_SEMIBOLD_TTF: &[u8] =
+pub(crate) static INTER_SEMIBOLD_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-SemiBold.ttf");
 /// Inter Bold, shared with the Windows taskbar badge's digits (app_icon_badge/render.rs) so the
 /// face is linked into the app once.
-pub(crate) const INTER_BOLD_TTF: &[u8] =
+pub(crate) static INTER_BOLD_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Bold.ttf");
-pub(crate) const INTER_ITALIC_TTF: &[u8] =
+pub(crate) static INTER_ITALIC_TTF: &[u8] =
     include_bytes!("../../../.dependencies/app-fonts/inter/Inter-Italic.ttf");
 
 /// CDXC:DesignSystem 2026-09-26 WHY:

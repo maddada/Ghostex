@@ -7,13 +7,31 @@ use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    sync::atomic::AtomicBool,
+    time::Duration,
 };
 
 use super::*;
 
-const WSL_PATH_CONVERSION_TIMEOUT: Duration = Duration::from_secs(15);
+// A cold distribution may take appreciably longer than a running one.
+const WSL_START_TIMEOUT: Duration = Duration::from_secs(90);
+const WSL_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const WSL_MAX_OUTPUT: usize = 8 * 1024 * 1024;
+
+fn probe_error(error: std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::TimedOut => {
+            "WSL took too long to respond. Open your Linux distribution and try again.".to_string()
+        }
+        _ => format!("Could not run wsl.exe: {error}"),
+    }
+}
+
+fn probe(command: &mut Command) -> Result<Output, String> {
+    // Even a cached distribution can be asleep on the next call.
+    crate::bounded_command::timed(command, None, WSL_START_TIMEOUT, WSL_MAX_OUTPUT)
+        .map_err(probe_error)
+}
 
 /// Sets `ghostex_data_dir` and `ghostex_state_dir` the way Linux gxserver resolves them, for scripts
 /// that need a Ghostex folder without a round trip of their own.
@@ -62,21 +80,9 @@ pub(in crate::windows_terminal_backend) fn wsl_path_for_windows_path(
     else {
         return Err("This feature requires the WSL environment. Native PowerShell supports Windows agents and project terminals.".into());
     };
-    let output = hidden_command("wsl.exe")
-        .args([
-            "--distribution",
-            distribution.as_str(),
-            "--exec",
-            "wslpath",
-            "-a",
-            "-u",
-            "--",
-        ])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| "Could not translate the selected Windows folder into WSL.".to_string())?;
+    let mut command = wsl_exec_command(&distribution)?;
+    command.args(["wslpath", "-a", "-u", "--"]).arg(path);
+    let output = probe(&mut command)?;
     if !output.status.success() {
         return Err("Could not translate the selected Windows folder into WSL.".to_string());
     }
@@ -116,67 +122,13 @@ pub(in crate::windows_terminal_backend) fn windows_path_for_wsl_path(
     else {
         return Err("This feature requires the WSL environment. Native PowerShell supports Windows agents and project terminals.".into());
     };
-    let mut child = hidden_command("wsl.exe")
-        .args([
-            "--distribution",
-            distribution.as_str(),
-            "--exec",
-            "wslpath",
-            "-a",
-            "-w",
-            "--",
-        ])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "Could not translate the WSL project path into Windows.".to_string())?;
-    let mut stdout_pipe = child.stdout.take();
-    let stdout_reader = std::thread::spawn(move || {
-        let mut stdout = Vec::new();
-        let mut buffer = [0; 1024];
-        if let Some(pipe) = stdout_pipe.as_mut() {
-            loop {
-                let read = pipe.read(&mut buffer)?;
-                if read == 0 {
-                    break;
-                }
-                let remaining = 32_769usize.saturating_sub(stdout.len());
-                stdout.extend_from_slice(&buffer[..read.min(remaining)]);
-            }
-        }
-        Ok::<_, std::io::Error>(stdout)
-    });
-    let deadline = Instant::now() + WSL_PATH_CONVERSION_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_reader.join();
-                return Err("WSL path conversion timed out.".to_string());
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_reader.join();
-                return Err("Could not translate the WSL project path into Windows.".to_string());
-            }
-        }
-    };
-    let stdout = stdout_reader
-        .join()
-        .map_err(|_| "Could not read the translated WSL project path.".to_string())?
-        .map_err(|_| "Could not read the translated WSL project path.".to_string())?;
-    if !status.success() {
+    let mut command = wsl_exec_command(&distribution)?;
+    command.args(["wslpath", "-a", "-w", "--"]).arg(path);
+    let output = probe(&mut command)?;
+    if !output.status.success() {
         return Err("Could not translate the WSL project path into Windows.".to_string());
     }
-    let translated = decode_windows_command_output(&stdout);
+    let translated = decode_windows_command_output(&output.stdout);
     let translated = translated.trim();
     let translated_path = PathBuf::from(translated);
     if translated.is_empty()
@@ -199,6 +151,23 @@ pub(super) fn validated_wsl_path(path: &str) -> Option<String> {
 }
 
 pub(super) fn resolve_wsl_ghostex_paths(distribution: &str) -> Result<WslGhostexPaths, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type CacheKey = (String, Option<String>, Option<String>, Option<String>);
+    static PATHS_CACHE: OnceLock<Mutex<HashMap<CacheKey, WslGhostexPaths>>> = OnceLock::new();
+
+    let cache_key = (
+        distribution.to_string(),
+        env::var("GHOSTEX_WSL_HOME").ok(),
+        env::var("GHOSTEX_HOME").ok(),
+        env::var("WSLENV").ok(),
+    );
+    let cache = PATHS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(cached) = guard.get(&cache_key)
+    {
+        return Ok(cached.clone());
+    }
     let script = format!(
         "set -eu\n{WSL_STORAGE_DIRS_SCRIPT}printf '%s\\n%s\\n' \"$ghostex_data_dir\" \"$ghostex_state_dir\"\n"
     );
@@ -217,10 +186,14 @@ pub(super) fn resolve_wsl_ghostex_paths(distribution: &str) -> Result<WslGhostex
     if lines.next().is_some() {
         return Err("WSL returned invalid Ghostex storage paths.".to_string());
     }
-    Ok(WslGhostexPaths {
+    let resolved = WslGhostexPaths {
         data_dir,
         state_dir,
-    })
+    };
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(cache_key, resolved.clone());
+    }
+    Ok(resolved)
 }
 
 fn wsl_path_join(root: &str, relative: &str) -> String {
@@ -266,16 +239,12 @@ struct Wsl2Distribution {
     is_default: bool,
 }
 
-fn initialized_wsl2_distributions() -> Vec<Wsl2Distribution> {
-    let output = hidden_command("wsl.exe")
-        .args(["--list", "--verbose"])
-        .stdin(Stdio::null())
-        .output();
-    let Ok(output) = output else {
-        return Vec::new();
-    };
+fn initialized_wsl2_distributions(
+    requested: Option<&str>,
+) -> Result<Vec<Wsl2Distribution>, String> {
+    let output = probe(hidden_command("wsl.exe").args(["--list", "--verbose"]))?;
     if !output.status.success() {
-        return Vec::new();
+        return Err("Could not list WSL distributions. Open WSL and try again.".into());
     }
     let listing = decode_windows_command_output(&output.stdout);
     let mut candidates = Vec::new();
@@ -299,39 +268,40 @@ fn initialized_wsl2_distributions() -> Vec<Wsl2Distribution> {
         if name.is_empty()
             || normalized_name == "docker-desktop"
             || normalized_name == "docker-desktop-data"
-            || !wsl_distribution_is_initialized(&name)
+            // Testing initialization starts the distribution. Never wake an unrelated one.
+            || requested.is_some_and(|selected| !name.eq_ignore_ascii_case(selected))
+            || !wsl_distribution_is_initialized(&name)?
         {
             continue;
         }
         candidates.push(Wsl2Distribution { name, is_default });
     }
-    candidates
+    Ok(candidates)
 }
 
 pub(in crate::windows_terminal_backend) fn readiness() -> WindowsWslReadiness {
-    if !hidden_command("wsl.exe")
-        .args(["--list", "--quiet"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-    {
-        return WindowsWslReadiness::MissingWsl;
+    let mut check = hidden_command("wsl.exe");
+    check.args(["--list", "--quiet"]);
+    match crate::bounded_command::timed(&mut check, None, WSL_START_TIMEOUT, WSL_MAX_OUTPUT) {
+        Ok(output) if output.status.success() => {}
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return WindowsWslReadiness::Failed(probe_error(error));
+        }
+        _ => return WindowsWslReadiness::MissingWsl,
     }
     let requested_distribution = match configured_wsl_distribution() {
         Ok(distribution) => distribution,
-        Err(_) => return WindowsWslReadiness::MissingDistribution,
+        Err(message) => return WindowsWslReadiness::Failed(message),
     };
-    let distributions = initialized_wsl2_distributions();
+    let distributions = match initialized_wsl2_distributions(requested_distribution.as_deref()) {
+        Ok(distributions) => distributions,
+        Err(message) => return WindowsWslReadiness::Failed(message),
+    };
     if let Some(requested) = requested_distribution {
-        return if distributions
-            .iter()
-            .any(|distribution| distribution.name.eq_ignore_ascii_case(&requested))
-        {
-            WindowsWslReadiness::Ready
-        } else {
+        return if distributions.is_empty() {
             WindowsWslReadiness::ConfiguredDistributionUnavailable(requested)
+        } else {
+            WindowsWslReadiness::Ready
         };
     }
     match distributions.as_slice() {
@@ -346,160 +316,80 @@ pub(in crate::windows_terminal_backend) fn readiness() -> WindowsWslReadiness {
     }
 }
 
-pub(super) fn detect_initialized_wsl2_distribution() -> Option<String> {
-    let candidates = initialized_wsl2_distributions();
-    candidates
+pub(super) fn detect_initialized_wsl2_distribution() -> Result<Option<String>, String> {
+    let candidates = initialized_wsl2_distributions(None)?;
+    Ok(candidates
         .iter()
         .find(|candidate| candidate.is_default)
         .or_else(|| candidates.first())
-        .map(|candidate| candidate.name.clone())
+        .map(|candidate| candidate.name.clone()))
 }
 
-pub(super) fn resolve_initialized_wsl2_distribution(requested: &str) -> Option<String> {
-    initialized_wsl2_distributions()
+pub(super) fn resolve_initialized_wsl2_distribution(
+    requested: &str,
+) -> Result<Option<String>, String> {
+    Ok(initialized_wsl2_distributions(Some(requested))?
         .into_iter()
-        .find(|candidate| candidate.name.eq_ignore_ascii_case(requested))
-        .map(|candidate| candidate.name)
+        .next()
+        .map(|candidate| candidate.name))
 }
 
-fn wsl_distribution_is_initialized(distribution: &str) -> bool {
+fn wsl_distribution_is_initialized(distribution: &str) -> Result<bool, String> {
     run_wsl_status(
         distribution,
         "test -n \"${HOME:-}\" && test -r /etc/os-release && command -v sh >/dev/null",
     )
 }
 
-pub(super) fn run_wsl_status(distribution: &str, script: &str) -> bool {
-    let Ok(mut command) = wsl_exec_command(distribution) else {
-        return false;
-    };
-    command
-        .args(["sh", "-lc", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+pub(super) fn run_wsl_status(distribution: &str, script: &str) -> Result<bool, String> {
+    Ok(
+        probe(wsl_exec_command(distribution)?.args(["sh", "-lc", script]))?
+            .status
+            .success(),
+    )
 }
 
 pub(super) fn run_wsl_capture(distribution: &str, script: &str) -> Option<String> {
-    let output = wsl_exec_command(distribution)
-        .ok()?
-        .args(["sh", "-lc", script])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| decode_windows_command_output(&output.stdout))
+    run_wsl_capture_checked(distribution, script).ok()
 }
 
 pub(super) fn run_wsl_capture_checked(distribution: &str, script: &str) -> Result<String, String> {
-    run_wsl_output(distribution, script, Stdio::piped())
-        .map(|output| decode_windows_command_output(&output.stdout))
+    let output = probe(wsl_exec_command(distribution)?.args(["sh", "-lc", script]))?;
+    if output.status.success() {
+        return Ok(decode_windows_command_output(&output.stdout));
+    }
+    let stderr = decode_windows_command_output(&output.stderr);
+    let detail = stderr.trim().chars().take(4096).collect::<String>();
+    if detail.is_empty() {
+        Err(format!("wsl.exe {}", output.status))
+    } else {
+        Err(format!("wsl.exe {}: {detail}", output.status))
+    }
 }
 
-/// Runs a POSIX `sh -lc` script inside `distribution`, polling `cancel` every 50 ms so a long
-/// backup inside WSL can be interrupted promptly without deadlocking on stdout/stderr pipes.
 pub(in crate::windows_terminal_backend) fn run_wsl_script_cancellable(
     distribution: &str,
     script: &str,
     cancel: &AtomicBool,
 ) -> Result<WslScriptOutcome, String> {
-    const MAX_CAPTURE_BYTES: usize = 512 * 1024;
-    if cancel.load(Ordering::Acquire) {
+    let Some(output) = crate::bounded_command::cancellable(
+        wsl_exec_command(distribution)?.args(["sh", "-lc", script]),
+        cancel,
+        512 * 1024,
+    )
+    .map_err(|error| format!("Could not run wsl.exe: {error}"))?
+    else {
         return Ok(WslScriptOutcome::Cancelled);
-    }
-    let mut child = wsl_exec_command(distribution)?
-        .args(["sh", "-lc", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Could not run wsl.exe: {error}"))?;
-    let mut stdout_pipe = child.stdout.take();
-    let mut stderr_pipe = child.stderr.take();
-    let read_capped = |pipe: Option<std::process::ChildStdout>| {
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            let mut buf = [0u8; 4096];
-            if let Some(mut pipe) = pipe {
-                loop {
-                    match pipe.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let rem = MAX_CAPTURE_BYTES.saturating_sub(out.len());
-                            if rem > 0 {
-                                out.extend_from_slice(&buf[..n.min(rem)]);
-                            }
-                        }
-                    }
-                }
-            }
-            out
-        })
     };
-    let read_capped_err = |pipe: Option<std::process::ChildStderr>| {
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            let mut buf = [0u8; 4096];
-            if let Some(mut pipe) = pipe {
-                loop {
-                    match pipe.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let rem = MAX_CAPTURE_BYTES.saturating_sub(out.len());
-                            if rem > 0 {
-                                out.extend_from_slice(&buf[..n.min(rem)]);
-                            }
-                        }
-                    }
-                }
-            }
-            out
-        })
-    };
-    let stdout_reader = read_capped(stdout_pipe.take());
-    let stderr_reader = read_capped_err(stderr_pipe.take());
-
-    let mut cancelled = false;
-    let status = loop {
-        if cancel.load(Ordering::Acquire) {
-            cancelled = true;
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_reader.join();
-                let _ = stderr_reader.join();
-                return Err(format!("Could not wait for wsl.exe: {error}"));
-            }
-        }
-    };
-    let stdout_bytes = stdout_reader.join().unwrap_or_default();
-    let stderr_bytes = stderr_reader.join().unwrap_or_default();
-    if cancelled {
-        return Ok(WslScriptOutcome::Cancelled);
-    }
-    let stdout = decode_windows_command_output(&stdout_bytes);
-    let stderr = decode_windows_command_output(&stderr_bytes);
-    match status {
-        Some(status) if status.success() => Ok(WslScriptOutcome::Success(stdout)),
-        Some(status) => Ok(WslScriptOutcome::Failed {
-            code: status.code(),
+    let stdout = decode_windows_command_output(&output.stdout);
+    if output.status.success() {
+        Ok(WslScriptOutcome::Success(stdout))
+    } else {
+        Ok(WslScriptOutcome::Failed {
+            code: output.status.code(),
             stdout,
-            stderr,
-        }),
-        None => Ok(WslScriptOutcome::Cancelled),
+            stderr: decode_windows_command_output(&output.stderr),
+        })
     }
 }
 
@@ -534,26 +424,6 @@ fi
 "#
     );
     run_wsl_capture_checked(distribution, &script).map(|_| ())
-}
-
-fn run_wsl_output(distribution: &str, script: &str, stdout: Stdio) -> Result<Output, String> {
-    let output = wsl_exec_command(distribution)?
-        .args(["sh", "-lc", script])
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|error| format!("Could not run wsl.exe: {error}"))?;
-    if output.status.success() {
-        return Ok(output);
-    }
-    let stderr = decode_windows_command_output(&output.stderr);
-    let detail = stderr.trim().chars().take(4096).collect::<String>();
-    if detail.is_empty() {
-        Err(format!("wsl.exe {}", output.status))
-    } else {
-        Err(format!("wsl.exe {}: {detail}", output.status))
-    }
 }
 
 pub(super) fn spawn_gxserver_owner(
@@ -610,24 +480,38 @@ while kill -0 "$server_pid" 2>/dev/null; do sleep 5; done"#,
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Could not start the WSL gxserver lifetime owner.".to_string())?;
-    let mut readiness = String::new();
-    let readiness_result = child.stdout.take().ok_or(()).and_then(|stdout| {
-        BufReader::new(stdout)
-            .read_line(&mut readiness)
-            .map_err(|_| ())
-    });
-    match (readiness_result, readiness.trim()) {
-        (Ok(_), "ready") => Ok(Some(child)),
-        (Ok(_), "existing") => match child.wait() {
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+    if let Some(stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let result = BufReader::new(stdout.take(128))
+                .read_line(&mut line)
+                .map(|_| line);
+            let _ = ready_tx.send(result);
+        });
+    } else {
+        crate::bounded_command::stop(child);
+        return Err("The WSL gxserver lifetime owner gave no output pipe.".to_string());
+    }
+    let readiness = ready_rx
+        .recv_timeout(WSL_START_TIMEOUT)
+        .ok()
+        .and_then(Result::ok);
+    match readiness.as_deref().map(str::trim) {
+        Some("ready") => Ok(Some(child)),
+        Some("existing") => match crate::bounded_command::wait_for_exit(child, WSL_COMMAND_TIMEOUT)
+        {
             Ok(status) if status.success() => Ok(None),
             _ => {
                 Err("The existing WSL gxserver lifetime owner could not be validated.".to_string())
             }
         },
         _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err("The WSL gxserver lifetime owner exited before startup completed.".to_string())
+            crate::bounded_command::stop(child);
+            Err(
+                "The WSL gxserver lifetime owner exited or timed out before startup completed."
+                    .to_string(),
+            )
         }
     }
 }

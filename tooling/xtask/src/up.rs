@@ -191,7 +191,7 @@ fn build_and_install(opts: &Options) -> Res<i32> {
         store::last_build()
             .map(|took| format!(" The last one took {}.", minutes(took)))
             .unwrap_or_else(
-                || " The first one can take an hour, later ones are much shorter.".into()
+                || " The first one takes the longest, later ones are much shorter.".into()
             )
     ));
     let marks = health::LogMarks::now();

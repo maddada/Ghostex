@@ -1,7 +1,7 @@
 //! An account's page. The header opens the name and session badge fields immediately below it.
 //!
 //! CDXC:Settings 2026-12-28 DECISION:
-//! User picked "New" for the account page on the page of drawings: three groups, Usage, When Ghostex uses it and Sign-ins (sign_ins.rs), with Start a chat in the header and Advanced and Remove last. How the account is used is said once, by the Use this account menu, so the header's "Auto-switch on/off" tag (2026-10-14) is gone and its quiet line says how the account stands. Supersedes the Preferences, Website, Start work, Computers and one-year sign-in cards.
+//! User picked "New" for the account page on the page of drawings: three groups, Usage, When Ghostex uses it and Sign-ins (sign_ins.rs), with Start a chat in the header. Since 2027-01-01 (Q4166) Sign-ins is one line, and the account's number and Remove stand on the page its Manage opens. How the account is used is said once, by the Use this account menu, so the header's "Auto-switch on/off" tag (2026-10-14) is gone and its quiet line says how the account stands. Supersedes the Preferences, Website, Start work, Computers and one-year sign-in cards.
 //!
 //! CDXC:AgentProviders 2026-10-01 DECISION:
 //! User: drop the Save changes button and apply edits right away. The name and indicator save when
@@ -11,14 +11,13 @@
 //! filled Settings button (CDXC:AppModal 2026-10-14 on `neutral_button_fills`).
 //!
 //! CDXC:AgentProviders 2026-10-14 DECISION:
-//! User picked "Hide the account number (Swap slots) under Advanced" and "Hide the session badge (Account indicator) under Advanced, with its preview inline", and asked to "align the controls to the right side and text to the left in most cases (like we do in the General page of Settings)". The pane's rows are General-page rows with every text field and menu the same width; the badge's preview sits beside its field, so the separate Session icon preview row is gone.
+//! User picked "Hide the account number (Swap slots) under Advanced" and "Hide the session badge (Account indicator) under Advanced, with its preview inline", and asked to "align the controls to the right side and text to the left in most cases (like we do in the General page of Settings)". The pane's rows are General-page rows with every text field and menu the same width; the badge's preview sits beside its field, so the separate Session icon preview row is gone. Since 2027-01-01 (Q4166) the number stands on the page Manage opens instead of under Advanced.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    FieldStates, Off, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
-    setting_row, settings_icon, settings_list_item, settings_section, settings_select,
-    settings_sized_button, settings_text_input, settings_text_input_with_disabled, switch_control,
-    tooltip_text,
+    FieldStates, Off, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
+    settings_list_item, settings_section, settings_select, settings_sized_button,
+    settings_text_input, settings_text_input_with_disabled, switch_control, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, helper_label, normalize_account_indicator_input};
@@ -27,7 +26,7 @@ use super::widgets::{TagTone, account_badge, account_mark, account_text, status_
 use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
@@ -53,6 +52,11 @@ pub(crate) struct EditorDraft {
     pub(crate) remove: bool,
     pub(crate) advanced: bool,
     pub(super) editing: bool,
+    /// The computers it isn't used on are listed (computers.rs).
+    pub(super) unused_open: bool,
+    /// The resets are listed (resets_row.rs).
+    pub(super) resets_open: bool,
+    /// The reset asking "Use this reset now?", by its key.
     pub(super) confirm_reset: Option<String>,
     pub(super) reset_busy: bool,
     pub(super) reset_notice: Option<String>,
@@ -71,6 +75,8 @@ impl EditorDraft {
             remove: false,
             advanced: false,
             editing: false,
+            unused_open: false,
+            resets_open: false,
             confirm_reset: None,
             reset_busy: false,
             reset_notice: None,
@@ -218,7 +224,6 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        accounts: &[Account],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -363,87 +368,6 @@ impl AccountsTab {
                     vec![],
                 );
             }
-        } else if account.needs_sign_in() || account.on_token_since().is_some() {
-            let reconnect_account = account.clone();
-            let on_token = account.on_token_since();
-            // While its helper is missing the setup row at the top owns Install, so this box says
-            // so instead of offering a sign-in that can't work (CDXC:AgentProviders 2026-11-17 in
-            // helper_tools.rs).
-            let helper_missing = self.helper_missing_sentence(provider, cx);
-            let reason = match account.synced_from().filter(|_| on_token.is_none()) {
-                // CDXC:SettingsSync 2026-11-07 WHY in gx-core settings_sync/lists.rs: logins stay on each computer.
-                Some(from) => self.here_or_there(&ghostex_i18n::tr_args("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here.", &[("from", &from)]), |name| ghostex_i18n::tr_args("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there.", &[("from", &from), ("name", &name)]), cx),
-                None if on_token.is_some() => ghostex_i18n::tr_args(
-                    "Its sign-in ended. Chats run on the one-year one since {time} until you sign in again.",
-                    &[("time", on_token.as_deref().unwrap_or_default())],
-                ),
-                None => ghostex_i18n::tr("Its login stopped working. Reconnect to see its usage and use it again.").to_string(),
-            };
-            let reason = match &helper_missing {
-                Some(missing) => format!("{reason} {missing}"),
-                None => reason,
-            };
-            // CDXC:Accounts 2026-11-18 DECISION:
-            // User, of the amber box with amber text and the accent Reconnect button that repeated
-            // the header's session count: "i dont like this alert here". They picked a neutral card
-            // where the usage goes (Q3990 C): the usage card's hairline and wash, one muted sentence
-            // ("Its login stopped working. Reconnect to see its usage and use it again.", Q3991) and
-            // the neutral Settings button on its right. The list row keeps its amber dot and "Sign in
-            // needed" (Q3992). Supersedes the amber box (finding 12 in list.rs kept it as the pane's
-            // one Reconnect).
-            blocks.push(
-                h_flex()
-                    .gap(px(12.0))
-                    .px(px(ROW_PADDING_X))
-                    .py(px(12.0))
-                    .items_center()
-                    .rounded(px(MODAL_RADIUS_CONTROL))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.foreground_alpha(0.025)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.5))
-                            .line_height(px(17.0))
-                            .text_color(hsla(p.muted))
-                            .child(reason),
-                    )
-                    .when(helper_missing.is_none(), |this| {
-                        this.child(h_flex().flex_shrink_0().child(settings_sized_button(
-                            p,
-                            SharedString::from(format!("account-{id}-reconnect")),
-                            if on_token.is_some() {
-                                "Sign in again".to_string()
-                            } else if account.synced_from().is_some() {
-                                self.here_or_there(
-                                    "Sign in on this computer",
-                                    |name| {
-                                        ghostex_i18n::tr_args(
-                                            "Sign in on {computer}",
-                                            &[("computer", name)],
-                                        )
-                                    },
-                                    cx,
-                                )
-                            } else {
-                                "Reconnect".to_string()
-                            },
-                            None,
-                            None,
-                            SizedButtonVariant::Default,
-                            SizedButtonSize::Default,
-                            false,
-                            None,
-                            move |page: &mut Self, _window, cx| {
-                                page.start_reconnect(&reconnect_account, cx)
-                            },
-                            cx,
-                        )))
-                    })
-                    .into_any_element(),
-            );
         } else if connected {
             blocks.push(
                 div()
@@ -456,10 +380,17 @@ impl AccountsTab {
                     .into_any_element(),
             );
         }
+        let sign_ins = self.render_sign_in_line(p, account, cx);
+        let asks = sign_ins.asks && !flow_started;
+        let (first, last) = if asks {
+            (Some(sign_ins.card), None)
+        } else {
+            (None, Some(sign_ins.card))
+        };
+        blocks.extend(first);
         blocks.extend(self.detail_usage(p, account, window, cx));
         blocks.extend(self.render_uses(p, account, busy, window, cx));
-        blocks.extend(self.render_sign_ins(p, account, cx));
-        blocks.extend(self.render_last_rows(p, account, accounts, &draft, busy, hide, window, cx));
+        blocks.extend(last);
         v_flex()
             .id(SharedString::from(format!("account-{id}-detail")))
             .w_full()
@@ -827,20 +758,20 @@ impl AccountsTab {
         ))
     }
 
-    /// The rare things at the end: the account's number under Advanced, and Remove.
+    /// The rare things at the end of Manage (sign_ins.rs): the account's number, and Remove.
     #[allow(clippy::too_many_arguments)]
-    fn render_last_rows(
+    pub(super) fn render_last_rows(
         &mut self,
         p: &SettingsPalette,
         account: &Account,
         accounts: &[Account],
-        draft: &EditorDraft,
-        busy: Off,
-        hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let id = account.id();
+        let hide = self.hide_emails(cx);
+        let busy = self.client.read(cx).off(cx);
+        let draft = self.editor_draft(account);
         let mut rows: Vec<AnyElement> = Vec::new();
         // A synced account without a local slot has no number to swap.
         // Grok Build accounts have no helper tool that orders them.
@@ -849,62 +780,45 @@ impl AccountsTab {
             && accounts
                 .iter()
                 .any(|other| other.id() != id && !other.selector().is_empty());
-        if can_swap {
-            let advanced_id = id.clone();
-            let open = draft.advanced;
-            rows.push(
-                h_flex()
-                    .id(SharedString::from(format!("account-editor-{id}-advanced")))
-                    .w_full()
-                    .min_h(px(ROW_MIN_HEIGHT))
-                    .px(px(ROW_PADDING_X))
-                    .gap(px(8.0))
-                    .items_center()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |page, _: &ClickEvent, _window, cx| {
-                        page.update_editor(&advanced_id, cx, |draft| {
-                            draft.advanced = !draft.advanced
-                        })
-                    }))
-                    .child(settings_icon(
-                        if open {
-                            "modals/settings/chevron-down.svg"
-                        } else {
-                            "modals/settings/chevron-right.svg"
-                        },
-                        14.0,
-                        p.muted,
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .text_color(hsla(p.foreground))
-                            .child(ghostex_i18n::tr("Advanced")),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(12.5))
-                            .text_color(hsla(p.muted))
-                            .child(if open {
-                                String::new()
-                            } else {
-                                ghostex_i18n::tr_args(
-                                    "Account number {selector}",
-                                    &[("selector", &account.selector())],
-                                )
-                            }),
-                    )
-                    .into_any_element(),
+        if can_swap && draft.advanced {
+            rows.push(self.render_number_row(p, account, accounts, &draft, busy, hide, window, cx));
+        } else if can_swap {
+            let change_id = id.clone();
+            let change = settings_sized_button(
+                p,
+                "account-change-number",
+                "Change…",
+                None,
+                None,
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Sm,
+                busy,
+                None,
+                move |page: &mut Self, _, cx| {
+                    page.update_editor(&change_id, cx, |draft| draft.advanced = true)
+                },
+                cx,
             );
-            if open {
-                rows.push(
-                    self.render_number_row(p, account, accounts, draft, busy, hide, window, cx),
-                );
-            }
+            rows.push(settings_list_item(
+                p,
+                None,
+                None,
+                "Account number",
+                None,
+                Some(
+                    h_flex()
+                        .gap(px(14.0))
+                        .items_center()
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(hsla(p.muted))
+                                .child(account.selector()),
+                        )
+                        .child(change)
+                        .into_any_element(),
+                ),
+            ));
         }
         let mut blocks: Vec<AnyElement> = Vec::new();
         if draft.remove {
@@ -1182,7 +1096,7 @@ impl AccountsTab {
                             if ok {
                                 let _ = this.update(cx, |page, cx| {
                                     page.editors.remove(&close_id);
-                                    if page.pane == Some(Pane::Account(close_id.clone())) {
+                                    if matches!(&page.pane, Some(Pane::Account(id) | Pane::SignIns(id)) if *id == close_id) {
                                         page.pane = None;
                                     }
                                     cx.notify();

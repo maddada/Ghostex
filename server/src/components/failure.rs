@@ -135,9 +135,8 @@ mod tests {
 
     #[test]
     fn reason_for_request_and_body_read_against_local_server() {
-        let closed = TcpListener::bind("127.0.0.1:0").expect("bind closed probe");
-        let closed_port = closed.local_addr().expect("closed addr").port();
-        drop(closed);
+        let closed = crate::test_home::RefusingPort::bind();
+        let closed_port = closed.port();
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
         let port = listener.local_addr().expect("server addr").port();

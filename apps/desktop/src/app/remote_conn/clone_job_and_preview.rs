@@ -113,8 +113,8 @@ impl GhostexGpuiApp {
         let local = {
             let mut local = local;
             if matches!(
-                crate::windows_terminal_backend::resolve_current(),
-                Ok(crate::windows_terminal_backend::ResolvedWindowsTerminalBackend::PowerShell)
+                crate::windows_terminal_backend::current_preference(),
+                crate::windows_terminal_backend::WindowsTerminalBackendPreference::PowerShell
             ) {
                 local["startsAtDriveList"] = serde_json::json!(true);
             }

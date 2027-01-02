@@ -274,23 +274,18 @@ pub(super) fn ensure_source_runtime_installed(distribution: &str) -> Result<(), 
     let payload_checks = crate::component_store::code_server_payload_shell_validation_script(
         packaged_source_runtime_platform(),
     )?;
-    let installed = run_wsl_status(
+    // Combine payload validation and version check into one `wsl.exe` round trip.
+    let ready = run_wsl_status(
         distribution,
         &format!(
-            "code_server_root={}; {payload_checks}",
+            "set -eu; code_server_root={}; {payload_checks}; test -r {} && test \"$(cat {})\" = {}",
             posix_single_quote(&runtime_path),
-        ),
-    );
-    let package_matches = run_wsl_capture(
-        distribution,
-        &format!(
-            "test -r {} && cat {}",
             posix_single_quote(&identity_path),
             posix_single_quote(&identity_path),
+            posix_single_quote(&package.component_version),
         ),
-    )
-    .is_some_and(|actual| actual.trim() == package.component_version);
-    if !installed || !package_matches {
+    )?;
+    if !ready {
         install_packaged_source_runtime(distribution, &install_root, &package)?;
     }
     Ok(())

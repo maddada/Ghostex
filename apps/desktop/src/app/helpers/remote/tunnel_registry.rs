@@ -231,7 +231,7 @@ mod tests {
     use super::*;
 
     const FORWARD: &str = "58365:127.0.0.1:58746";
-    const TUNNEL: &str = "/usr/bin/ssh -N -o ConnectTimeout=8 -o ExitOnForwardFailure=yes -L 58365:127.0.0.1:58746 madda@100.105.82.19";
+    const TUNNEL: &str = "/usr/bin/ssh -N -o ConnectTimeout=8 -o ExitOnForwardFailure=yes -L 58365:127.0.0.1:58746 madda@100.64.0.11";
 
     #[test]
     fn a_tunnel_whose_ghostex_died_is_stopped() {
@@ -280,7 +280,7 @@ mod tests {
                 17059,
                 74421,
                 FORWARD,
-                Some("1 /usr/bin/ssh -N -o 58365:127.0.0.1:58746 madda@100.105.82.19")
+                Some("1 /usr/bin/ssh -N -o 58365:127.0.0.1:58746 madda@100.64.0.11")
             ),
             GpuiRemoteTunnelRecordFate::Forget
         );
@@ -290,7 +290,7 @@ mod tests {
                 17059,
                 74421,
                 FORWARD,
-                Some("1 /usr/bin/ssh -N -L 41000:127.0.0.1:58746 madda@100.105.82.19")
+                Some("1 /usr/bin/ssh -N -L 41000:127.0.0.1:58746 madda@100.64.0.11")
             ),
             GpuiRemoteTunnelRecordFate::Forget
         );

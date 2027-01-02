@@ -371,8 +371,13 @@ impl GhostexGpuiApp {
             self.code_windows = CodeWindows::default();
         }
         // A closed tab is not a sleeping tab: the page it owned has no way back on screen, so it
-        // releases its CEF surface here instead of waiting for the idle timer.
-        self.sleep_titlebar_view(mode, cx);
+        // releases its CEF surface here instead of waiting for the idle timer. For VS Code, a ready
+        // local `code-server` stays warm for `SOURCE_CODE_SERVER_WARM_KEEP_ALIVE` (Q3941).
+        if mode == TitlebarMode::Source {
+            self.sleep_titlebar_view_keeping_local_code_warm(mode, cx);
+        } else {
+            self.sleep_titlebar_view(mode, cx);
+        }
         if shown {
             match successor {
                 Some(next) => self.show_view_strip_entry(next, window, cx),

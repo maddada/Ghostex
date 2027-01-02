@@ -11,6 +11,9 @@
 # A failure is retried only when tooling/release-gpui/failure-classification.mjs
 # recognizes it as transient. Unclassified output is fatal by design.
 #
+# A command stopped by `timeout` (exit 124) is retried too: a mirror that hangs
+# prints nothing to recognize.
+#
 # Usage:
 #   tooling/release-gpui/retry.sh <attempts> <base-delay-seconds> -- <command> [args...]
 #   source tooling/release-gpui/retry.sh && release_gpui_retry 4 5 -- <command> [args...]
@@ -51,7 +54,11 @@ release_gpui_retry() {
 		fi
 
 		classified=0
-		classification="$(node "$classifier" "$log" 2>/dev/null)" || classified=$?
+		if [[ $status -eq 124 ]]; then
+			classification="time limit"
+		else
+			classification="$(node "$classifier" "$log" 2>/dev/null)" || classified=$?
+		fi
 		if [[ $classified -ne 0 ]]; then
 			echo "::error::$label failed with a non-retryable error (${classification:-unclassified}); not retrying" >&2
 			rm -f "$log"

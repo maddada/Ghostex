@@ -39,6 +39,12 @@ pub(crate) fn end(project_id: &str, session_id: &str) {
     holds.remove(&(project_id.to_string(), session_id.to_string()));
 }
 
+/// Whether any chat is held: a downgrade is under way, and nothing starts an agent by itself.
+pub(crate) fn any() -> bool {
+    let holds = holds().lock().unwrap_or_else(|held| held.into_inner());
+    holds.values().any(|until| *until > Instant::now())
+}
+
 pub(crate) fn held(project_id: &str, session_id: &str) -> bool {
     let holds = holds().lock().unwrap_or_else(|held| held.into_inner());
     holds
