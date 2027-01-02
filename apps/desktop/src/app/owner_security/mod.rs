@@ -298,7 +298,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
     }
 }
 
-/// Share link's "Keep a copy online", a page's Send to Claude and a project's leads switch, which
+/// A Live page's link on GitHub or claude.ai, Open as a chat and a project's leads switch, which
 /// gxserver takes from the user's own click only (`makes_owner_clicks` in server/src/security/policy.rs).
 ///
 /// CDXC:Sharing 2026-12-29 FIX:
@@ -306,8 +306,9 @@ fn is_door_call(path: &str, params: &Value) -> bool {
 fn is_page_click(path: &str, params: &Value) -> bool {
     match path {
         "/api/sharing" => {
-            params.get("op").and_then(Value::as_str) == Some("createPage")
-                && params.get("online") == Some(&Value::Bool(true))
+            let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
+            op.starts_with("claude")
+                || (op == "createPage" && params.get("online") == Some(&Value::Bool(true)))
         }
         "/api/sendPageToClaude" => true,
         // Settings > Projects: Enable leads for this project, which gxserver takes from the owner

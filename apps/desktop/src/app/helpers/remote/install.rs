@@ -911,13 +911,19 @@ pub(crate) fn gpui_normalize_remote_install_arch(value: &str) -> String {
     }
 }
 
+/// The start of a program file, which is all that says what kind it is. The bundled gxserver is
+/// far too big to read whole on every connect.
+fn gpui_program_file_header(path: &Path) -> Option<[u8; 20]> {
+    use std::io::Read as _;
+    let mut header = [0; 20];
+    fs::File::open(path).ok()?.read_exact(&mut header).ok()?;
+    Some(header)
+}
+
 pub(crate) fn gpui_is_macho_binary(path: &Path) -> bool {
-    let Ok(data) = fs::read(path) else {
+    let Some(data) = gpui_program_file_header(path) else {
         return false;
     };
-    if data.len() < 4 {
-        return false;
-    }
     let prefix = [data[0], data[1], data[2], data[3]];
     matches!(
         prefix,
@@ -931,10 +937,10 @@ pub(crate) fn gpui_is_macho_binary(path: &Path) -> bool {
 }
 
 pub(crate) fn gpui_is_elf_binary(path: &Path, arch: Option<&str>) -> bool {
-    let Ok(data) = fs::read(path) else {
+    let Some(data) = gpui_program_file_header(path) else {
         return false;
     };
-    if data.len() < 20 || &data[..4] != b"\x7fELF" {
+    if &data[..4] != b"\x7fELF" {
         return false;
     }
     let Some(arch) = arch else {

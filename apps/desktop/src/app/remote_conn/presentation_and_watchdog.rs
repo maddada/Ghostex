@@ -169,6 +169,18 @@ impl GhostexGpuiApp {
                                 );
                                 false
                             }
+                            GpuiRemoteGxserverPresentationStreamMessage::ServerStaysAway => {
+                                this.start_remote_gxserver_beside(&remote_machine_id);
+                                true
+                            }
+                            GpuiRemoteGxserverPresentationStreamMessage::Silent => {
+                                this.note_remote_link_silent(&remote_machine_id, true, false, cx);
+                                true
+                            }
+                            GpuiRemoteGxserverPresentationStreamMessage::Answers => {
+                                this.note_remote_link_silent(&remote_machine_id, false, false, cx);
+                                true
+                            }
                         }
                     })
                     .unwrap_or(false);
@@ -181,6 +193,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn start_gpui_remote_gxserver_watchdog(&mut self, cx: &mut gpui::Context<Self>) {
+        self.start_network_watch(cx);
         /*
         CDXC:RemoteMachines 2026-11-10 WHY:
         A tunnel whose SSH exited was found only at the watchdog's next health check, up to 15 s later, during which the computer still read as connected while every request to it failed. An exited process costs nothing to notice, so it is looked for every 2 s and the reconnect starts then.

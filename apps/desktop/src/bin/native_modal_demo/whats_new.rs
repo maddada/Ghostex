@@ -89,7 +89,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     WhatsNewModalWindow::new(pages, palette, load, load_all, host, window, cx)
                         .with_downgrade(state != "report");
                 if state == "older" {
-                    view.go(true, window, cx);
+                    view.go(true, cx);
                 }
                 if let Some(notice) = view.notice().filter(|_| state == "full") {
                     notice.update(cx, |notice, cx| notice.toggle_full(cx));
