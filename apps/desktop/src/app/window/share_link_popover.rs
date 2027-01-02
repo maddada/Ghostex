@@ -1,16 +1,13 @@
-//! Frosted Share link popover for Live pages and detected localhost ports.
+//! The Share window for Live pages and detected localhost ports: every way to share one, in one
+//! place. What it draws is `share_link_popover/view.rs`, with the user's decision.
 //!
 //! Opened from:
-//! - The floating Live page window's `⋯` menu (`window/visual_page_modal/more_menu.rs`).
-//! - The chat Live page card (`native_chat/page_card.rs`).
+//! - The floating Live page window's Share button and `⋯` menu (`window/visual_page_modal/more_menu.rs`).
+//! - The chat Live page card (`native_chat/page_card.rs`) and the lists (`native_inbox/page_actions.rs`).
 //! - The Dev servers dropdown (`window/remote_sites.rs`).
 //!
 //! CDXC:Sharing 2026-11-24 DECISION:
-//! User chose built-in Share links (OpenTunnel default) with a frosted popover carrying:
-//! - Privacy note ("Anyone with the link can see this page and answer its questions" / port access).
-//! - Expiry chips (1h / 24h / 7d / Until stopped; default 24h).
-//! - Optional 6-digit passcode toggle (off by default).
-//! - Copy link, optional Copy passcode, and Stop sharing.
+//! User chose built-in Share links (OpenTunnel default) with expiry chips (1h / 24h / 7d / Until stopped; default 24h), an optional 6-digit passcode (off by default), Copy link, Copy passcode and Stop sharing.
 
 use std::{
     cell::{Cell, RefCell},
@@ -19,51 +16,51 @@ use std::{
     time::Duration,
 };
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, px, size, svg,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Task, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    div, px, size,
 };
-use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
+mod claude_page;
 mod online_copy;
+pub(crate) mod view;
 
-use self::online_copy::{OnlineAccount, copy_note, leaving_note};
+use self::claude_page::ClaudeState;
+use self::online_copy::{OnlineAccount, STOPPING, copy_note, leaving_note};
+use self::view::{
+    LinkShown, Place, SHARE_WIDTH, ShareAct, ShareBody, ShareModel, ShareSurface, ShareView,
+    share_card,
+};
 use super::native_modal_kit::*;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 
-const POPOVER_WIDTH: f32 = 396.0;
-const POPOVER_INITIAL_HEIGHT: f32 = 360.0;
-
-const EXPIRY_ITEMS: [ModalSegmentedItem; 4] = [
-    ModalSegmentedItem {
-        icon: None,
-        label: "1h",
-    },
-    ModalSegmentedItem {
-        icon: None,
-        label: "24h",
-    },
-    ModalSegmentedItem {
-        icon: None,
-        label: "7d",
-    },
-    ModalSegmentedItem {
-        icon: None,
-        label: "Until stopped",
-    },
-];
+const POPOVER_INITIAL_HEIGHT: f32 = 420.0;
 
 const EXPIRY_VALUES: [&str; 4] = ["1h", "24h", "7d", "untilStopped"];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What only the open page can do for this window: print itself, or read answers from a file.
+type PageStep = std::rc::Rc<dyn Fn(&mut App)>;
+
+/// A Live page to share.
+#[derive(Clone)]
+pub(crate) struct SharedPage {
+    pub(crate) page_id: String,
+    pub(crate) title: String,
+    /// Its address as this computer reaches it, also for a page on another computer.
+    pub(crate) url: String,
+    /// What only the open page can do: print itself, and load again after an import.
+    pub(crate) print: Option<PageStep>,
+    pub(crate) import: Option<PageStep>,
+}
+
+#[derive(Clone)]
 pub(crate) enum ShareLinkTarget {
-    Page { page_id: String, title: String },
+    Page(SharedPage),
     Port { port: u16, title: String },
 }
 
@@ -71,7 +68,7 @@ impl ShareLinkTarget {
     /// The id of the pending action that makes a link to this on `machine_id`'s computer.
     fn action_id(&self, machine_id: Option<&str>) -> String {
         let key = match self {
-            Self::Page { page_id, .. } => format!("page:{page_id}"),
+            Self::Page(page) => format!("page:{}", page.page_id),
             Self::Port { port, .. } => format!("port:{port}"),
         };
         format!("share\u{1f}{}\u{1f}{key}", machine_id.unwrap_or("local"))
@@ -79,7 +76,7 @@ impl ShareLinkTarget {
 }
 
 thread_local! {
-    /// The Share link popover's window, open or closed since.
+    /// The Share window's own window, open or closed since.
     static OPEN: Cell<Option<AnyWindowHandle>> = const { Cell::new(None) };
     /// The popover that asked for each link since Ghostex started, by its pending action's id. It
     /// hears how that went (`share_link_created`, `share_link_failed`) while it is still open.
@@ -218,7 +215,7 @@ pub(crate) fn is_port_share_blocked(port: u16, process: Option<&str>) -> Option<
     None
 }
 
-/// Opens the frosted Share link popover window for a Live page or localhost port, in the middle of
+/// Opens the frosted Share window for a Live page or localhost port, in the middle of
 /// the screen `over` is on (the main screen when that one is gone). There is one at a time.
 pub(crate) fn open_share_link_popover(
     target: ShareLinkTarget,
@@ -239,7 +236,7 @@ fn open_centered(
 ) {
     let (bounds, display_id) = super::opener_screen::centered_over(
         over,
-        size(px(POPOVER_WIDTH), px(POPOVER_INITIAL_HEIGHT)),
+        size(px(SHARE_WIDTH), px(POPOVER_INITIAL_HEIGHT)),
         cx,
     );
     let glass = window_glass_active();
@@ -272,12 +269,12 @@ fn open_centered(
     OPEN.set(opened.ok().map(Into::into));
 }
 
-/// Whether the Share link popover is open.
+/// Whether the Share window is open.
 pub(crate) fn share_link_popover_is_open(cx: &App) -> bool {
     OPEN.get().is_some_and(|open| cx.windows().contains(&open))
 }
 
-/// Closes the Share link popover if it is open, and says whether it was.
+/// Closes the Share window if it is open, and says whether it was.
 pub(crate) fn close_share_link_popover(cx: &mut App) -> bool {
     let Some(open) = OPEN.get().filter(|_| share_link_popover_is_open(cx)) else {
         return false;
@@ -333,8 +330,10 @@ pub(crate) struct ShareLinkPopoverWindow {
     error: Option<String>,
     expiry_index: usize,
     passcode_on: bool,
-    online_on: bool,
+    /// The place the user picked in this window.
+    picked_place: Option<Place>,
     online_account: OnlineAccount,
+    claude: ClaudeState,
     watching_copy: bool,
     expiry_initialized: bool,
     copied: Option<&'static str>,
@@ -361,8 +360,9 @@ impl ShareLinkPopoverWindow {
             error: None,
             expiry_index: 1, // 24h default
             passcode_on: false,
-            online_on: false,
+            picked_place: None,
             online_account: OnlineAccount::default(),
+            claude: ClaudeState::default(),
             watching_copy: false,
             expiry_initialized: false,
             copied: None,
@@ -378,6 +378,7 @@ impl ShareLinkPopoverWindow {
         }
         popover.reload(cx);
         popover.ask_online_account(cx);
+        popover.ask_claude(cx);
         popover
     }
 
@@ -443,8 +444,9 @@ impl ShareLinkPopoverWindow {
     fn active_share(&self) -> Option<&Value> {
         let shares = self.state.as_ref()?["shares"].as_array()?;
         match &self.target {
-            ShareLinkTarget::Page { page_id, .. } => shares.iter().find(|s| {
-                s["kind"].as_str() == Some("page") && s["pageId"].as_str() == Some(page_id.as_str())
+            ShareLinkTarget::Page(page) => shares.iter().find(|s| {
+                s["kind"].as_str() == Some("page")
+                    && s["pageId"].as_str() == Some(page.page_id.as_str())
             }),
             ShareLinkTarget::Port { port, .. } => shares.iter().find(|s| {
                 s["kind"].as_str() == Some("port") && s["port"].as_u64() == Some(*port as u64)
@@ -499,18 +501,19 @@ impl ShareLinkPopoverWindow {
         if self.busy {
             return;
         }
+        self.keep_place(cx);
         let expiry = EXPIRY_VALUES[self.expiry_index];
         let passcode = self.passcode_on;
         let (payload, subject) = match &self.target {
-            ShareLinkTarget::Page { page_id, title } => (
+            ShareLinkTarget::Page(page) => (
                 json!({
                     "op": "createPage",
-                    "pageId": page_id,
+                    "pageId": page.page_id,
                     "expiry": expiry,
                     "requirePasscode": passcode,
-                    "online": self.keeps_online(),
+                    "online": self.place() == Place::GitHub,
                 }),
-                title.clone(),
+                page.title.clone(),
             ),
             ShareLinkTarget::Port { port, title } => (
                 json!({
@@ -653,545 +656,292 @@ impl Focusable for ShareLinkPopoverWindow {
     }
 }
 
+impl ShareLinkPopoverWindow {
+    /// The place whose link there is or would be made: the one picked here, else the one that has a
+    /// link, else the last one used.
+    fn place(&self) -> Place {
+        let ShareLinkTarget::Page(_) = &self.target else {
+            return Place::Computer;
+        };
+        let offered = self.places();
+        let last = (self.state.as_ref())
+            .and_then(|state| Place::named(state["config"]["place"].as_str()?))
+            .filter(|last| offered.contains(last));
+        let linked = |place: &Place| self.has_link(*place);
+        (self.picked_place)
+            .or(last.filter(linked))
+            .or_else(|| offered.iter().copied().find(linked))
+            .or(last)
+            .unwrap_or(Place::Computer)
+    }
+
+    /// The places this page can go to. One an older Ghostex doesn't know is left out.
+    fn places(&self) -> Vec<Place> {
+        let mut places = vec![Place::Computer];
+        if matches!(self.target, ShareLinkTarget::Page(_)) {
+            if !matches!(self.online_account, OnlineAccount::Unsupported) {
+                places.push(Place::GitHub);
+            }
+            if !matches!(self.claude, ClaudeState::Unsupported) {
+                places.push(Place::Claude);
+            }
+        }
+        places
+    }
+
+    /// Where the link of this computer's Ghostex leads, when there is one.
+    fn active_place(&self) -> Option<Place> {
+        let share = self.active_share()?;
+        Some(match share["online"].is_object() {
+            true => Place::GitHub,
+            false => Place::Computer,
+        })
+    }
+
+    fn has_link(&self, place: Place) -> bool {
+        match place {
+            Place::Claude => self.claude.link().is_some(),
+            place => self.active_place() == Some(place),
+        }
+    }
+
+    /// Remembers the place for the next page, where its links are kept.
+    fn keep_place(&self, cx: &mut Context<Self>) {
+        if !matches!(self.target, ShareLinkTarget::Page(_)) {
+            return;
+        }
+        let (remote, place) = (self.remote.clone(), self.place().key());
+        cx.background_spawn(async move {
+            let patch = json!({ "op": "setConfig", "patch": { "place": place } });
+            let _ = gx_rpc(remote, "/api/sharing", patch).await;
+        })
+        .detach();
+    }
+
+    fn model(&self) -> ShareModel {
+        let (title, page) = match &self.target {
+            ShareLinkTarget::Page(page) => (page.title.clone(), Some(page)),
+            ShareLinkTarget::Port { port, title } => (format!("{title} (:{port})"), None),
+        };
+        let place = self.place();
+        ShareModel {
+            title,
+            place,
+            places: (self.places().into_iter())
+                .map(|place| (place, self.has_link(place)))
+                .collect(),
+            body: match place {
+                Place::Claude => self.claude.body(),
+                place => self.link_body(place),
+            },
+            error: self.error.clone(),
+            busy: self.busy,
+            copied: self.copied,
+            files: page.is_some(),
+            pdf: page.is_some_and(|page| page.print.is_some()),
+        }
+    }
+
+    fn link_body(&self, place: Place) -> ShareBody {
+        if self.loading {
+            return ShareBody::Loading;
+        }
+        let active = self.active_place();
+        if let Some(share) = self.active_share().filter(|_| active == Some(place)) {
+            return ShareBody::Link(link_shown(share));
+        }
+        if !self.sharing_enabled() {
+            return ShareBody::Off;
+        }
+        let mut notes = Vec::new();
+        if place == Place::GitHub {
+            if matches!(self.online_account, OnlineAccount::Asking) {
+                return ShareBody::Loading;
+            }
+            if let Some(reason) = self.online_account.missing() {
+                return ShareBody::Unavailable(reason);
+            }
+            notes
+                .extend((self.online_account.first_link()).map(|first| (first.to_string(), false)));
+        }
+        notes.extend((self.state.as_ref()).and_then(|state| leaving_note(&state["copiesLeaving"])));
+        ShareBody::New {
+            expiry: self.expiry_index,
+            passcode: self.passcode_on,
+            replaces: active,
+            notes,
+        }
+    }
+
+    fn copy_link(&mut self, cx: &mut Context<Self>) {
+        let url = match self.place() {
+            Place::Claude => self.claude.link(),
+            _ => self.active_share().and_then(|share| share["url"].as_str()),
+        };
+        if let Some(url) = url {
+            cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
+            self.flash_copied("link", COPIED_FOR, cx);
+        }
+    }
+
+    /// Runs `run` in the app, with this window out of the way of what it opens.
+    fn leave_to(
+        &self,
+        run: impl FnOnce(&mut crate::GhostexGpuiApp, &mut Context<crate::GhostexGpuiApp>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        close_share_link_popover(cx);
+        cx.defer(move |cx| {
+            if let Some(app) = crate::app::pending_actions::first_app(cx) {
+                app.update(cx, run);
+            }
+        });
+    }
+
+    fn act_on_page(&mut self, act: ShareAct, page: SharedPage, cx: &mut Context<Self>) {
+        match act {
+            ShareAct::WebPage => {
+                self.leave_to(
+                    move |app, cx| app.export_visual_page_to_file(page.url, cx),
+                    cx,
+                );
+            }
+            ShareAct::OpenAsChat => {
+                self.cancel_claude(cx);
+                self.leave_to(
+                    move |app, cx| app.send_visual_page_to_claude(page.url, cx),
+                    cx,
+                );
+            }
+            ShareAct::Pdf => {
+                if let Some(print) = page.print {
+                    close_share_link_popover(cx);
+                    cx.defer(move |cx| print(cx));
+                }
+            }
+            ShareAct::Import => {
+                if let Some(import) = page.import {
+                    close_share_link_popover(cx);
+                    cx.defer(move |cx| import(cx));
+                } else {
+                    let remote = self.remote.clone();
+                    self.leave_to(move |app, cx| app.import_answers_to_page(remote, cx), cx);
+                }
+            }
+            ShareAct::Reference => {
+                if let Some(link) = ghostex_gx_chat_core::transcript::item_references::page_link(
+                    &page.title,
+                    &page.page_id,
+                ) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link));
+                    self.flash_copied("reference", COPIED_FOR, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The link `share` as the window shows it.
+fn link_shown(share: &Value) -> LinkShown {
+    let online = share["online"].is_object().then(|| &share["online"]);
+    let offline = (share["offline"] == true)
+        .then(|| share["offlineReason"].as_str().unwrap_or_default())
+        .filter(|reason| !reason.is_empty());
+    let mut notes: Vec<(String, bool)> = (offline.into_iter())
+        .map(|reason| (reason.to_string(), true))
+        .collect();
+    if let Some(online) = online {
+        notes.extend(copy_note(online));
+        notes.push((STOPPING.to_string(), false));
+    }
+    LinkShown {
+        url: super::share_popover_view::broadcast_link(share["url"].as_str().unwrap_or_default()),
+        who: "Anyone with the link can open it".to_string(),
+        until: format_remaining(share["expiresAtMs"].as_i64()),
+        passcode: share["passcode"]
+            .as_str()
+            .map(super::share_popover_view::broadcast_code),
+        live: share["offline"] != true
+            && online.is_none_or(|online| online["state"] != "goingOnline"),
+        notes,
+    }
+}
+
+impl ShareView for ShareLinkPopoverWindow {
+    fn act(&mut self, act: ShareAct, cx: &mut Context<Self>) {
+        match act {
+            ShareAct::Close => {
+                close_share_link_popover(cx);
+            }
+            ShareAct::Pick(place) => {
+                self.picked_place = Some(place);
+                self.error = None;
+            }
+            ShareAct::Expiry(index) if !self.busy => self.expiry_index = index,
+            ShareAct::Passcode if !self.busy => self.passcode_on = !self.passcode_on,
+            ShareAct::Expiry(_) | ShareAct::Passcode => {}
+            ShareAct::TurnOn => self.enable_sharing(cx),
+            ShareAct::Create if self.place() == Place::Claude => self.create_claude(false, cx),
+            ShareAct::Create => self.create_share(cx),
+            ShareAct::Stop => {
+                let id = self
+                    .active_share()
+                    .and_then(|share| share["shareId"].as_str().or_else(|| share["id"].as_str()));
+                if let Some(id) = id.map(str::to_string) {
+                    self.stop_share(id, cx);
+                }
+            }
+            ShareAct::CopyLink => self.copy_link(cx),
+            ShareAct::CopyCode => {
+                let code = self
+                    .active_share()
+                    .and_then(|share| share["passcode"].as_str());
+                if let Some(code) = code.map(str::to_string) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code));
+                    self.flash_copied("code", COPIED_FOR, cx);
+                }
+            }
+            ShareAct::ToggleAccounts => self.claude.toggle_accounts(),
+            ShareAct::PickAccount(index) => self.claude.pick_account(index),
+            ShareAct::CancelClaude => self.cancel_claude(cx),
+            ShareAct::PutAnyway => self.create_claude(true, cx),
+            ShareAct::LookAgain => self.look_at_claude(cx),
+            ShareAct::OpenClaude => {
+                if let Some(url) = self.claude.link() {
+                    cx.open_url(url);
+                }
+            }
+            ShareAct::SignIn => {
+                self.leave_to(|app, cx| app.open_gpui_settings_accounts_page(None, cx), cx);
+            }
+            act => {
+                if let ShareLinkTarget::Page(page) = &self.target {
+                    self.act_on_page(act, page.clone(), cx);
+                }
+            }
+        }
+        self.fit.refit();
+        cx.notify();
+    }
+}
+
 impl Render for ShareLinkPopoverWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette();
-        let surface = popup_menu_frame();
-        let title_label = crate::app::screenshot_mode::masked_string(match &self.target {
-            ShareLinkTarget::Page { title, .. } => title.clone(),
-            ShareLinkTarget::Port { port, title } => format!("{title} (:{port})"),
-        });
-        let active = self.active_share().cloned();
-        let online = active
-            .as_ref()
-            .map(|share| share["online"].clone())
-            .filter(Value::is_object);
-        let going_online = online
-            .as_ref()
-            .is_some_and(|online| online["state"] == "goingOnline");
-        let copy = online.as_ref().map(online_copy::note);
-        let privacy_note: SharedString = match (&self.target, copy) {
-            (ShareLinkTarget::Page { .. }, Some(note)) => note,
-            (ShareLinkTarget::Page { .. }, None) => {
-                "Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name.".into()
-            }
-            (ShareLinkTarget::Port { .. }, _) => {
-                "Anyone with the link can reach this local port while Ghostex is open on this computer.".into()
-            }
+        let frame = popup_menu_frame();
+        let surface = ShareSurface {
+            radius: frame.radius,
+            border: frame.border,
+            fill: frame.fill,
         };
-        let enabled = self.sharing_enabled();
-        let green = if p.light {
-            gpui::rgb(0x168049)
-        } else {
-            gpui::rgb(0x34d399)
-        };
-        let amber = if p.light {
-            gpui::rgb(0xb45309)
-        } else {
-            gpui::rgb(0xfbbf24)
-        };
-        let offline = active
-            .as_ref()
-            .filter(|share| share["offline"].as_bool() == Some(true))
-            .map(|share| {
-                share["offlineReason"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string()
-            });
-
-        let header = h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(28.0))
-                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                            .bg(hsla(p.raised))
-                            .border_1()
-                            .border_color(hsla(p.hairline))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                svg()
-                                    .path(if active.is_some() {
-                                        "titlebar/world.svg"
-                                    } else {
-                                        "titlebar/link.svg"
-                                    })
-                                    .size(px(15.0))
-                                    .text_color(if offline.is_some() || going_online {
-                                        amber.into()
-                                    } else if active.is_some() {
-                                        green.into()
-                                    } else {
-                                        hsla(p.foreground)
-                                    }),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .gap(px(1.0))
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(14.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(hsla(p.foreground))
-                                            .child(if active.is_some() {
-                                                "Shared link"
-                                            } else {
-                                                "Share link"
-                                            }),
-                                    )
-                                    .when(active.is_some(), |this| {
-                                        let color = if offline.is_some() || going_online {
-                                            amber
-                                        } else {
-                                            green
-                                        };
-                                        this.child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap(px(4.0))
-                                                .px(px(6.0))
-                                                .py(px(1.0))
-                                                .rounded_full()
-                                                .bg(gpui::Hsla::from(color).opacity(0.15))
-                                                .text_size(px(11.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(color)
-                                                .child(div().size(px(6.0)).rounded_full().bg(color))
-                                                .child(ghostex_i18n::tr(if offline.is_some() {
-                                                    "Offline"
-                                                } else if going_online {
-                                                    "Going online"
-                                                } else {
-                                                    "Live"
-                                                })),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(hsla(p.muted))
-                                    .child(title_label),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .id("share-popover-close")
-                    .role(gpui::Role::Button)
-                    .aria_label("Close")
-                    .flex_shrink_0()
-                    .size(px(26.0))
-                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hsla(p.raised_hover)))
-                    .child(
-                        svg()
-                            .path("titlebar/x.svg")
-                            .size(px(14.0))
-                            .text_color(hsla(p.muted)),
-                    )
-                    .on_click(|_, _, cx| {
-                        close_share_link_popover(cx);
-                    }),
-            );
-
-        let mut body = v_flex().w_full().gap(px(12.0));
-
-        if let Some(error) = &self.error {
-            body = body.child(
-                div()
-                    .w_full()
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                    .border_1()
-                    .border_color(hsla(p.destructive).opacity(0.35))
-                    .bg(hsla(p.destructive).opacity(0.10))
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .text_color(hsla(p.destructive))
-                    .child(crate::app::screenshot_mode::masked_string(error.clone())),
-            );
-        }
-
-        if self.loading {
-            body = body.child(
-                div()
-                    .py(px(14.0))
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr("Checking sharing status…")),
-            );
-        } else if !enabled && active.is_none() {
-            body = body.child(
-                NoticeCard::new(
-                    "share-popover-sharing-off",
-                    "titlebar/world.svg",
-                    "Sharing is off",
-                )
-                .body("Turn it on to make public links from this computer.")
-                .action(
-                    NoticeAction::primary(
-                        "Turn on Sharing",
-                        bind_press(cx, |this: &mut Self, _window, cx| this.enable_sharing(cx)),
-                    )
-                    .busy(self.busy),
-                )
-                .render(&NoticeColors::modal(&p)),
-            );
-        } else if let Some(share) = active {
-            let share_id = share["shareId"]
-                .as_str()
-                .or_else(|| share["id"].as_str())
-                .unwrap_or_default()
-                .to_string();
-            let url = share["url"].as_str().unwrap_or_default().to_string();
-            let passcode = share["passcode"].as_str().map(str::to_string);
-            let remaining = format_remaining(share["expiresAtMs"].as_i64());
-            let copy_url = url.clone();
-            let link_copied = self.copied == Some("link");
-
-            if let Some(reason) = offline.filter(|reason| !reason.is_empty()) {
-                body = body.child(
-                    div()
-                        .w_full()
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(amber)
-                        .child(reason),
-                );
-            }
-            if let Some((note, wrong)) = online.as_ref().and_then(copy_note) {
-                body = body.child(
-                    div()
-                        .w_full()
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(if wrong { amber.into() } else { hsla(p.muted) })
-                        .child(crate::app::screenshot_mode::masked_string(note)),
-                );
-            }
-            body = body
-                .child(
-                    div()
-                        .w_full()
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.panel))
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(hsla(p.muted))
-                        .child(privacy_note),
-                )
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap(px(6.0))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .child(modal_section_title(&p, "Public URL"))
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(hsla(p.muted))
-                                        .child(remaining),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .gap(px(8.0))
-                                .items_center()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h(px(32.0))
-                                        .px(px(10.0))
-                                        .rounded(px(
-                                            crate::app::window::native_modal_kit::UI_RADIUS_SMALL,
-                                        ))
-                                        .border_1()
-                                        .border_color(hsla(p.hairline))
-                                        .bg(hsla(p.raised))
-                                        .flex()
-                                        .items_center()
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .font_family(MODAL_MONO_FONT)
-                                                .text_size(px(12.0))
-                                                .text_color(hsla(p.foreground))
-                                                .child(super::share_popover_view::broadcast_link(
-                                                    &url,
-                                                )),
-                                        ),
-                                )
-                                .child({
-                                    let copy_fills = p.primary_button_fills();
-                                    div()
-                                        .id("share-popover-copy-link")
-                                        .role(gpui::Role::Button)
-                                        .aria_label("Copy link")
-                                        .flex_shrink_0()
-                                        .h(px(32.0))
-                                        .px(px(12.0))
-                                        .rounded(px(
-                                            crate::app::window::native_modal_kit::UI_RADIUS_SMALL,
-                                        ))
-                                        .bg(hsla(copy_fills.rest))
-                                        .text_color(hsla(p.primary_button_text()))
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(5.0))
-                                        .cursor_pointer()
-                                        .hover(move |this| this.bg(hsla(copy_fills.hover)))
-                                        .active(move |this| this.bg(hsla(copy_fills.pressed)))
-                                        .child(
-                                            svg()
-                                                .path(if link_copied {
-                                                    "titlebar/check.svg"
-                                                } else {
-                                                    "titlebar/copy.svg"
-                                                })
-                                                .size(px(13.0))
-                                                .text_color(hsla(p.primary_button_text())),
-                                        )
-                                        .child(if link_copied {
-                                            "Link copied"
-                                        } else {
-                                            "Copy link"
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                copy_url.clone(),
-                                            ));
-                                            this.flash_copied("link", COPIED_FOR, cx);
-                                        }))
-                                }),
-                        ),
-                );
-
-            if let Some(code) = passcode {
-                let copy_code = code.clone();
-                let code_copied = self.copied == Some("code");
-                body = body.child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .px(px(12.0))
-                        .py(px(8.0))
-                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.panel))
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    svg()
-                                        .path("titlebar/lock.svg")
-                                        .size(px(14.0))
-                                        .text_color(hsla(p.muted)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .text_color(hsla(p.muted))
-                                        .child(ghostex_i18n::tr("Passcode")),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(MODAL_MONO_FONT)
-                                        .text_size(px(14.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(hsla(p.foreground))
-                                        .child(super::share_popover_view::broadcast_code(&code)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("share-popover-copy-code")
-                                .role(gpui::Role::Button)
-                                .aria_label("Copy passcode")
-                                .px(px(9.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
-                                .bg(hsla(p.raised))
-                                .border_1()
-                                .border_color(hsla(p.hairline))
-                                .text_size(px(12.0))
-                                .text_color(hsla(p.foreground))
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(hsla(p.raised_hover)))
-                                .child(if code_copied { "Copied" } else { "Copy" })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        copy_code.clone(),
-                                    ));
-                                    this.flash_copied("code", COPIED_FOR, cx);
-                                })),
-                        ),
-                );
-            }
-
-            let stop_id = share_id;
-            body = body.child(div().pt(px(2.0)).child(modal_action_button(
-                &p,
-                "share-popover-stop",
-                if self.busy {
-                    "Stopping…"
-                } else {
-                    "Stop sharing"
-                },
-                None,
-                ModalButtonTone::Danger,
-                self.busy,
-                move |this, _window, cx| this.stop_share(stop_id.clone(), cx),
-                cx,
-            )));
-        } else {
-            let passcode_on = self.passcode_on;
-            let busy = self.busy;
-            let online_row = self.online_row(&p, cx);
-            let under_online = online_row.is_some();
-            let leaving =
-                (self.state.as_ref()).and_then(|state| leaving_note(&p, &state["copiesLeaving"]));
-            body = body
-                .children(leaving)
-                .child(
-                    div()
-                        .w_full()
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.panel))
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(hsla(p.muted))
-                        .child(privacy_note),
-                )
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap(px(6.0))
-                        .child(modal_section_title(&p, "Link expires"))
-                        .child(modal_segmented_control(
-                            &p,
-                            "share-popover-expiry",
-                            &EXPIRY_ITEMS,
-                            self.expiry_index,
-                            |this, idx, _window, cx| {
-                                if !this.busy {
-                                    this.expiry_index = idx;
-                                    cx.notify();
-                                }
-                            },
-                            cx,
-                        )),
-                )
-                .child(
-                    modal_panel(&p).children(online_row).child(
-                        modal_panel_row(
-                            &p,
-                            "Require passcode",
-                            Some("Ask visitors for a 6-digit code before opening."),
-                            modal_switch(&p, passcode_on, busy),
-                            under_online,
-                        )
-                        .id("share-popover-passcode-row")
-                        .switch_row_press(
-                            p.raised_hover,
-                            busy,
-                            RowToggle {
-                                press: bind_press(cx, |this, _window, cx| {
-                                    this.passcode_on = !this.passcode_on;
-                                    cx.notify();
-                                }),
-                                switch: Some(RowSwitchA11y {
-                                    label: SharedString::from("Require passcode"),
-                                    checked: passcode_on,
-                                    accessibility_id: Some(SharedString::from(
-                                        "share-popover-passcode",
-                                    )),
-                                }),
-                            },
-                        ),
-                    ),
-                )
-                .child(modal_action_button(
-                    &p,
-                    "share-popover-create",
-                    if self.busy {
-                        "Creating link…"
-                    } else {
-                        "Create share link"
-                    },
-                    self.busy.then(|| modal_spinner(p.primary_button_text())),
-                    ModalButtonTone::Primary,
-                    self.busy,
-                    |this, _window, cx| this.create_share(cx),
-                    cx,
-                ));
-        }
-
-        let card = v_flex()
+        let card = share_card(&p, surface, &self.model(), cx)
             .id("ghostex-share-link-popover")
-            .track_focus(&self.focus_handle)
-            .font_family(MODAL_UI_FONT)
-            .w_full()
-            .p(px(16.0))
-            .gap(px(14.0))
-            .rounded(px(surface.radius))
-            .border_1()
-            .border_color(surface.border)
-            .bg(surface.fill)
-            .text_color(hsla(p.foreground))
-            .child(header)
-            .child(body);
-
+            .track_focus(&self.focus_handle);
         let fit_listener = self.fit.listener(0.0);
         div().size_full().child(
             div()
-                .w(px(POPOVER_WIDTH))
+                .w(px(SHARE_WIDTH))
                 .on_children_prepainted(move |bounds, window, cx| {
                     fit_listener(bounds, window, cx);
                 })
@@ -1233,7 +983,7 @@ pub(crate) fn share_link_failed(id: &str, reason: &str, cx: &mut App) {
     }
 }
 
-/// A share link the Share link popover's Create queued has landed (`app/pending_actions.rs`), and
+/// A share link the Share window's Create queued has landed (`app/pending_actions.rs`), and
 /// the sidebar's row is gone. The popover shows the link; if it was closed, a toast does.
 ///
 /// CDXC:Sharing 2026-12-28 DECISION:

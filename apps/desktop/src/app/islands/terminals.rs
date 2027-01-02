@@ -684,6 +684,13 @@ impl GhostexGpuiApp {
             }
             cx.notify();
         }
+        // The answer to a paste question only finds the terminal it was asked for.
+        let unanswered = self.islands.terminals.get(&id).is_some_and(|terminal| {
+            terminal.record().is_none() && terminal.typed_early.waits_for_answer()
+        });
+        if unanswered {
+            self.lose_what_came_early(id, cx);
+        }
     }
 
     fn island_terminal_wants_attaching(&self, id: ContentId) -> bool {
@@ -912,6 +919,7 @@ impl GhostexGpuiApp {
             return Some(left);
         }
         if record.viewer_is_pinned()
+            || terminal.typed_early.waits_for_answer()
             || record.view.read(cx).model().has_pending_input()
             || self.agents_terminal_viewer_has_pending_work(shell_id(id))
             || self

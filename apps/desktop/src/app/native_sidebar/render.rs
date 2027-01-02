@@ -168,7 +168,6 @@ impl GhostexGpuiApp {
                         row,
                     ]
                 }))
-                .children(self.render_space_panel_here(&appearance, window, cx))
                 .children(self.render_space_suggestion_here(&appearance, cx))
                 // CDXC:Chief 2026-11-08 DECISION: User (Q1922): Main Hub shows in the Unified sidebar too, under its header, drawn as in the Project sidebar (native_sidebar/chief.rs); its block lines up with the Unified group headers' box.
                 .child(gap(super::selectors::SIDEBAR_TOP_LIST_GAP))
@@ -837,7 +836,7 @@ fn track_pointer_presence(
     let set_outside = set_inside.clone();
     let set_scrolled = set_inside.clone();
     let scrolled = hitbox.clone();
-    window.on_mouse_event(move |_: &gpui::ScrollWheelEvent, phase, window, cx| {
+    window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, window, cx| {
         if phase == gpui::DispatchPhase::Capture && scrolled.is_hovered(window) {
             set_scrolled(!cx.has_active_drag(), cx);
         }

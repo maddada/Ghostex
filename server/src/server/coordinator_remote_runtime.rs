@@ -306,7 +306,12 @@ pub(super) fn wait_without_prompt(
             summary.unwrap_or_else(|| "It asked a question in its chat.".to_string()),
         ));
     }
-    let key = "remote-question".to_string();
+    let key = read
+        .and_then(|read| read["failedSince"].as_str())
+        .map_or_else(
+            || "remote-question".to_string(),
+            |since| format!("failed:{since}"),
+        );
     if session.is_some_and(|session| remote_wait_kind(session) == Some("approval")) {
         return Some((
             key,
@@ -1387,6 +1392,12 @@ fn tick_computer(
         {
             let works = observation == RemoteObservation::Working;
             crate::coordinators::remote_thread_read_arrived(state, &key, None, works);
+        }
+        if observation == RemoteObservation::Idle
+            && crate::coordinators::remote_thread_read(&key)
+                .is_some_and(|read| read["failedSince"].is_string())
+        {
+            observation = RemoteObservation::Waiting;
         }
         if delivering {
             continue;

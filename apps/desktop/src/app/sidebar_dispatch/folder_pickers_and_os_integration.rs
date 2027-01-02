@@ -16,6 +16,39 @@ use crate::app::window::toast::*;
 use crate::windows_terminal_backend;
 
 impl GhostexGpuiApp {
+    /// A cold WSL distribution can take a while to start. Keep the window responsive
+    /// and distinguish conversion failures from cancelling the system picker.
+    pub(crate) async fn picked_project_path(
+        _this: &gpui::WeakEntity<Self>,
+        path: &std::path::Path,
+        _cx: &mut gpui::AsyncApp,
+    ) -> Option<String> {
+        #[cfg(target_os = "windows")]
+        {
+            let path = path.to_owned();
+            let result = _cx
+                .background_executor()
+                .spawn(async move { windows_terminal_backend::wsl_path_for_windows_path(&path) })
+                .await;
+            match result {
+                Ok(path) => Some(path),
+                Err(message) => {
+                    let _ = _this.update(_cx, |this, cx| {
+                        this.dispatch_gpui_sidebar_toast(
+                            "warning",
+                            "Couldn't use that folder",
+                            &message,
+                            cx,
+                        );
+                    });
+                    None
+                }
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        Some(path.to_string_lossy().into_owned())
+    }
+
     pub(crate) fn handle_gpui_pick_workspace_folder_message(
         &mut self,
         cx: &mut gpui::Context<Self>,
@@ -33,14 +66,9 @@ impl GhostexGpuiApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            #[cfg(target_os = "windows")]
-            let picked_path =
-                match windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
-                    Ok(path) => path,
-                    Err(_) => return,
-                };
-            #[cfg(not(target_os = "windows"))]
-            let picked_path = path.to_string_lossy().to_string();
+            let Some(picked_path) = Self::picked_project_path(&this, &path, cx).await else {
+                return;
+            };
             let mut message = serde_json::json!({
                 "path": picked_path,
                 "type": "workspaceFolderPicked",
@@ -76,14 +104,9 @@ impl GhostexGpuiApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            #[cfg(target_os = "windows")]
-            let picked_path =
-                match windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
-                    Ok(path) => path,
-                    Err(_) => return,
-                };
-            #[cfg(not(target_os = "windows"))]
-            let picked_path = path.to_string_lossy().to_string();
+            let Some(picked_path) = Self::picked_project_path(&this, &path, cx).await else {
+                return;
+            };
             let message = serde_json::json!({
                 "path": picked_path,
                 "projectId": project_id,
@@ -552,14 +575,9 @@ impl GhostexGpuiApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            #[cfg(target_os = "windows")]
-            let picked_path =
-                match windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
-                    Ok(path) => path,
-                    Err(_) => return,
-                };
-            #[cfg(not(target_os = "windows"))]
-            let picked_path = path.to_string_lossy().to_string();
+            let Some(picked_path) = Self::picked_project_path(&this, &path, cx).await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
                 this.dispatch_open_gpui_app_modal_message(
                     serde_json::json!({

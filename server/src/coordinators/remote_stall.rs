@@ -56,13 +56,6 @@ pub(crate) fn forget_unwatched_remote_stuck(
     gone
 }
 
-pub(super) fn any_remote_stuck() -> bool {
-    !stuck_threads()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_empty()
-}
-
 /// Since when a thread on another computer is stuck: quiet for as long as a stuck one here
 /// (`session_stuck_since`), by this computer's own watch. `None` while it is not.
 pub(crate) fn remote_stuck_since(key: &RemoteThreadKey) -> Option<i64> {

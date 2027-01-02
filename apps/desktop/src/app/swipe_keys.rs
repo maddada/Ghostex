@@ -178,6 +178,11 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // The dialog drawn in the window has every swipe.
+        #[cfg(not(ghostex_web))]
+        if self.in_window_modal.is_some() {
+            return false;
+        }
         match self.swipe_keys.part_of(event) {
             Part::Wheel => return self.turn_wheel_with_keys(event, window, cx),
             Part::SwipeBegins => self.swipe_keys.swipe = self.swipe_owner(event, false, window, cx),

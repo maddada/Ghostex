@@ -138,7 +138,10 @@ impl GpuiAddProjectModalWindow {
         let inspection_kind = path_inspection
             .as_ref()
             .and_then(|inspection| inspection.kind);
+        // A failure to translate a Windows path says nothing about whether the
+        // folder exists. Wait for a listing before offering Create & Add.
         let can_submit_browse_path = is_browsing
+            && (!self.needs_wsl_path() || self.browse_result.is_some())
             && !is_drive_list
             && !self.is_browse_pending
             && !relative_path_needs_active_project
