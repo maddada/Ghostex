@@ -32,6 +32,7 @@ pub(in crate::acp) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
     let mut channel_secret_file = None;
     let mut open_now = false;
     let mut wrapper_bin: Option<String> = None;
+    let mut require_session = false;
     let mut wrapper_slot: Option<String> = None;
     let mut profile = AcpLaunchProfile::default();
     let mut i = 0;
@@ -78,6 +79,7 @@ pub(in crate::acp) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                 i += 1;
                 wrapper_bin = args.get(i).cloned();
             }
+            "--account-require-session" => require_session = true,
             "--account-wrapper-slot" => {
                 i += 1;
                 wrapper_slot = args.get(i).cloned();
@@ -185,6 +187,7 @@ pub(in crate::acp) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
             profile.account_wrapper = Some(AcpAccountWrapper {
                 bin: bin.to_string(),
                 slot,
+                require_session: family == "claude" && require_session,
             });
         }
     }

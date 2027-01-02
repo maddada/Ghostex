@@ -755,12 +755,23 @@ pub(crate) fn read_session_start_context(
     coordinator_session_start_context_for_key(repository, project_id, session_id, &params, session)
 }
 
+pub(crate) const ACCEPTS_ADDITIONAL_CONTEXT: &str = "acceptsAdditionalContext";
+
 fn coordinator_session_start_context(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
     params: &Map<String, Value>,
     session: &Value,
 ) -> Result<Option<String>, DomainStateError> {
+    // Preparing context records the picture and time rules as delivered. Leave them due
+    // for the first message when the reporter discards the reply. CLI hooks use the reply.
+    if params
+        .get(ACCEPTS_ADDITIONAL_CONTEXT)
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return Ok(None);
+    }
     coordinator_session_start_context_for_key(
         repository,
         &lifecycle.project_id,

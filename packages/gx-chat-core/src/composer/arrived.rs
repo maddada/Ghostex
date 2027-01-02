@@ -1,0 +1,422 @@
+//! What became of a message whose answer never came. The computer could not be reached in time, so
+//! the message is a row that says "Not sent" (`composer/delivery.rs`), but a call with it had left
+//! and the agent may have it. The computer is asked by the message's `sendRequestId` as soon as it
+//! can be reached: one that did arrive is a sent message again, without anyone pressing anything,
+//! and Edit and Remove ask first, so neither pretends to have stopped it. Their question (`takeBack`)
+//! also has the computer refuse every copy that comes later; when nobody answers in time, it is
+//! asked again behind their back.
+//!
+//! The question is the one an earlier run's messages get (`op: "check"` of
+//! `holdSessionChatAnswer`, server/src/server/held_answers.rs).
+//! SEE-ALSO: tests/send_over_new_connection.rs.
+
+use serde_json::json;
+
+use crate::composer::delivery::{self, UNSENT_PROMPT_PREFIX};
+use crate::composer::send::SendPhase;
+use crate::composer::submission::SubmissionMode;
+use crate::composer::unsend::{hold_id, unanswered};
+use crate::effect::Effect;
+use crate::event::Event;
+use crate::session::computer;
+use crate::session::persistence::KEPT_SEND_MAX_AGE_MS;
+use crate::state::{ChatContext, ChatState, Submission, UnsentSend};
+use crate::wire::{ChatRpcMethod, RpcOutcome};
+
+const ASK_TIMER: &str = "composer.askArrived";
+const WISH_TIMER: &str = "composer.askArrivedWish";
+/// How long Edit and Remove wait for the answer before they go ahead without it.
+const WISH_WAIT_MS: f64 = 3_000.0;
+/// When the question is asked again after it got no answer itself.
+const ASK_AGAIN_MS: f64 = 15_000.0;
+/// When it is asked again about a message that is being typed right now.
+const TYPING_MS: f64 = 1_000.0;
+/// When it is asked once more about a message the computer does not have: a copy that left over the
+/// connection before the present one can still be on its way for that long.
+const ASK_ONCE_MORE_MS: f64 = 120_000.0;
+/// Calls given up on whose late answer is still listened for.
+const LATE_CALLS: usize = 20;
+
+/// What the reader pressed on the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wish {
+    Edit,
+    Remove,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Ask {
+    /// The message's `sendRequestId`.
+    id: String,
+    request: Option<u64>,
+    again_at_ms: f64,
+    /// Edit or Remove waits for the answer, until this time.
+    wish: Option<(Wish, f64)>,
+    /// This computer's Ghostex cannot answer the question.
+    over: bool,
+    /// The computer said once that it does not have the message.
+    denied: bool,
+    /// The question that is out takes the message back as well.
+    takes_back: bool,
+    /// Its row is gone, and the computer has not heard yet that the message was taken back.
+    gone: bool,
+}
+
+/// This file's part of the chat state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Arrivals {
+    asks: Vec<Ask>,
+    late: Vec<(u64, String)>,
+}
+
+/// The submission stops waiting for its call, whose answer may still come.
+pub(super) fn given_up(state: &mut ChatState, submission: &Submission) {
+    let delivers = matches!(
+        submission.phases.first(),
+        Some(SendPhase::SendText | SendPhase::QueueText)
+    );
+    let (true, Some(request), Some(id)) = (
+        delivers,
+        submission.request,
+        submission.send_request_id.clone(),
+    ) else {
+        return;
+    };
+    let late = &mut state.composer.arrivals.late;
+    late.push((request, id));
+    if late.len() > LATE_CALLS {
+        late.remove(0);
+    }
+}
+
+/// The row is gone, and with it every question about it.
+pub(super) fn forget(state: &mut ChatState, id: Option<&str>) {
+    let asks = &mut state.composer.arrivals.asks;
+    asks.retain(|ask| Some(ask.id.as_str()) != id);
+}
+
+fn row<'a>(state: &'a mut ChatState, id: &str) -> Option<&'a mut UnsentSend> {
+    let unsent = &mut state.composer.unsent;
+    unsent
+        .iter_mut()
+        .find(|unsent| unsent.send_request_id.as_deref() == Some(id))
+}
+
+/// Edit or Remove on a row whose message may have arrived. `None` when there is nothing to ask.
+pub(super) fn ask_first(
+    state: &mut ChatState,
+    context: &ChatContext,
+    prompt_id: &str,
+    wish: Wish,
+) -> Option<Vec<Effect>> {
+    let echo_id = prompt_id.strip_prefix(UNSENT_PROMPT_PREFIX)?;
+    let unsent = state.composer.unsent.iter();
+    let id = unsent
+        .filter(|unsent| unsent.uncertain && unsent.echo.id == echo_id)
+        .find_map(|unsent| unsent.send_request_id.clone())?;
+    let at = position(state, &id);
+    if !computer::reachable(state) || state.composer.arrivals.asks[at].over {
+        return Some(grant(state, &id, wish, Answer::None));
+    }
+    let ask = &mut state.composer.arrivals.asks[at];
+    ask.wish = Some((wish, context.now_ms + WISH_WAIT_MS));
+    ask.again_at_ms = 0.0;
+    state
+        .core
+        .timers
+        .arm(WISH_TIMER, context.now_ms, WISH_WAIT_MS);
+    let words = crate::composer::delivery_words::checking(&computer::name(state));
+    if let Some(delivery) = row(state, &id).and_then(|row| row.echo.startup_delivery.as_mut()) {
+        delivery.error_message = Some(words);
+    }
+    state.messages.new_composition_identity();
+    state.core.request_publish();
+    Some(ask_due(state, context))
+}
+
+fn position(state: &mut ChatState, id: &str) -> usize {
+    let asks = &mut state.composer.arrivals.asks;
+    asks.iter().position(|ask| ask.id == id).unwrap_or_else(|| {
+        asks.push(Ask {
+            id: id.to_string(),
+            request: None,
+            again_at_ms: 0.0,
+            wish: None,
+            over: false,
+            denied: false,
+            takes_back: false,
+            gone: false,
+        });
+        asks.len() - 1
+    })
+}
+
+/// Asks about every message that may have arrived, once its computer can be reached.
+fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    if !computer::reachable(state) {
+        return Vec::new();
+    }
+    let unsent = state.composer.unsent.iter();
+    let mut owed: Vec<String> = unsent
+        .filter(|unsent| unsent.uncertain)
+        .filter_map(|unsent| unsent.send_request_id.clone())
+        .collect();
+    let gone = state.composer.arrivals.asks.iter().filter(|ask| ask.gone);
+    let gone: Vec<String> = gone.map(|ask| ask.id.clone()).collect();
+    for id in gone {
+        // Sent again from the chat box, it is wanted.
+        if computer::goes_under(state, &id) {
+            forget(state, Some(&id));
+        } else {
+            owed.push(id);
+        }
+    }
+    let mut effects = Vec::new();
+    for id in owed {
+        let at = position(state, &id);
+        let ask = &state.composer.arrivals.asks[at];
+        if ask.request.is_some() || ask.over || context.now_ms < ask.again_at_ms {
+            continue;
+        }
+        let request_id = state.core.allocate_request_id();
+        let mut params = json!({ "op": "check", "holdId": hold_id(&id), "sendRequestId": id });
+        let ask = &mut state.composer.arrivals.asks[at];
+        ask.request = Some(request_id);
+        ask.takes_back = ask.gone || ask.wish.is_some();
+        if ask.takes_back {
+            params["takeBack"] = json!(true);
+        }
+        effects.push(Effect::SendRpc {
+            request_id,
+            method: ChatRpcMethod::HoldSessionChatAnswer,
+            params: Box::new(params),
+        });
+    }
+    effects
+}
+
+pub(super) const MAY_HAVE_IT: &str = "The agent may already have this message.";
+
+/// What the computer said about a message it is not known to have.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// It does not have it, and refuses it from now on.
+    TakenBack,
+    /// It does not have it.
+    No,
+    /// It can't tell: Ghostex there was restarted while the message was typed.
+    Unknown,
+    /// Nothing.
+    None,
+}
+
+/// Edit or Remove goes ahead.
+fn grant(state: &mut ChatState, id: &str, wish: Wish, answer: Answer) -> Vec<Effect> {
+    let Some(prompt_id) =
+        row(state, id).map(|row| format!("{UNSENT_PROMPT_PREFIX}{}", row.echo.id))
+    else {
+        return Vec::new();
+    };
+    let ask = state.composer.arrivals.asks.iter();
+    let ask = ask.filter(|ask| ask.id == id && !ask.over).cloned().next();
+    let mut effects = match wish {
+        Wish::Edit => delivery::give_to_box(state, &prompt_id),
+        Wish::Remove => delivery::drop_unsent(state, &prompt_id),
+    };
+    match answer {
+        Answer::TakenBack => another_id(state, id),
+        Answer::No => {}
+        Answer::Unknown => effects.push(toast(MAY_HAVE_IT.to_string())),
+        Answer::None => {
+            // Still owed to the computer, which hears it once it can be asked.
+            state.composer.arrivals.asks.extend(ask.map(|ask| Ask {
+                wish: None,
+                gone: true,
+                ..ask
+            }));
+            effects.push(toast(format!(
+                "Couldn't ask {}. The agent may already have this message.",
+                computer::name(state)
+            )));
+        }
+    }
+    effects
+}
+
+/// The computer takes nothing more under this id: the words in the chat box go as a new message.
+fn another_id(state: &mut ChatState, id: &str) {
+    let failed = &mut state.composer.failed_send;
+    if (failed.as_ref()).is_some_and(|failed| failed.send_request_id == id) {
+        *failed = None;
+    }
+}
+
+fn toast(message: String) -> Effect {
+    Effect::Toast {
+        level: "error".to_string(),
+        message,
+    }
+}
+
+/// The message did arrive: its row is a sent message again, and nothing else holds it.
+fn arrived(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
+    forget(state, Some(id));
+    let unsent = &mut state.composer.unsent;
+    if let Some(at) = unsent
+        .iter()
+        .position(|unsent| unsent.send_request_id.as_deref() == Some(id))
+    {
+        let unsent = unsent.remove(at);
+        let mut echo = unsent.echo;
+        // The transcript has one sent long ago, and a queued one is a row of the queue.
+        let age_ms = (context.now_millis() - echo.sent_at_ms) as f64;
+        if unsent.mode != SubmissionMode::Queue && age_ms < KEPT_SEND_MAX_AGE_MS {
+            echo.startup_delivery = None;
+            state.pending.sends.push(echo);
+        }
+        state.messages.new_composition_identity();
+        state.core.request_publish();
+    }
+    computer::arrived(state, id)
+}
+
+/// Another computer holds the message, so its row there is the one to draw.
+pub(crate) fn held_elsewhere(state: &mut ChatState, id: &str) {
+    if row(state, id).is_none() {
+        return;
+    }
+    forget(state, Some(id));
+    let unsent = &mut state.composer.unsent;
+    unsent.retain(|unsent| unsent.send_request_id.as_deref() != Some(id));
+    state.messages.new_composition_identity();
+    state.core.request_publish();
+}
+
+fn answered(
+    state: &mut ChatState,
+    context: &ChatContext,
+    at: usize,
+    outcome: &RpcOutcome,
+) -> Vec<Effect> {
+    let ask = &mut state.composer.arrivals.asks[at];
+    ask.request = None;
+    let id = ask.id.clone();
+    let wish = ask.wish;
+    let taken_back = matches!(outcome, RpcOutcome::Ok { result } if result["takenBack"] == true);
+    if ask.gone && (ask.takes_back || matches!(outcome, RpcOutcome::Err { .. })) {
+        let again = match outcome {
+            RpcOutcome::Ok { result } if result["waiting"] == true => Some(TYPING_MS),
+            RpcOutcome::Err { code, .. } if unanswered(code.as_deref()) => Some(ASK_AGAIN_MS),
+            _ => None,
+        };
+        if let Some(ms) = again {
+            ask.again_at_ms = context.now_ms + ms;
+        } else {
+            forget(state, Some(&id));
+            if taken_back {
+                another_id(state, &id);
+            }
+        }
+        return Vec::new();
+    }
+    match outcome {
+        RpcOutcome::Ok { result } if result["sent"] == true => {
+            let mut effects = arrived(state, context, &id);
+            if wish.is_some() {
+                effects.push(toast(format!(
+                    "Too late: {} already has this message.",
+                    computer::name(state)
+                )));
+            }
+            effects
+        }
+        RpcOutcome::Ok { result } if result["waiting"] == true => {
+            ask.again_at_ms = context.now_ms + TYPING_MS;
+            ask.wish = wish.map(|(wish, _)| (wish, context.now_ms + WISH_WAIT_MS));
+            if wish.is_some() {
+                let timers = &mut state.core.timers;
+                timers.arm(WISH_TIMER, context.now_ms, WISH_WAIT_MS);
+            }
+            Vec::new()
+        }
+        // Asked before the press, so the message is not taken back yet (`ask_due` does it now).
+        RpcOutcome::Ok { .. } if (wish.is_some() || ask.gone) && !ask.takes_back => {
+            ask.again_at_ms = 0.0;
+            Vec::new()
+        }
+        // The row stays one that may have arrived: Edit and Remove ask anew.
+        RpcOutcome::Ok { result } => {
+            ask.again_at_ms = if ask.denied {
+                f64::INFINITY
+            } else {
+                context.now_ms + ASK_ONCE_MORE_MS
+            };
+            ask.denied = true;
+            let answer = if taken_back {
+                Answer::TakenBack
+            } else if result["unknown"] == true {
+                Answer::Unknown
+            } else {
+                Answer::No
+            };
+            wish.map(|(wish, _)| grant(state, &id, wish, answer))
+                .unwrap_or_default()
+        }
+        RpcOutcome::Err { code, .. } => {
+            ask.over = !unanswered(code.as_deref());
+            ask.again_at_ms = context.now_ms + ASK_AGAIN_MS;
+            wish.map(|(wish, _)| grant(state, &id, wish, Answer::None))
+                .unwrap_or_default()
+        }
+    }
+}
+
+pub(crate) fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    if let Event::RpcSettled {
+        request_id,
+        outcome,
+    } = event
+    {
+        let arrivals = &mut state.composer.arrivals;
+        if let Some(at) = arrivals.late.iter().position(|(id, _)| id == request_id) {
+            let (_, id) = arrivals.late.remove(at);
+            state.core.claim_refusal();
+            if matches!(**outcome, RpcOutcome::Ok { .. }) {
+                effects.extend(arrived(state, context, &id));
+            }
+        } else if let Some(at) =
+            (arrivals.asks.iter()).position(|ask| ask.request == Some(*request_id))
+        {
+            state.core.claim_refusal();
+            effects.extend(answered(state, context, at, outcome));
+        }
+    }
+    let reachable = computer::reachable(state);
+    let mut overdue = Vec::new();
+    for ask in &mut state.composer.arrivals.asks {
+        if !reachable {
+            // Asked at once when it is back.
+            ask.again_at_ms = 0.0;
+        }
+        if let Some((wish, until_ms)) = ask.wish {
+            if !reachable || context.now_ms >= until_ms {
+                overdue.push((ask.id.clone(), wish));
+            }
+        }
+    }
+    for (id, wish) in overdue {
+        effects.extend(grant(state, &id, wish, Answer::None));
+    }
+    effects.extend(ask_due(state, context));
+    let asks = state.composer.arrivals.asks.iter();
+    let next = asks
+        .filter(|ask| ask.request.is_none() && !ask.over && ask.again_at_ms > context.now_ms)
+        .map(|ask| ask.again_at_ms)
+        .fold(f64::INFINITY, f64::min);
+    if next.is_finite() {
+        let timers = &mut state.core.timers;
+        timers.arm(ASK_TIMER, context.now_ms, next - context.now_ms);
+    }
+    effects
+}

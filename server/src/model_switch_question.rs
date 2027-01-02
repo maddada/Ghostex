@@ -483,6 +483,7 @@ pub(crate) fn with_ask_first(family: Option<&str>, command: &str, cwd: Option<&s
     let (envs, words) = split_leading_env_assignments(tokenize_cli_command(command));
     let profile = AcpLaunchProfile {
         account_wrapper: (account_wrapper_width("claude", &words) > 0).then(|| AcpAccountWrapper {
+            require_session: false,
             bin: "cswap".to_string(),
             slot: words[2].clone(),
         }),

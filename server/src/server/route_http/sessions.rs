@@ -630,8 +630,11 @@ pub(super) async fn route_sessions_http(
                 // seconds per session (server/session_repair_gate.rs). Every write gxserver makes
                 // itself (a CLI action, a rename, a new session) is in the rows already, so a
                 // caller that changes a session and then lists sees its change at once.
+                // A repair that can't write (a full disk, a held lock) leaves the rows as they
+                // are; it never fails the list.
                 let sessions_changed =
-                    run_due_repair_passes(&state, db, repository, &sessions, "list-sessions")?;
+                    run_due_repair_passes(&state, db, repository, &sessions, "list-sessions")
+                        .unwrap_or(false);
                 let mut sessions = if sessions_changed {
                     list_sessions(project_id.as_deref())?
                 } else {
@@ -670,6 +673,25 @@ pub(super) async fn route_sessions_http(
                 Ok(result)
             },
         ).await,
+        crate::server::sessions_list_stream::READ_MOBILE_SUMMARY_ENDPOINT => {
+            let params = body_json.get("params").cloned().unwrap_or(Value::Null);
+            match crate::server::sessions_list_stream::read_mobile_summary(&state, &params).await {
+                Some(summary) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, json!({ "summary": *summary })),
+                ),
+                None => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    rpc_error(
+                        "summaryNotReady",
+                        "The sessions list could not be read.",
+                        Some(request_id),
+                    ),
+                ),
+            }
+        }
         // The sessions a CLI selector can name by an id (domain/repository/session_find.rs).
         "/api/findSessions" => handle_domain_http(
             state.clone(),
@@ -1064,7 +1086,8 @@ pub(super) async fn route_sessions_http(
                                 &sessions,
                                 "read-presentation-snapshot",
                                 clean_before,
-                            )?;
+                            )
+                            .unwrap_or(false);
                             if let Some(holds) = holds {
                                 if !sessions_changed
                                     && crate::presentation::read_presentation_revision(db)? == holds
@@ -1156,7 +1179,8 @@ pub(super) async fn route_sessions_http(
                                 &sessions,
                                 "read-presentation-snapshot",
                                 clean_before,
-                            )?;
+                            )
+                            .unwrap_or(false);
                             let prefetched = (!sessions_changed
                                 && db.total_changes() == total_changes_before)
                                 .then_some((
@@ -1201,7 +1225,8 @@ pub(super) async fn route_sessions_http(
                     repository,
                     &sessions,
                     "read-presentation-snapshot",
-                )?;
+                )
+                .unwrap_or(false);
                 let has_pending_rename =
                     sessions_only && sessions_have_pending_rename(&sessions);
                 if sessions_only
@@ -1751,6 +1776,7 @@ pub(super) async fn route_sessions_http(
         | "/api/readCoordinatorShape"
         | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
+            let room_state = state.clone();
             handle_domain_http(
                 state.clone(),
                 endpoint.path,
@@ -1758,9 +1784,13 @@ pub(super) async fn route_sessions_http(
                 body_json,
                 move |repository, db, params, _| {
                     let own = caller.is_users_own_caller();
-                    crate::coordinators::handle_coordinator_settings_endpoint(
+                    let mut view = crate::coordinators::handle_coordinator_settings_endpoint(
                         &path, db, repository, params, own,
-                    )
+                    )?;
+                    if params.get("room").and_then(Value::as_bool) == Some(true) {
+                        super::add_models_without_room(&room_state, &mut view);
+                    }
+                    Ok(view)
                 },
             ).await
         }

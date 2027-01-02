@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::{reading, ReadingLane};
 
 /// How often a follower with no conversation bound asks the agent's process for one: the pace of
 /// the session list's own repair (server/session_repair_gate.rs).
@@ -185,7 +186,30 @@ pub async fn run_session_chat_follower(
         .await;
     }
 
+    let mut rest = false;
+    // When the next full round is due.
+    let mut round_due = tokio::time::Instant::now();
     loop {
+        // A round that a grown file started (`FollowerFileState::grew`, `ExpectedRows`) reads its
+        // new rows and rests again.
+        let mut only_rows = false;
+        if std::mem::take(&mut rest) {
+            heartbeat.park();
+            tokio::select! {
+                _ = tokio::time::sleep_until(round_due) => {}
+                _ = resnapshot.notified() => {
+                    epoch = stream.begin_generation();
+                    want_snapshot = true;
+                }
+                _ = file_state.grew() => {
+                    only_rows = true;
+                }
+                _ = stream.expected().file_grew(resolved.as_deref()) => {
+                    only_rows = true;
+                }
+            }
+            heartbeat.unpark();
+        }
         heartbeat.stamp();
         if want_snapshot {
             let live =
@@ -276,7 +300,7 @@ pub async fn run_session_chat_follower(
             if resolve_due {
                 let agent_session_id = identity.agent_session_id.clone();
                 let agent_session_path = identity.agent_session_path.clone();
-                resolved = tokio::task::spawn_blocking(move || {
+                resolved = reading(ReadingLane::Rows, move || {
                     resolve_session_chat_transcript_path(
                         transcript_agent,
                         agent_session_id.as_deref(),
@@ -284,7 +308,6 @@ pub async fn run_session_chat_follower(
                     )
                 })
                 .await
-                .ok()
                 .flatten();
                 if let Some(path) = resolved.as_deref() {
                     crate::joined_chat::registry::note_file(
@@ -406,7 +429,7 @@ pub async fn run_session_chat_follower(
                     crate::joined_chat::registry::history(&config.project_id, &config.session_id);
                 if let Some(history) = joined_history.clone().filter(|_| !emitted_starting) {
                     let limit = config.limit;
-                    let tail = tokio::task::spawn_blocking(move || {
+                    let tail = reading(ReadingLane::Transcripts, move || {
                         let mut tail = SessionChatTailFileResult::default();
                         crate::session_chat_fork_stitch::stitch_session_chat_snapshot(
                             transcript_agent,
@@ -417,7 +440,7 @@ pub async fn run_session_chat_follower(
                         .map(|()| tail)
                     })
                     .await;
-                    if let Ok(Ok(tail)) = tail {
+                    if let Some(Ok(tail)) = tail {
                         emit_snapshot_frame(
                             &emit,
                             &config,
@@ -539,6 +562,7 @@ pub async fn run_session_chat_follower(
                 &mut drain_state,
                 drain_want_snapshot,
             );
+            drain_state.watch(&drain_path, transcript_agent);
             (drain_state, outcome)
         };
         let drained = if drain_want_snapshot {
@@ -871,6 +895,13 @@ pub async fn run_session_chat_follower(
             published_state_valid = true;
         }
 
+        // The rows are out. The screen, the identity and the clocks below, which count rounds as
+        // seconds, belong to the full round.
+        if only_rows && !became_ready {
+            rest = true;
+            continue;
+        }
+
         /*
         CDXC:AgentScreenDetection 2026-08-01:
         Model/effort probe: a newly launched agent can paint its footer just
@@ -1193,7 +1224,7 @@ pub async fn run_session_chat_follower(
             identity.adopt(live);
             let agent_session_id = identity.agent_session_id.clone();
             let agent_session_path = identity.agent_session_path.clone();
-            let re_resolved = tokio::task::spawn_blocking(move || {
+            let re_resolved = reading(ReadingLane::Rows, move || {
                 resolve_session_chat_transcript_path(
                     transcript_agent,
                     agent_session_id.as_deref(),
@@ -1201,7 +1232,6 @@ pub async fn run_session_chat_follower(
                 )
             })
             .await
-            .ok()
             .flatten();
             if let Some(next_path) = re_resolved {
                 if Some(&next_path) != resolved.as_ref() {
@@ -1248,15 +1278,8 @@ pub async fn run_session_chat_follower(
             }
         }
 
-        heartbeat.park();
-        tokio::select! {
-            _ = tokio::time::sleep(config.tuning.reconcile_interval) => {}
-            _ = resnapshot.notified() => {
-                epoch = stream.begin_generation();
-                want_snapshot = true;
-            }
-        }
-        heartbeat.unpark();
+        rest = true;
+        round_due = tokio::time::Instant::now() + config.tuning.reconcile_interval;
     }
 }
 
@@ -1273,7 +1296,9 @@ async fn read_follower_live_state(
         return cached;
     }
     let reader = Arc::clone(reader);
-    crate::server::blocking_section(move || reader()).await
+    reading(ReadingLane::Rows, move || reader())
+        .await
+        .unwrap_or_default()
 }
 
 /// CDXC:AgentScreenDetection 2026-10-23 WHY:

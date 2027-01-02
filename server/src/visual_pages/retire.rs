@@ -100,7 +100,7 @@ pub(crate) async fn handle_retire_visual_pages_http(
 /// has already been checked, e.g. when `ghostex question withdraw` withdraws a page's last open
 /// tag).
 pub(crate) fn retire_pages(state: &AppState, given: &[String]) -> Value {
-    let (allowed, kept) = keep_unsent(state, given.to_vec());
+    let (allowed, kept) = keep_unsent(&state.paths.root_dir, given.to_vec());
     let mut out = if allowed.is_empty() {
         json!({"retired": [], "notFound": [], "noSession": []})
     } else {
@@ -117,8 +117,7 @@ pub(crate) fn retire_pages(state: &AppState, given: &[String]) -> Value {
 ///
 /// CDXC:SessionChat 2026-12-10 DECISION:
 /// User approved Q1187: never retire a page that holds unsent typed answers; keep it in the Inbox until the reader sends or dismisses it. Untouched Recommended picks are not answers, so an unread page still retires (draft_carry.rs). A replacement retires the page after moving its draft (`carry_to_replacement`).
-fn keep_unsent(state: &AppState, ids: Vec<String>) -> (Vec<String>, Vec<Value>) {
-    let dir = &state.paths.root_dir;
+fn keep_unsent(dir: &std::path::Path, ids: Vec<String>) -> (Vec<String>, Vec<Value>) {
     let mut kept = Vec::new();
     let allowed = ids
         .into_iter()
@@ -445,7 +444,7 @@ pub(super) fn retire_for_caller(
                 }
             }
         }
-        None => (allowed, kept_with_draft) = keep_unsent(state, allowed),
+        None => (allowed, kept_with_draft) = keep_unsent(&state.paths.root_dir, allowed),
     }
     let mut out = if allowed.is_empty() {
         json!({"retired": [], "notFound": [], "noSession": []})
@@ -780,12 +779,24 @@ pub(crate) fn retire_earlier_in_candidates(
 pub(crate) fn retire_earlier_from_same_file(state: &Arc<AppState>, newest: &str, source: &str) {
     let (state, newest, source) = (state.clone(), newest.to_string(), source.to_string());
     tokio::task::spawn_blocking(move || {
-        let earlier = earlier_pages_from(&state.paths.root_dir, &source, &newest);
+        let earlier = prepare_retirement(&state.paths.root_dir, &source, &newest);
         if !earlier.is_empty() {
-            super::draft_carry::carry_to_replacement(&state.paths.root_dir, &earlier, &newest);
             retire(&state, &earlier);
         }
     });
+}
+
+/// A card cannot receive a draft, even when an older CLI kept a read-only copy.
+/// Pages from this file in other chats may still have unsent answers.
+fn prepare_retirement(dir: &std::path::Path, source: &str, newest: &str) -> Vec<String> {
+    let earlier = earlier_pages_from(dir, source, newest);
+    if read_record_shared(dir, newest)
+        .is_none_or(|record| record.get(super::one_question::CARD_KEY).is_some())
+    {
+        return keep_unsent(dir, earlier).0;
+    }
+    super::draft_carry::carry_to_replacement(dir, &earlier, newest);
+    earlier
 }
 
 /// Where a session keeps the pages its agent retired (page ids), beside the removed list.
@@ -891,6 +902,49 @@ pub(super) fn emit_frame(state: &AppState, project_id: &str, session_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_keeps_other_chats_drafts_and_leaves_no_replacement_link() {
+        use crate::visual_pages::store;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let source = root.join("colors.html");
+        let old = |draft: Value| {
+            store::write_page_marked(
+                root,
+                "Colors",
+                "<p>Colors</p>",
+                None,
+                Some(&source),
+                &[
+                    ("createdAt", json!("2020-01-01T00:00:00Z")),
+                    ("draft", draft),
+                ],
+            )
+            .unwrap()
+        };
+        let draft = json!({"fields": {"color": "blue"}});
+        let picked = old(draft.clone());
+        let untouched = old(Value::Null);
+        let card = store::write_publication(
+            root,
+            "Colors",
+            None,
+            None,
+            Some(&source),
+            &[("questionCard", json!({"tag":"Q1"}))],
+        )
+        .unwrap();
+        let retiring = prepare_retirement(root, &source.to_string_lossy(), &card);
+        assert_eq!(retiring, [untouched.clone()]);
+        assert_eq!(read_record_shared(root, &picked).unwrap()["draft"], draft);
+        for id in [picked, untouched] {
+            assert!(read_record_shared(root, &id)
+                .unwrap()
+                .get("replacedBy")
+                .is_none());
+        }
+    }
 
     #[test]
     fn a_page_is_named_by_its_id_or_its_address() {

@@ -28,7 +28,8 @@
 //! "most room #2" on the user's work account. User, asked whether status should still say a
 //! manual-only account has room: "mention". It is named as "(manual only: #2 has room, ask the
 //! user)", an option only the user can pick. Turned-off accounts are left out entirely.
-//! SEE-ALSO: server/src/accounts/endpoint.rs (`cachedOnly` roster), server/src/ghostex_cli/accounts.rs,
+//! SEE-ALSO: server/src/coordinators/agent_room.rs (the rule itself, which Settings' "No room"
+//! reads too), server/src/accounts/endpoint.rs (`cachedOnly` roster), server/src/ghostex_cli/accounts.rs,
 //! server/src/coordinators/playbook.md ("Usage room").
 
 use std::collections::BTreeMap;
@@ -37,18 +38,11 @@ use chrono::{DateTime, Local, Utc};
 use ghostex_gx_protocol::limit_resets::{self, ResetFit};
 use serde_json::{json, Value};
 
+use crate::coordinators::agent_room::{
+    account_windows, agent_room, counted_rows, parse_time, provider_of, AccountRoom, LONG_PERCENT,
+    SHORT_PERCENT,
+};
 use crate::ghostex_cli::{accounts as accounts_cli, agents, args::Flags, rpc::call_gxserver_rpc};
-
-/// An account at this share of its 7d window (or any window longer than 5h, such as a usage-only
-/// account's month) or more is close to out: days of work are gone when it fills.
-const LONG_PERCENT: f64 = 80.0;
-
-/// An account at this share of its 5h window or more is close to out, unless that window resets
-/// within `SHORT_RESET_HOURS`: one long thread turn can take it from here to its limit.
-const SHORT_PERCENT: f64 = 95.0;
-
-/// A 5h window that resets sooner than this is waited out by Ghostex, not a LOW.
-const SHORT_RESET_HOURS: i64 = 1;
 
 /// The agents whose accounts report usage, in the order status lists them. The key is the
 /// roster's `provider`; Antigravity's is what the Antigravity CLI on this computer reports (`agy usage`).
@@ -60,24 +54,6 @@ const AGENTS: [(&str, &str); 6] = [
     ("copilot", "Copilot"),
     ("grok", "Grok Build"),
 ];
-
-/// The roster provider an agent id runs on: a built-in id, or a custom launcher named after its
-/// family (`custom-claude-70-…`).
-pub(super) fn provider_of(agent_id: &str) -> Option<&'static str> {
-    let id = agent_id.strip_prefix("custom-").unwrap_or(agent_id);
-    [
-        ("claude", "claude"),
-        ("codex", "codex"),
-        ("antigravity", "antigravity"),
-        ("agy", "antigravity"),
-        ("cursor", "cursor"),
-        ("copilot", "copilot"),
-        ("grok", "grok"),
-    ]
-    .into_iter()
-    .find(|(family, _)| id == *family || id.starts_with(&format!("{family}-")))
-    .map(|(_, provider)| provider)
-}
 
 /// The room summary for `view` (a `readCoordinator` answer), or `{"error": …}` when the accounts
 /// can't be read. Never asks a provider for usage: it reads what Ghostex already keeps.
@@ -101,23 +77,13 @@ struct Account {
     nickname: String,
     email: String,
     state: String,
-    usable: bool,
+    room: AccountRoom,
     /// Ready with room, but manual only: the user's to pick, never counted as room.
     manual_room: bool,
-    /// Ghostex's automatic switching may pick it (ready or not).
-    automatic: bool,
     default: bool,
     manual_only: bool,
     no_usage_reading: bool,
     coordinator_on: bool,
-    /// The fullest account-wide window's percent, `None` with no reading.
-    used: Option<f64>,
-    /// The fullest window that is not the 5h one (7d, a month), `None` with none.
-    long: Option<f64>,
-    /// The 5h window's percent and when it resets, `None` with no 5h window.
-    short: Option<(f64, Option<DateTime<Utc>>)>,
-    /// The limits single models have of their own (Fable's week), by model name.
-    models: BTreeMap<String, f64>,
     windows: String,
     windows_json: Vec<Value>,
     resets: accounts_cli::LimitResetSummary,
@@ -126,74 +92,20 @@ struct Account {
     updated_at: Option<DateTime<Utc>>,
 }
 
-fn parse_time(text: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
-}
-
-impl Account {
-    /// Close to out: its long window is at `LONG_PERCENT`, or its 5h window at `SHORT_PERCENT`
-    /// with an hour or more before it resets (no reset time counts as more than an hour).
-    fn low(&self, now: DateTime<Utc>) -> bool {
-        self.long.is_some_and(|used| used >= LONG_PERCENT)
-            || self.short.is_some_and(|(used, resets)| {
-                used >= SHORT_PERCENT
-                    && resets
-                        .is_none_or(|at| at - now >= chrono::Duration::hours(SHORT_RESET_HOURS))
-            })
-    }
-}
-
 fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
     let usage_only = row["usageOnly"] == true;
-    let windows: Vec<&Value> = row["usage"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|window| window["model"].is_null() && window["id"] != "spend")
-        .collect();
-    let used = windows
-        .iter()
-        .filter_map(|window| window["usedPercent"].as_f64())
-        .reduce(f64::max);
-    let long = windows
-        .iter()
-        .filter(|window| window["label"] != "5h")
-        .filter_map(|window| window["usedPercent"].as_f64())
-        .reduce(f64::max);
-    let short = windows
-        .iter()
-        .filter(|window| window["label"] == "5h")
-        .filter_map(|window| {
-            Some((
-                window["usedPercent"].as_f64()?,
-                window["resetsAt"].as_str().and_then(parse_time),
-            ))
-        })
-        .max_by(|a, b| a.0.total_cmp(&b.0));
+    let windows = account_windows(row);
+    let room = AccountRoom::of(row, now);
     let full: Vec<DateTime<Utc>> = windows
         .iter()
         .filter(|window| window["usedPercent"].as_f64().unwrap_or(0.0) >= 100.0)
         .filter_map(|window| window["resetsAt"].as_str().and_then(parse_time))
         .filter(|at| *at > now)
         .collect();
-    // An older gxserver's roster has no `autoSwitchable`: `eligible` is the same setting.
-    let automatic = usage_only
-        || row
-            .get("autoSwitchable")
-            .and_then(Value::as_bool)
-            .unwrap_or(row["eligible"] == true);
-    let ready = if usage_only {
-        // A failed read keeps its last numbers (`usageStale`); they still say how much is left.
-        let read = row["status"] == "ready" || (row["status"] == "unavailable" && used.is_some());
-        read && used.is_none_or(|used| used < 100.0)
-    } else {
-        row["state"] == "ready" && row["userDisabled"] != true
-    };
-    let usable = ready && automatic;
-    let manual_room =
-        ready && !automatic && row["loginExpired"] != true && used.is_none_or(|used| used < 100.0);
+    let manual_room = room.ready
+        && !room.automatic
+        && row["loginExpired"] != true
+        && room.used.is_none_or(|used| used < 100.0);
     let email = agents::text(row, "email").to_string();
     let name = if usage_only {
         if email.is_empty() {
@@ -240,29 +152,11 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
         name,
         email,
         state,
-        usable,
         manual_room,
-        automatic,
         default: !usage_only && row["default"] == true,
         manual_only: !usage_only && row["registered"] == true && row["eligible"] != true,
         no_usage_reading: !usage_only && row["noUsageReading"] == true,
         coordinator_on,
-        used,
-        long,
-        short,
-        models: row["usage"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|window| window["id"] != "spend")
-            .filter_map(|window| {
-                Some((
-                    window["model"].as_str()?.trim().to_string(),
-                    window["usedPercent"].as_f64()?,
-                ))
-            })
-            .filter(|(model, _)| !model.is_empty())
-            .collect(),
         windows: windows
             .iter()
             .map(|window| {
@@ -277,6 +171,7 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
         windows_json: accounts_cli::account_windows_json(row),
         resets: accounts_cli::limit_resets(row, now),
         frees_at: full.into_iter().max(),
+        room,
         updated_at: parse_time(agents::text(row, "usageUpdatedAt")),
     }
 }
@@ -300,14 +195,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             users.entry(provider).or_default().1 += 1;
         }
     }
-    let rows: Vec<&Value> = roster["accounts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row["registered"] == true)
-        .chain(roster["usageAccounts"].as_array().into_iter().flatten())
-        .filter(|row| row["userDisabled"] != true)
-        .collect();
+    let rows = counted_rows(roster);
     let mut oldest: Option<DateTime<Utc>> = None;
     let mut out = Vec::new();
     for (provider, label) in AGENTS {
@@ -320,7 +208,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
         if accounts.is_empty() && !coordinator && threads == 0 {
             continue;
         }
-        let usable: Vec<&Account> = accounts.iter().filter(|a| a.usable).collect();
+        let usable: Vec<&Account> = accounts.iter().filter(|a| a.room.usable).collect();
         for account in &usable {
             if let Some(at) = account.updated_at {
                 oldest = Some(oldest.map_or(at, |oldest| oldest.min(at)));
@@ -328,19 +216,20 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
         }
         let best = usable
             .iter()
-            .filter(|account| account.used.is_some())
+            .filter(|account| account.room.used.is_some())
             .min_by(|a, b| {
-                a.used
-                    .partial_cmp(&b.used)
+                a.room
+                    .used
+                    .partial_cmp(&b.room.used)
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
         let unread = usable
             .iter()
-            .filter(|account| account.used.is_none())
+            .filter(|account| account.room.used.is_none())
             .count();
         let frees_at = accounts
             .iter()
-            .filter(|account| !account.usable && account.automatic)
+            .filter(|account| !account.room.usable && account.room.automatic)
             .filter_map(|account| account.frees_at)
             .min();
         let manual_room: Vec<Value> = accounts
@@ -352,7 +241,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
         // Automatic accounts this computer reads signed out: no room until the user signs one in.
         let sign_in: Vec<Value> = accounts
             .iter()
-            .filter(|account| account.automatic && account.state == "sign-in")
+            .filter(|account| account.room.automatic && account.state == "sign-in")
             .map(|account| json!(account.name))
             .collect();
         let account_details: Vec<Value> = accounts
@@ -363,7 +252,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
                     "nickname": account.nickname,
                     "email": account.email,
                     "state": account.state,
-                    "usable": account.usable,
+                    "usable": account.room.usable,
                     "default": account.default,
                     "manualOnly": account.manual_only,
                     "windows": account.windows_json,
@@ -378,41 +267,9 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
                 detail
             })
             .collect();
-        // The accounts a thread could ever run on without asking: one usable account left of
-        // several of those is a warning; manual-only and turned-off ones never were in the pool.
-        let pool = accounts.iter().filter(|account| account.automatic).count();
         let in_use = coordinator || threads > 0;
-        let flag = if accounts.is_empty() {
-            None
-        } else if usable.is_empty() {
-            Some("out")
-        } else if unread == 0 && usable.iter().all(|a| a.low(now)) {
-            Some("low")
-        } else if usable.len() == 1 && pool > 1 {
-            Some("lastAccount")
-        } else {
-            None
-        };
-        // A model whose own limit is low or full on every account a thread may use.
-        let model_flags: serde_json::Map<String, Value> = usable
-            .first()
-            .into_iter()
-            .flat_map(|account| account.models.keys())
-            .filter_map(|model| {
-                let least = usable
-                    .iter()
-                    .map(|account| account.models.get(model).copied().unwrap_or(0.0))
-                    .fold(f64::INFINITY, f64::min);
-                let flag = if least >= 100.0 {
-                    "out"
-                } else if least >= LONG_PERCENT {
-                    "low"
-                } else {
-                    return None;
-                };
-                Some((model.clone(), json!(flag)))
-            })
-            .collect();
+        let rooms: Vec<&AccountRoom> = accounts.iter().map(|account| &account.room).collect();
+        let room = agent_room(&rooms, now);
         out.push(json!({
             "agent": provider,
             "label": label,
@@ -421,7 +278,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             "noReading": unread,
             "best": best.map(|best| json!({
                 "account": best.name,
-                "usedPercent": best.used,
+                "usedPercent": best.room.used,
                 "windows": best.windows,
             })),
             "freesAt": frees_at.map(|at| at.to_rfc3339()),
@@ -435,8 +292,8 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             "accountDetails": account_details,
             "usedBy": { "coordinator": coordinator, "threads": threads },
             "inUse": in_use,
-            "flag": flag,
-            "modelFlags": model_flags,
+            "flag": room["flag"],
+            "modelFlags": room["modelFlags"],
         }));
     }
     json!({

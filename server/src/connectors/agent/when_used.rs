@@ -654,6 +654,7 @@ pub(crate) fn with_connectors_when_used(
     }
     let profile = AcpLaunchProfile {
         account_wrapper: on_account.then(|| AcpAccountWrapper {
+            require_session: false,
             bin: words[0].clone(),
             slot: words[2].clone(),
         }),

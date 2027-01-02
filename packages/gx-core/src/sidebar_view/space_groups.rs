@@ -1,7 +1,6 @@
 //! Every Space at once, for a list that draws each one as a group of its own (Bots mode,
 //! apps/desktop/src/app/gx_air/). The Spaces, their order and what is in each are the Spaces row's
-//! (`home_space::row_spaces`), with every computer's in the one list, whether or not the sidebar
-//! has a tab per computer.
+//! (`home_space::row_spaces`), with every computer's in the one list.
 
 use std::collections::BTreeMap;
 

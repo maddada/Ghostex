@@ -1,4 +1,4 @@
-//! Issue #461: with Separate by machine off, the one-list sidebar keys a project by its repository
+//! Issue #461: the one-list sidebar keys a project by its repository
 //! and its folder inside it. Different folders of one repository (subfolders of a monorepo) stay
 //! separate projects, each in its own Space with its own sessions, and a Space switch restores a
 //! session of that Space's own projects. Copies at the same folder still merge: on another
@@ -192,7 +192,7 @@ fn tab(machine_id: &str) -> MachineTabInput {
     }
 }
 
-/// The Project sidebar's own list with Separate by machine off (the default): the merged list.
+/// The Project sidebar's own list: the merged list.
 fn inputs(machines: &[&str], space_id: Option<&str>) -> SidebarInputs {
     let mut inputs = SidebarInputs::default();
     inputs.host.machines = machines.iter().map(|machine| tab(machine)).collect();
@@ -662,8 +662,8 @@ fn renaming_a_guest_subgroup_updates_merged_sidebar_incrementally() {
     );
 }
 
-/// A mute reaches a project's copies on other computers with Separate by machine on too, where the
-/// list has no merge to ask. It finds the same copies the merged list shows as one project.
+/// A mute reaches a project's copies on other computers in a list that has no merge to
+/// ask (one computer's own). It finds the same copies the merged list shows as one project.
 #[test]
 fn copies_on_other_computers_are_found_without_the_merged_list() {
     let mut core = one_computer();
@@ -691,7 +691,7 @@ fn copies_on_other_computers_are_found_without_the_merged_list() {
     let copies = |core: &Core, project| {
         ghostex_gx_core::copies_on_other_computers(core.presentation(), &project)
     };
-    let mut connection = |core: &mut Core, update| {
+    let connection = |core: &mut Core, update| {
         let machine = remote.clone();
         core.handle(Event::Connection { machine, update }, NOW_MS);
     };
