@@ -2027,6 +2027,10 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
             request: None,
         });
     }
+    // The record groups local rows before messages another computer was being asked
+    // to hold. After a restart those groups share a queue again. A later Stash must
+    // not overtake an earlier Send whose hold request had no answer.
+    state.composer.unsent.sort_by_key(|row| row.echo.sent_at_ms);
     if !state.composer.unsend.left_over.is_empty() {
         state
             .core
