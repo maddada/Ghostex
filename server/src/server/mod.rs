@@ -236,6 +236,7 @@ mod session_self_heal_runtime;
 mod session_stall_runtime;
 pub(crate) mod sessions_list_stream;
 mod stall_watch;
+pub(crate) mod stop_all_agents;
 pub(crate) use crate::collab_shim::http::{handle_collab_http, COLLAB_ENDPOINTS};
 pub(crate) use agent_default_model_menu::{
     handle_agent_default_model_menu_http, AGENT_DEFAULT_MODEL_MENU_ENDPOINT,

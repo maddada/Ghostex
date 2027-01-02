@@ -337,7 +337,7 @@ pub fn usage() -> String {
             "Search the messages of every chat",
         ),
         format_help_command(
-            "agents --help | guide",
+            "agents --help | guide | stop --all [--force]",
             "Create, list, message, wait on, reload, switch accounts, or set defaults for agents",
         ),
         format_help_command(

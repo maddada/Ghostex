@@ -1121,6 +1121,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         link is recorded on this computer, so only this computer's clients may draft or start one.
         */
         "/api/draftCloudWork" | "/api/startCloudWork" => full_local(path),
+        "/api/stopAllAgents" => full_local(path),
         "/api/claudeCloud" => full_local(path),
         /*
         CDXC:GBots 2026-11-08 WHY:

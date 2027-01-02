@@ -94,6 +94,7 @@ mod sleeping_coordinator_questions;
 mod slept_while_waiting;
 mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
+mod stop_all_agents_tests;
 mod stop_asking_callers;
 mod stop_asking_everywhere;
 mod theme_save;

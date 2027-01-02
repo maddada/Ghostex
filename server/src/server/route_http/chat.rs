@@ -360,6 +360,9 @@ pub(super) async fn route_chat_http(
             .await
         }
         "/api/sendSessionChatMessage" => {
+            if let Err(error) = stop_all_agents::resume(&state, &caller, &body_json).await {
+                return Ok(domain_error_response(endpoint.path, request_id, error));
+            }
             // Who the text is from is the caller's to say, never the text's
             // (session_chat_send/sender_mark.rs).
             let mut body_json = body_json;

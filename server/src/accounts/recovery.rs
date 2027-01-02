@@ -881,6 +881,9 @@ pub(crate) fn plan_session(
     let Some(sid) = old["sessionId"].as_str() else {
         return Ok(None);
     };
+    if crate::server::stop_all_agents::held(old) {
+        return Ok(None);
+    }
     if super::space_hold::is_held(old) {
         super::space_hold::pass(state, repo, old)?;
         return Ok(None);

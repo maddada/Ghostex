@@ -14,6 +14,9 @@ pub(super) async fn route_agents_http(
         caller,
     } = request;
     Ok(match endpoint.path.as_str() {
+        "/api/stopAllAgents" => {
+            stop_all_agents::handle(&state, &caller, endpoint.path, request_id, &body_json).await
+        }
         "/api/readAutomationState"
         | "/api/saveAutomation"
         | "/api/deleteAutomation"
@@ -666,6 +669,11 @@ pub(super) async fn route_agents_http(
                 }
             }
             let mut body_json = body_json;
+            if endpoint.path == "/api/wakeSession" && body_json["params"]["asleep"] != true {
+                if let Err(error) = stop_all_agents::resume(&state, &caller, &body_json).await {
+                    return Ok(domain_error_response(endpoint.path, request_id, error));
+                }
+            }
             // `ghostex attach`.
             if body_json.pointer("/params/showsTerminal") == Some(&Value::Bool(true)) {
                 let id = |name: &str| {

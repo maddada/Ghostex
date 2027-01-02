@@ -1,0 +1,324 @@
+//! Quit All Agents keeps the app and this server up. Use the ordinary explicit Sleep path so
+//! teardown, account recovery, Native hosts and sidebar updates agree about the stop.
+use super::{
+    blocking_section, domain_error_response, handle_zmx_lifecycle_http, routed_json, AppState,
+    RoutedResponse,
+};
+use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
+use crate::protocol::rpc_success;
+use crate::security::Principal;
+use crate::storage::open_gxserver_database;
+use axum::http::StatusCode;
+use futures_util::{stream, StreamExt};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+const HOLD: &str = "quitAllAgents";
+static STOPPING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+struct Stop(String);
+impl Drop for Stop {
+    fn drop(&mut self) {
+        STOPPING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+pub(crate) fn stopping(repo: &DomainRepository<'_>) -> bool {
+    STOPPING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(repo.db.path().unwrap_or(&repo.server_id))
+}
+
+pub(crate) fn held(row: &Value) -> bool {
+    row["runtimeSettings"][HOLD] == true
+}
+
+fn local_agent(row: &Value) -> bool {
+    row["kind"] == "agent"
+        && !crate::agentbox::is_agentbox_session(row)
+        && crate::claude_cloud::session_cloud_record(row).is_none()
+}
+
+pub(crate) fn check_start(
+    repo: &DomainRepository<'_>,
+    row: &Value,
+) -> Result<(), DomainStateError> {
+    if held(row) || (stopping(repo) && local_agent(row)) {
+        return Err(DomainStateError::bad_request(
+            "You quit all agents. Resume this chat to start it again.",
+        ));
+    }
+    Ok(())
+}
+
+fn set_hold(repo: &DomainRepository<'_>, row: &Value, hold: bool) -> Result<(), DomainStateError> {
+    if held(row) != hold {
+        let mut settings = serde_json::Map::new();
+        if hold {
+            settings.insert(HOLD.into(), json!(true));
+        }
+        crate::accounts::endpoint::update_session_members(repo, row, &settings, &[HOLD])?;
+    }
+    Ok(())
+}
+
+// Only a direct request from the user's client releases a chat. Background jobs also call
+// handle_zmx_lifecycle_http and the send handler, so those handlers cannot decide this.
+pub(super) async fn resume(
+    state: &AppState,
+    caller: &Principal,
+    body: &Value,
+) -> Result<(), DomainStateError> {
+    if !caller.is_users_own_caller() {
+        return Ok(());
+    }
+    let (Some(project), Some(session)) = (
+        body["params"]["projectId"].as_str(),
+        body["params"]["sessionId"].as_str(),
+    ) else {
+        return Ok(());
+    };
+    let (state, project, session) = (state.clone(), project.to_owned(), session.to_owned());
+    blocking_section(move || {
+        let db = open_gxserver_database(&state.paths).map_err(db_error)?;
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        if let Some(row) = repo.get_session(&project, &session)? {
+            if held(&row) && stopping(&repo) {
+                return Err(DomainStateError::bad_request(
+                    "Agents are still stopping. Try again in a moment.",
+                ));
+            }
+            set_hold(&repo, &row, false)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+fn db_error(e: impl std::fmt::Display) -> DomainStateError {
+    DomainStateError {
+        code: "internalError",
+        message: format!("Could not read chats. {e}"),
+    }
+}
+
+fn working(row: &Value) -> bool {
+    crate::agents::stored_activity_is_working(row)
+        || crate::presentation::presentation_activity(row, &chrono::Utc::now().to_rfc3339())
+            == "working"
+}
+
+struct Target {
+    project: String,
+    session: String,
+    coordinator: bool,
+    busy: bool,
+}
+
+impl Target {
+    fn body(&self) -> Value {
+        json!({"params":{"projectId":self.project,"sessionId":self.session}})
+    }
+    fn name(&self) -> String {
+        format!("{}:{}", self.project, self.session)
+    }
+}
+
+fn targets(state: &AppState) -> Result<(Vec<Target>, Vec<String>), DomainStateError> {
+    let db = open_gxserver_database(&state.paths).map_err(db_error)?;
+    let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let mut targets = Vec::new();
+    let mut failed = Vec::new();
+    for row in repo
+        .list_sessions_excluding_stopped(None)?
+        .into_iter()
+        .filter(local_agent)
+    {
+        let (Some(project), Some(session)) = (row["projectId"].as_str(), row["sessionId"].as_str())
+        else {
+            continue;
+        };
+        let live = crate::presentation::effective_lifecycle_state(&row) == "running"
+            || crate::zmx::sleeping_row_still_runs(&row);
+        if !live
+            && row["lifecycleState"] != "running"
+            && !crate::session_chat_queue::session_has_pending_session_chat_queue(
+                &db, project, session,
+            )
+            && row["runtimeSettings"]["accountRecovery"]["status"] != "waiting"
+        {
+            continue;
+        }
+        if set_hold(&repo, &row, true).is_err() {
+            failed.push(format!("{project}:{session}"));
+            continue;
+        }
+        if live {
+            targets.push(Target {
+                project: project.to_owned(),
+                session: session.to_owned(),
+                coordinator: row["runtimeSettings"]
+                    .as_object()
+                    .is_some_and(crate::agents::session_is_coordinator),
+                busy: working(&row),
+            });
+        }
+    }
+    targets.sort_by_key(|t| !t.coordinator);
+    Ok((targets, failed))
+}
+
+async fn current(state: &AppState, target: &Target, wait: bool) -> Option<Value> {
+    let (state, project, session) = (
+        state.clone(),
+        target.project.clone(),
+        target.session.clone(),
+    );
+    blocking_section(move || {
+        let db = open_gxserver_database(&state.paths).ok()?;
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let row = repo.get_session(&project, &session).ok()??;
+        if wait {
+            let name = crate::zmx::provider_zmx_session_name(&row).ok()?;
+            drop(db);
+            crate::zmx::wait_for_pending_teardown(&name);
+            let db = open_gxserver_database(&state.paths).ok()?;
+            return DomainRepository::new(&db, state.metadata.server_id.as_str())
+                .get_session(&project, &session)
+                .ok()?;
+        }
+        Some(row)
+    })
+    .await
+}
+
+async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
+    let body = target.body();
+    if target.busy {
+        let interrupted = tokio::time::timeout(
+            Duration::from_secs(5),
+            crate::session_chat_send::handle_interrupt_session_chat_http(
+                state,
+                "/api/interruptSessionChat".into(),
+                uuid::Uuid::new_v4().to_string(),
+                &body,
+            ),
+        )
+        .await;
+        if !force && !interrupted.is_ok_and(|result| result.response.status().is_success()) {
+            return false;
+        }
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let Some(row) = current(state, target, false).await else {
+                return false;
+            };
+            if !working(&row) {
+                break;
+            }
+        }
+    }
+    let Some(row) = current(state, target, false).await else {
+        return false;
+    };
+    if !local_agent(&row) || !held(&row) {
+        return false;
+    }
+    // A chat that became busy after the snapshot hasn't been interrupted. Never force it.
+    if working(&row) && !(force && target.busy) {
+        return false;
+    }
+    let slept = handle_zmx_lifecycle_http(
+        state,
+        "/api/sleepSession".into(),
+        uuid::Uuid::new_v4().to_string(),
+        &body,
+    )
+    .await;
+    if !slept.response.status().is_success() {
+        return false;
+    }
+    current(state, target, true).await.is_some_and(|row| {
+        row["lifecycleState"] == "sleeping"
+            && row["providerState"]["killError"].is_null()
+            && !crate::zmx::sleeping_row_still_runs(&row)
+    })
+}
+
+/// CDXC:SessionSleep 2027-01-02 DECISION:
+/// User: Quit All Agents leaves Ghostex open so the user can resume the chats they want one by one.
+async fn run(state: &AppState, force: bool) -> Result<Value, DomainStateError> {
+    let scan = state.clone();
+    let server = blocking_section(move || {
+        let db = open_gxserver_database(&scan.paths).map_err(db_error)?;
+        Ok::<_, DomainStateError>(db.path().unwrap_or(&scan.metadata.server_id).to_owned())
+    })
+    .await?;
+    if !STOPPING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(server.clone())
+    {
+        return Err(DomainStateError::bad_request(
+            "Agents are already stopping.",
+        ));
+    }
+    let _stop = Stop(server);
+    let scan = state.clone();
+    let (mut targets, mut remaining) = blocking_section(move || targets(&scan)).await?;
+    let mut stopped = 0;
+    let split = targets.partition_point(|t| t.coordinator);
+    let others = targets.split_off(split);
+    for group in [targets, others] {
+        let mut results = stream::iter(group)
+            .map(|target| async move { (target.name(), quit(state, &target, force).await) })
+            .buffer_unordered(12);
+        while let Some((name, done)) = results.next().await {
+            if done {
+                stopped += 1;
+            } else {
+                remaining.push(name);
+            }
+        }
+    }
+    remaining.sort();
+    Ok(json!({"stopped":stopped,"stillRunning":remaining}))
+}
+
+pub(super) async fn handle(
+    state: &AppState,
+    caller: &Principal,
+    path: String,
+    id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let params = match read_domain_rpc_params(body) {
+        Ok(params) => params,
+        Err(e) => return domain_error_response(path, id, e),
+    };
+    let click =
+        matches!(caller, Principal::Owner { .. }) && state.security.makes_owner_clicks(caller);
+    let terminal = matches!(caller, Principal::LocalAgent)
+        && caller.is_users_own_caller()
+        && params.get("terminalConfirmation").and_then(Value::as_str) == Some("quit all agents");
+    if !(click || terminal) {
+        let error = DomainStateError {
+            code: "forbidden",
+            message:
+                "Choose Quit All Agents in Ghostex or confirm in your own terminal outside Ghostex."
+                    .into(),
+        };
+        return domain_error_response(path, id, error);
+    }
+    let force = params.get("force") == Some(&Value::Bool(true));
+    match run(state, force).await {
+        Ok(value) => routed_json(Some(path), StatusCode::OK, rpc_success(id, value)),
+        Err(e) => domain_error_response(path, id, e),
+    }
+}
