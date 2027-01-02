@@ -620,6 +620,7 @@ impl ThemeTab {
                 "theme-more-colours",
                 "More colour options",
                 "The sidebar and work area apart",
+                None,
                 shown,
                 move |page, _window, cx| page.set_more_open(MoreGroup::Colours, !open, cx),
                 cx,

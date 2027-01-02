@@ -592,23 +592,20 @@ impl ThemeTab {
         let mut rows = Vec::new();
         if !t.searching && !in_pop_up {
             let more_open = self.more_open[MoreGroup::ThemeColours.index()];
-            let summary = if set_under_more == 0 {
-                SharedString::from(
-                    "Your messages, the chat box, cards, the accent, borders, text, links, menus and more",
-                )
-            } else if set_under_more == 1 {
-                SharedString::from("1 of these is set")
-            } else {
-                SharedString::from(ghostex_i18n::tr_args(
+            let status = match set_under_more {
+                0 => None,
+                1 => Some(SharedString::from("1 of these is set")),
+                _ => Some(SharedString::from(ghostex_i18n::tr_args(
                     "{count} of these are set",
                     &[("count", &set_under_more.to_string())],
-                ))
+                ))),
             };
             rows.push(more_options_button(
                 &p,
                 "theme-more-theme-colours",
                 "More theme colours",
-                summary,
+                "Your messages, the chat box, cards, the accent, borders, text, links, menus and more",
+                status,
                 open,
                 move |page, _window, cx| {
                     page.set_more_open(MoreGroup::ThemeColours, !more_open, cx)

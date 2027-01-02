@@ -6,6 +6,7 @@
 //! with the computer's icon, name and state, then grouped label-and-control rows, with the
 //! gxserver row inside Connection so its button is never cut off at the bottom.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::InfoIcon;
 use super::style::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -152,7 +153,7 @@ pub(super) fn dialog_header(
     t: &RemoteTokens,
     icon: ComputerGlyph,
     title: String,
-    subtitle: String,
+    status: Option<String>,
     connected: bool,
 ) -> AnyElement {
     h_flex()
@@ -179,18 +180,33 @@ pub(super) fn dialog_header(
                 .min_w_0()
                 .gap(px(2.0))
                 .child(
-                    div()
+                    h_flex()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(16.0))
-                        .line_height(px(20.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(t.foreground))
-                        .child(title),
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(16.0))
+                                .line_height(px(20.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(hsla(t.foreground))
+                                .child(title.clone()),
+                        )
+                        .when(status.is_none(), |line| {
+                            line.child(
+                                InfoIcon::new(
+                                    &t.p,
+                                    "new-computer-about",
+                                    super::ssh_form::words::NEW_INTRO,
+                                )
+                                .label(tr_text(title)),
+                            )
+                        }),
                 )
-                .child(
+                .children(status.map(|subtitle| {
                     h_flex()
                         .min_w_0()
                         .gap(px(6.0))
@@ -211,8 +227,8 @@ pub(super) fn dialog_header(
                                 .line_height(px(18.0))
                                 .text_color(hsla(t.muted))
                                 .child(crate::app::window::native_modal_kit::tr_text(subtitle)),
-                        ),
-                ),
+                        )
+                })),
         )
         .into_any_element()
 }

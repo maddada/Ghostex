@@ -407,6 +407,7 @@ impl ThemeTab {
                 "theme-more-transparency",
                 "More transparency options",
                 "Wallpaper position, sidebar and work area tints, menu blur",
+                None,
                 shown,
                 move |page, _window, cx| page.set_more_open(MoreGroup::Transparency, !open, cx),
                 cx,

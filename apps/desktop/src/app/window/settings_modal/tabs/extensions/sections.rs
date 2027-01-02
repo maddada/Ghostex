@@ -4,10 +4,10 @@
 //! tabs/extensions/custom-view-cards.tsx (deleted 2026-10-01), sortable by drag).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonVariant, InfoIcon, ReorderOptions, RoomSide, SizedButtonSize, SizedButtonVariant, icon,
-    is_long_value, reorder_handle, reorder_options, reorder_order, reorder_row, room_for,
-    settings_button, settings_list_item, settings_section, settings_sized_button,
-    settings_square_button, short_version, small_switch_control, tooltip_text,
+    ButtonVariant, InfoIcon, ReorderOptions, SizedButtonSize, SizedButtonVariant, icon,
+    is_long_value, reorder_handle, reorder_options, reorder_order, reorder_row, settings_button,
+    settings_list_item, settings_section, settings_sized_button, settings_square_button,
+    short_version, small_switch_control, tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -705,21 +705,6 @@ impl ExtensionsTab {
             .child(words)
             .child(button);
         Some(line.into_any_element())
-    }
-
-    /// The grey line `said` that stands above the cards anyway, and in its room why they couldn't
-    /// be read again: that comes late and mustn't move them.
-    pub(super) fn said_or_unread(
-        &self,
-        p: &SettingsPalette,
-        said: AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(unread) = self.render_unread_line(p, cx) else {
-            return said;
-        };
-        let said = div().w_full().min_w_0().child(said).into_any_element();
-        room_for(RoomSide::Start, Some(unread), vec![said]).into_any_element()
     }
 
     fn render_store_list(

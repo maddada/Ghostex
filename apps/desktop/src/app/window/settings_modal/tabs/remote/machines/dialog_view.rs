@@ -613,8 +613,8 @@ pub(in super::super) fn machine_dialog(
     let header_icon = machine_id
         .as_deref()
         .map_or(ComputerGlyph::PLAIN, |id| tab.computer_glyph(id, cx));
-    let subtitle: String = if is_new {
-        words::NEW_INTRO.to_string()
+    let status = if is_new {
+        None
     } else {
         let way = if easy_connect {
             "Easy Connect".to_string()
@@ -623,11 +623,11 @@ pub(in super::super) fn machine_dialog(
         } else {
             format!("{}@{}", draft.ssh_user.trim(), draft.ssh_host.trim())
         };
-        if connected {
+        Some(if connected {
             ghostex_i18n::tr_args("Connected · {way}", &[("way", &way)])
         } else {
             way
-        }
+        })
     };
     let viewport = window.viewport_size();
     let sheet = settings_dialog_surface(&t.p, v_flex())
@@ -650,7 +650,7 @@ pub(in super::super) fn machine_dialog(
                 tab.close_machine_dialog(cx);
             }
         }))
-        .child(dialog_header(t, header_icon, title, subtitle, connected))
+        .child(dialog_header(t, header_icon, title, status, connected))
         .child(
             div()
                 .id("remote-machine-dialog-body")

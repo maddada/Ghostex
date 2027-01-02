@@ -101,6 +101,7 @@ impl ThemeTab {
                 "theme-more-size",
                 "More size options",
                 "Scale the sidebar, chat, Files and terminal text apart",
+                None,
                 shown,
                 move |page, _window, cx| page.set_more_open(MoreGroup::Size, !open, cx),
                 cx,

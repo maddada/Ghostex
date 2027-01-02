@@ -5,8 +5,8 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::{
-    ButtonVariant, FieldStates, InfoIcon, SettingsDialogSpec, SettingsPage, settings_button,
-    settings_dialog, settings_icon, settings_icon_button, switch_control,
+    ButtonVariant, FieldStates, ITEM_GROUP, InfoIcon, SettingsDialogSpec, SettingsPage, explained,
+    settings_button, settings_dialog, settings_icon, settings_icon_button, switch_control,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, page_separator, settings_page};
@@ -460,16 +460,20 @@ impl AboutTab {
             .into_any_element();
 
         let focus = self.telemetry_preview_focus.clone();
+        let spec = SettingsDialogSpec::new(
+            "settings-about-telemetry-preview-dialog",
+            "What Ghostex sends",
+        )
+        .width(548.0)
+        .spacing(18.0, 12.0)
+        .header_trailing(close_btn);
+        let spec = match mode {
+            Some("off" | "weekly_count_only") => spec.description(tr_text(description_text)),
+            _ => spec.about(description_text),
+        };
         Some(settings_dialog(
             p,
-            SettingsDialogSpec::new(
-                "settings-about-telemetry-preview-dialog",
-                "What Ghostex sends",
-            )
-            .width(548.0)
-            .spacing(18.0, 12.0)
-            .header_trailing(close_btn)
-            .description(description_text.into_any_element()),
+            spec,
             body,
             Some(footer),
             Some(&focus),
@@ -649,7 +653,8 @@ impl Render for AboutTab {
                     h_flex()
                         .id(SharedString::from(format!("settings-about-link-{index}")))
                         .w_full()
-                        .min_h(px(64.0))
+                        .group(ITEM_GROUP)
+                        .min_h(px(52.0))
                         .px(px(16.0))
                         .py(px(12.0))
                         .gap(px(16.0))
@@ -669,23 +674,12 @@ impl Render for AboutTab {
                             );
                         })
                         .child(
-                            v_flex()
+                            div()
                                 .min_w_0()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_size(px(14.0))
-                                        .line_height(px(20.0))
-                                        .text_color(hsla(p.foreground))
-                                        .child(*label),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .line_height(px(18.2))
-                                        .text_color(hsla(p.muted))
-                                        .child(*description),
-                                ),
+                                .text_size(px(14.0))
+                                .line_height(px(20.0))
+                                .text_color(hsla(p.foreground))
+                                .child(explained(&p, format!("about-link-{index}"), *label, *description)),
                         )
                         .child(settings_icon(
                             "modals/settings/external-link.svg",
@@ -704,12 +698,21 @@ impl Render for AboutTab {
                         .child(
                             v_flex()
                                 .child(
-                                    div()
+                                    h_flex()
+                                        .gap(px(4.0))
                                         .text_size(px(18.0))
                                         .line_height(px(21.6))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(hsla(p.foreground))
-                                        .child(ghostex_i18n::tr("Ghostex")),
+                                        .child(ghostex_i18n::tr("Ghostex"))
+                                        .child(
+                                            InfoIcon::new(
+                                                &p,
+                                                "about-ghostex",
+                                                "A workspace for building with coding agents.",
+                                            )
+                                            .label("Ghostex"),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -725,19 +728,9 @@ impl Render for AboutTab {
                         ),
                 )
                 .child(
-                    div()
-                        .mt(px(20.0))
-                        .mb(px(24.0))
-                        .text_size(px(14.0))
-                        .line_height(px(21.0))
-                        .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr(
-                            "A workspace for building with coding agents.",
-                        )),
-                )
-                .child(
                     v_flex()
                         .w_full()
+                        .mt(px(24.0))
                         .rounded(px(MODAL_RADIUS_SECTION))
                         .border_1()
                         .border_color(hsla(p.hairline))
@@ -818,6 +811,7 @@ impl Render for AboutTab {
                 .child(ghostex_i18n::tr("ANALYTICS.md"));
             let privacy_row = h_flex()
                 .id("settings-about-analytics-row")
+                .group(ITEM_GROUP)
                 .w_full()
                 .px(px(16.0))
                 .py(px(14.0))
@@ -838,14 +832,12 @@ impl Render for AboutTab {
                                 .line_height(px(20.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(ANALYTICS_TOGGLE_TITLE),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_SMALL))
-                                .line_height(px(18.5))
-                                .text_color(hsla(p.muted))
-                                .child(ANALYTICS_TOGGLE_SUBTITLE),
+                                .child(explained(
+                                    &p,
+                                    "about-analytics",
+                                    ANALYTICS_TOGGLE_TITLE,
+                                    ANALYTICS_TOGGLE_SUBTITLE,
+                                )),
                         )
                         .child(
                             h_flex()

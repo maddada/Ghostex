@@ -570,7 +570,7 @@ impl RemoteTab {
                 t,
                 glyph,
                 name,
-                "This computer".to_owned(),
+                Some("This computer".to_owned()),
                 false,
             ))
             .child(

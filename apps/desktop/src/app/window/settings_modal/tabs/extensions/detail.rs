@@ -5,12 +5,12 @@
 //! details, permissions and Install. The install consent (install-consent.tsx (deleted 2026-10-01)) sits over either.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
-use super::super::super::fields::RowControl;
 use super::super::super::fields::{
     FieldStates, Off, SizedButtonSize, SizedButtonVariant, settings_icon, settings_select,
     settings_sized_button, settings_square_button, settings_text_input_with_disabled,
     small_switch_control, stock_segmented, switch_control,
 };
+use super::super::super::fields::{ITEM_GROUP, InfoIcon, RowControl, explained};
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
 use super::browser::{ScreenshotSlot, screenshot_urls};
@@ -79,10 +79,8 @@ impl ExtensionsTab {
             on_back,
             cx,
         );
-        let description = div()
-            .child(crate::app::window::native_modal_kit::tr_text(description))
-            .into_any_element();
-        let description = self.said_or_unread(p, description, cx);
+        let info = (!description.is_empty() && description != title)
+            .then(|| InfoIcon::new(p, "extension-detail-about", description).label(title.clone()));
         h_flex()
             .w_full()
             .items_start()
@@ -106,6 +104,7 @@ impl ExtensionsTab {
                                     .text_color(hsla(p.foreground))
                                     .child(title),
                             )
+                            .children(info)
                             .children(source_url.map(|url| {
                                 super::cards::github_source_button(
                                     p,
@@ -115,15 +114,7 @@ impl ExtensionsTab {
                                 )
                             })),
                     )
-                    .child(
-                        div()
-                            .mt(px(4.0))
-                            .max_w(px(768.0))
-                            .text_size(px(13.0))
-                            .line_height(px(21.13))
-                            .text_color(hsla(p.muted))
-                            .child(description),
-                    ),
+                    .children(self.render_unread_line(p, cx)),
             )
             .into_any_element()
     }
@@ -195,7 +186,7 @@ impl ExtensionsTab {
             .into_any_element()
     }
 
-    /// A row with a title, a caption under it and a control on the right.
+    /// A row with help beside its title and a control on the right.
     fn detail_control_row(
         p: &SettingsPalette,
         leading: Option<AnyElement>,
@@ -206,6 +197,7 @@ impl ExtensionsTab {
         let control = control.into();
         h_flex()
             .id(SharedString::from(format!("detail-control-{title}")))
+            .group(ITEM_GROUP)
             .w_full()
             .min_h(px(56.0))
             .px(px(16.0))
@@ -224,31 +216,21 @@ impl ExtensionsTab {
                     .flex_1()
                     .flex_basis(px(150.0))
                     .min_w_0()
-                    .items_start()
+                    .items_center()
                     .gap(px(10.0))
                     .children(leading)
                     .child(
-                        v_flex()
+                        div()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .line_height(px(20.0))
-                                    .text_color(hsla(p.foreground_alpha(0.9)))
-                                    .child(crate::app::window::native_modal_kit::tr_text(
-                                        title.to_string(),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(2.0))
-                                    .text_size(px(13.0))
-                                    .line_height(px(18.57))
-                                    .text_color(hsla(p.muted))
-                                    .child(crate::app::window::native_modal_kit::tr_text(
-                                        caption.to_string(),
-                                    )),
-                            ),
+                            .text_size(px(14.0))
+                            .line_height(px(20.0))
+                            .text_color(hsla(p.foreground_alpha(0.9)))
+                            .child(explained(
+                                p,
+                                format!("detail-control-{title}"),
+                                tr_text(title.to_string()),
+                                caption.to_string(),
+                            )),
                     ),
             )
             .child(div().flex_shrink_0().child(control.element))
@@ -859,21 +841,26 @@ impl ExtensionsTab {
                 .line_height(px(18.57))
                 .text_color(hsla(if invalid { p.destructive } else { p.muted }))
                 .child(definition.title.clone())
-                .when(definition.required, |this| this.child("*"));
+                .when(definition.required, |this| this.child("*"))
+                .when(
+                    !definition.description.is_empty()
+                        && definition.description != definition.title,
+                    |this| {
+                        this.child(
+                            InfoIcon::new(
+                                p,
+                                SharedString::from(format!("preference-{}-about", definition.name)),
+                                definition.description.clone(),
+                            )
+                            .label(definition.title.clone()),
+                        )
+                    },
+                );
             fields.push(
                 v_flex()
                     .w_full()
                     .gap(px(8.0))
                     .child(label)
-                    .when(!definition.description.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .text_size(px(13.0))
-                                .line_height(px(18.85))
-                                .text_color(hsla(p.muted))
-                                .child(definition.description.clone()),
-                        )
-                    })
                     .child(div().w_full().flex().child(control))
                     .when(invalid, |this| {
                         this.child(

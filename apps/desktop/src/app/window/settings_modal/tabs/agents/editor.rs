@@ -7,8 +7,9 @@
 //! User (mockup Q5527 to Q5529): your own ACP agent is "Works like: Any ACP agent" in this form, its one extra is the Check button, and an ACP agent without a logo shows the robot. It runs in Chat View with the chat's own Mode menu, so the form hides Permission mode for it.
 //! SEE-ALSO: server/src/acp/command_check.rs (Check), server/src/acp/local_command.rs (launch).
 use super::super::super::fields::{
-    ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, RowSpec, SELECT_WIDTH, card_inset, setting_row,
-    settings_button, settings_select_described, settings_text_input, settings_textarea,
+    ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, InfoIcon, RowSpec, SELECT_WIDTH, card_inset,
+    setting_row, settings_button, settings_select_described, settings_text_input,
+    settings_textarea,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_machine_gxserver_rpc;
@@ -473,23 +474,26 @@ impl AgentsTab {
     ) -> AnyElement {
         let command = self.editor_command(cx).trim().to_string();
         let running = matches!(check, AcpCheck::Running(_));
-        let (description, ok): (String, Option<bool>) = match check {
-            AcpCheck::Done(ok, message, checked) if *checked == command => {
-                (message.clone(), Some(*ok))
-            }
-            AcpCheck::Running(_) => ("Starting it and asking what it can do...".to_string(), None),
-            _ => (
-                "Starts the command once and asks it what it can do, then ends it.".to_string(),
-                None,
-            ),
-        };
-        let mut text = div()
-            .text_size(px(12.5))
-            .child(crate::app::window::native_modal_kit::tr_text(description));
-        text = match ok {
-            Some(true) => text.text_color(p.foreground),
-            Some(false) => text.text_color(p.destructive),
-            None => text.text_color(p.muted),
+        let text = match check {
+            AcpCheck::Done(ok, message, checked) if *checked == command => div()
+                .text_size(px(12.5))
+                .text_color(if *ok { p.foreground } else { p.destructive })
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    message.clone(),
+                ))
+                .into_any_element(),
+            AcpCheck::Running(_) => div()
+                .text_size(px(12.5))
+                .text_color(p.muted)
+                .child(ghostex_i18n::tr("Starting it and asking what it can do..."))
+                .into_any_element(),
+            _ => InfoIcon::new(
+                p,
+                "agent-editor-acp-check-about",
+                "Starts the command once and asks it what it can do, then ends it.",
+            )
+            .label(ghostex_i18n::tr("Check"))
+            .into_any_element(),
         };
         card_inset(
             h_flex()

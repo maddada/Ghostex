@@ -5,8 +5,8 @@
 //! (`.settings-list-card > :not(.settings-list-row)`).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ICON_TILE_GAP, ICON_TILE_SIZE, SliderBinding, SliderSaver, icon_tile, settings_icon,
-    step_slider, tooltip_text,
+    ICON_TILE_GAP, ICON_TILE_SIZE, ITEM_GROUP, SliderBinding, SliderSaver, explained, icon_tile,
+    settings_icon, step_slider, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ThemeTab;
@@ -45,14 +45,15 @@ pub(super) fn card_inset_x(p: &SettingsPalette) -> f32 {
     if p.narrow { 14.0 } else { CARD_INSET_X }
 }
 
-/// One group's More row: an icon tile, the label over a muted summary of what is inside, and a
+/// One group's More row: an icon tile, the label with an explanation and optional count, and a
 /// chevron at the end.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn more_options_button(
     p: &SettingsPalette,
     id: &'static str,
     label: &'static str,
-    summary: impl Into<SharedString>,
+    about: &'static str,
+    status: Option<SharedString>,
     open: bool,
     on_toggle: impl Fn(&mut ThemeTab, &mut Window, &mut Context<ThemeTab>) + 'static,
     cx: &mut Context<ThemeTab>,
@@ -60,6 +61,7 @@ pub(super) fn more_options_button(
     let hover = p.foreground_alpha(0.04);
     h_flex()
         .id(id)
+        .group(ITEM_GROUP)
         .w_full()
         .px(px(card_inset_x(p)))
         .py(px(10.0))
@@ -70,28 +72,20 @@ pub(super) fn more_options_button(
         .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| on_toggle(page, window, cx)))
         .when(!p.narrow, |this| this.child(icon_tile(p, ICON_MORE)))
         .child(
-            v_flex()
+            h_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.0))
-                .child(
+                .gap(px(8.0))
+                .text_size(px(14.0))
+                .line_height(px(18.9))
+                .text_color(hsla(p.foreground))
+                .child(explained(p, id, label, about))
+                .children(status.map(|text| {
                     div()
-                        .text_size(px(14.0))
-                        .line_height(px(18.9))
-                        .text_color(hsla(p.foreground))
-                        .child(ghostex_i18n::tr(label)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
                         .text_size(px(13.0))
-                        .line_height(px(18.57))
                         .text_color(hsla(p.muted))
-                        .child(tr_text(summary)),
-                ),
+                        .child(tr_text(text))
+                })),
         )
         .child(
             settings_icon(
