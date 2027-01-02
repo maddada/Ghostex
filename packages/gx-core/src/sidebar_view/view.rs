@@ -26,8 +26,6 @@ pub struct SidebarView {
     pub scroll_scope: String,
     /// The selected machine's counts.
     pub machine: MachineSummary,
-    /// Every machine tab, this computer first, with the counts its badge draws.
-    pub machines: Vec<MachineTabView>,
     pub spaces_enabled: bool,
     pub spaces: Vec<SpaceView>,
     /// The list is a Space's whose tile shows its first project's icon, so its project headers
@@ -132,7 +130,7 @@ pub struct MachineNotice {
 
 impl SidebarView {
     /// Every copy of the merged project `group_id` is one copy of, in the entry's order (this
-    /// computer's first); `None` for a project with one copy, and in Separate by machine.
+    /// computer's first); `None` for a project with one copy.
     ///
     /// CDXC:RemoteMachines 2026-11-09 WHY:
     /// A merged entry's New Coordinator went to the copy a session last started in with no way to choose or see it. The New Coordinator dialog lists these copies so the user picks the computer (or the clone) it runs on. They are recorded by the merge itself, before hiding, Spaces and filters, so a project the list does not draw (opened from the New thread picker) still has them; worktrees and bots are never copies.
@@ -251,24 +249,6 @@ pub(crate) fn tile_status(
     }
 }
 
-/// One machine tab: what the host said about it, plus the counts its badge draws.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MachineTabView {
-    pub id: String,
-    pub label: String,
-    /// The host's connection state word; always `connected` for this computer.
-    pub state: String,
-    pub message: Option<String>,
-    pub working_count: usize,
-    pub attention_count: usize,
-    pub background_work_count: usize,
-    pub question_count: usize,
-    /// Rows waiting for approval (the red dot); counted here only, not as questions or attention.
-    pub approval_count: usize,
-    /// Rows with the red failed dot, not waiting for approval ([`TileStatus::Failed`]).
-    pub failed_count: usize,
-}
-
 /// The machine a drawn group belongs to; absent for this computer's groups.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RemoteMachineView {
@@ -365,7 +345,7 @@ pub struct GroupCore {
     pub is_stale: bool,
     /// The machines that have this project, for a project the one-list sidebar merged from more
     /// than one machine or took from another machine (`merged.rs`); empty for a project only this
-    /// computer has, and in Separate by machine.
+    /// computer has.
     pub machine_names: Vec<MachineChip>,
     /// Where New Terminal, Create Agent and the header's ⋯ actions run when that is not this
     /// group's own project: the project on the machine a session of this repository last
@@ -668,7 +648,7 @@ impl SessionView {
     /// CDXC:Coordinators 2026-12-28 DECISION:
     /// User, on issue #3128 (a coordinator had handed out the work and waited, so its row showed the working dot and its Space showed none): one working dot per coordinator on Spaces, computer tabs and folded projects. A coordinator counts as working while any thread under it works, once however many do; its workers still count nothing themselves. What needs the user keeps coming first: red and pink win over it.
     /// User, on the page that showed it with blue first too (2026-12-30): "when coordinator finishes it's own turn and it has workers working then no need for blue dot on it's space or session blue on coordinator only when it's turn finished AND all it's workers become not working after finishing their work", "ALWAYS no blue on coordinator except as i said above". So its finished turn waits (`SessionRow::hold_finished_turn`) and shows once no worker under it works.
-    /// SEE-ALSO: machines.rs `machine_tab_summary` (the same count for the computers whose list is not built), apps/mobile/app/src/contract/grouping.ts (the phone's twin).
+    /// SEE-ALSO: apps/mobile/app/src/contract/grouping.ts (the phone's twin).
     pub fn counted_tile_status(&self) -> Option<TileStatus> {
         with_crew(self.row.counted_tile_status(), self.crew_working)
     }

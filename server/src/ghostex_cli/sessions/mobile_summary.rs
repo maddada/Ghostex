@@ -332,7 +332,7 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("worktreeSessionsInProject".to_string(), json!(false));
     }
-    // CDXC:RemoteMachines 2026-11-09 SEE-ALSO: packages/gx-core/src/sidebar_view/merged.rs; the phone's Project list merges one computer's copies of a repository as the computer's list does (apps/mobile/app/src/contract/grouping.ts). The list merges only while Separate by machine is off, so both are sent: Merge copies of the same repository only when off (the default is on), Separate by machine only when on (the default is off).
+    // CDXC:RemoteMachines 2026-11-09 SEE-ALSO: packages/gx-core/src/sidebar_view/merged.rs; the phone's Project list merges one computer's copies of a repository as the computer's list does (apps/mobile/app/src/contract/grouping.ts). Sent only when off (the default is on).
     if settings
         .get("sidebarMergeRepositoryCopies")
         .and_then(Value::as_bool)
@@ -347,13 +347,6 @@ pub(crate) fn mobile_session_list_with_preview(
         == Some(true)
     {
         map.insert("sidebarHideDisconnectedMachines".to_string(), json!(true));
-    }
-    if settings
-        .get("sidebarSeparateByMachine")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        map.insert("sidebarSeparateByMachine".to_string(), json!(true));
     }
     if let Some(projects) = &projects {
         map.insert(

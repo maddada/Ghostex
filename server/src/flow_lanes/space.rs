@@ -197,10 +197,7 @@ fn copies_listed(paths: &GxserverPaths) -> FlowCopies {
         let value = settings.as_ref().and_then(|settings| settings.get(key));
         value.and_then(Value::as_bool).unwrap_or(default)
     };
-    FlowCopies::of(
-        is_on("sidebarSeparateByMachine", false),
-        is_on("sidebarMergeRepositoryCopies", true),
-    )
+    FlowCopies::of(is_on("sidebarMergeRepositoryCopies", true))
 }
 
 /// `strips` is where the chats are, from what is saved.
