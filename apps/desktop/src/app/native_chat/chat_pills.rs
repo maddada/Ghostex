@@ -152,8 +152,15 @@ pub(super) fn opens_row_menu(pill: &Value) -> bool {
         || pill["menu"].as_array().is_some_and(|rows| !rows.is_empty())
 }
 
-/// The dot of a switch pill that is on (Autopilot): green, apart from the status dots' tones.
-pub(super) const AUTOPILOT_ON_COLOR: u32 = 0x22c55e;
+/// CDXC:Autopilot 2027-01-02 DECISION:
+/// The active airplane dot uses the same foreground as the Inbox heading in every theme.
+pub(super) fn autopilot_dot(p: &ChatAppearance) -> gpui::Div {
+    div()
+        .size(px(7.0 * p.scale))
+        .rounded_full()
+        .flex_shrink_0()
+        .bg(p.foreground)
+}
 
 /// The Autopilot pill's menu-toggle key, and its menu's width (unscaled): a small row menu in the
 /// sidebar menu's style (`autopilot_menu`).
@@ -605,15 +612,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .text_color(tone),
             )
-            .when(switch == Some(true), |pill| {
-                pill.child(
-                    div()
-                        .size(px(7.0 * s))
-                        .rounded_full()
-                        .flex_shrink_0()
-                        .bg(rgb(AUTOPILOT_ON_COLOR)),
-                )
-            })
+            .when(switch == Some(true), |pill| pill.child(autopilot_dot(p)))
             .children(dots)
             .when(!count.is_empty(), |pill| {
                 pill.child(
