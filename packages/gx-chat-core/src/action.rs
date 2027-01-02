@@ -193,6 +193,8 @@ action_kinds! {
     ToggleDeliveryDetails => "toggleDeliveryDetails",
 
     // Attachments.
+    KeepPictures => "keepPictures",
+    PicturesUploaded => "picturesUploaded",
     AttachmentsStarted => "attachmentsStarted",
     AttachmentsFinished => "attachmentsFinished",
     AttachPaths => "attachPaths",
