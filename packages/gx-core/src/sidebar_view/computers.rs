@@ -2,7 +2,7 @@
 //! what it leaves out.
 //!
 //! CDXC:RemoteMachines 2027-01-01 DECISION:
-//! User: "please let's not show these icons for the machines on the project header in the sidebar … since some ppl hae tens of machines", "maybe we filter the whole sidebar from sort & filter instead of here inside each project", and of the three designs on the page (Q4149): "do A". A project's header names no computer. Sort & Filter › Computers hides computers in the whole sidebar, and Computers in a project's ⋯ menu hides them in that project only (`merged.rs` `hide_machines`); both open the same list, built like the Inbox's project filter (sidebar_menu/computers.rs). The hidden ones are what is kept, so a new computer shows. While some are hidden a line above the projects says how many show and carries the dot of a hidden chat that waits, so hiding never swallows a request. A new session starts on a computer that is shown. The Unified sidebar keeps its own filter, and Separate by machine has a tab per computer instead. It supersedes the icons of 2026-11-15 and 2026-11-18 on the header.
+//! User: "please let's not show these icons for the machines on the project header in the sidebar … since some ppl hae tens of machines", "maybe we filter the whole sidebar from sort & filter instead of here inside each project", and of the three designs on the page (Q4149): "do A". A project's header names no computer. Sort & Filter › Computers hides computers in the whole sidebar, and Computers in a project's ⋯ menu hides them in that project only (`merged.rs` `hide_machines`); both open the same list, built like the Inbox's project filter (sidebar_menu/computers.rs). The hidden ones are what is kept, so a new computer shows. While some are hidden a line above the projects says how many show and carries the dot of a hidden chat that waits, so hiding never swallows a request. A new session starts on a computer that is shown. The Unified sidebar keeps its own filter. It supersedes the icons of 2026-11-15 and 2026-11-18 on the header.
 //! SEE-ALSO: apps/mobile/app/src/machines/shownComputers.ts (the phone's twin).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,12 +26,9 @@ pub struct ListedComputer {
 }
 
 /// The computers the list can be narrowed to, this one first; empty where there is nothing to
-/// choose: one computer, a tab per computer, or the Unified sidebar.
+/// choose: one computer or the Unified sidebar.
 pub(super) fn listed_computers(inputs: &SidebarInputs) -> Vec<ListedComputer> {
-    if !inputs.host.merge_machines
-        || inputs.settings.separate_by_machine
-        || inputs.settings.unified_sidebar
-    {
+    if !inputs.host.merge_machines || inputs.settings.unified_sidebar {
         return Vec::new();
     }
     let hidden = &inputs.ui.collapse.hidden_machines;

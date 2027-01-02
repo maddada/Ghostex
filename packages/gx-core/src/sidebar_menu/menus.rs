@@ -401,13 +401,11 @@ impl<'a> SidebarMenus<'a> {
             .find(|space| space.selected)
             .map(|space| space.id.as_str())
             .hash(&mut hasher);
-        if !self.inputs.settings.separate_by_machine {
-            for tab in &self.inputs.host.machines {
-                tab.machine_id.hash(&mut hasher);
-                tab.label.hash(&mut hasher);
-                tab.this_computer.hash(&mut hasher);
-                tab.is_connected().hash(&mut hasher);
-            }
+        for tab in &self.inputs.host.machines {
+            tab.machine_id.hash(&mut hasher);
+            tab.label.hash(&mut hasher);
+            tab.this_computer.hash(&mut hasher);
+            tab.is_connected().hash(&mut hasher);
         }
         hasher.finish()
     }

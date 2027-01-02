@@ -103,7 +103,6 @@ fn view_of(
         ..ProjectMeta::default()
     };
     let host = SidebarHostInputs::default();
-    let summaries = BTreeMap::new();
     let any = || true;
     assemble(AssembleInput {
         placed: &Default::default(),
@@ -126,7 +125,6 @@ fn view_of(
         collections: CollectionsState::default(),
         local_machine_loaded: true,
         tag_filter_labels: labels.iter().map(|label| label.to_string()).collect(),
-        machine_summaries: &summaries,
         any_machine_draws_a_project: &any,
         now_ms: 1,
     })

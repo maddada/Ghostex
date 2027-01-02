@@ -788,7 +788,6 @@ impl GhostexGpuiApp {
             hud: std::sync::Arc::new(Value::Null),
             groups: Vec::new(),
             selected_machine_id: view.selected_machine_id.clone(),
-            machines: Vec::new(),
             spaces: Vec::new(),
             spaces_enabled: false,
             hide_project_icons: false,

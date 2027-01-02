@@ -33,12 +33,10 @@ const DOT_OPACITY: f32 = 0.55;
 /// User, of the line under this computer's icon (Q4248, D): "make it a faint dot instead, like the
 /// dock on macOS has". A 3px round dot centred 2px under the icon of the computer you're on, in the
 /// row's muted text colour at 55%, wherever a computer's icon shows on the desktop and in the web
-/// build: the sidebar's computer tiles and the folded computers button, session rows and Unified
-/// cards, the lists of computers, the chat's where pill and its card, Session details
-/// and Settings > Devices's row for this computer. With one computer nothing is marked, and the
-/// phone marks nothing (it is not one of the computers, so none is the one you're on). A tile's
-/// status dot sits in its top-right corner (status.rs `tile_status_dot`), clear of this mark, so
-/// the icon no longer lifts over it (until 2026-11-21 it did). This supersedes the corner pip (Q4241)
+/// build: session rows and Unified cards, lists of computers, the chat's where pill and its card,
+/// Session details and this computer's row in Settings > Devices. With one computer nothing is
+/// marked. The phone marks nothing (it is not one of the computers, so none is the one you're on).
+/// This supersedes the corner pip (Q4241)
 /// and the line (Q4248) of the same day.
 ///
 /// CDXC:RemoteMachines 2026-11-20 DECISION:

@@ -674,6 +674,20 @@ pub(crate) fn setting_row<V: SettingsPage>(
     control: impl Into<RowControl>,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    setting_row_with_aside(p, id, spec, on_reset, None, control, cx)
+}
+
+/// [`setting_row`] for a wide row that also has a control at the right end of its label line (the
+/// button that adds to the list below).
+pub(crate) fn setting_row_with_aside<V: SettingsPage>(
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    spec: RowSpec,
+    on_reset: Option<PageAction<V>>,
+    aside: Option<AnyElement>,
+    control: impl Into<RowControl>,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let on_reset = on_reset
         .filter(|_| spec.modified)
         .map(|on_reset| bind_press_rc(cx, on_reset));
@@ -689,6 +703,7 @@ pub(crate) fn setting_row<V: SettingsPage>(
         id,
         spec,
         on_reset,
+        aside,
         control.element,
         control.toggle,
         from_primary,
@@ -702,7 +717,7 @@ pub(crate) fn editor_row(
     spec: RowSpec,
     control: AnyElement,
 ) -> AnyElement {
-    setting_row_bound(p, id.into(), spec, None, control, None, None)
+    setting_row_bound(p, id.into(), spec, None, None, control, None, None)
 }
 
 /// For a private editor switch row that toggles from a click anywhere on the row.
@@ -717,6 +732,7 @@ pub(crate) fn editor_switch_row(
         p,
         id.into(),
         spec,
+        None,
         None,
         control.element,
         control.toggle,
@@ -760,11 +776,13 @@ pub(crate) fn control_lane_width(p: &SettingsPalette) -> f32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn setting_row_bound(
     p: &SettingsPalette,
     id: SharedString,
     mut spec: RowSpec,
     on_reset: Option<BoundPress>,
+    aside: Option<AnyElement>,
     control: AnyElement,
     toggle: Option<super::super::super::native_modal_kit::RowToggle>,
     from_primary: Option<super::primary_line::FollowedMarker>,
@@ -792,6 +810,15 @@ fn setting_row_bound(
     } else {
         control
     };
+    let aside = aside.map(|aside| {
+        if spec.coming.is_some() {
+            skeleton(p, aside).into_any_element()
+        } else if read_only {
+            div().opacity(0.4).child(aside).into_any_element()
+        } else {
+            aside
+        }
+    });
     let group: SharedString = format!("settings-row-{id}").into();
     let tooltip = spec.tooltip_text();
     let words = spec.label_in(ghostex_i18n::language());
@@ -997,6 +1024,16 @@ fn setting_row_bound(
             row.hover(move |this| this.bg(hsla(wash)))
         });
     if spec.wide {
+        let text = match aside {
+            Some(aside) => h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(CONTROL_GAP))
+                .child(text)
+                .child(held(div().flex_shrink_0().child(aside)))
+                .into_any_element(),
+            None => text,
+        };
         row.flex_col()
             .items_stretch()
             .gap(px(10.0))

@@ -34,7 +34,7 @@ use ghostex_gx_core::{
 use serde_json::{Map, Value, json};
 
 use crate::app::native_sidebar::model::{
-    NativeSidebarCollection, NativeSidebarGroup, NativeSidebarMachine, NativeSidebarOrderItem,
+    NativeSidebarCollection, NativeSidebarGroup, NativeSidebarOrderItem,
     NativeSidebarRenameRequest, NativeSidebarRevealRequest, NativeSidebarSection,
     NativeSidebarSession, NativeSidebarSnapshot,
 };
@@ -501,26 +501,6 @@ pub(super) fn snapshot_from_view(
         hud: std::sync::Arc::clone(input.hud),
         groups,
         selected_machine_id: view.selected_machine_id.clone(),
-        machines: view
-            .machines
-            .iter()
-            .map(|machine| NativeSidebarMachine {
-                working_count: machine.working_count,
-                attention_count: machine.attention_count,
-                background_work_count: machine.background_work_count,
-                question_count: machine.question_count,
-                approval_count: machine.approval_count,
-                failed_count: machine.failed_count,
-                id: machine.id.clone(),
-                label: machine.label.clone(),
-                state: machine.state.clone(),
-                // The sanitized failure summary the header shows under a machine that could not
-                // connect: this app's own, from the connect transition that produced it
-                // (os_integration/toast_and_status_dispatch.rs), carried into the tabs by
-                // `remote_machine_tabs`.
-                message: machine.message.clone(),
-            })
-            .collect(),
         spaces: view
             .spaces
             .iter()

@@ -56,8 +56,6 @@ pub(crate) const SIDEBAR_INBOX_ROW_GAP: f32 = 6.0;
 /// The room above the Spaces row, in the Project sidebar and the Unified header alike.
 pub(crate) const SIDEBAR_SPACES_ROW_GAP: f32 = 14.0;
 pub(crate) const SIDEBAR_TOP_LIST_GAP: f32 = 14.0;
-/// How narrow a computer tile or a Space tile may get while the two share the row, before the zoom.
-pub(crate) const SHARED_ROW_TILE_MIN: f32 = 24.0;
 /// A Space's name beside its icon, before the zoom, and how strong it is where the user is not in
 /// it: text needs more than the icon's `QUIET_TAB` to stay readable.
 const SPACE_NAME_SIZE: f32 = 12.5;
@@ -72,12 +70,12 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
-        // The New session row sits right under the top row (new_session_row.rs); the computers and
-        // the Spaces share the row that follows, `SIDEBAR_SPACES_ROW_GAP` below it, and the list
+        // The New session row sits right under the top row (new_session_row.rs); the
+        // Spaces have the row that follows, `SIDEBAR_SPACES_ROW_GAP` below it, and the list
         // starts `SIDEBAR_TOP_LIST_GAP` below the last.
         // Spaces sort projects, so the GBots space, which lists no projects, has no Spaces row.
         let switch_row = (!snapshot.gbots_mode)
-            .then(|| self.render_native_sidebar_space_row(snapshot, appearance, true, cx))
+            .then(|| self.render_native_sidebar_space_row(snapshot, appearance, cx))
             .flatten();
         let gap = |height: f32| div().h(px(height * scale)).flex_shrink_0();
         v_flex()
@@ -162,14 +160,12 @@ impl GhostexGpuiApp {
         false
     }
 
-    /// The row of the computers (with more than this one, `with_machines`) and the selected
-    /// machine's Spaces, or `None` when it has neither. The Unified header draws it too, without the
-    /// computers, which its filter lists (machines.rs).
+    /// The row of the workspace tile and the Spaces, or `None` when it has neither. The Unified
+    /// header draws it too.
     pub(crate) fn render_native_sidebar_space_row(
         &self,
         snapshot: &NativeSidebarSnapshot,
         appearance: &SidebarAppearance,
-        with_machines: bool,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let scale = appearance.scale;
@@ -180,12 +176,7 @@ impl GhostexGpuiApp {
             (self.sidebar_width - insets.left - insets.right) / scale - TABS_START - tabs_end;
         let row_left = insets.left + TABS_START * scale;
         let row_right = insets.right + tabs_end * scale;
-        let machines = if with_machines && snapshot.machines.len() > 1 {
-            snapshot.machines.len()
-        } else {
-            0
-        };
-        // The workspace tile leads the Spaces, after the computers (workspace_tile.rs).
+        // The workspace tile leads the Spaces (workspace_tile.rs).
         let workspace_tile = self.render_native_sidebar_workspace_tile(appearance, cx);
         let has_workspace_tile = workspace_tile.is_some();
         let workspace_room = if has_workspace_tile {
@@ -194,20 +185,12 @@ impl GhostexGpuiApp {
             0.0
         };
         if !snapshot.spaces_enabled {
-            if machines == 0 && !has_workspace_tile {
+            if !has_workspace_tile {
                 return None;
             }
-            // The computers and the workspace tile alone: the computers fold only when even their
-            // tiles do not fit.
-            let folded = machines as f32 * 32.0 - 4.0 > row_room - workspace_room;
-            let computers = if machines > 0 {
-                self.render_native_machine_icons(snapshot, appearance, folded, cx)
-            } else {
-                Vec::new()
-            };
             return Some(
                 h_flex()
-                    .id("native-sidebar-machine-row")
+                    .id("native-sidebar-workspace-row")
                     .relative()
                     .w_full()
                     .h(px(TAB_HEIGHT * scale))
@@ -215,16 +198,6 @@ impl GhostexGpuiApp {
                     .pr(px(row_right))
                     .gap(px(TAB_GAP * scale))
                     .child(row_line(insets.left, insets.right, appearance))
-                    .children(computers)
-                    .when(machines > 0 && has_workspace_tile, |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .w(px(1.0))
-                                .h(px(16.0 * scale))
-                                .bg(appearance.foreground.opacity(0.12)),
-                        )
-                    })
                     .children(workspace_tile)
                     .into_any_element(),
             );
@@ -249,28 +222,9 @@ impl GhostexGpuiApp {
         .into_iter()
         .filter_map(|id| snapshot.spaces.iter().find(|space| space.id == id))
         .collect();
-        // The computers come first (machines.rs). Sharing the row, the computer tiles and the Space
-        // tiles may narrow from 28 to `SHARED_ROW_TILE_MIN`; the computers fold into one button
-        // only when every Space and Other still cannot fit beside them at that, and after that the
-        // Spaces fold into More as before. Create space, shown while there is no Space, counts as
-        // about 110.
-        //
-        // CDXC:RemoteMachines 2026-11-11 WHY:
-        // At the user's 220pt sidebar two computers and five Spaces need 225pt at 28 each but the row has 204, so the 28 minimum folded the computers into one button there, which read as folding with room to spare. At 24 the row holds them all from about 213pt wide; a 16pt icon still has 4pt either side.
-        let tile_min = if machines > 0 {
-            SHARED_ROW_TILE_MIN
-        } else {
-            28.0
-        };
+        let tile_min = 28.0;
         let pitch_min = tile_min + 4.0;
         let first_room = first.len() as f32 * pitch_min;
-        let computers_room = |shown: usize| {
-            if machines == 0 {
-                0.0
-            } else {
-                super::machines::machine_icons_room(shown) - shown as f32 * (28.0 - tile_min)
-            }
-        };
         // Another workspace's Spaces this window shows too sit among its own in one stored order,
         // with no line between them (CDXC:Workspaces 2026-11-26 in gx-protocol side_state.rs); with
         // none of the window's own, Create space keeps only its plus in front of them. With nothing
@@ -287,20 +241,7 @@ impl GhostexGpuiApp {
         } else {
             0.0
         };
-        let spaces_need = if user_spaces.is_empty() {
-            110.0 + 4.0 + tile_min
-        } else {
-            (user_spaces.len() + 1) as f32 * pitch_min - 4.0 + plus_room
-        } + first_room;
-        let folded =
-            machines > 0 && row_room - computers_room(machines) - workspace_room < spaces_need;
-        // Folded into one button they keep its full width (machines.rs); only the tiles narrow.
-        let leading = workspace_room
-            + if folded {
-                super::machines::machine_icons_room(1)
-            } else {
-                computers_room(machines)
-            };
+        let leading = workspace_room;
         let capacity = ((row_room + 4.0 - leading - plus_room - first_room) / pitch_min)
             .floor()
             .max(2.0) as usize;
@@ -367,21 +308,14 @@ impl GhostexGpuiApp {
             light,
         );
         let more_owner = super::menus::MenuOwner::default();
-        // Where the tabs stand, which a dropped Space reads to find its place. The computers give
-        // way only as far as the tabs need it.
+        // Where the tabs stand, which a dropped Space reads to find its place.
         let tabs = tiles.stretched() + usize::from(tiles.plus);
         let tabs_min = tabs as f32 * (tile_min + TAB_GAP) - TAB_GAP;
-        let computers_full = if folded || machines == 0 {
-            leading
-        } else {
-            workspace_room + super::machines::machine_icons_room(machines)
-        };
-        let leading = computers_full.min(row_room - tabs_min).max(leading);
         let (tab, pitch) = tab_places(tabs, row_room - leading);
         let end_plus = end_plus && tiles.plus;
         let front_plus = tiles.plus && !end_plus;
         // Names beside the icons, in the room Home, the star, Other and the plus leave.
-        let names = if started_here && machines == 0 && !tiles.more {
+        let names = if started_here && !tiles.more {
             let icons = first.len() + usize::from(tiles.other) + usize::from(tiles.plus);
             let widths: Vec<f32> = visible
                 .iter()
@@ -415,11 +349,6 @@ impl GhostexGpuiApp {
             leading: TABS_START + leading + front * if named { TAB_WIDTH + TAB_GAP } else { pitch },
             names,
         };
-        let computers = if machines > 0 {
-            self.render_native_machine_icons(snapshot, appearance, folded, cx)
-        } else {
-            Vec::new()
-        };
         // CDXC:Spaces 2026-10-11 DECISION: User: Create a space fits its content, and the Spaces row has no background behind it (a left-aligned row in a rounded track was tried and removed the same day). The workspace tile left the row for the sidebar's bottom bar (workspace_tile.rs); it came back as the row's first tile on 2026-11-20 (Q4296 F).
         // CDXC:Spaces 2026-11-11 DECISION: User (sidebar top page, Q2424 C): the Spaces spread over their whole row, so both ends line up with the rows above. Since 2026-12-28 the icons line up, not the tiles' edges (space_tabs.rs). This supersedes the centred row of 2026-09-21 and 2026-10-11.
         let radius = super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS;
@@ -434,16 +363,6 @@ impl GhostexGpuiApp {
                 .pr(px(row_right))
                 .gap(px(TAB_GAP * scale))
                 .child(row_line(insets.left, insets.right, appearance))
-                .children(computers)
-                .when(machines > 0, |row| {
-                    row.child(
-                        div()
-                            .flex_shrink_0()
-                            .w(px(1.0))
-                            .h(px(16.0 * scale))
-                            .bg(appearance.foreground.opacity(0.12)),
-                    )
-                })
                 .children(workspace_tile)
                 .when(has_workspace_tile, |row| {
                     row.child(

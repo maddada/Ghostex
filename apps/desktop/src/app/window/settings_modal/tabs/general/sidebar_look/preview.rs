@@ -270,12 +270,6 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
             spaces_bar(ink, state),
         ))
         .child(block_part(
-            state.look(Part::ComputerTabs),
-            32.0,
-            ink,
-            computer_tabs(ink),
-        ))
-        .child(block_part(
             state.look(Part::NewSessionButton),
             40.0,
             ink,
@@ -330,28 +324,6 @@ fn spaces_bar(ink: &Ink, state: &PreviewState) -> gpui::Div {
                 .child(tile("titlebar/home.svg", false))
                 .child(tile("titlebar/rocket.svg", false)),
         )
-}
-
-/// One tab per computer, this computer's selected.
-fn computer_tabs(ink: &Ink) -> gpui::Div {
-    let tab = |path: &'static str, name: &'static str, selected: bool| {
-        h_flex()
-            .h(z(24.0))
-            .px(z(8.0))
-            .gap(z(5.0))
-            .items_center()
-            .rounded(z(6.0))
-            .when(selected, |this| this.bg(hsla(ink.selected)))
-            .child(icon(path, 12.0, if selected { ink.fg } else { ink.muted }))
-            .child(label(name, 12.5, if selected { ink.fg } else { ink.muted }))
-    };
-    h_flex()
-        .h_full()
-        .px(z(2.0))
-        .gap(z(4.0))
-        .items_center()
-        .child(tab(APPLE, "Studio", true))
-        .child(tab(WINDOWS, "Office PC", false))
 }
 
 /// The made-up sessions, in the order they were last dragged into (Manual).
@@ -509,11 +481,8 @@ fn inverse(look: Look) -> Look {
 /// at once when the arrangement changes; the headers and sections it brings in grow in.
 fn session_list(ink: &Ink, state: &PreviewState) -> Vec<AnyElement> {
     let layout = &state.layout;
-    // A tab each shows this computer only; the Unified sidebar leaves a computer that isn't
-    // connected out.
-    let shown = |session: &Session| {
-        !(layout.separate && session.computer.is_some()) && !(layout.unified && session.offline)
-    };
+    // The Unified sidebar leaves a computer that isn't connected out.
+    let shown = |session: &Session| !(layout.unified && session.offline);
     let mut items: Vec<AnyElement> = Vec::new();
     let rows = |items: &mut Vec<AnyElement>, list: &[usize], indent: f32| {
         for index in list {

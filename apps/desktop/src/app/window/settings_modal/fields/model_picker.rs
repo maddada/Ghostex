@@ -15,7 +15,7 @@ use super::super::palette::SettingsPalette;
 use super::super::saves::{Call, Notice, send};
 use super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::icon;
-use super::row::{CONTROL_HEIGHT, settings_icon};
+use super::row::{CONTROL_HEIGHT, settings_icon, with_tooltip};
 use super::steady::waiting_bar;
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::window::native_modal_kit::{
@@ -86,6 +86,21 @@ pub(crate) struct PickerAction {
     pub(crate) icon: &'static str,
 }
 
+/// How the button looks as one line of a list (Settings > Coordinators' Thread models): as wide as
+/// the list, without a border of its own.
+#[derive(Clone, Default)]
+pub(crate) struct PickerLine {
+    /// The hover group of the line, which shows its x.
+    pub(crate) group: SharedString,
+    /// Greyed, with this said at its right.
+    pub(crate) no_room: Option<SharedString>,
+    /// An x that emits the "remove" [`PickerAction`].
+    pub(crate) removes: bool,
+    pub(crate) first: bool,
+    pub(crate) last: bool,
+}
+pub(crate) const PICKER_LINE_HEIGHT: f32 = 36.0;
+
 /// What the owning page hears: a pick's answer (the page saves it or reads its new state), a call
 /// that failed, or the [`PickerAction`] that was pressed, by its id.
 pub(crate) enum ModelPickerEvent {
@@ -140,6 +155,7 @@ pub(crate) struct ModelPickerField {
     actions: Vec<PickerAction>,
     no_agent_hint: Option<&'static str>,
     width: f32,
+    line: Option<PickerLine>,
     palette: Option<SettingsPalette>,
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     open: Option<OpenPicker>,
@@ -272,6 +288,7 @@ impl ModelPickerField {
             actions: Vec::new(),
             no_agent_hint: None,
             width: MODEL_PICKER_BUTTON_WIDTH,
+            line: None,
             palette: None,
             trigger: Rc::new(Cell::new(None)),
             open: None,
@@ -292,6 +309,45 @@ impl ModelPickerField {
     /// How wide the button is where it shares a row with other controls (Settings > Agents).
     pub(crate) fn set_width(&mut self, width: f32) {
         self.width = width;
+    }
+
+    /// Draws the button as a line of a list.
+    pub(crate) fn set_line(&mut self, line: PickerLine) {
+        self.line = Some(line);
+    }
+
+    /// The x at the end of a [`PickerLine`].
+    fn line_remove(
+        &self,
+        p: &SettingsPalette,
+        line: &PickerLine,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hover = p.raised_hover;
+        let words = ghostex_i18n::tr("Remove");
+        with_tooltip(
+            div()
+                .id(SharedString::from(format!("{}-x", self.config.id)))
+                .role(gpui::Role::Button)
+                .aria_label(words)
+                .flex_shrink_0()
+                .size(px(24.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .opacity(if self.open.is_some() { 1.0 } else { 0.0 })
+                .group_hover(line.group.clone(), |this| this.opacity(1.0))
+                .hover(move |this| this.bg(hsla(hover)))
+                .on_click(cx.listener(|page, _, _, cx| {
+                    cx.stop_propagation();
+                    page.close_picker(cx);
+                    cx.emit(ModelPickerEvent::Action("remove"));
+                }))
+                .child(settings_icon(icon::X, 14.0, p.muted)),
+            words,
+        )
+        .into_any_element()
     }
 
     /// What the button shows and what every call carries, set by the page each time it draws.
@@ -810,13 +866,15 @@ impl ModelPickerField {
             return div().into_any_element();
         };
         let viewport = window.viewport_size();
+        // Under the chevron of a full-width line.
+        let card_x = if self.line.is_some() {
+            trigger.right() - px(CARD_WIDTH)
+        } else {
+            trigger.origin.x
+        };
         // The card's left edge as `snap_to_window_with_margin` below leaves it.
         let edge = px(WINDOW_MARGIN);
-        let card_left = trigger
-            .origin
-            .x
-            .min(viewport.width - px(CARD_WIDTH) - edge)
-            .max(edge);
+        let card_left = card_x.min(viewport.width - px(CARD_WIDTH) - edge).max(edge);
         let place = side_list_place(
             card_left,
             card_left + px(CARD_WIDTH),
@@ -924,9 +982,9 @@ impl ModelPickerField {
         let below = trigger.origin.y + trigger.size.height + px(4.0);
         let opens_above = viewport.height - below < px(420.0) && trigger.origin.y > px(420.0);
         let position = if opens_above {
-            point(trigger.origin.x, trigger.origin.y - px(4.0))
+            point(card_x, trigger.origin.y - px(4.0))
         } else {
-            point(trigger.origin.x, below)
+            point(card_x, below)
         };
         let trigger_frame = trigger;
         // Issue #1569: without `occlude` a click on a row also reached the next row's button
@@ -1691,26 +1749,51 @@ impl Render for ModelPickerField {
         let open = self.open.is_some();
         let label = self.label.clone();
         let p_copy = p;
+        let line = self.line.clone();
+        let no_room = line.as_ref().and_then(|line| line.no_room.clone());
+        let greyed = no_room.is_some();
+        let remove = line.as_ref().map(|line| match line.removes {
+            true => self.line_remove(&p, line, cx),
+            // Its room, so "No room" stands at one place in every list.
+            false => div().flex_shrink_0().w(px(24.0)).into_any_element(),
+        });
         let trigger = div()
             .id(SharedString::from(format!("{}-pick", self.config.id)))
             .role(gpui::Role::ComboBox)
-            .aria_value(label.clone())
+            .aria_value(match &no_room {
+                Some(no_room) => SharedString::from(format!("{label}, {no_room}")),
+                None => label.clone().into(),
+            })
             .aria_expanded(open)
-            .w(px(self.width))
             .max_w_full()
             .min_w_0()
-            .h(px(CONTROL_HEIGHT))
             .px(px(12.0))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .rounded(px(MODAL_RADIUS_CONTROL))
-            .border_1()
-            .border_color(hsla(if open { p.focus_border } else { p.hairline }))
-            .bg(hsla(p.raised))
+            .map(|this| match &line {
+                Some(line) => this
+                    .w_full()
+                    .h(px(PICKER_LINE_HEIGHT))
+                    // Inside the list's own hairline.
+                    .when(line.first, |this| {
+                        this.rounded_t(px(MODAL_RADIUS_CONTROL - 1.0))
+                    })
+                    .when(line.last, |this| {
+                        this.rounded_b(px(MODAL_RADIUS_CONTROL - 1.0))
+                    })
+                    .bg(hsla(if open { p.raised_hover } else { p.raised })),
+                None => this
+                    .w(px(self.width))
+                    .h(px(CONTROL_HEIGHT))
+                    .rounded(px(MODAL_RADIUS_CONTROL))
+                    .border_1()
+                    .border_color(hsla(if open { p.focus_border } else { p.hairline }))
+                    .bg(hsla(p.raised)),
+            })
             .text_size(px(14.0))
             .line_height(px(20.0))
-            .text_color(hsla(p.foreground))
+            .text_color(hsla(if greyed { p.muted } else { p.foreground }))
             .cursor_pointer()
             .hover(move |this| this.bg(hsla(p_copy.raised_hover)))
             .on_click(cx.listener(move |page, _, window, cx| {
@@ -1721,7 +1804,11 @@ impl Render for ModelPickerField {
                 }
             }))
             .when_some(self.icon.clone(), |this, icon| {
-                this.child(agent_logo(&icon, p.light).size(px(16.0)))
+                this.child(
+                    agent_logo(&icon, p.light)
+                        .size(px(16.0))
+                        .when(greyed, |logo| logo.opacity(0.5)),
+                )
             })
             .child(
                 div()
@@ -1735,6 +1822,15 @@ impl Render for ModelPickerField {
                         false => label.into_any_element(),
                     }),
             )
+            .children(no_room.map(|no_room| {
+                div()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_size(px(12.0))
+                    .text_color(hsla(p.muted))
+                    .child(no_room)
+            }))
+            .children(remove)
             .child(settings_icon(icon::CHEVRON_DOWN, 16.0, p.muted).flex_shrink_0());
         if open && self.trigger.get().is_none() {
             // Opened before it was ever drawn (`open_now`): the card needs the button's place.
@@ -1745,8 +1841,10 @@ impl Render for ModelPickerField {
             .flatten()
             .map(|bounds| self.render_picker(&p, bounds, window, cx));
         div()
-            .flex_shrink_0()
-            .w(px(self.width))
+            .map(|this| match &line {
+                Some(_) => this.w_full(),
+                None => this.flex_shrink_0().w(px(self.width)),
+            })
             .max_w_full()
             .min_w_0()
             .on_children_prepainted(capture_child_bounds(self.trigger.clone(), 0))

@@ -380,8 +380,7 @@ fn plan_project_action(view: &SidebarView, command: &Value) -> Option<SidebarAct
 
 /// Every copy of the entry `group_id` acts for, for its History (CDXC:RemoteMachines 2026-11-21 in
 /// quick_access/sessions.rs): `[{ projectId, machineId, computer }]`, the workspace project id of
-/// each. `None` unless the one list merged more than one copy into it, which it never does while
-/// Separate by machine is on.
+/// each. `None` unless the one list merged more than one copy into it.
 fn history_project_copies(view: &SidebarView, group_id: &str) -> Option<Value> {
     let copies = view.project_copies(group_id)?;
     if copies.len() < 2 {

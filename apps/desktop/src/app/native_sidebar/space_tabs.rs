@@ -1,5 +1,5 @@
 //! The look of the sidebar's tabs: the Spaces, and the computers and the workspace tile that share
-//! their row (selectors.rs, machines.rs, workspace_tile.rs).
+//! their row (selectors.rs, workspace_tile.rs).
 //!
 //! CDXC:Spaces 2026-12-28 DECISION:
 //! User, on the pages "The top of the sidebar: pick a look" and "spacing and details": "let's remove the bg behind the new session button, and i think new session button has to be on a line by itself", then picked "Spaces as tabs", "More air" (4pt above New session, 6 above the Inbox, 14 above the tabs, 14 above the list, tabs 36pt high), "Lined up" (the first icon under New session's plus, the last one under its arrow, a short line under the chosen icon, a thin line across the sidebar) and "Only the chosen one is full" (the other icons step back, the dots keep their full colour). This supersedes the filled tiles of 2026-12-09, the tiles sharing the row's width of 2026-11-11, and the 12pt above the row of 2026-11-21.
