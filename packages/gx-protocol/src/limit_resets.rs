@@ -137,6 +137,25 @@ pub fn fit_of(account: &Value, credit: &Value) -> ResetFit {
     )
 }
 
+/// Whether `credit` clears this limit of the account; `None` when its computer doesn't say. A Codex
+/// reset clears them all.
+pub fn clears_limit(
+    account: &Value,
+    credit: &Value,
+    id: &str,
+    model: Option<&str>,
+) -> Option<bool> {
+    match credit["clears"].as_array() {
+        Some(names) => Some(
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|name| names_limit(name, id, model)),
+        ),
+        None => (text(account, "provider") == Some("codex")).then_some(true),
+    }
+}
+
 /// Whether something of the account has run out.
 pub fn ran_out(account: &Value) -> bool {
     limits(account).iter().any(Limit::is_out)

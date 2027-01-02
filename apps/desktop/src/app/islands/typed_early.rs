@@ -82,6 +82,10 @@ impl TypedEarly {
         self.inputs.iter().any(unread)
     }
 
+    pub(super) fn waits_for_answer(&self) -> bool {
+        self.asks
+    }
+
     fn too_old(&self) -> bool {
         !self.inputs.is_empty() && self.since.is_some_and(|since| since.elapsed() >= GOOD_FOR)
     }

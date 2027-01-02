@@ -75,6 +75,9 @@ pub(crate) fn gpui_remote_gxserver_presentation_stream_loop(
     /*
     CDXC:RemoteMachines 2026-11-10 WHY:
     A user reported "a lot of reconnects" between app and remote. This stream is only a sign of life (its frames are dropped; the store's own client reads the machine's rows), yet a connection was allowed four stream ends for its whole life: the fourth ordinary end, hours apart (the far gxserver restarting for an update, a closed socket), reported the tunnel failed and tore down a link that worked. Now only ends in a row count, a stream that ran for a while starts the count over, and when the count is reached the tunnel is asked directly: one that answers a health check is kept and the stream simply tries again later.
+
+    CDXC:RemoteMachines 2026-12-30 WHY:
+    Two thirds of the links that ended on the user's computer in a week (205 of 306) ended here, and three quarters of those computers were connected again at the first try. A gxserver that restarts takes a few seconds, the four tries are over in two, and then a health check that is refused threw away an SSH connection that worked, for a wait of 2 s and a connect of 5 to 7 s. A tunnel whose gxserver is away now waits for it, and goes on the moment it is back. One that stays away is started by a sign-in beside the tunnel, as the connect would have done.
     */
     let mut ends_in_a_row = 0;
     loop {
@@ -82,7 +85,7 @@ pub(crate) fn gpui_remote_gxserver_presentation_stream_loop(
             return;
         }
         let started = Instant::now();
-        let ended = gpui_remote_gxserver_presentation_stream_once(&target, cancel.as_ref());
+        let ended = gpui_remote_gxserver_presentation_stream_once(&target, cancel.as_ref(), &tx);
         if cancel.load(Ordering::SeqCst) {
             return;
         }
@@ -91,6 +94,22 @@ pub(crate) fn gpui_remote_gxserver_presentation_stream_loop(
         }
         ends_in_a_row += 1;
         let mut delay = GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_RECONNECT_DELAY;
+        match gpui_wait_for_remote_gxserver_to_return(target.local_port, cancel.as_ref(), &tx) {
+            GpuiRemoteGxserverReturn::Cancelled => return,
+            GpuiRemoteGxserverReturn::StaysAway => break,
+            GpuiRemoteGxserverReturn::After(away) => {
+                gpui_log_remote_link_event(
+                    "linkBack",
+                    serde_json::json!({
+                        "machineId": target.machine_id,
+                        "awayMs": away.as_millis() as u64,
+                    }),
+                );
+                ends_in_a_row = 0;
+                delay = Duration::ZERO;
+            }
+            GpuiRemoteGxserverReturn::NeverLeft => {}
+        }
         if ends_in_a_row >= GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_ATTEMPTS {
             let probe = gpui_remote_health_probe(
                 target.local_port,
@@ -124,9 +143,58 @@ pub(crate) fn gpui_remote_gxserver_presentation_stream_loop(
     }
 }
 
+/// What a tunnel whose stream ended says about the gxserver behind it.
+enum GpuiRemoteGxserverReturn {
+    NeverLeft,
+    /// It was away and answers again; how long that took to see.
+    After(Duration),
+    StaysAway,
+    Cancelled,
+}
+
+/// Waits for the gxserver behind the tunnel to answer the open health question.
+fn gpui_wait_for_remote_gxserver_to_return(
+    local_port: u16,
+    cancel: &AtomicBool,
+    tx: &mpsc::UnboundedSender<GpuiRemoteGxserverPresentationStreamMessage>,
+) -> GpuiRemoteGxserverReturn {
+    let started = Instant::now();
+    let mut pause = GPUI_REMOTE_GXSERVER_RETURN_FIRST_PAUSE;
+    let mut was_away = false;
+    let mut said_so = false;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return GpuiRemoteGxserverReturn::Cancelled;
+        }
+        if ghostex_paths::port_conflict::open_health(
+            local_port,
+            GPUI_REMOTE_GXSERVER_HEALTH_TIMEOUT,
+        )
+        .is_some()
+        {
+            return if was_away {
+                GpuiRemoteGxserverReturn::After(started.elapsed())
+            } else {
+                GpuiRemoteGxserverReturn::NeverLeft
+            };
+        }
+        was_away = true;
+        if !said_so && started.elapsed() >= GPUI_REMOTE_GXSERVER_RETURN_SAID_AFTER {
+            said_so = true;
+            let _ = tx.unbounded_send(GpuiRemoteGxserverPresentationStreamMessage::ServerStaysAway);
+        }
+        if started.elapsed() >= GPUI_REMOTE_GXSERVER_RETURN_PATIENCE {
+            return GpuiRemoteGxserverReturn::StaysAway;
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(GPUI_REMOTE_GXSERVER_RETURN_LONGEST_PAUSE);
+    }
+}
+
 pub(crate) fn gpui_remote_gxserver_presentation_stream_once(
     target: &GpuiRemoteGxserverRequestTarget,
     cancel: &AtomicBool,
+    tx: &mpsc::UnboundedSender<GpuiRemoteGxserverPresentationStreamMessage>,
 ) -> Result<(), String> {
     /*
     CDXC:RemoteMachines 2026-12-26 WHY:
@@ -140,7 +208,7 @@ pub(crate) fn gpui_remote_gxserver_presentation_stream_once(
     stream
         .set_read_timeout(Some(GPUI_REMOTE_GXSERVER_PRESENTATION_STREAM_READ_TIMEOUT))
         .map_err(|_| "Could not configure remote gxserver event read timeout.".to_string())?;
-    let mut liveness = GpuiRemoteGxserverPresentationLiveness::new();
+    let mut liveness = GpuiRemoteGxserverPresentationLiveness::with_pulse(tx.clone());
     loop {
         if cancel.load(Ordering::SeqCst) {
             return Ok(());
@@ -247,11 +315,20 @@ pub(crate) enum GpuiWebSocketFrame {
     Text(String),
 }
 
+/// A tunnel that is also asked for a sign of life in between, which decides nothing: a silent one
+/// only gets another beside it (remote_conn/beside.rs).
+struct Pulse {
+    next: Instant,
+    silent: bool,
+    tx: mpsc::UnboundedSender<GpuiRemoteGxserverPresentationStreamMessage>,
+}
+
 pub(crate) struct GpuiRemoteGxserverPresentationLiveness {
     pub(crate) next_health_check: Instant,
     /// The same rule the watchdog applies (tunnel_liveness.rs): a quiet stream on a slow link is
     /// not a dead one, so one missed probe no longer ends it (GitHub #361).
     tunnel: GpuiRemoteTunnelLiveness,
+    pulse: Option<Pulse>,
 }
 
 impl GpuiRemoteGxserverPresentationLiveness {
@@ -259,13 +336,61 @@ impl GpuiRemoteGxserverPresentationLiveness {
         Self {
             next_health_check: Instant::now() + GPUI_REMOTE_GXSERVER_PRESENTATION_HEALTH_INTERVAL,
             tunnel: GpuiRemoteTunnelLiveness::default(),
+            pulse: None,
         }
+    }
+
+    fn with_pulse(tx: mpsc::UnboundedSender<GpuiRemoteGxserverPresentationStreamMessage>) -> Self {
+        Self {
+            pulse: Some(Pulse {
+                next: Instant::now() + GPUI_REMOTE_GXSERVER_PULSE_INTERVAL,
+                silent: false,
+                tx,
+            }),
+            ..Self::new()
+        }
+    }
+
+    fn feel_pulse(&mut self, local_port: u16) {
+        let Some(pulse) = self
+            .pulse
+            .as_mut()
+            .filter(|pulse| Instant::now() >= pulse.next)
+        else {
+            return;
+        };
+        // A big read can hold the link longer than the pulse waits, and is a sign of life itself.
+        let answers =
+            gpui_remote_tunnel_answered_within(local_port, GPUI_REMOTE_GXSERVER_PULSE_INTERVAL)
+                || ghostex_paths::port_conflict::open_health(
+                    local_port,
+                    GPUI_REMOTE_GXSERVER_PULSE_TIMEOUT,
+                )
+                .is_some();
+        // A silent one is asked again at once, so that one that only paused is known to be back
+        // before another is opened.
+        pulse.next = Instant::now()
+            + if answers {
+                GPUI_REMOTE_GXSERVER_PULSE_INTERVAL
+            } else {
+                Duration::ZERO
+            };
+        let message = if answers {
+            GpuiRemoteGxserverPresentationStreamMessage::Answers
+        } else {
+            GpuiRemoteGxserverPresentationStreamMessage::Silent
+        };
+        if !answers || pulse.silent {
+            let _ = pulse.tx.unbounded_send(message);
+        }
+        pulse.silent = !answers;
     }
 
     pub(crate) fn confirm_after_read_timeout(
         &mut self,
         target: &GpuiRemoteGxserverRequestTarget,
     ) -> Result<(), String> {
+        self.feel_pulse(target.local_port);
         if Instant::now() < self.next_health_check {
             return Ok(());
         }

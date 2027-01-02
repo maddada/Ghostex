@@ -16,6 +16,7 @@ mod cards;
 mod change_pictures;
 mod change_send;
 mod claude_copy;
+mod claude_folder;
 pub(crate) mod computer;
 mod cover;
 mod delivery;
@@ -96,8 +97,10 @@ pub(crate) use cards::{
     handle_report_http as handle_report_visual_page_card_http, is_card_route,
     submit_http as submit_card_http,
 };
+pub(crate) use change_send::is_newer_version;
 pub(crate) use claude_copy::handle_send_page_to_claude_http;
 pub use claude_copy::SEND_PAGE_TO_CLAUDE_ENDPOINT;
+pub(crate) use claude_folder::{write_claude_folder, ClaudeFolder, INDEX as CLAUDE_INDEX};
 #[cfg(test)]
 pub(crate) use delivery::thread_target_session_for_test;
 pub(crate) use delivery::{
@@ -186,6 +189,7 @@ pub(crate) use source::{
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
+pub(crate) use store::is_page_id;
 
 /// A page for a browser that can't ask this Ghostex for the pictures kept beside it: the page check
 /// and the pictures of a page's card.

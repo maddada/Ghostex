@@ -44,6 +44,7 @@ pub(crate) mod go_back_modal;
 pub(crate) mod hex_setup_modal;
 pub(crate) mod hey_ghostex_setup_modal;
 pub(crate) mod import_chats_modal;
+pub(crate) mod in_window_modal;
 pub(crate) mod jobs_popover;
 pub(crate) mod jobs_popover_view;
 pub(crate) mod main_computer_modal;
