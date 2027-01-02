@@ -554,7 +554,7 @@ pub(crate) async fn relay(
             fallback_pair = false;
         }
     }
-    if let Some(message) = crate::free_computers::relay_refusal(
+    let bytes = match crate::free_computers::prepare_relay(
         &state,
         caller,
         server_id,
@@ -564,18 +564,17 @@ pub(crate) async fn relay(
     )
     .await
     {
-        return call.refuse(
-            StatusCode::CONFLICT,
-            crate::free_computers::NOT_FREE_CODE,
-            message,
-        );
-    }
+        Ok(Some(clean)) => clean.into(),
+        Ok(None) => bytes,
+        Err(message) => {
+            return call.refuse(
+                StatusCode::CONFLICT,
+                crate::free_computers::NOT_FREE_CODE,
+                message,
+            )
+        }
+    };
     call.long_poll = is_long_poll(forwarded, &bytes);
-    let bytes =
-        match crate::free_computers::say_own_rule(&state, caller, server_id, forwarded, &bytes) {
-            Some(said) => said.into(),
-            None => bytes,
-        };
     // An agent's message to another computer says who sent it before it leaves; the other
     // computer passes it on as it came (session_chat_send/sender_mark.rs). One of the user's own
     // callers' messages leaves marked as the user's (`userSend`), so the other computer records it

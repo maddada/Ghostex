@@ -188,7 +188,7 @@ fn computer_rows(rules: &ComputerRules, known: &[(String, String)]) -> Vec<Value
 /// The rules saved in the shared setup, for the start checks and the background watch, which
 /// need nothing of the agents' lineup.
 pub(crate) fn saved_computer_rules(db: &Connection) -> Result<ComputerRules, DomainStateError> {
-    let Some(stored) = setup_default(db)? else {
+    let Some(stored) = super::synced_setup_default(db)? else {
         return Ok(ComputerRules::default());
     };
     let older = stored["computers"].as_array().map(|list| {
@@ -197,7 +197,19 @@ pub(crate) fn saved_computer_rules(db: &Connection) -> Result<ComputerRules, Dom
             .map(str::to_string)
             .collect()
     });
-    Ok(ComputerRules::from_setup(&stored, older.as_ref()))
+    let rules = ComputerRules::from_setup(&stored, older.as_ref());
+    if stored.get("computerRules").is_some_and(|rows| {
+        rows.as_object()
+            .is_none_or(|rows| rows.len() != rules.by_id.len())
+    }) || stored
+        .get("unlistedComputers")
+        .is_some_and(|rule| rule.as_str().and_then(Rule::from_word).is_none())
+    {
+        return Err(DomainStateError::bad_request(
+            "Could not read the saved computer rules.",
+        ));
+    }
+    Ok(rules)
 }
 
 fn models_view(models: &[Model]) -> Vec<Value> {

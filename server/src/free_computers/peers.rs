@@ -286,8 +286,10 @@ pub(crate) async fn list_computer_states(
 }
 
 fn rows(state: &AppState, coordinator: Option<&(String, String)>) -> Value {
-    let rules = super::rules_for(state, coordinator);
     let own_id = state.metadata.server_id.as_str();
+    let Ok((rules, _)) = super::start::rules_for(state, coordinator, own_id) else {
+        return json!({ "computers": [], "error": super::RULES_UNAVAILABLE });
+    };
     let own_name = crate::connected_computers::this_computer_name();
     let known = heard().clone();
     let mut rows = vec![row(
