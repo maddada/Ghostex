@@ -854,15 +854,13 @@ pub(crate) async fn stop_for_move(
     may_stop: bool,
 ) -> Result<(), DomainStateError> {
     if !may_stop {
-        return match work_a_move_ends(state, session).await {
-            Some(message) => Err(DomainStateError {
+        if let Some(message) = work_a_move_ends(state, session).await {
+            return Err(DomainStateError {
                 code: AGENT_WORKING,
                 message,
-            }),
-            None => Ok(()),
-        };
-    }
-    if is_working(session).await {
+            });
+        }
+    } else if is_working(session).await {
         if let (Some(project_id), Some(session_id)) = (
             read_session_text(session, "projectId"),
             read_session_text(session, "sessionId"),
@@ -874,7 +872,7 @@ pub(crate) async fn stop_for_move(
         read_session_text(session, "projectId"),
         read_session_text(session, "sessionId"),
     ) {
-        crate::kept_commands::stop_for_move(state, &project_id, &session_id).await?;
+        crate::kept_commands::stop_for_move(state, &project_id, &session_id, may_stop).await?;
     }
     Ok(())
 }

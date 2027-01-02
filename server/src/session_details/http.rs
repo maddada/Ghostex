@@ -524,6 +524,27 @@ fn opencode_stop_result(
     }
 }
 
+/// Count only the agent's own work. A missing count when work is known to
+/// remain, or a failed transcript read, must preserve the unsupported response.
+fn work_the_agent_cannot_stop(agent: Option<&str>, session: &Value) -> Option<Value> {
+    let remaining = match agent {
+        Some("codex") => super::codex::try_read_codex_running_background_tasks(session)?.len(),
+        Some("pi" | "omp") => match session
+            .pointer("/runtimeSettings/agentSessionPath")
+            .and_then(Value::as_str)
+        {
+            Some(path) => super::running_work::pi_running_job_count(std::path::Path::new(path))?,
+            None => 0,
+        },
+        _ => 0,
+    };
+    if remaining == 0 && crate::presentation::session_background_work_detected_at(session).is_some()
+    {
+        return None;
+    }
+    Some(json!({"stillRunningCount": remaining, "cannotStopCount": remaining}))
+}
+
 /// Add stopped kept commands to the agent's counts after its stop succeeded.
 fn with_kept(kept: usize, of_agent: Value) -> Value {
     let count = |name: &str| of_agent[name].as_u64().unwrap_or(0);
@@ -610,7 +631,14 @@ pub(crate) async fn handle_stop_session_background_task_http(
             super::background::agent_stop_support(raw_agent.as_deref());
         if !supported {
             if kept > 0 {
-                return Ok(json!({}));
+                let remaining = tokio::task::spawn_blocking(move || {
+                    work_the_agent_cannot_stop(agent.as_deref(), &session)
+                })
+                .await
+                .map_err(|error| failure("internalError", error.to_string()))?;
+                if let Some(counts) = remaining {
+                    return Ok(counts);
+                }
             }
             return Err(failure(
                 "unsupported",
@@ -767,6 +795,42 @@ pub(crate) async fn handle_stop_session_background_task_http(
 
 #[cfg(test)]
 mod kept_commands {
+    #[test]
+    fn stop_all_counts_the_agent_command_left_beside_a_stopped_kept_command() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("made-up.jsonl");
+        let session = serde_json::json!({"runtimeSettings": {"agentSessionPath":path}});
+        assert!(super::work_the_agent_cannot_stop(Some("codex"), &session).is_none());
+        std::fs::write(&path, concat!(
+            r#"{"type":"response_item","timestamp":"2026-12-28T10:00:01Z","payload":{"type":"custom_tool_call","name":"exec","call_id":"demo","input":"tools.exec_command('test')"}} "#, "\n",
+            r#"{"type":"response_item","timestamp":"2026-12-28T10:00:02Z","payload":{"type":"custom_tool_call_output","call_id":"demo","output":[{"text":"{\"session_id\":123}"}]}}"#, "\n"
+        )).unwrap();
+        let response = super::with_kept(
+            1,
+            super::work_the_agent_cannot_stop(Some("codex"), &session).unwrap(),
+        );
+        assert_eq!(response["stoppedCount"], 1);
+        assert_eq!(response["stillRunningCount"], 1);
+        assert_eq!(response["cannotStopCount"], 1);
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"message":{"details":{"async":{"jobId":"one","state":"running"}}}}"#,
+                "\n",
+                r#"{"message":{"details":{"async":{"jobId":"two","state":"running"}}}}"#,
+                "\n",
+                r#"{"customType":"async-result","details":{"jobs":[{"jobId":"one"}]}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        for agent in ["pi", "omp"] {
+            let counts = super::work_the_agent_cannot_stop(Some(agent), &session).unwrap();
+            assert_eq!(counts["stillRunningCount"], 1);
+            assert_eq!(counts["cannotStopCount"], 1);
+        }
+    }
+
     #[test]
     fn opencode_stop_all_counts_a_kept_command_alone_awake_or_asleep() {
         let stop = |kept, message: &str| {

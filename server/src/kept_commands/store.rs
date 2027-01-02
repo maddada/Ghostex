@@ -156,6 +156,15 @@ pub(crate) fn has_any(project_id: &str, session_id: &str) -> bool {
         .any(|kept| kept.runner.is_some() && kept.is_of(project_id, session_id))
 }
 
+/// A move must take every result the chat is owed, including a Stop no
+/// longer visible in the list. Cancelled commands never send a message.
+pub(super) fn owes_result(project_id: &str, session_id: &str) -> bool {
+    kepts().iter().any(|kept| {
+        kept.is_of(project_id, session_id)
+            && !matches!(kept.stop, Some((StopBy::Agent | StopBy::Gone, _)))
+    })
+}
+
 /// What the chat waits on, for the coordinator's panel and for everything that asks a quiet chat
 /// how it is: of several the one that may take longest.
 pub(crate) fn detail(project_id: &str, session_id: &str) -> Option<String> {
@@ -376,11 +385,13 @@ pub(crate) fn stop_all(
     session_id: &str,
     by: StopBy,
 ) -> Result<usize, DomainStateError> {
-    let of = of_session(project_id, session_id);
-    for kept in &of {
-        stop(db, &kept.id, by)?;
+    let mut stopped = 0;
+    for kept in of_session(project_id, session_id) {
+        if stop(db, &kept.id, by)? {
+            stopped += 1;
+        }
     }
-    Ok(of.len())
+    Ok(stopped)
 }
 
 /// Asks every command of this computer to end: Ghostex is quit with its background service. Their

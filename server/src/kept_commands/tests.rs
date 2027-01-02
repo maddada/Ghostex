@@ -346,6 +346,25 @@ fn restoring_between_read_and_delivery_keeps_one_paused_result() {
 }
 
 #[test]
+fn a_move_without_stopping_waits_for_the_result_even_after_stop_hides_the_task() {
+    let chat = Chat::new();
+    let (project, session) = (&chat.key.0, &chat.key.1);
+    let id = chat.keep(gone());
+    assert!(store::owes_result(project, session));
+    assert_eq!(super::tasks_of(project, session).len(), 1);
+    assert!(store::stop(&chat.db(), &id, StopBy::User).unwrap());
+    assert_eq!(
+        store::stop_all(&chat.db(), project, session, StopBy::User).unwrap(),
+        0
+    );
+    assert!(super::tasks_of(project, session).is_empty());
+    assert!(store::owes_result(project, session));
+    chat.look();
+    assert!(!store::owes_result(project, session));
+    assert_eq!(chat.messages().len(), 1);
+}
+
+#[test]
 fn a_message_for_a_closed_chat_is_paused() {
     let chat = Chat::new();
     let id = chat.keep(gone());
@@ -366,6 +385,7 @@ fn an_agent_that_cancels_gets_no_message_and_cannot_cancel_anothers() {
         .expect_err("another chat's command");
     let before = store::of_session(&chat.key.0, &chat.key.1).pop().unwrap();
     chat.ask(json!({"op":"keepCancel","id":id})).unwrap();
+    assert!(!store::owes_result(&chat.key.0, &chat.key.1));
     assert_eq!(chat.finish_snapshot(&before), None);
     assert!(!super::has_any(&chat.key.0, &chat.key.1));
     chat.look();

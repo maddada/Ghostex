@@ -304,36 +304,41 @@ fn clean_up(db: &Connection, paths: &GxserverPaths) {
     }
 }
 
-/// Before a chat moves: ends its commands and waits until their messages are in its queue, which
-/// goes along.
+fn move_pending() -> DomainStateError {
+    DomainStateError::bad_request(
+        "A background result is still pending. Try moving the chat again shortly.".to_string(),
+    )
+}
+
+/// Without consent, refuse a move that could leave a result behind. With consent,
+/// stop the commands and wait for their results before packing the queue.
 pub(crate) async fn stop_for_move(
     state: &Arc<AppState>,
     project_id: &str,
     session_id: &str,
+    may_stop: bool,
 ) -> Result<(), DomainStateError> {
-    if store::of_session(project_id, session_id).is_empty() {
+    if !store::owes_result(project_id, session_id) {
         return Ok(());
+    }
+    if !may_stop {
+        return Err(move_pending());
     }
     let (worker, project, session) = (
         state.clone(),
         project_id.to_string(),
         session_id.to_string(),
     );
-    let retry = || {
-        DomainStateError::bad_request(
-            "A background result is still pending. Try moving the chat again shortly.".to_string(),
-        )
-    };
     tokio::task::spawn_blocking(move || {
-        let db = open_gxserver_database(&worker.paths).map_err(|_| retry())?;
+        let db = open_gxserver_database(&worker.paths).map_err(|_| move_pending())?;
         store::stop_all(&db, &project, &session, StopBy::Moved)
     })
     .await
-    .map_err(|_| retry())??;
+    .map_err(|_| move_pending())??;
     let until = Instant::now() + Duration::from_millis(ENDING_MS as u64 + 10_000);
-    while store::has_any(project_id, session_id) {
+    while store::owes_result(project_id, session_id) {
         if Instant::now() >= until {
-            return Err(retry());
+            return Err(move_pending());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
