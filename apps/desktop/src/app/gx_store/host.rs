@@ -663,6 +663,7 @@ impl GhostexGpuiApp {
         if notify {
             cx.notify();
         }
+        self.gx_store_report_updates_read(cx);
         // A project the Add Project dialog reported is held until the daemon lists it; this is the
         // burst that can be the one carrying it (gx_store/added_project.rs).
         self.gx_store_place_added_project(cx);

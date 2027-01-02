@@ -127,19 +127,36 @@ impl GhostexGpuiApp {
             })
             .child(div().flex_1())
             .when(collapsed, |row| {
-                if !hovered && folded.any() {
-                    row.child(super::status::folded_status_indicator(
-                        folded.working,
-                        folded.attention,
-                        folded.background_work,
-                        folded.question,
-                        folded.approval,
-                        scale,
-                        titlebar_background(),
-                    ))
-                } else {
+                row.when(hovered || !folded.any(), |row| {
                     row.child(folded.bots.to_string())
-                }
+                })
+                .when(folded.any(), |row| {
+                    row.child(self.dot_with_tooltip(
+                        format!("native-gbots-department-dots-{storage_id}"),
+                        super::status::folded_status_indicator(
+                            folded.working,
+                            folded.attention,
+                            folded.background_work,
+                            folded.question,
+                            folded.approval,
+                            scale,
+                            if hovered {
+                                titlebar_background().blend(chrome_ink().opacity(0.06).into())
+                            } else {
+                                titlebar_background()
+                            },
+                        ),
+                        super::status_tooltips::heading_words([
+                            folded.working,
+                            folded.attention,
+                            folded.background_work,
+                            folded.question,
+                            folded.approval,
+                        ]),
+                        appearance,
+                        cx,
+                    ))
+                })
             })
             .on_hover(cx.listener(move |app, hovered, _, cx| {
                 if *hovered {

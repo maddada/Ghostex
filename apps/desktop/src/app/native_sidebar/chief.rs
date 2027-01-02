@@ -67,31 +67,34 @@ pub(crate) fn native_home(
 /// The Chief of Staff card's key for the row under the Spaces bar (a home header's is its group id).
 const STATIC_ROW_KEY: &str = "chief-row";
 
-/// The status dot a Chief row draws, the same dots and order as a session card's.
-pub(crate) fn chief_status(
+/// The status dot a Chief row draws and what it says, the same dots and order as a session card's.
+fn chief_status(
     chief: &NativeSidebarChief,
     scale: f32,
     cx: &gpui::App,
-) -> Option<AnyElement> {
+) -> Option<(AnyElement, String)> {
     use super::status::{
         OptimisticSidebarPings, activity_indicator, approval_indicator, question_indicator,
     };
+    use super::status_tooltips::{DotMeaning, activity_words, question_words};
     if chief.awaiting_approval {
-        return Some(approval_indicator(scale));
+        return Some((approval_indicator(scale), DotMeaning::Approval.words()));
     }
     if chief.failed {
-        return activity_indicator(&chief.activity, false, true, scale);
+        return activity_indicator(&chief.activity, false, true, scale)
+            .zip(Some(DotMeaning::Stuck.words()));
     }
     let has_question = OptimisticSidebarPings::get(&chief.sidebar_session_id, cx)
         .map_or(chief.has_question, |count| count > 0);
     if has_question {
-        return Some(question_indicator(
-            &chief.activity,
-            scale,
-            titlebar_background(),
+        return Some((
+            question_indicator(&chief.activity, scale, titlebar_background()),
+            question_words(&chief.activity),
         ));
     }
-    activity_indicator(&chief.activity, chief.has_background_work, false, scale)
+    activity_indicator(&chief.activity, chief.has_background_work, false, scale).zip(
+        activity_words(&chief.activity, false, chief.has_background_work, false),
+    )
 }
 
 fn chief_command(op: &str, machine_id: &str) -> Value {
@@ -99,6 +102,22 @@ fn chief_command(op: &str, machine_id: &str) -> Value {
 }
 
 impl GhostexGpuiApp {
+    fn chief_dot(
+        &self,
+        chief: &NativeSidebarChief,
+        appearance: &SidebarAppearance,
+        cx: &gpui::App,
+    ) -> Option<AnyElement> {
+        let (dot, words) = chief_status(chief, appearance.scale, cx)?;
+        Some(self.dot_with_tooltip(
+            format!("native-sidebar-chief-dot-{}", chief.machine_id),
+            dot,
+            words,
+            appearance,
+            cx,
+        ))
+    }
+
     /// Chief's row (and the other computers' rows while unfolded), or `None` in Bots mode.
     pub(crate) fn render_native_sidebar_chief(
         &self,
@@ -165,7 +184,7 @@ impl GhostexGpuiApp {
             focused,
             local.is_none(),
             focused.then(|| super::decorations::selected_outline(appearance)),
-            local.and_then(|chief| chief_status(chief, scale, cx)),
+            local.and_then(|chief| self.chief_dot(chief, appearance, cx)),
         )
         .on_prepaint(super::menus::record_menu_owner(&owner))
         .on_prepaint(self.main_hub_card_row_probe(STATIC_ROW_KEY))
@@ -256,7 +275,7 @@ impl GhostexGpuiApp {
                 chief
                     .is_focused
                     .then(|| super::decorations::selected_outline(appearance)),
-                chief_status(chief, scale, cx),
+                self.chief_dot(chief, appearance, cx),
             )
             .on_click(cx.listener(move |app, _, window, cx| {
                 cx.stop_propagation();
@@ -434,10 +453,15 @@ impl GhostexGpuiApp {
                         .text_color(appearance.muted)
                         .child(ghostex_i18n::tr("Ask anything")),
                 )
-                .children(
-                    home.elsewhere_dot
-                        .map(|status| super::status::elsewhere_indicator(status, scale)),
-                )
+                .children(home.elsewhere_dot.map(|status| {
+                    self.dot_with_tooltip(
+                        format!("native-sidebar-chief-dot-{}", home.machine_id),
+                        super::status::elsewhere_indicator(status, scale),
+                        super::status_tooltips::elsewhere_tooltip(status),
+                        appearance,
+                        cx,
+                    )
+                }))
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();
                     app.handle_native_sidebar_action(

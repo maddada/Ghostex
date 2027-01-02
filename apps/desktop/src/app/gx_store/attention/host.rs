@@ -272,6 +272,7 @@ impl GhostexGpuiApp {
         crate::app::gx_store::client_presence::update_window_viewed_sessions(
             window_id, true, visible, cx,
         );
+        self.gx_store_report_updates_read(cx);
     }
 
     /// Whether the session's attention plays the finished sound and shows a system notification

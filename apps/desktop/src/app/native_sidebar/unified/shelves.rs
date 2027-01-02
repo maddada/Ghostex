@@ -232,7 +232,13 @@ impl GhostexGpuiApp {
                     .map(|name| name_with_id(name, short_id, px(8.0 * scale)))
             })
             .children(self.render_unified_crew_count(&card.session, appearance, cx))
-            .children(super::threads::folded_slot(card, appearance).filter(|_| action.is_none()))
+            .children(super::threads::folded_slot(
+                self,
+                card,
+                action.is_some(),
+                appearance,
+                cx,
+            ))
             .children(action.or(trailing))
             .when(focused, |row| {
                 mark_active(

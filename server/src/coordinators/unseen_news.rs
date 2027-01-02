@@ -1,8 +1,8 @@
 //! The quiet dot on a coordinator: Ghostex wrote into its chat that work is finished or answered,
 //! and the user has not opened the chat since.
 //!
-//! CDXC:Coordinators 2027-01-01 DECISION:
-//! User, picking "One place at a time" (Q4070): small news stands only in the chat and no longer in the Inbox, and "a dot on the coordinator will say there's something new". It is only that dot, on the coordinator's own row while nothing louder is there: no sound, no push, no row in Notifications and no count on a header, because the blue dot stays away while workers run (CDXC:Coordinators 2026-12-28 at `SessionView::counted_tile_status`). A step ("half done") lights nothing. Opening the chat or writing to it takes the dot away.
+//! CDXC:Coordinators 2027-01-02 DECISION:
+//! User, picking "One place at a time" (Q4070): small news stands only in the chat and no longer in the Inbox, and "a dot on the coordinator will say there's something new". It is only that dot, on the coordinator's own row while nothing louder is there: no sound, no push, no row in Notifications and no count on a header, because the blue dot stays away while workers run (CDXC:Coordinators 2026-12-28 at `SessionView::counted_tile_status`). A step ("half done") lights nothing. Opening the chat or writing to it takes the dot away, on whichever computer it is opened (gx-core `updates_read.rs`). Since 2027-01-02 it is the regular blue dot, no longer a hollow ring, and the user calls these "Updates, not News" (CDXC:SessionStatus in apps/desktop/src/app/native_sidebar/status_tooltips.rs).
 
 use rusqlite::{params, Connection};
 use serde_json::Value;

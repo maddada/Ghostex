@@ -26,6 +26,7 @@ use crate::app::native_sidebar::drop_lines::LineRow;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
 use crate::app::native_sidebar::row_drag::{RowDragIdentity, RowDragPreview};
 use crate::app::native_sidebar::status::{self, FAILED_COLOR, QUESTION_COLOR, WORKING_COLOR};
+use crate::app::native_sidebar::status_tooltips::{DotMeaning, activity_words, question_words};
 
 pub(super) fn now_ms() -> i64 {
     web_time::SystemTime::now()
@@ -62,7 +63,8 @@ pub(super) fn status_look(
     }
 }
 
-/// The status dot and, while the agent works, its timer.
+/// The status dot and, while the agent works, its timer. While the card's hover buttons show
+/// (`beside_buttons`) only the dot stays.
 ///
 /// CDXC:Sidebar 2026-10-30 DECISION:
 /// User (Q786): a Unified card shows its status in Ghostex's status colours, with a live timer while the agent works.
@@ -70,7 +72,9 @@ pub(super) fn status_look(
 /// CDXC:Sidebar 2026-11-04 DECISION:
 /// User: "Please don't say Working or Question or Done for the threads in the sidebar, should just show the icon", and "we should make the indicator dots stay in 1 place please instead of moving around when the time keeps changing". The status word is gone; the dot sits on the card's right edge, where a Project sidebar row draws its dot, and the timer grows leftward from it, so the dot never moves as the seconds tick. The word stays the slot's accessible label.
 pub(super) fn status_slot(
+    app: &GhostexGpuiApp,
     card: &UnifiedCard,
+    beside_buttons: bool,
     appearance: &SidebarAppearance,
     now: i64,
     cx: &gpui::App,
@@ -115,6 +119,9 @@ pub(super) fn status_slot(
     // Calm amber clock + countdown alone once the user clicked Wait / Wait for reset or Dismiss (red dot cleared).
     if status == UnifiedStatus::Waiting && row.quota_wait_state.as_deref() == Some("waiting") {
         if let Some(badge) = quota_badge {
+            if beside_buttons {
+                return None;
+            }
             return Some(
                 h_flex()
                     .id("unified-card-status")
@@ -125,20 +132,42 @@ pub(super) fn status_slot(
             );
         }
     }
-    let glyph = match status {
-        UnifiedStatus::Approval => status::approval_indicator(scale),
-        UnifiedStatus::Question => status::question_indicator(
-            &row.activity,
-            scale,
-            status::session_row_ring(appearance, false, false, None, false),
+    let (dot, words) = match status {
+        UnifiedStatus::Approval => (
+            status::approval_indicator(scale),
+            DotMeaning::Approval.words(),
         ),
-        _ => status::activity_indicator(
-            &row.activity,
-            row.has_background_work,
-            row.model_selection_failed || row.program_status_failed || row.stuck,
-            scale,
-        )?,
+        UnifiedStatus::Question => (
+            status::question_indicator(
+                &row.activity,
+                scale,
+                status::session_row_ring(appearance, false, false, None, false),
+            ),
+            question_words(&row.activity),
+        ),
+        _ => {
+            let failed = row.model_selection_failed || row.program_status_failed || row.stuck;
+            (
+                status::activity_indicator(&row.activity, row.has_background_work, failed, scale)?,
+                activity_words(
+                    &row.activity,
+                    row.attention_needs_input,
+                    row.has_background_work,
+                    failed,
+                )?,
+            )
+        }
     };
+    let glyph = app.dot_with_tooltip(
+        format!("unified-card-dot-{}", card.session.session_id),
+        dot,
+        words,
+        appearance,
+        cx,
+    );
+    if beside_buttons {
+        return Some(glyph);
+    }
     Some(
         h_flex()
             .id("unified-card-status")
@@ -432,7 +461,7 @@ impl GhostexGpuiApp {
     /// A card: two lines under a project header, three in the ungrouped list.
     ///
     /// CDXC:Sidebar 2026-10-30 DECISION:
-    /// User (Q785, Q789): a Unified row is a three-line card. Line one names the project by its repository, with the status on the right; line two is the title; line three is the branch, the pull request and the agent. Hovering it shows Snooze and Park in the status's place (hover.rs).
+    /// User (Q785, Q789): a Unified row is a three-line card. Line one names the project by its repository, with the status on the right; line two is the title; line three is the branch, the pull request and the agent. Hovering it shows its buttons (hover.rs), since 2027-01-02 left of the status dot.
     ///
     /// CDXC:Sidebar 2026-11-06 DECISION:
     /// User: "please move the name of the pc that has the session to be after the branch name in the 2nd row so it's 2 rows not 3 rows ... i really hate seeing 2 rows for some and 3 rows for some other sessions". The computer's name of a session on another computer no longer sits on a line of its own (or after the repository): it follows the branch on the branch line, "main · WN", on every card, with no branch ("No branch · WN", "Untracked · WN") and in the ungrouped list too. So under a project header every card is two lines and in the ungrouped list every card is three. When the line is tight the branch is cut first, so the name never disappears. It is the computer's short name (CDXC:RemoteMachines 2026-11-06 in gx-core machine_short_names.rs), with the full name in the card's tooltip.
@@ -501,10 +530,25 @@ impl GhostexGpuiApp {
                 .into_any_element(),
             )
         } else {
-            strip
-                .or_else(|| super::threads::folded_slot(card, appearance))
-                .or_else(|| status_slot(card, appearance, now, cx))
-                .or_else(|| card_age(card, hud, now, scale, short_id.is_some()))
+            let beside_buttons = strip.is_some();
+            let dot = super::threads::folded_slot(self, card, beside_buttons, appearance, cx)
+                .or_else(|| status_slot(self, card, beside_buttons, appearance, now, cx));
+            match (strip, dot) {
+                // The dot keeps its place at the card's edge, the buttons stand left of it
+                // (CDXC:SessionStatus 2027-01-02 in native_sidebar/status_tooltips.rs).
+                (Some(strip), Some(dot)) => Some(
+                    h_flex()
+                        .h_full()
+                        .flex_shrink_0()
+                        .gap(px(4.0 * scale))
+                        .child(strip)
+                        .child(dot)
+                        .into_any_element(),
+                ),
+                (Some(strip), None) => Some(strip),
+                (None, Some(dot)) => Some(dot),
+                (None, None) => card_age(card, hud, now, scale, short_id.is_some()),
+            }
         };
         let pull_request = card
             .row

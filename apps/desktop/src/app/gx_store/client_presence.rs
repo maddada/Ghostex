@@ -359,6 +359,23 @@ pub(crate) fn is_session_viewed_in_focused_window(session: &SessionKey, cx: &gpu
         && state.user_present()
 }
 
+/// The chats the user has in front of them: on screen in the focused window, with somebody there.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn sessions_in_front_of_user(cx: &gpui::App) -> BTreeSet<SessionKey> {
+    let Some(active_window_id) = cx.active_window().map(|window| window.window_id()) else {
+        return BTreeSet::new();
+    };
+    let state = viewed_state()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    state
+        .windows
+        .get(&active_window_id)
+        .filter(|_| state.user_present())
+        .cloned()
+        .unwrap_or_default()
+}
+
 fn current_local_report(state: &ViewedPresenceState) -> ViewedReport {
     let focused = !state.windows.is_empty();
     let local_sessions: BTreeSet<(String, String)> = state

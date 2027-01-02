@@ -58,21 +58,23 @@ pub(crate) fn project_header_shows_diff_stats(group: &NativeSidebarGroup, hud: &
     !collapsed_header_shows_status(group) && header_diff_stats(group, hud).is_some()
 }
 
-/// What a project header draws at its right edge: a collapsed project's status dots, else its
-/// "+N -N". `ring` is the colour the header sits on, the dots' 1px ring.
+/// A collapsed project header's status dots, at its right edge, and what they say. `ring` is the
+/// colour the header sits on, the dots' 1px ring.
 ///
 /// CDXC:Sidebar 2026-12-03 DECISION:
 /// User, of a collapsed project header's "dot 1 dot 1 dot 1": "pls make the dots on the right here look like they do here [a coordinator row]. no need to show numbers etc". A collapsed project header draws the coordinator row's overlapping stack (`status::folded_status_indicator`: same size, ring and most-urgent-in-front order, grey shell dot only while nothing works), with no counts. A collapsed project with awake sessions but no dot (the old grey number alone) now shows its "+N -N" like an expanded one. The phone's project rows are unchanged.
-pub(crate) fn project_status(
+pub(crate) fn collapsed_project_dots(
     group: &NativeSidebarGroup,
-    hud: &Value,
-    appearance: &SidebarAppearance,
+    scale: f32,
     ring: gpui::Hsla,
-) -> Option<AnyElement> {
-    let scale = appearance.scale;
-    if collapsed_header_shows_status(group) {
-        let [working, attention, background_work, question, approval] = header_status_flags(group);
-        return Some(super::status::folded_status_indicator(
+) -> Option<(AnyElement, String)> {
+    if !collapsed_header_shows_status(group) {
+        return None;
+    }
+    let flags = header_status_flags(group);
+    let [working, attention, background_work, question, approval] = flags;
+    Some((
+        super::status::folded_status_indicator(
             working,
             attention,
             background_work,
@@ -80,8 +82,21 @@ pub(crate) fn project_status(
             approval,
             scale,
             ring,
-        ));
+        ),
+        super::status_tooltips::heading_words(flags),
+    ))
+}
+
+/// The "+N -N" a project header draws while it has no status dots.
+pub(crate) fn project_diff(
+    group: &NativeSidebarGroup,
+    hud: &Value,
+    appearance: &SidebarAppearance,
+) -> Option<AnyElement> {
+    if collapsed_header_shows_status(group) {
+        return None;
     }
+    let scale = appearance.scale;
     let (stats, additions, deletions) = header_diff_stats(group, hud)?;
     // CDXC:Theming 2026-09-22 DECISION: User: make the text have 70% opacity.
     // This supersedes the earlier same-day instruction not to use opacity on these numbers. The theme colors stay solid underneath.

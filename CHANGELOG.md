@@ -12,6 +12,8 @@
 - **A tidier Thread models list.** In **Settings > Agents > Coordinators**, each kind of work has a full-width list with **Add model** beside the heading. Hover over a model to reorder or remove it. Models with no room appear in grey, with the reset time when available.
 - **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > Power User Flags**.
 - **Everything about a Space is in one window.** Right-click a Space > **Edit Space**: beside its name, icon and color are now **Accounts**, **Connectors** and **Browser**. Its chats can use all of them until you turn on **Only some Claude accounts**, **Only some Codex accounts** or **Only some connectors** and pick. Home has the same pages under right-click > **Accounts and connectors**.
+- **Every dot in the sidebar says what it means.** Point at one: "Has a question for you", "Working now", "Finished, and you haven't read it yet". The dot now stays while you point at its row, and the buttons stand left of it.
+- **A coordinator's updates show as the regular blue dot,** not a hollow ring, and it goes away when you open the chat from any of your computers. Opened from another computer, it used to stay. The phone shows the same dot.
 
 ## 15.2.0 - 2027-01-01
 

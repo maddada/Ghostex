@@ -84,6 +84,7 @@ mod start_failure;
 pub mod test_files;
 pub mod text_search;
 pub mod unified_sidebar;
+pub mod updates_read;
 pub mod user_presence;
 mod workspace_groups;
 

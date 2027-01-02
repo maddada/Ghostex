@@ -289,6 +289,7 @@ impl Render for SessionPopupRoot {
             cx,
         );
         let body = app.update(cx, |app, cx| {
+            app.gx_store_report_updates_read(cx);
             let body = app.render_session_popup_window(id, window, cx);
             // Behind another window it waits: that this one comes forward draws it again.
             if window.is_window_active() && app.session_popup_can_hand_over_keyboard(id, cx) {

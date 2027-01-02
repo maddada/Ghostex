@@ -30,12 +30,16 @@ use crate::app::native_sidebar::threads::{
 
 /// The dots a card draws in place of its own (gx-core `UnifiedCrew::team_status`), in its status
 /// dot's spot: a coordinator's red dot while a worker waits on the user alone, a lead's linked
-/// sessions with its own; its own working timer stays to the left so the dots never move.
+/// sessions with its own; its own working timer stays to the left so the dots never move. While the
+/// card's hover buttons show (`beside_buttons`) only the dots stay.
 ///
 /// CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's decision on gx-core `SessionRow::is_worker` ("pls show yellow (working) dot for the workers that are running here in the sidebar"): a working worker's row draws its own yellow dot, its coordinator only the red dot.
 pub(super) fn folded_slot(
+    app: &GhostexGpuiApp,
     card: &UnifiedCard,
+    beside_buttons: bool,
     appearance: &SidebarAppearance,
+    cx: &gpui::App,
 ) -> Option<AnyElement> {
     // Open or folded (gx-core `RowNesting::team_status`).
     let folded = card.crew.as_ref()?.team_status;
@@ -43,6 +47,34 @@ pub(super) fn folded_slot(
         return None;
     }
     let scale = appearance.scale;
+    let dots = app.dot_with_tooltip(
+        format!("unified-card-dots-{}", card.session.session_id),
+        status::folded_status_indicator(
+            folded.working,
+            folded.attention,
+            folded.background_work,
+            folded.question,
+            folded.approval,
+            scale,
+            status::session_row_ring(appearance, false, false, None, false),
+        ),
+        crate::app::native_sidebar::threads::team_status_words(
+            [
+                folded.working,
+                folded.attention,
+                folded.background_work,
+                folded.question,
+                folded.approval,
+            ],
+            card.row.is_coordinator,
+            card.row.activity == "working",
+        ),
+        appearance,
+        cx,
+    );
+    if beside_buttons {
+        return Some(dots);
+    }
     let timer = (card.status == Some(ghostex_gx_core::unified_sidebar::UnifiedStatus::Working))
         .then(|| card.row.timing.working_started_ms)
         .flatten()
@@ -61,15 +93,7 @@ pub(super) fn folded_slot(
             .text_color(appearance.muted)
             .children(quota_badge)
             .children(timer.map(|timer| div().opacity(0.85).child(timer)))
-            .child(status::folded_status_indicator(
-                folded.working,
-                folded.attention,
-                folded.background_work,
-                folded.question,
-                folded.approval,
-                scale,
-                status::session_row_ring(appearance, false, false, None, false),
-            ))
+            .child(dots)
             .into_any_element(),
     )
 }

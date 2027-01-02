@@ -86,7 +86,7 @@ impl GhostexGpuiApp {
         // CDXC:Sidebar 2026-09-19 DECISION:
         // User: the working, attention and question dots next to a section title show only while that section is collapsed, not always; an expanded section already shows the state on its rows.
         // CDXC:Sidebar 2026-11-24 DECISION:
-        // User: multiple status dots always overlap like a coordinator row's stack (`status::folded_status_indicator`), never side by side with a gap; on section headers they sit at the far right in place of the count, and hovering swaps them for the count.
+        // User: multiple status dots always overlap like a coordinator row's stack (`status::folded_status_indicator`), never side by side with a gap; on section headers they sit at the far right in place of the count. Since 2027-01-02 hovering shows the count left of them (CDXC:SessionStatus in status_tooltips.rs).
         let has_status_dots = section.collapsed
             && (working
                 || section.attention_count > 0
@@ -95,6 +95,8 @@ impl GhostexGpuiApp {
                 || approval);
         let dot_ring = if drop_target {
             titlebar_background().blend(rgb(0x60a5fa).opacity(0.18).into())
+        } else if hovered {
+            titlebar_background().blend(chrome_ink().opacity(0.06).into())
         } else {
             titlebar_background()
         };
@@ -167,19 +169,35 @@ impl GhostexGpuiApp {
             .when(
                 section.collapsed && (crew.is_none() || has_status_dots),
                 |row| {
-                    if has_status_dots && !hovered {
-                        row.child(super::status::folded_status_indicator(
-                            working,
-                            section.attention_count > 0,
-                            section.background_work_count > 0,
-                            section.question_count > 0,
-                            approval,
-                            scale,
-                            dot_ring,
-                        ))
-                    } else {
+                    row.when(hovered || !has_status_dots, |row| {
                         row.child(super::sessions::section_count_label(section.count, scale))
-                    }
+                    })
+                    .when(has_status_dots, |row| {
+                        let attention = section.attention_count > 0;
+                        let background_work = section.background_work_count > 0;
+                        let question = section.question_count > 0;
+                        row.child(self.dot_with_tooltip(
+                            format!("native-section-dots-{key}"),
+                            super::status::folded_status_indicator(
+                                working,
+                                attention,
+                                background_work,
+                                question,
+                                approval,
+                                scale,
+                                dot_ring,
+                            ),
+                            super::status_tooltips::heading_words([
+                                working,
+                                attention,
+                                background_work,
+                                question,
+                                approval,
+                            ]),
+                            appearance,
+                            cx,
+                        ))
+                    })
                 },
             )
             .on_hover(cx.listener(move |app, hovered, _, cx| {

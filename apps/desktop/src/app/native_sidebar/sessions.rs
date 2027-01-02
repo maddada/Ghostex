@@ -3,6 +3,7 @@ use super::drag::SidebarDropTarget;
 use super::drag_source::SidebarDragSource;
 use super::drop_lines::LineRow;
 use super::session_list::{SESSION_HEIGHT, SESSION_INSET_X, SESSION_SPACING, session_card_height};
+use super::status_tooltips::DotMeaning;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -208,7 +209,7 @@ impl GhostexGpuiApp {
                 })
                 * super::threads::THREAD_INDENT;
         let hovered = self.native_sidebar.hovered_session.as_deref() == Some(&session_id);
-        // CDXC:Sessions 2026-10-28 DECISION: User: "if i disable all buttons for the session card in the sidebar please let the sidebar sessions not change when i hover over one of them". `hovered` alone still draws the row's hover fill; everything hover swaps (time, badges, status dots, icon, dimming, the button strip) follows `buttons_shown`, which is false when the strip has no button.
+        // CDXC:Sessions 2026-10-28 DECISION: User: "if i disable all buttons for the session card in the sidebar please let the sidebar sessions not change when i hover over one of them". `hovered` alone still draws the row's hover fill; everything hover swaps (time, badges, icon, dimming, the button strip) follows `buttons_shown`, which is false when the strip has no button. The status dots stay (CDXC:SessionStatus 2027-01-02 in status_tooltips.rs).
         // A Unified thread's strip opens and closes with every Unified card's (`unifiedHoverExpand`,
         // CDXC:Sidebar 2026-10-31 in unified/hover.rs), not with the hidden Project group's.
         let (strip_expanded, strip_toggle) = match place {
@@ -563,6 +564,16 @@ impl GhostexGpuiApp {
         // What follows the computer's icon: the status dot or the last-active age, then a question,
         // approval or folded dots.
         let mut trailing: Vec<AnyElement> = Vec::new();
+        // The row draws one dot, or one stack, at a time.
+        let dot = |dot: AnyElement, words: String| {
+            self.dot_with_tooltip(
+                format!("native-session-dot-{session_id}"),
+                dot,
+                words,
+                appearance,
+                cx,
+            )
+        };
         let quota_waiting = session.quota_wait_state.as_deref() == Some("waiting");
         let quota_badge =
             (!hides_status && !buttons_shown && folded_dots.is_none() && !question && !approval)
@@ -577,19 +588,22 @@ impl GhostexGpuiApp {
         if let Some(badge) = quota_badge {
             trailing.push(badge);
         }
-        if !hides_status
-            && !buttons_shown
-            && folded_dots.is_none()
-            && !question
-            && !approval
-            && !quota_waiting
-        {
-            trailing.extend(super::status::activity_indicator(
-                &session.activity,
-                session.has_background_work,
-                failed,
-                scale,
-            ));
+        if !hides_status && folded_dots.is_none() && !question && !approval && !quota_waiting {
+            trailing.extend(
+                super::status::activity_indicator(
+                    &session.activity,
+                    session.has_background_work,
+                    failed,
+                    scale,
+                )
+                .zip(super::status_tooltips::activity_words(
+                    &session.activity,
+                    session.attention_needs_input,
+                    session.has_background_work,
+                    failed,
+                ))
+                .map(|(indicator, words)| dot(indicator, words)),
+            );
         }
         let news = session.has_unseen_news
             && !matches!(session.activity.as_str(), "working" | "attention")
@@ -602,13 +616,17 @@ impl GhostexGpuiApp {
             && timer.is_none()
             && folded_dots.is_none()
             && elsewhere_dot.is_none();
-        if news && !buttons_shown {
-            trailing.push(super::status::news_indicator(scale));
+        if news {
+            trailing.extend(
+                super::status::updates_indicator(scale)
+                    .map(|indicator| dot(indicator, DotMeaning::Updates.words())),
+            );
         }
-        if worker_working_dot && !buttons_shown {
-            trailing.extend(super::status::activity_indicator(
-                "working", false, false, scale,
-            ));
+        if worker_working_dot {
+            trailing.extend(
+                super::status::activity_indicator("working", false, false, scale)
+                    .map(|indicator| dot(indicator, DotMeaning::Working.words())),
+            );
         }
         // CDXC:SessionStatus 2026-09-13 DECISION: User: hide Last Active while the question dot is shown so they do not overlap, including when the session is not working.
         if let Some(work_label) = &work_label {
@@ -632,29 +650,38 @@ impl GhostexGpuiApp {
             trailing.push(session_time_label(time.clone(), sleeping, scale).into_any_element());
         }
         if approval {
-            trailing.push(super::status::approval_indicator(scale));
-        }
-        // Like the row's own: a finished one gives way to the hover buttons.
-        if let Some(status) = elsewhere_dot
-            && !(buttons_shown && status == ghostex_gx_core::TileStatus::Attention)
-        {
-            trailing.push(super::status::elsewhere_indicator(status, scale));
-        }
-        if question {
-            trailing.push(super::status::question_indicator(
-                &session.activity,
-                scale,
-                super::status::session_row_ring(
-                    appearance,
-                    highlighted,
-                    visible,
-                    question_fill,
-                    hovered,
-                ),
+            trailing.push(dot(
+                super::status::approval_indicator(scale),
+                DotMeaning::Approval.words(),
             ));
         }
-        // CDXC:Sidebar 2026-11-14 DECISION: User, of a pinned coordinator that kept its folded status dot beside the hover buttons: "we should make hovering on this show same on the right side like we show here" (a project row, whose status dot gives way to "<" and "x"). A folded coordinator's dots give way to the hover strip like the activity dot and the age do; the question and approval dots keep showing, as on every row.
-        trailing.extend(folded_dots.filter(|_| !buttons_shown));
+        if let Some(status) = elsewhere_dot {
+            trailing.push(dot(
+                super::status::elsewhere_indicator(status, scale),
+                super::status_tooltips::elsewhere_tooltip(status),
+            ));
+        }
+        if question {
+            trailing.push(dot(
+                super::status::question_indicator(
+                    &session.activity,
+                    scale,
+                    super::status::session_row_ring(
+                        appearance,
+                        highlighted,
+                        visible,
+                        question_fill,
+                        hovered,
+                    ),
+                ),
+                super::status_tooltips::question_words(&session.activity),
+            ));
+        }
+        trailing.extend(
+            folded_dots
+                .zip(super::threads::folded_status_words(session))
+                .map(|(dots, words)| dot(dots, words)),
+        );
         // What an assistive client or an e2e run reads after the title: the row's state words, which the pixels convey by colour and glyph.
         let a11y_description = [
             session.lifecycle_state.as_deref().unwrap_or(""),
@@ -703,7 +730,7 @@ impl GhostexGpuiApp {
                 .when(cx.has_active_drag(), |row| row.child(self.native_sidebar.drop_lines.note(LineRow::Session(session_id.clone()), scale, 0.0, 0.0)))
                 .when(!highlighted && question_fill.is_none(), |row| row.hover(|row| row.bg(appearance.session_hover)))
                 .when(highlighted, |row| row.child(super::decorations::session_outline(appearance)))
-                .when(open_behind, |row| row.child(super::open_in_flow::open_dot(appearance)))
+                .when(open_behind, |row| row.child(self.open_in_flow_dot(&session_id, appearance, cx)))
                 .when_some(question_fill, |row, fill| row.bg(fill).hover(move |row| row.bg(fill)))
                 .children(super::threads::thread_tree_lines(session, card_height, anchor, appearance))
                 .children(self.render_native_session_decorations(session, appearance, cx))

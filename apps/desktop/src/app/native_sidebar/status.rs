@@ -39,7 +39,7 @@ pub(crate) fn background_work_color() -> gpui::Rgba {
 /// CDXC:SessionStatus 2026-10-14 WHY: a session whose program reported `error` over OSC 7501 (while those reports drive its status) draws the same red dot until the user has seen it; the row's tooltip carries the program's message.
 pub(crate) const FAILED_COLOR: u32 = 0xef4444;
 
-/// The blue dot of a session whose finished turn the user has not seen (`attention`).
+/// The blue dot of a session whose finished turn, or whose updates, the user has not seen.
 pub(crate) const ATTENTION_COLOR: u32 = 0x95d7f6;
 
 /// The pink dot of a session with an unanswered question card.
@@ -127,24 +127,12 @@ pub(crate) fn quota_countdown_badge(
     Some(row.into_any_element())
 }
 
-/// The ring of a coordinator whose chat has news the user has not seen, in the attention dot's blue
-/// and size. Hollow, so it reads as quieter than the dot of a finished turn.
-pub(crate) fn news_indicator(scale: f32) -> AnyElement {
-    div()
-        .w(px(STATUS_SLOT_WIDTH * scale))
-        .h(px(16.0 * scale))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .size(px(STATUS_DOT_SIZE * scale))
-                .rounded_full()
-                .border(px(1.5 * scale))
-                .border_color(chrome_color(ATTENTION_COLOR, 0x3b9fd1)),
-        )
-        .into_any_element()
+/// The dot of a coordinator whose chat has updates the user has not seen.
+///
+/// CDXC:SessionStatus 2027-01-02 DECISION:
+/// User, of the hollow blue ring these updates drew since 2027-01-01: "maybe we can make it another color? like not a hollow blue? maybe regular blue?", and on the page they picked the regular blue dot. It is the same dot as a finished turn's; its tooltip tells the two apart (status_tooltips.rs). Red, pink and yellow still come first. The phone draws the same (apps/mobile/app/src/components/sessions/sessionStatus.ts).
+pub(crate) fn updates_indicator(scale: f32) -> Option<AnyElement> {
+    activity_indicator("attention", false, false, scale)
 }
 
 pub(crate) fn activity_indicator(

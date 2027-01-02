@@ -681,21 +681,64 @@ pub(crate) fn folded_status_indicator(
     scale: f32,
     ring: gpui::Hsla,
 ) -> Option<AnyElement> {
+    let [working, attention, background_work, question, approval] = folded_status_flags(session)?;
+    Some(super::status::folded_status_indicator(
+        working,
+        attention,
+        background_work,
+        question,
+        approval,
+        scale,
+        ring,
+    ))
+}
+
+/// Working, attention, background work, question and approval of [`folded_status_indicator`].
+fn folded_status_flags(session: &NativeSidebarSession) -> Option<[bool; 5]> {
     // Folded or open, the same dots (gx-core `RowNesting::team_status`).
     let threads = session.details.get("coordinatorThreads")?;
     let status = threads
         .get("foldedStatus")
         .or_else(|| threads.get("teamStatus"))?;
-    let flag = |name: &str| status.get(name).and_then(Value::as_bool) == Some(true);
-    Some(super::status::folded_status_indicator(
-        flag("working"),
-        flag("attention"),
-        flag("backgroundWork"),
-        flag("question"),
-        flag("approval"),
-        scale,
-        ring,
+    Some(
+        [
+            "working",
+            "attention",
+            "backgroundWork",
+            "question",
+            "approval",
+        ]
+        .map(|name| status.get(name).and_then(Value::as_bool) == Some(true)),
+    )
+}
+
+/// What the dots of [`folded_status_indicator`] say. The row's own red dot is drawn without them, so
+/// a red one here is somebody under it.
+pub(crate) fn folded_status_words(session: &NativeSidebarSession) -> Option<String> {
+    Some(team_status_words(
+        folded_status_flags(session)?,
+        is_coordinator(session),
+        session.activity == "working",
     ))
+}
+
+/// What a row's team dots say: a coordinator's red one is a worker that waits on the user, and its
+/// yellow one its workers', unless it works itself.
+pub(crate) fn team_status_words(flags: [bool; 5], coordinator: bool, works_itself: bool) -> String {
+    use super::status_tooltips::{DotMeaning, stack_words};
+    stack_words(
+        flags,
+        if coordinator {
+            DotMeaning::WorkerNeedsYou
+        } else {
+            DotMeaning::Approval
+        },
+        if coordinator && !works_itself {
+            DotMeaning::WorkersWorking
+        } else {
+            DotMeaning::Working
+        },
+    )
 }
 
 /// Whether a coordinator's threads can be folded, and if so whether they are folded now.

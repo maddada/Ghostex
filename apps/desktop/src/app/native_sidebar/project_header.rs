@@ -297,6 +297,61 @@ impl GhostexGpuiApp {
                 .into_any_element()
         };
         let always_new = header_new_session_always_shown(hud);
+        // At the header's right edge, where they stay while its buttons show left of them
+        // (CDXC:SessionStatus 2027-01-02 in status_tooltips.rs). Their ring is the fill the header
+        // sits on (status.rs `session_row_ring`).
+        let status_dots = match &lane {
+            _ if bot_status.is_some() => None,
+            Some(lane) => {
+                let status = &lane.view.status;
+                status.any().then(|| {
+                    (
+                        super::status::folded_status_indicator(
+                            status.working,
+                            status.attention,
+                            status.background_work,
+                            status.question,
+                            status.approval,
+                            scale,
+                            super::status::session_row_ring(
+                                appearance,
+                                highlighted,
+                                lane.visible,
+                                None,
+                                hovered,
+                            ),
+                        ),
+                        super::status_tooltips::heading_words([
+                            status.working,
+                            status.attention,
+                            status.background_work,
+                            status.question,
+                            status.approval,
+                        ]),
+                    )
+                })
+            }
+            None => {
+                let base = titlebar_background();
+                let ring = if collapsed_active {
+                    base.blend(appearance.selected)
+                } else if hovered {
+                    base.blend(appearance.session_hover)
+                } else {
+                    base
+                };
+                super::project_status::collapsed_project_dots(group, scale, ring)
+            }
+        }
+        .map(|(dots, words)| {
+            self.dot_with_tooltip(
+                format!("native-project-dots-{id}"),
+                dots,
+                words,
+                appearance,
+                cx,
+            )
+        });
         let actions = match &gbot {
             Some(look) => super::gbots_rows::bot_header_actions(look, group, &menu),
             None => group.header_actions.clone(),
@@ -473,7 +528,7 @@ impl GhostexGpuiApp {
                     .child(super::decorations::selected_outline(appearance))
             })
             .when(hides_open, |row| {
-                row.child(super::open_in_flow::open_dot(appearance))
+                row.child(self.open_in_flow_dot(&id, appearance, cx))
             })
             .when(cx.has_active_drag(), |row| {
                 let header = LineRow::Header {
@@ -489,40 +544,8 @@ impl GhostexGpuiApp {
             .when_some(bot_status, |row, status| {
                 row.child(super::bots::bot_status_dot(status, appearance))
             })
-            .when(!hovered && bot_status.is_none(), |row| {
-                // The status dots' ring is the fill the header sits on (status.rs
-                // `session_row_ring`): the sidebar or a collapsed active project's selection.
-                let base = titlebar_background();
-                let ring = if collapsed_active {
-                    base.blend(appearance.selected)
-                } else {
-                    base
-                };
-                match &lane {
-                    Some(lane) => {
-                        let status = &lane.view.status;
-                        row.when(status.any(), |row| {
-                            row.child(super::status::folded_status_indicator(
-                                status.working,
-                                status.attention,
-                                status.background_work,
-                                status.question,
-                                status.approval,
-                                scale,
-                                super::status::session_row_ring(
-                                    appearance,
-                                    highlighted,
-                                    lane.visible,
-                                    None,
-                                    false,
-                                ),
-                            ))
-                        })
-                    }
-                    None => row.children(super::project_status::project_status(
-                        group, hud, appearance, ring,
-                    )),
-                }
+            .when(!hovered && bot_status.is_none() && lane.is_none(), |row| {
+                row.children(super::project_status::project_diff(group, hud, appearance))
             })
             .when(hovered || always_new, |row| {
                 row.child(
@@ -656,6 +679,7 @@ impl GhostexGpuiApp {
                         ),
                 )
             })
+            .children(status_dots)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |_, event: &gpui::MouseDownEvent, window, cx| {

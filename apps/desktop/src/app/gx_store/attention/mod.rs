@@ -7,5 +7,6 @@ mod host;
 mod pane_state;
 mod report;
 mod sound;
+mod updates_read;
 
 pub(crate) use sound::{AlertSoundKind, attention_sound_choice, play_alert_sound};

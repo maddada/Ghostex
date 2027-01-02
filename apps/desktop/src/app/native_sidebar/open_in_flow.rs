@@ -46,20 +46,47 @@ impl GhostexGpuiApp {
     }
 }
 
-/// The dot at the left edge of a row whose chat is open and not the one in front.
-///
-/// CDXC:Islands 2027-01-01 DECISION:
-/// User, on the pictures of four looks for what is open in Flow: "make it just a smaller faded dot instead of a line but don't show this dot on the active session". It stands at the left edge, away from the status dots at the right, and moves nothing in the row.
-pub(super) fn open_dot(appearance: &SidebarAppearance) -> AnyElement {
-    const SIZE: f32 = 4.0;
-    let scale = appearance.scale;
-    let middle = super::session_list::SESSION_HEIGHT / 2.0;
-    div()
-        .absolute()
-        .left(px(1.0 * scale))
-        .top(px((middle - SIZE / 2.0) * scale))
-        .size(px(SIZE * scale))
-        .rounded_full()
-        .bg(gpui::Hsla::from(chrome_ink()).opacity(0.42))
-        .into_any_element()
+impl GhostexGpuiApp {
+    /// The dot at the left edge of a row whose chat is open and not the one in front.
+    ///
+    /// CDXC:Islands 2027-01-01 DECISION:
+    /// User, on the pictures of four looks for what is open in Flow: "make it just a smaller faded dot instead of a line but don't show this dot on the active session". It stands at the left edge, away from the status dots at the right, and moves nothing in the row.
+    pub(super) fn open_in_flow_dot(
+        &self,
+        row: &str,
+        appearance: &SidebarAppearance,
+        cx: &gpui::App,
+    ) -> AnyElement {
+        const SIZE: f32 = 4.0;
+        // What the pointer can rest on, up to the row's icon.
+        const REACH: f32 = 14.0;
+        let scale = appearance.scale;
+        let middle = super::session_list::SESSION_HEIGHT / 2.0;
+        let dot = div()
+            .w(px((1.0 + SIZE) * scale))
+            .h(px(REACH * scale))
+            .pl(px(1.0 * scale))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .size(px(SIZE * scale))
+                    .rounded_full()
+                    .bg(gpui::Hsla::from(chrome_ink()).opacity(0.42)),
+            )
+            .into_any_element();
+        div()
+            .absolute()
+            .left_0()
+            .top(px((middle - REACH / 2.0) * scale))
+            .child(self.dot_with_placed_tooltip(
+                format!("native-open-in-flow-{row}"),
+                dot,
+                ghostex_i18n::tr("Open in Flow").to_string(),
+                gpui_component::tooltip::ManagedTooltipPlacement::BelowRight,
+                appearance,
+                cx,
+            ))
+            .into_any_element()
+    }
 }
