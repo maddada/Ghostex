@@ -81,7 +81,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             | "upgrade"
             | "handoff"
             | "panel"
-    ) {
+    ) && !(command == "setup" && rest.first().is_some_and(|verb| verb == "kind"))
+    {
         crate::ghostex_cli::computers::refuse_other_computer(
             rest,
             &format!("ghostex coordinator {command}"),

@@ -97,9 +97,10 @@ pub(super) fn of_thread(flags: &[(&str, Option<&str>)], look: &dyn Lookup) -> Op
     if user_named && account.is_empty() {
         return None;
     }
+    let rule = once("rule").ok()?;
     let computer = look.computer(
-        once("rule").ok()?,
-        once("work").ok()?,
+        rule,
+        crate::coordinators::control::launch_work(rule, once("work").ok()?, agent),
         once("computer").ok()?,
     )?;
     let project = match (project, &computer) {

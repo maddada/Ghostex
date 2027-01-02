@@ -40,11 +40,12 @@ pub(super) fn setup(args: &[String]) -> CliResult<()> {
         }
         "kind" => {
             // Only `--here` is about one coordinator.
-            let (row, flags) = if parsed.flags.truthy("here") {
+            let (row, mut flags) = if parsed.flags.truthy("here") {
                 super::command::target_coordinator(&parsed)?
             } else {
                 (Value::Null, server_flags(&parsed.flags))
             };
+            flags.insert_bool("json", parsed.flags.truthy("json"));
             crate::ghostex_cli::agent_controls::kind_setup(&row, &parsed, &flags)
         }
         // Removed on 2026-12-24 (thread_account.rs); an agent's older notes may still name it.
@@ -126,7 +127,7 @@ fn kind_line(kind: &Value) -> String {
     let word = match agents::text(kind, "id") {
         "hard" => "focused".to_string(),
         id @ ("large" | "simple") => id.to_string(),
-        _ => format!("\"{name}\""),
+        _ => crate::ghostex_cli::rpc::shell_quote(name),
     };
     let mut line = format!(
         "{name}: {} (start-thread --work {word})",
@@ -195,7 +196,7 @@ fn show(parsed: &ParsedArgs) -> CliResult<()> {
             .is_some_and(|models| models.len() > 1)
     }) {
         println!(
-            "  The first model of a list with room gets the thread. A thread whose model runs out while it works {}.",
+            "  Each list uses the first model with room unless it starts with the one with most left to use. A thread whose model runs out while it works {}.",
             if setup["carryOn"] == false {
                 "waits, and its card offers the next one"
             } else {

@@ -234,6 +234,18 @@ async fn older_setup_edits_leave_work_kinds_and_unrelated_settings_intact() {
     meet(&mut desk, &mut laptop).await;
     assert_eq!(read(&laptop), setup);
     assert_eq!(laptop.settings()["chatUnsendSeconds"], 7);
+    // A downgraded peer retains the newer remote entry but cannot update the
+    // local work document or keep the separate baseline. Upgrade must import it.
+    {
+        let db = open_gxserver_database(&laptop.state.paths).unwrap();
+        db.execute("UPDATE metadata SET value=json_remove(value, '$.workKindsBaseline') WHERE key='settingsSync'", []).unwrap();
+        let mut stale = setup.clone();
+        stale["kinds"][0]["name"] = json!("Older local name");
+        set_setup_default(&db, Some(&stale)).unwrap();
+    }
+    meet(&mut laptop, &mut desk).await;
+    assert_eq!(read(&laptop), setup);
+    assert_eq!(read(&desk), setup);
     // A current editor deliberately removes the last kind and option.
     save(&laptop, &old);
     meet(&mut laptop, &mut desk).await;

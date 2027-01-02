@@ -367,9 +367,12 @@ impl Config {
                 "Choose what happens when usage runs low and when each computer may be used.",
             ));
         }
-        if self.sections.values().any(|s| s.trim().is_empty())
-            || json!(self).to_string().len() > 100_000
-        {
+        // Count the coordinator's cases once. The older app's rules are a mirror of work.
+        let mut size = json!(self);
+        if let Some(fields) = size.as_object_mut().filter(|_| !self.work.is_empty()) {
+            fields.remove("rules");
+        }
+        if self.sections.values().any(|s| s.trim().is_empty()) || size.to_string().len() > 100_000 {
             return Err(bad("Check empty sections or shorten the profile."));
         }
         Ok(())
@@ -1736,6 +1739,16 @@ struct Chosen {
     only_here: bool,
     /// The fixed kind whose models it takes, for one without any of its own.
     models_from: Option<String>,
+}
+
+/// Resolve the implicit focused kind before looking up its computer, both at permission
+/// time and at launch. An explicit agent without a kind stays independent of Settings.
+pub(crate) fn launch_work<'a>(rule: &str, work: &'a str, agent: &str) -> &'a str {
+    if work.is_empty() && agent.is_empty() && matches!(rule, "" | "default") {
+        "focused"
+    } else {
+        work
+    }
 }
 
 /// What `--rule` (a number in `panel show`) or `--work` (a name) means; `None` for neither.

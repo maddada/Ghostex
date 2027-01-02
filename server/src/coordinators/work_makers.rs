@@ -52,10 +52,7 @@ pub(super) fn makers(
         named(reviews)
     };
     for word in words {
-        let is_item = word.starts_with(['W', 'w'])
-            && word[1..].chars().all(|c| c.is_ascii_digit())
-            && word.len() > 1;
-        if is_item {
+        if super::work::item_number_of(&word).is_some() {
             add_item(&mut found, repository, agents, coordinator, &word)?;
             continue;
         }
@@ -125,12 +122,22 @@ pub(crate) fn checked_only(session: &Value) -> bool {
 
 fn maker_of(agents: &[Agent], session: &Value) -> String {
     let agent_id = session["agentId"].as_str().unwrap_or_default();
-    let family = find_agent(agents, agent_id).map_or(agent_id, |agent| agent.family.as_str());
+    let agent = find_agent(agents, agent_id);
+    let family = agent.map_or(agent_id, |agent| agent.family.as_str());
     let settings = &session["runtimeSettings"];
     let model = settings["agentModel"]
         .as_str()
         .filter(|model| !model.trim().is_empty())
-        .or_else(|| settings[THREAD_MODELS_KEY]["now"]["model"].as_str())
+        .or_else(|| {
+            settings[THREAD_MODELS_KEY]["now"]["model"]
+                .as_str()
+                .filter(|model| !model.is_empty())
+        })
+        .or_else(|| {
+            agent
+                .and_then(Agent::main_model)
+                .map(|model| model.value.as_str())
+        })
         .unwrap_or_default();
     maker(family, model)
 }

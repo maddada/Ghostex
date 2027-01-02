@@ -439,6 +439,8 @@ pub(crate) struct Setup {
     pub(crate) then: [Vec<Pick>; 3],
     /// Start with the model that would waste most at its reset (kinds.rs), by kind of work.
     pub(crate) most_left: [bool; 3],
+    /// A fixed kind left out of this coordinator. Never part of the shared setup on disk.
+    pub(crate) unused: [bool; 3],
     /// Where each fixed kind's threads start, as [`Kind::computer`].
     pub(crate) computer: [String; 3],
     /// The user's own kinds of work (kinds.rs).
@@ -646,6 +648,7 @@ pub(crate) fn playbook_setup(agents: &[Agent], own: &Own) -> Setup {
         work,
         then: Default::default(),
         most_left: Default::default(),
+        unused: Default::default(),
         computer: Default::default(),
         kinds: Vec::new(),
         carry_on: true,

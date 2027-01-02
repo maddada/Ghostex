@@ -104,8 +104,21 @@ pub struct AccountRoom {
 
 /// How long a usage window runs, from its label ("5h", "7d", "Mo").
 fn window_hours(window: &Value) -> Option<f64> {
-    let label = window["label"].as_str().unwrap_or_default();
-    let label = label.trim().to_ascii_lowercase();
+    if let Some(seconds) = window["limitWindowSeconds"].as_u64().filter(|s| *s > 0) {
+        return Some(seconds as f64 / 3600.0);
+    }
+    // Model-scoped windows include the model name, e.g. "Claude/GPT 5h" or "Fable 7d".
+    let label = window["label"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let label = label
+        .rsplit_once(' ')
+        .filter(|(_, tail)| {
+            tail.starts_with(|c: char| c.is_ascii_digit()) || tail.starts_with("mo")
+        })
+        .map_or(label.as_str(), |(_, tail)| tail);
     if label.starts_with("mo") || window["id"] == "month" {
         return Some(30.0 * 24.0);
     }
@@ -621,6 +634,12 @@ mod tests {
     #[test]
     fn the_model_that_would_waste_most_at_its_reset_goes_first() {
         let now = parse_time("2027-01-04T12:00:00Z").unwrap();
+        assert_eq!(window_hours(&json!({"label":"Fable 7d"})), Some(168.0));
+        assert_eq!(window_hours(&json!({"label":"Claude/GPT 5h"})), Some(5.0));
+        assert_eq!(
+            window_hours(&json!({"limitWindowSeconds": 7200})),
+            Some(2.0)
+        );
         let week = |used: f64, resets: &str| json!([{ "label": "7d", "usedPercent": used, "resetsAt": resets }]);
         let pick = |agent: &str| json!({ "agent": agent, "model": "" });
         let models = [

@@ -214,6 +214,9 @@ fn work_done_by(launch: &Value, flags: &Flags) -> Work {
         let Ok((session, _)) = super::command::resolve_thread_session(reference, flags) else {
             continue;
         };
+        if crate::coordinators::work_makers::checked_only(&session) {
+            continue;
+        }
         let settings = &session["runtimeSettings"];
         let agent = agents::text(&session, "agentId");
         let model = agents::text(settings, "agentModel");
@@ -283,13 +286,31 @@ pub(super) fn resolve(
                     .as_deref()
                     .is_none_or(|model| pick["model"] == model)
         };
-        return Ok(models.iter().find(same).map(|pick| WorkPick {
+        let selected = models.iter().find(same).or_else(|| {
+            if named_agent.is_none() {
+                models.first()
+            } else {
+                None
+            }
+        });
+        return Ok(selected.map(|pick| WorkPick {
             agent: agents::text(pick, "agent").to_string(),
-            model: agents::text(pick, "model").to_string(),
-            effort: agents::text(pick, "effort").to_string(),
+            model: named_model
+                .clone()
+                .unwrap_or_else(|| agents::text(pick, "model").to_string()),
+            effort: if named_model
+                .as_deref()
+                .is_some_and(|model| pick["model"] != model)
+            {
+                String::new()
+            } else {
+                agents::text(pick, "effort").to_string()
+            },
             note: format!(
                 "{words}: {} (named for this thread)",
-                setup::pick_words(pick)
+                named_model
+                    .clone()
+                    .unwrap_or_else(|| setup::pick_words(pick))
             ),
             models: json!({}),
         }));
@@ -358,15 +379,15 @@ pub(super) fn resolve(
             picked =
                 pick_from(&others).map(|(pick, note)| (pick, format!("{note}; {by} did the work")));
         } else {
-            picked = pick_from(&ordered).map(|(pick, note)| {
+            picked = models.first().map(|pick| {
                 let why = if others.is_empty() {
                     "the list has no other provider"
                 } else {
                     "no other provider of the list has room"
                 };
                 (
-                    pick,
-                    format!("{note}; {by} did the work and {why}. Tell the user in one line"),
+                    pick.clone(),
+                    format!("{words}: {} (first in the list); {by} did the work and {why}. Tell the user in one line", setup::pick_words(pick)),
                 )
             });
         }
