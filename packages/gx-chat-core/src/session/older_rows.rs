@@ -129,6 +129,24 @@ fn rows_behind<'a>(messages: impl Iterator<Item = &'a ChatMessage>) -> u32 {
         .sum()
 }
 
+/// A short window often begins inside an older turn. Where that turn is there folded, its loose end stays
+/// out: says which row opens the next turn in `messages` and in `held`, and its place in the file.
+fn below_folded_turn(
+    held: &FoldedSnapshot,
+    messages: &[ChatMessage],
+    cursor: u64,
+) -> Option<(usize, usize, u64)> {
+    let opens = messages.iter().position(opens_turn)?;
+    let (end, prompt) = (messages.get(opens.checked_sub(1)?)?, &messages[opens]);
+    let same = |row: &ChatRow| row.id == prompt.id && !id_collides(row, prompt);
+    let at = held.rows.iter().position(same)?;
+    let there = |message: &ChatMessage| held.rows[..at].iter().any(|row| row.id == message.id);
+    if at == 0 || messages[..opens].iter().all(there) {
+        return None;
+    }
+    Some((opens, at, place_after(end, prompt, cursor)?))
+}
+
 /// A tail window is about to be taken in: says what to take in instead when rows that are there stay
 /// above it, and notes what is owed from now on. [`after_tail`] belongs after it.
 pub fn take_tail(
@@ -197,6 +215,11 @@ pub fn take_tail(
         }
         return None;
     };
+    let (messages, at, begins) = match below_folded_turn(held, messages, window.before_offset) {
+        Some((opens, at, place)) => (&messages[opens..], at, place),
+        None => (messages, at, window.before_offset),
+    };
+    let (first, examined) = (&messages[0], rows_behind(messages.iter()));
     // Paged-in history above the window stays as well, in the new generation too.
     if transcript.history_epoch.is_some() {
         transcript.history_epoch = Some(epoch);
@@ -208,7 +231,7 @@ pub fn take_tail(
     }
     if older.owed && (!was_live || confirmed.is_none_or(|from| from > at)) {
         older.from = first.id.clone();
-        older.cursor = window.before_offset;
+        older.cursor = begins;
         older.examined = examined;
         older.turn_start_at = None;
         if !was_live || older.above == Above::Nothing {
@@ -377,8 +400,11 @@ fn confirmed(state: &ChatState) -> &[ChatRow] {
 /// The cursor of what is before `rows[at]`, when its place in the file can be told from the rows around
 /// it: a forked chat's rows carry places of two files (`session::persistence`, `newest_rows`).
 fn cursor_at(rows: &[ChatRow], at: usize, cursor: u64) -> Option<u64> {
-    let before = at.checked_sub(1)?;
-    let (above, here) = (rows[before].byte_offset?, rows[at].byte_offset?);
+    place_after(&rows[at.checked_sub(1)?], &rows[at], cursor)
+}
+
+fn place_after(above: &ChatMessage, here: &ChatMessage, cursor: u64) -> Option<u64> {
+    let (above, here) = (above.byte_offset?, here.byte_offset?);
     (cursor <= above && above < here).then_some(here)
 }
 
