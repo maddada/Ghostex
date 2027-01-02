@@ -136,6 +136,8 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::RestoreSubmission
         | ActionKind::EditUnsent
         | ActionKind::ToggleDeliveryDetails
+        | ActionKind::KeepPictures
+        | ActionKind::PicturesUploaded
         | ActionKind::AttachmentsStarted
         | ActionKind::AttachmentsFinished
         | ActionKind::AttachPaths

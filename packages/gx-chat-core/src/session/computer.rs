@@ -593,6 +593,9 @@ pub(crate) fn cancel_kept(
     // Until the computer has answered whether it has the message already, it is one that waits for
     // the person (`composer/arrived.rs`).
     if let Some(unsent) = unsent.find(|unsent| unsent.echo.id == echo_id) {
+        if unsent.waits && unsent.pictures_at_ms.is_some() {
+            state.session.computer.try_kept_at_ms = 0.0;
+        }
         unsent.waits = false;
         never_left = (unsent.send_request_id.clone()).filter(|_| !unsent.uncertain);
     }
@@ -657,6 +660,11 @@ pub(crate) fn held_ahead(state: &ChatState, context: &ChatContext) -> bool {
             || held_go_first(state, context).is_some())
 }
 
+/// Do not wait out an earlier upload retry delay once the picture record is durable.
+pub(crate) fn pictures_changed(state: &mut ChatState) {
+    state.session.computer.try_kept_at_ms = 0.0;
+}
+
 /// The messages this device keeps: they go once the computer can be reached, and after a day they
 /// are the chat box's again.
 fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
@@ -702,15 +710,32 @@ fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         effects.push(crate::composer::arrived::may_have_it(state));
     }
     let behind = held_go_first(state, context);
-    if there && behind.is_none() && context.now_ms >= state.session.computer.try_kept_at_ms {
+    let ready = there
+        && !state.composer.unsend.picture_checkpoint
+        && !(state.composer.unsend.recovering_pictures()
+            && crate::composer::kept_pictures::waiting(state));
+    if ready && behind.is_none() && context.now_ms >= state.session.computer.try_kept_at_ms {
         state.session.computer.try_kept_at_ms = context.now_ms + KEPT_TRY_MS;
-        effects.extend(crate::composer::delivery::send_kept(state, context));
+        let due = state
+            .composer
+            .unsent
+            .iter()
+            .filter(|row| row.waits)
+            .filter_map(|row| row.pictures_at_ms)
+            .max();
+        if let Some(due) = due.filter(|due| *due > now) {
+            state.session.computer.try_kept_at_ms = due as f64;
+        } else if let Some(upload) = crate::composer::kept_pictures::upload(state) {
+            effects.push(upload);
+        } else {
+            effects.extend(crate::composer::delivery::send_kept(state, context));
+        }
     }
     let kept = state.composer.unsent.iter().filter(|unsent| unsent.waits);
     let mut next = kept
         .map(|unsent| (unsent.echo.sent_at_ms + KEPT_FOR_MS) as f64)
         .fold(f64::INFINITY, f64::min);
-    if there && next.is_finite() {
+    if ready && next.is_finite() {
         let at = state.session.computer.try_kept_at_ms;
         next = next.min(behind.map_or(at, |until| at.max(until)));
     }
@@ -1235,6 +1260,7 @@ pub fn arm_check(state: &mut ChatState, context: &ChatContext) {
 /// Family a's settle for the computer: its calls' answers and its two timers.
 pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
     let mut effects = Vec::new();
+    crate::composer::unsend::record_written(state, event, context);
     count_anew(
         state,
         context,

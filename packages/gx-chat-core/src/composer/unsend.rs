@@ -123,6 +123,7 @@ pub const MAX_WAIT_MS: f64 = 60_000.0;
 /// How much longer gxserver keeps its copy, for a slow link.
 const COPY_GRACE_MS: i64 = 4_000;
 const TIMER: &str = "composer.unsend";
+const RETRY_RECORD: &str = "composer.retryRecord";
 /// A copy gxserver did not say it dropped is dropped again this often, while it could still go out.
 const CANCEL_TIMER: &str = "composer.unsendCancel";
 const CANCEL_RETRY_MS: f64 = 1_000.0;
@@ -257,11 +258,21 @@ pub struct UnsendState {
     /// left would be gone.
     record_read: bool,
     record_here: bool,
+    picture_queue_ready: bool,
+    /// More than one write of this record can be outstanding in a batch of Enter presses.
+    writing: usize,
+    write_failed: bool,
+    pub(crate) picture_checkpoint: bool,
     /// The record as it was last written.
     recorded: Vec<Mark>,
 }
 
 impl UnsendState {
+    /// The host still has to reconcile the picture journal with the record it read.
+    pub(crate) fn recovering_pictures(&self) -> bool {
+        self.record_here && !self.picture_queue_ready
+    }
+
     /// Whether the echo `pending_id` is a message that has not left yet.
     pub fn holds_echo(&self, pending_id: &str) -> bool {
         self.waiting
@@ -310,7 +321,7 @@ pub(crate) fn waiting_texts(state: &ChatState) -> impl Iterator<Item = &str> {
     waiting.iter().map(|waiting| text_of(&waiting.action))
 }
 
-fn version_of(action: &UserAction) -> Option<DraftVersion> {
+pub(super) fn version_of(action: &UserAction) -> Option<DraftVersion> {
     serde_json::from_value(action.param("draftVersion")?.clone()).ok()
 }
 
@@ -319,7 +330,7 @@ fn flag(action: &UserAction, name: &str) -> bool {
 }
 
 /// The wait the host asks for, or `None` when it asks for none (off, an older host, or no number).
-fn wait_ms(action: &UserAction) -> Option<i64> {
+pub(super) fn wait_ms(action: &UserAction) -> Option<i64> {
     let asked = action.param("unsendMs").and_then(Value::as_f64)?;
     (asked.is_finite() && asked > 0.0).then(|| asked.clamp(MIN_WAIT_MS, MAX_WAIT_MS) as i64)
 }
@@ -455,10 +466,46 @@ pub fn intercept(
         sends::hold_send(state, &pending_id);
         pending_id
     });
+    let mut effects = submit_draft(state, &action, version, now);
+    state.composer.unsend.waiting.push(WaitingMessage {
+        id,
+        again: false,
+        action,
+        pending_id,
+        attaching,
+        wait_ms,
+        due_ms: now + wait_ms,
+        copy: Copy::None,
+        can_queue: false,
+        copy_sends: false,
+        push: None,
+        pushed: false,
+        pairing: crate::session::computer::pairing(state),
+    });
+    name_as_before(state);
+    if wait.is_none() {
+        for waiting in &mut state.composer.unsend.waiting {
+            waiting.due_ms = waiting.due_ms.min(now);
+        }
+    } else {
+        let at = state.composer.unsend.waiting.len() - 1;
+        effects.extend(keep_copy(state, context, at));
+    }
+    state.core.request_render();
+    Some(effects)
+}
+
+pub(super) fn submit_draft(
+    state: &mut ChatState,
+    action: &UserAction,
+    version: Option<DraftVersion>,
+    now: i64,
+) -> Vec<Effect> {
     // The draft left the box: nothing about it is still to save, and a chat opened again does not
     // find it in the box (the record brings it back when it never went out).
     state.composer.draft_attachment_count = 0;
     crate::composer::draft_sync::cancel_pending_push(state);
+    let text = text_of(action).to_string();
     let mut effects = Vec::new();
     if !crate::composer::send::holds_newer_typing(state, &text, version.as_ref()) {
         let record = StoredDraftRecord {
@@ -486,32 +533,7 @@ pub fn intercept(
             "version": action.param("draftVersion"),
         })),
     });
-    state.composer.unsend.waiting.push(WaitingMessage {
-        id,
-        again: false,
-        action,
-        pending_id,
-        attaching,
-        wait_ms,
-        due_ms: now + wait_ms,
-        copy: Copy::None,
-        can_queue: false,
-        copy_sends: false,
-        push: None,
-        pushed: false,
-        pairing: crate::session::computer::pairing(state),
-    });
-    name_as_before(state);
-    if wait.is_none() {
-        for waiting in &mut state.composer.unsend.waiting {
-            waiting.due_ms = waiting.due_ms.min(now);
-        }
-    } else {
-        let at = state.composer.unsend.waiting.len() - 1;
-        effects.extend(keep_copy(state, context, at));
-    }
-    state.core.request_render();
-    Some(effects)
+    effects
 }
 
 fn masked(text: &str) -> String {
@@ -548,7 +570,7 @@ fn name_as_before(state: &mut ChatState) {
 
 /// The words as `send::begin_named` writes them, a question card's pill and the skill pills, and how
 /// many revisions of the draft that takes.
-fn as_sent(state: &ChatState, typed: &str) -> (String, i64) {
+pub(super) fn as_sent(state: &ChatState, typed: &str) -> (String, i64) {
     let cards = crate::questions::answer_pills::expand_cards(typed);
     let opened = cards.is_some();
     let typed = cards.unwrap_or_else(|| typed.to_string());
@@ -574,6 +596,8 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     let waiting = &state.composer.unsend.waiting[at];
     let action = waiting.action.clone();
     if waiting.attaching.is_some()
+        // A later copy would leave gxserver before the phone has uploaded the pictures ahead.
+        || crate::composer::kept_pictures::waiting(state)
         || !crate::session::computer::is_its_computer(state, waiting.pairing.as_deref())
         || action.kind == ActionKind::Compact
         || state.composer.clear_armed
@@ -1507,6 +1531,27 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
             }
         }
     }
+    if state.composer.unsend.recovering_pictures() && crate::session::computer::keeps_here(state) {
+        state.composer.unsend.picture_queue_ready = true;
+        // A crash between writing the chat record and acknowledging it to the phone leaves
+        // the same send in both. The phone only replays its journal for ids missing here.
+        let ids: Vec<_> = state
+            .composer
+            .unsend
+            .recorded
+            .iter()
+            .map(|entry| &entry.0)
+            .collect();
+        effects.push(Effect::HostAction {
+            action: "pictureQueueReady".to_string(),
+            params: Box::new(json!({ "ids": ids })),
+        });
+        // The computer may already have been ready when storage answered. Start the upload
+        // after the host has matched the journal, without waiting for another chat event.
+        if crate::composer::kept_pictures::waiting(state) {
+            effects.extend(crate::session::computer::kept_go_first(state, context));
+        }
+    }
     settle_handed(state, event);
     // This entry may be another computer now (`session/computer.rs`, `settle_kept`).
     if crate::session::computer::remote(state).is_some()
@@ -1744,6 +1789,7 @@ fn goes_later(state: &ChatState, waiting: &WaitingMessage) -> Option<UnsentSend>
         uncertain: true,
         paused: false,
         waits: false,
+        pictures_at_ms: None,
         pairing: waiting.pairing.clone(),
     };
     unsent.waits = crate::session::computer::keeps(state, &unsent);
@@ -1764,13 +1810,41 @@ fn marks(kept: &[Kept]) -> Vec<Mark> {
         .collect()
 }
 
+/// A picture send cannot go before its id and all its references are durable. A late answer
+/// about an earlier write is no acknowledgement of the last message.
+pub(crate) fn record_written(state: &mut ChatState, event: &Event, context: &ChatContext) {
+    let Event::StorageWritten { key, error } = event else {
+        return;
+    };
+    if *key != record_key(state) {
+        return;
+    }
+    let record = &mut state.composer.unsend;
+    record.write_failed |= error.is_some();
+    record.writing = record.writing.saturating_sub(1);
+    if record.writing != 0 {
+        return;
+    }
+    // Acknowledgements carry only the key. If any failed, retry the newest record.
+    if std::mem::take(&mut record.write_failed) {
+        state.core.timers.arm(RETRY_RECORD, context.now_ms, 5_000.0);
+    } else {
+        state.core.timers.cancel(RETRY_RECORD);
+        if std::mem::take(&mut record.picture_checkpoint) {
+            crate::session::computer::pictures_changed(state);
+        }
+    }
+}
+
 /// Writes the record when a message joined it, changed its words, failed or left it.
 fn sync_record(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let composer = &state.composer;
     if composer.unsend.record_read && !composer.unsend.record_here {
         return Vec::new();
     }
-    if composer.unsend.recorded.is_empty()
+    let retry = state.core.timer_fired(RETRY_RECORD);
+    if !retry
+        && composer.unsend.recorded.is_empty()
         && composer.unsend.waiting.is_empty()
         && composer.unsend.left_over.is_empty()
         && composer.unsend.handed.is_empty()
@@ -1784,10 +1858,11 @@ fn sync_record(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     }
     let kept = kept(state, context);
     let now = marks(&kept);
-    if now == state.composer.unsend.recorded {
+    if !retry && now == state.composer.unsend.recorded {
         return Vec::new();
     }
     state.composer.unsend.recorded = now;
+    state.composer.unsend.writing += 1;
     vec![Effect::WriteStorage {
         key: record_key(state),
         value: (!kept.is_empty()).then(|| serde_json::to_string(&kept).unwrap_or_default()),

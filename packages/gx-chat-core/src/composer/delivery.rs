@@ -300,6 +300,7 @@ fn as_unsent(state: &ChatState, submission: &Submission, echo: PendingSend) -> U
         uncertain: submission.tried,
         paused: crate::composer::queue_early::is_paused(state, submission),
         waits: false,
+        pictures_at_ms: None,
         pairing: submission.pairing.clone(),
     }
 }
@@ -454,6 +455,7 @@ pub(crate) fn keep_failed_combined_send(
             uncertain: false,
             paused: false,
             waits: false,
+            pictures_at_ms: None,
             pairing: None,
         },
         message,
@@ -517,6 +519,9 @@ pub(crate) struct KeptUnsent {
     /// It goes by itself once its computer is there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     waits: bool,
+    /// An older core must not automatically send a row before its uploads have finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pictures_at_ms: Option<i64>,
     /// Another computer was being asked to hold it, and may do so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     asked: bool,
@@ -528,7 +533,7 @@ pub(crate) struct KeptUnsent {
 }
 
 /// What tells one state of a row on the record from the next ([`KeptUnsent::mark`]).
-pub(crate) type RowMark = ([bool; 4], Option<String>);
+pub(crate) type RowMark = ([bool; 4], Option<String>, Option<i64>);
 
 impl KeptUnsent {
     /// What may change of it while it is on the record: whether it goes by itself, whether the agent
@@ -536,7 +541,7 @@ impl KeptUnsent {
     /// pairing it is for.
     pub(crate) fn mark(&self) -> RowMark {
         let flags = [self.waits, self.uncertain, self.paused, self.asked];
-        (flags, self.pairing.clone())
+        (flags, self.pairing.clone(), self.pictures_at_ms)
     }
 
     pub(crate) fn sent_at_ms(&self) -> i64 {
@@ -562,7 +567,13 @@ impl KeptUnsent {
     pub(crate) fn of(unsent: &UnsentSend) -> Self {
         Self {
             row: KeptSend::of(&unsent.echo),
-            text: (unsent.text != unsent.typed).then(|| unsent.text.clone()),
+            // Clients predating picture uploads retry this field verbatim. They can still
+            // show the whole draft, but an empty payload cannot deliver just the words.
+            text: if crate::composer::kept_pictures::missing(unsent) {
+                Some(String::new())
+            } else {
+                (unsent.text != unsent.typed).then(|| unsent.text.clone())
+            },
             mode: unsent.mode,
             image_paths: unsent.image_paths.clone(),
             send_request_id: unsent.send_request_id.clone(),
@@ -570,7 +581,8 @@ impl KeptUnsent {
             away: unsent.away,
             uncertain: unsent.uncertain,
             paused: unsent.paused,
-            waits: unsent.waits,
+            waits: unsent.waits && unsent.pictures_at_ms.is_none(),
+            pictures_at_ms: unsent.pictures_at_ms.filter(|_| unsent.waits),
             asked: false,
             pairing: unsent.pairing.clone(),
             error: unsent
@@ -610,6 +622,9 @@ pub(crate) fn restore_unsent(
     if kept.asked {
         crate::session::computer::may_be_held(state, context, kept.send_request_id.as_deref());
     }
+    if kept.pictures_at_ms.is_some() {
+        take(state, kept.send_request_id.as_deref());
+    }
     // The chat's own copy of the echo, read back beside this record, is this same message.
     state.pending.sends.retain(|send| send.id != echo.id);
     state.composer.unsent.push(UnsentSend {
@@ -624,7 +639,8 @@ pub(crate) fn restore_unsent(
         // Another computer that was asked for it may have given it to the agent since.
         uncertain: kept.uncertain || kept.asked,
         paused: kept.paused,
-        waits: kept.waits,
+        waits: kept.waits || kept.pictures_at_ms.is_some(),
+        pictures_at_ms: kept.pictures_at_ms,
         pairing: kept.pairing,
     });
     state.messages.new_composition_identity();
@@ -664,6 +680,7 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
                 uncertain: false,
                 paused: false,
                 waits: false,
+                pictures_at_ms: None,
                 pairing: None,
                 echo,
             }
@@ -683,10 +700,27 @@ pub fn retry_unsent(state: &mut ChatState, context: &ChatContext, prompt_id: &st
     let unsent = &state.composer.unsent;
     let pressed = unsent
         .iter()
-        .position(|unsent| unsent.away && Some(unsent.echo.id.as_str()) == id);
+        .position(|unsent| Some(unsent.echo.id.as_str()) == id);
+    // An upload belongs to its original pairing. Retry must neither adopt that row under
+    // another pairing nor take later rows past a picture the phone still owes.
+    if let Some(at) = pressed {
+        if unsent[..=at]
+            .iter()
+            .any(|row| row.waits && row.pictures_at_ms.is_some())
+        {
+            return crate::session::computer::reconnect(state)
+                .into_iter()
+                .collect();
+        }
+        if crate::composer::kept_pictures::missing(&unsent[at]) {
+            return give_to_box(state, context, prompt_id);
+        }
+    }
+    let pressed = pressed.filter(|at| unsent[*at].away);
     let mut rows: Vec<String> = unsent[..pressed.unwrap_or(0)]
         .iter()
         .filter(|unsent| unsent.away && unsent.send_request_id.is_some())
+        .filter(|unsent| !crate::composer::kept_pictures::missing(unsent))
         // One for the computer before goes only by its own Retry.
         .filter(|unsent| {
             crate::session::computer::is_its_computer(state, unsent.pairing.as_deref())
