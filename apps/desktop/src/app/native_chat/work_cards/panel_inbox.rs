@@ -1,15 +1,16 @@
-//! The Inbox in the docked Work panel: the same sections, rows, keys and holds as on the chat box,
+//! The Inbox in the Work panel, beside the chat or over it as a card (coordinator_board/over_chat.rs): the same sections, rows, keys and holds as on the chat box,
 //! drawn in the panel's list (coordinator_board/dock.rs), and which of the two places has it.
 //!
 //! CDXC:Coordinators 2026-12-30 DECISION:
-//! User, of the Work panel beside the chat: "please let's show eveyrting in the inbox inside this work panel", and that both must never be open at once: while the panel is open the chat's Inbox stays shut and its header shows no count numbers, and a click on that header closes the panel and opens the Inbox there. So the docked panel starts with the whole Inbox (Pings, Review, Suggestions, Finished, In progress, Snoozed, Recent, with Catch up, the ⋯ and fold all in the panel's top row), every ping listed, and the chat box keeps the bare bar. An approval the agent waits on is its own card at the chat box meanwhile (`approval_in_dock`), so it is never scrolled out of view. Supersedes 2026-12-09, which split the Inbox between the two, and the panel's own Pings and Blocked cards while it is docked; the floating card lies over the chat and keeps its own.
+//! User, of the Work panel beside the chat: "please let's show eveyrting in the inbox inside this work panel", and that both must never be open at once: while the panel is open the chat's Inbox stays shut and its header shows no count numbers, and a click on that header closes the panel and opens the Inbox there. So the docked panel starts with the whole Inbox (Pings, Review, Suggestions, Finished, In progress, Snoozed, Recent, with Catch up, the ⋯ and fold all in the panel's top row), every ping listed, and the chat box keeps the bare bar. An approval the agent waits on is its own card at the chat box meanwhile (`approval_in_dock`), so it is never scrolled out of view. Supersedes 2026-12-09, which split the Inbox between the two, and the panel's own Pings and Blocked cards.
 
 use super::*;
 
 impl NativeChatView {
-    /// The docked Work panel has the Inbox now. An older gxserver's "Board" never has it.
+    /// The Work panel on screen has the Inbox now. An older gxserver's "Board" never has it.
     pub(in crate::app::native_chat) fn inbox_in_panel(&self) -> bool {
-        self.board.open && self.board.docked && self.snapshot["coordinatorBoard"]["title"] == "Work"
+        ((self.board.open && self.board.docked) || self.work_card_open())
+            && self.snapshot["coordinatorBoard"]["title"] == "Work"
     }
 
     /// The list that scrolls the Inbox where it is now.
@@ -42,7 +43,7 @@ impl NativeChatView {
     /// Repaints the Inbox where it is, after a change only it shows.
     pub(in crate::app::native_chat) fn notify_inbox(&mut self, cx: &mut Context<Self>) {
         self.notify_composer(cx);
-        if self.board.docked {
+        if self.board_on_screen() {
             gpui::App::notify(cx, self.board_dock_host.entity_id());
         }
     }
@@ -63,7 +64,7 @@ impl NativeChatView {
     /// The bar on the chat box was clicked while the panel had the Inbox: the panel closes and the
     /// Inbox opens here.
     pub(in crate::app::native_chat) fn bring_inbox_to_chat(&mut self, cx: &mut Context<Self>) {
-        self.board.open = false;
+        self.close_work_panel_from_x(cx);
         self.show_inbox(cx);
         cx.notify();
     }
@@ -145,7 +146,7 @@ impl NativeChatView {
     }
 
     /// The open Inbox's button that moves it to the Work panel beside the chat. `None` where no
-    /// panel can stand beside the chat: the floating Work card does not hold the Inbox.
+    /// panel can stand beside the chat: over it is only the header button's card.
     pub(super) fn inbox_to_panel_button(
         &self,
         p: &ChatAppearance,

@@ -197,7 +197,7 @@ impl GhostexGpuiApp {
             self.sync_session_details_chats(cx);
         }
         chat.update(cx, |chat, cx| {
-            chat.toggle_work_panel_from_header(anchor, details_put_away, window, cx)
+            chat.toggle_work_panel_from_header(anchor, details_put_away, cx)
         });
         cx.notify();
     }

@@ -302,7 +302,7 @@ impl NativeChatView {
     /// re-rendering `TranscriptHost`) when the board is docked; falls back to `cx.notify()` for
     /// floating view that observe `NativeChatView`.
     pub(super) fn notify_board_dock(&mut self, cx: &mut Context<Self>) {
-        if self.board.docked {
+        if self.board_on_screen() {
             gpui::App::notify(cx, self.board_dock_host.entity_id());
         } else {
             cx.notify();

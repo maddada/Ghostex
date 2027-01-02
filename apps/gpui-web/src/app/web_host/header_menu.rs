@@ -73,7 +73,7 @@ impl GhostexGpuiApp {
         }
         let anchor = self.work_button_bounds.get();
         view.update(cx, |view, cx| {
-            view.toggle_work_panel_from_header(anchor, details_put_away, window, cx)
+            view.toggle_work_panel_from_header(anchor, details_put_away, cx)
         });
     }
 

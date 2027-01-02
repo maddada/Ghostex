@@ -261,6 +261,11 @@ impl NativeChatView {
             cx.stop_propagation();
             return;
         }
+        if self.work_card_key_down(event, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // A Live page's "Ask for changes" box answers its own keys, and none of the chat's.
         if self.is_page_box() {
             self.page_box_key_down(event, window, cx);

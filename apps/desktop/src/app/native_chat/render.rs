@@ -533,6 +533,7 @@ impl Render for NativeChatView {
         let session_details_dock = self.render_session_details_dock(&p, window, cx);
         // A coordinator's board docks between the chat and Session details (coordinator_board/).
         let board_dock = self.render_coordinator_board_dock(&p, cx);
+        let work_card = self.render_work_card(&p, cx);
         // A side chat says whose it is, with Bring back and Delete (side_chats.rs).
         let side_chat_bar = self.side_chat_bar(&p, cx);
         // A GBot's chat shows its desk above the transcript (gbot_desk.rs).
@@ -695,6 +696,7 @@ impl Render for NativeChatView {
             .child(chat)
             .children(board_dock)
             .children(session_details_dock)
+            .children(work_card)
             .child(
                 gpui::canvas(move |rect, _, _| pane_bounds.set(rect), |_, _, _, _| {})
                     .absolute()

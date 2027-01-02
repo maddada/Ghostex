@@ -2240,8 +2240,8 @@ impl NativeChatView {
         if board_changed {
             self.note_work_button(cx);
         }
-        // The docked panel lists the Inbox too.
-        if (board_changed || dock_changed) && self.board.docked {
+        // The Work panel lists the Inbox too.
+        if (board_changed || dock_changed) && self.board_on_screen() {
             gpui::App::notify(cx, self.board_dock_host.entity_id());
         }
         if saw_drained

@@ -33,23 +33,6 @@ const TOPIC_TEXT_HEIGHT: f32 = 24.0;
 /// The room under the panel's top, before the bar or the first group (unscaled).
 const TOPIC_BOTTOM_GAP: f32 = 6.0;
 
-/// How much the panel's top adds to the floating card's size (`board_height`): the Work panel's
-/// top row, and the Topic's words when it has some. An older gxserver's Board has its own title
-/// row, so only a Topic it keeps adds anything.
-pub(super) fn topic_height(board: &Value) -> f32 {
-    let editable = board["topicEditable"] == true && topics_shown();
-    if !editable && board["title"] != "Work" {
-        return 0.0;
-    }
-    let words = editable
-        && !board["topic"]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .is_empty();
-    TOPIC_TOP_HEIGHT + TOPIC_BOTTOM_GAP + if words { TOPIC_TEXT_HEIGHT } else { 0.0 }
-}
-
 /// Settings > Chat > Work item topics (`workItemTopics`); a missing key reads as its default, off.
 ///
 /// CDXC:Coordinators 2026-12-09 DECISION:
@@ -385,17 +368,12 @@ impl NativeChatView {
     /// The Work panel is shown, or its floating card was dismissed by the press now
     /// landing on the header's Work button: that press closes it, so Session details stays.
     pub(crate) fn work_panel_shown_or_closing(&self) -> bool {
-        self.work_panel_shown()
-            || self
-                .menu_toggle
-                .just_dismissed(super::coordinator_board::BOARD_TRIGGER)
+        self.work_panel_shown() || self.work_card_just_closed()
     }
 
     /// The Work panel is on screen, docked or floating.
     pub(crate) fn work_panel_shown(&self) -> bool {
-        self.coordinator_board_docked()
-            || self.chat_menu_is_open(super::coordinator_board::BOARD_TRIGGER)
-            || (self.board.open && self.work_panel_available())
+        self.board_on_screen() || (self.board.open && self.work_panel_available())
     }
 
     /// The Work panel's list is open beside this chat, or would be with room for it.
@@ -423,7 +401,6 @@ impl NativeChatView {
         &mut self,
         anchor: Bounds<Pixels>,
         details_put_away: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if details_put_away {
@@ -435,15 +412,7 @@ impl NativeChatView {
         self.pill_bounds
             .cell(super::coordinator_board::BOARD_MENU)
             .set(anchor);
-        let p = ChatAppearance::current(&self.snapshot);
-        if self.board_fits(&p) {
-            self.toggle_coordinator_board(anchor, window, cx);
-            return;
-        }
-        if self.chat_menu_toggled_shut(super::coordinator_board::BOARD_TRIGGER, cx) {
-            return;
-        }
-        self.open_work_card_under(anchor, window, cx);
+        self.toggle_coordinator_board(anchor, cx);
     }
 
     /// The app's say: where its header's Work button is painted, for the floating card.
@@ -480,35 +449,6 @@ impl NativeChatView {
             .filter(|anchor| anchor.size.width > gpui::px(0.0))
     }
 
-    /// The Work panel as a floating card under `anchor` (the header's button), as Session
-    /// details' card opens.
-    pub(super) fn open_work_card_under(
-        &mut self,
-        anchor: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let trigger = super::coordinator_board::BOARD_TRIGGER;
-        let Some(height) = self.coordinator_board_menu_height() else {
-            return;
-        };
-        self.menu_side = Some(super::option_menu::MenuSide::Right);
-        // Owned by the Work trigger, so its pressed look and a second press read it as open.
-        self.menu_toggle.arm(trigger);
-        self.show_chat_menu(
-            vec![
-                json!({"pillMenu": {"id": super::coordinator_board::BOARD_MENU, "height": height}}),
-            ],
-            anchor,
-            super::coordinator_board::BOARD_WIDTH,
-            window,
-            cx,
-        );
-        if let Some(menu) = &self.option_menu {
-            menu.update(cx, |menu, _| menu.set_pill(trigger));
-        }
-    }
-
     /// The Work panel docked by any way in (its pill, a count, Show in Work): Session details,
     /// sharing the spot beside the chat, goes away (one panel at a time).
     pub(super) fn work_panel_takes_the_spot(&mut self, cx: &mut Context<Self>) {
@@ -538,8 +478,6 @@ impl NativeChatView {
             self.board.open = false;
             cx.notify();
         }
-        if self.chat_menu_is_open(super::coordinator_board::BOARD_TRIGGER) {
-            self.close_pill_menu(cx);
-        }
+        self.close_work_card(cx);
     }
 }
