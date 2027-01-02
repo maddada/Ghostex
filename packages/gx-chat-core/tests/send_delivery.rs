@@ -207,6 +207,22 @@ impl Host {
 }
 
 #[test]
+fn a_rejected_remote_folder_returns_the_message_without_sending_the_words_alone() {
+    let mut host = Host::new();
+    host.act(json!({ "type": "attachmentsStarted", "id": "folder" }));
+    host.send("Keep this draft", "id-1");
+    let reason = "The folder contains more than 200 files and subfolders.";
+    host.act(json!({
+        "type": "attachmentsFinished", "id": "folder", "paths": [], "error": reason
+    }));
+    assert_eq!(host.error_line().as_deref(), Some(reason));
+    host.wait(60_000.0);
+    assert!(host.delivered.is_empty());
+    assert!(host.held.is_empty());
+    assert_eq!(host.handed_back(), ["Keep this draft"]);
+}
+
+#[test]
 fn a_message_that_arrives_twice_under_one_id_goes_once() {
     let mut host = Host::new();
     host.send("hello", "id-1");

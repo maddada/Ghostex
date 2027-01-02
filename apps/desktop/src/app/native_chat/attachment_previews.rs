@@ -336,6 +336,12 @@ impl NativeChatView {
         let remove = remove_button_look(p);
         let error = p.error();
         let words = super::composer_attach::UPLOAD_FAILED_WORDS;
+        // A retry alone cannot make an oversized file fit. Keep its reason visible
+        // even before Send, while the user can still replace the attachment.
+        let explanation = shown.iter().find_map(|failed| match &failed.error {
+            super::attachments::UploadError::Limit(message) => Some(message.clone()),
+            _ => None,
+        });
         let mut tiles: Vec<AnyElement> = shown
             .into_iter()
             .map(|failed| {
@@ -359,10 +365,12 @@ impl NativeChatView {
                         None,
                     ),
                 };
-                let tooltip = if failed.error.trim().is_empty() {
+                let tooltip = if let super::attachments::UploadError::Limit(message) = &failed.error {
+                    message.clone()
+                } else if failed.error.message().trim().is_empty() {
                     format!("{name}: {words}")
                 } else {
-                    format!("{name}: {words} ({})", failed.error.trim())
+                    format!("{name}: {words} ({})", failed.error.message().trim())
                 };
                 div()
                     .relative()
@@ -373,7 +381,7 @@ impl NativeChatView {
                         div()
                             .id(("chat-attachment-failed", key as usize))
                             .role(gpui::Role::Image)
-                            .aria_label(format!("{name}: {words}"))
+                            .aria_label(tooltip.clone())
                             .size_full()
                             .flex()
                             .items_center()
@@ -466,7 +474,7 @@ impl NativeChatView {
                 .min_w_0()
                 .text_size(px(12.0 * s))
                 .text_color(error)
-                .child(words)
+                .child(explanation.unwrap_or_else(|| words.to_owned()))
                 .into_any_element(),
         );
         tiles

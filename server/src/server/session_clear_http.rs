@@ -46,11 +46,13 @@ use super::AppState;
 pub(crate) const CLEAR_SESSION_ENDPOINT: &str = "/api/clearSessionConversation";
 /// `ghostex compact-command`: the same route and checks, with the agent's own `/compact`.
 pub(crate) const COMPACT_SESSION_ENDPOINT: &str = "/api/compactSessionConversation";
+/// How that compaction is going, which `ghostex compact-command` asks until it is done. Only reads.
+pub(crate) const COMPACTION_PROGRESS_ENDPOINT: &str = "/api/sessionCompactionProgress";
 
 /// Which of the agent's own conversation commands the route types.
 ///
 /// CDXC:Cli 2026-12-16 DECISION:
-/// GitHub #1697, item 2 (maintainer: "Sure will add this command"): an agent had no way to compact another session (`/compact` sent with `agents send` or `send-text` arrives as ordinary text, by the 11.11.1 rule above). `ghostex compact-command <session>` types the agent's own `/compact` through this same route, with every check and refusal `clear-command` has, for the same callers, and the same activity log entry. It keeps the conversation, so nothing waits for a new conversation id; the CLI waits for the compaction's turn to end instead. Its turn ends quietly, like every `/compact` (CDXC:Notifications 2026-12-05 in agents/command_turns.rs).
+/// GitHub #1697, item 2 (maintainer: "Sure will add this command"): an agent had no way to compact another session (`/compact` sent with `agents send` or `send-text` arrives as ordinary text, by the 11.11.1 rule above). `ghostex compact-command <session>` types the agent's own `/compact` through this same route, with every check and refusal `clear-command` has, for the same callers, and the same activity log entry. It keeps the conversation, so nothing waits for a new conversation id; the CLI waits for the compaction itself instead (`handle_compaction_progress_http`). Its turn ends quietly, like every `/compact` (CDXC:Notifications 2026-12-05 in agents/command_turns.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConversationCommand {
     Clear,
@@ -396,6 +398,8 @@ fn prepare_clear(
     let context_tokens = (kind == ConversationCommand::Compact)
         .then(|| crate::carry_on_compaction::context_tokens_in(&state.paths, repository, &session))
         .flatten();
+    // A compaction recorded from here on is this command's: the session is idle until it is typed.
+    let sent_at = crate::domain::now_iso();
     if native {
         return Ok(Prepared::Native(
             json!({
@@ -407,6 +411,7 @@ fn prepare_clear(
                 "delivery": "sent",
                 "previousAgentSessionId": (!previous.is_empty()).then_some(previous),
                 "contextTokens": context_tokens,
+                "sentAt": sent_at,
             }),
             session,
         ));
@@ -432,6 +437,7 @@ fn prepare_clear(
             "delivery": "sent",
             "previousAgentSessionId": (!previous.is_empty()).then_some(previous),
             "contextTokens": context_tokens,
+            "sentAt": sent_at,
         }),
     })
 }
@@ -693,6 +699,63 @@ fn adopt_cleared_thread(state: &AppState, result: &Value, answer: &Value) {
         });
     if adopted == Some(true) {
         crate::zmx::invalidate_zmx_process_identity_cache();
+    }
+}
+
+/// `/api/sessionCompactionProgress`, for `{projectId, sessionId, since}`: whether the agent's own
+/// history records a compaction since then (`null` when it can't be read), and whether the session
+/// is still busy.
+///
+/// CDXC:Cli 2027-01-01 FIX:
+/// GitHub #3244: `compact-command` watched only whether the session was working. Codex's activity
+/// can miss a short compaction and can drop out in the middle of one, so 2 of 5 runs answered "not
+/// confirmed" or "compacted" wrongly. The agent writes the compaction down when it is done, so that
+/// record decides now.
+pub(crate) async fn handle_compaction_progress_http(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> super::RoutedResponse {
+    let state = state.clone();
+    let body = body.clone();
+    let progress = super::http_dispatch::blocking_section(move || {
+        let params = crate::domain::read_domain_rpc_params(&body)?;
+        let needed = |key: &str| {
+            text(&params, key)
+                .ok_or_else(|| DomainStateError::bad_request(format!("{key} is needed.")))
+        };
+        let (project_id, session_id) = (needed("projectId")?, needed("sessionId")?);
+        let since = chrono::DateTime::parse_from_rfc3339(needed("since")?)
+            .map_err(|_| DomainStateError::bad_request("since is not a time.".to_string()))?
+            .with_timezone(&chrono::Utc);
+        let db = crate::storage::open_gxserver_database(&state.paths).map_err(|error| {
+            DomainStateError {
+                code: "internalError",
+                message: format!("SQLite gxserver state error: {error}"),
+            }
+        })?;
+        let session = DomainRepository::new(&db, state.metadata.server_id.as_str())
+            .get_session(project_id, session_id)?
+            .ok_or_else(|| {
+                DomainStateError::not_found(format!("Session {session_id} was not found."))
+            })?;
+        let now = crate::presentation::now_iso();
+        let working = crate::presentation::presentation_activity(&session, &now) == "working"
+            && !crate::presentation::working_only_in_background(&session, &now);
+        Ok(json!({
+            "compacted": crate::session_chat_notice_progress::compacted_since(&session, since),
+            "busy": working || super::coordinator_compaction::session_is_compacting(&session),
+        }))
+    })
+    .await;
+    match progress {
+        Ok(result) => super::routed_json(
+            Some(endpoint_path),
+            axum::http::StatusCode::OK,
+            crate::protocol::rpc_success(request_id, result),
+        ),
+        Err(error) => super::domain_error_response(endpoint_path, request_id, error),
     }
 }
 

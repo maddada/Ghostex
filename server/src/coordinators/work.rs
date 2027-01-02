@@ -1370,7 +1370,11 @@ pub(crate) fn max_work_item_number(
         .unwrap_or(0);
     let archived = super::work_requests::max_archived_item_number(db, key);
     let floor = read_work_number_floor(db, key);
-    Ok(work.max(board).max(archived).max(floor))
+    let noted = super::active_pipeline::outcome_numbers(db, key)?
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    Ok(work.max(board).max(archived).max(floor).max(noted))
 }
 
 pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64, DomainStateError> {

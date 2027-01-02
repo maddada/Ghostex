@@ -8,6 +8,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::io::AsRawHandle;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -37,6 +38,7 @@ pub(crate) fn new_wmx_attach_control_pipe_name() -> String {
 /// The writing half; claims sent before the pipe is up go out, in order, once it is.
 pub(super) struct ZmxControl {
     tx: mpsc::Sender<Vec<u8>>,
+    connected: Arc<AtomicBool>,
 }
 
 impl ZmxControl {
@@ -46,10 +48,20 @@ impl ZmxControl {
         events: TerminalEventSink,
     ) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let connected = Arc::new(AtomicBool::new(false));
         thread::Builder::new()
             .name("ghostex-wmx-attach-control".into())
-            .spawn(move || run(name, rx, viewer_detach, events))?;
-        Ok(Self { tx })
+            .spawn({
+                let connected = Arc::clone(&connected);
+                move || run(name, rx, viewer_detach, events, &connected)
+            })?;
+        Ok(Self { tx, connected })
+    }
+
+    /// True once `wmx attach` made its pipe, which it does after it set the console up to read keys
+    /// (`attach` in .dependencies/wmx/src/attachment.rs).
+    pub(super) fn connected(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.connected)
     }
 
     pub(super) fn send(&self, bytes: &[u8]) -> bool {
@@ -62,6 +74,7 @@ fn run(
     rx: mpsc::Receiver<Vec<u8>>,
     viewer_detach: Arc<Mutex<ViewerDetachState>>,
     events: TerminalEventSink,
+    connected: &AtomicBool,
 ) {
     let mut queued: Vec<Vec<u8>> = Vec::new();
     let deadline = Instant::now() + CONNECT_DEADLINE;
@@ -82,6 +95,7 @@ fn run(
             return;
         }
     }
+    connected.store(true, Ordering::Release);
     let mut parser = ViewerDetachParser::default();
     let mut buffer = [0u8; 1024];
     let mut polling_until = Instant::now() + POLL_AFTER_TRAFFIC;
