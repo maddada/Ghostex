@@ -330,6 +330,7 @@ pub(super) fn stamp(
             pending["id"],
             pending["revision"],
             settings_view(&current.config, defaults),
+            super::setup_default(db)?,
             changes
         ])
         .to_string(),

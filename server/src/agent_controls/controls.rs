@@ -453,7 +453,7 @@ async fn work_kind(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
                     use sha2::{Digest, Sha256};
                     let request = json!([state.metadata.server_id, coordinator, params]);
                     let digest = Sha256::digest(request.to_string().as_bytes());
-                    format!("kind-{}", &format!("{digest:x}")[..24])
+                    format!("kind-{}", hex::encode(&digest[..12]))
                 },
                 name: wanted.to_string(),
                 only: coordinator.is_some(),

@@ -520,19 +520,25 @@ pub(crate) fn computer_rules(
         .collect()
 }
 
-/// Whether finished workers close, for the coordinators whose Control panel says so instead of
-/// Settings.
-pub(crate) fn close_finished_rules(db: &Connection) -> Result<HashMap<SessionKey, bool>> {
+/// Coordinators overriding Settings. None keeps workers open, a timestamp closes workers
+/// finished after this coordinator turned the rule on.
+pub(crate) fn close_finished_rules(db: &Connection) -> Result<HashMap<SessionKey, Option<String>>> {
     const AT: &str = "coordinatorControl/v1/";
     let mut statement = db
         .prepare(
-            "SELECT key, json_extract(value, '$.ownRows.closeFinished') AS closes FROM metadata
+            "SELECT key, json_extract(value, '$.ownRows.closeFinished') AS closes,
+                    COALESCE(json_extract(value, '$.closeFinishedSince'), updatedAt) FROM metadata
              WHERE key >= ?1 AND key < 'coordinatorControl/v10' AND closes IS NOT NULL",
         )
         .map_err(sql_error)?;
     let rows = statement
         .query_map([AT], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            let since = if row.get::<_, bool>(1)? {
+                Some(row.get::<_, String>(2)?)
+            } else {
+                None
+            };
+            Ok((row.get::<_, String>(0)?, since))
         })
         .map_err(sql_error)?
         .collect::<std::result::Result<Vec<_>, _>>()
@@ -894,6 +900,12 @@ fn write_config(
     }
     if config.has_own_rows() {
         payload[OWN_ROWS] = json!(config.own_rows());
+        if config.close_finished == Some(true) {
+            let saved = read_metadata(db, &storage(k))?;
+            payload["closeFinishedSince"] = saved["closeFinishedSince"]
+                .as_str()
+                .map_or_else(|| json!(super::records::now_iso()), |since| json!(since));
+        }
     }
     let lists: Map<String, Value> = config
         .rules
@@ -2027,6 +2039,7 @@ mod tests {
             ..Config::default()
         };
         write_config(&db, &k, &panel, "first").unwrap();
+        let since = close_finished_rules(&db).unwrap()[&k].clone().unwrap();
         assert!(!set_continues_workers(&db, &k, true).unwrap());
         panel.continue_workers = Some(false);
         write_config(&db, &k, &panel, "first").unwrap();
@@ -2034,6 +2047,7 @@ mod tests {
         let saved = config(&db, &k).unwrap();
         assert_eq!(saved.continue_workers, Some(true));
         assert_eq!(saved.close_finished, Some(true));
+        assert_eq!(close_finished_rules(&db).unwrap()[&k], Some(since));
         assert_eq!(
             read_metadata(&db, &storage(&k)).unwrap()["firstRequest"],
             "first"

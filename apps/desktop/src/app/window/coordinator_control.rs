@@ -285,6 +285,8 @@ pub(crate) struct ControlPanel {
     draft: Value,
     /// The Thread models rows (work_kinds.rs).
     kinds: Entity<WorkKinds>,
+    /// Goes on with this once the open kind of work has the model that was just picked for it.
+    after_kind: Option<PanelAction>,
     asks: VecDeque<Ask>,
     /// What the user did to rules and notes and isn't saved yet.
     changes: Vec<RowChange>,
@@ -344,7 +346,11 @@ impl ControlPanel {
         });
         let on = PickerHost::Window(remote.clone());
         let kinds = cx.new(|cx| WorkKinds::new(on, true, cx));
-        cx.observe(&kinds, |_, _, cx| cx.notify()).detach();
+        cx.observe(&kinds, |this, _, cx| {
+            this.leave_after_kind(cx);
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&kinds, |this: &mut Self, _, event, cx| {
             this.change_kinds(event, cx)
         })
@@ -367,6 +373,7 @@ impl ControlPanel {
             data: Value::Null,
             draft: Value::Null,
             kinds,
+            after_kind: None,
             asks: VecDeque::new(),
             changes: Vec::new(),
             changed_rows: VecDeque::new(),
@@ -987,14 +994,25 @@ impl ControlPanel {
     }
 
     /// Leaves the panel with `action` once everything is saved.
+    /// Leaves once no kind of work is open: one whose picked model is still looked up stays until
+    /// it has it, and closes by itself then.
+    fn leave_after_kind(&mut self, cx: &mut Context<Self>) {
+        if self.kinds.read(cx).is_editing() {
+            return;
+        }
+        if let Some(action) = self.after_kind.take() {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.leave(action, cx));
+            });
+        }
+    }
     fn leave(&mut self, action: PanelAction, cx: &mut Context<Self>) {
         if self.kinds.read(cx).is_editing() {
             // What is typed in a kind of work comes as an event of its rows, before this goes on.
             self.kinds.update(cx, |kinds, cx| kinds.close(cx));
-            let view = cx.weak_entity();
-            return cx.defer(move |cx| {
-                let _ = view.update(cx, |this, cx| this.leave(action, cx));
-            });
+            self.after_kind = Some(action);
+            return self.leave_after_kind(cx);
         }
         if self.error == CHANGED {
             // It was said, and the user leaves now.
@@ -1403,6 +1421,7 @@ impl ControlPanel {
             WorkKindsEvent::Remove(id) | WorkKindsEvent::UseSettings(id) => (id.clone(), None),
             WorkKindsEvent::Page(_) => return,
             WorkKindsEvent::Failed(error) => {
+                self.after_kind = None;
                 self.error = error.clone();
                 cx.notify();
                 return;
@@ -1896,6 +1915,30 @@ mod tests {
                     panel.put_row("standingRules", &now, None, cx);
                     assert!(panel.error.is_empty() && panel.draft["standingRules"] == json!([]));
                 }
+            };
+            window.update(cx, test).expect("the panel");
+        }
+    }
+
+    #[gpui::test]
+    fn it_leaves_once_the_open_kind_of_work_has_its_model(cx: &mut TestAppContext) {
+        let window = open(goal_saved(), cx);
+        for fails in [true, false] {
+            let waits =
+                |panel: &mut ControlPanel, _: &mut Window, cx: &mut Context<ControlPanel>| {
+                    panel.put_text("/goal", "Typed more");
+                    panel.after_kind = Some(PanelAction::Close);
+                    panel.kinds.update(cx, |_, cx| {
+                        if fails {
+                            cx.emit(WorkKindsEvent::Failed("No such model".into()));
+                        }
+                        cx.notify();
+                    });
+                };
+            window.update(cx, waits).expect("the panel");
+            let test = |panel: &mut ControlPanel, _: &mut Window, _: &mut Context<ControlPanel>| {
+                assert!(panel.after_kind.is_none());
+                assert_eq!(panel.closing.is_some(), !fails);
             };
             window.update(cx, test).expect("the panel");
         }

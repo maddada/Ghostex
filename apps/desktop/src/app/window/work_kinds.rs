@@ -172,6 +172,7 @@ pub(crate) struct WorkKinds {
     fields: FieldStates,
     pickers: HashMap<PickerKey, Entity<ModelPickerField>>,
     editing: Option<Editing>,
+    close_after_pick: bool,
     focus: FocusHandle,
 }
 
@@ -413,6 +414,7 @@ impl WorkKinds {
             fields: FieldStates::default(),
             pickers: HashMap::new(),
             editing: None,
+            close_after_pick: false,
             focus: cx.focus_handle(),
         }
     }
@@ -426,6 +428,7 @@ impl WorkKinds {
         if self.machine != machine {
             self.machine = machine;
             self.pickers.clear();
+            self.close_after_pick = false;
             self.editing = None;
         }
     }
@@ -590,10 +593,25 @@ impl WorkKinds {
                     cx.emit(WorkKindsEvent::Page(answer["page"].clone()));
                 }
                 ModelPickerEvent::Picked(answer) if answer["pick"].is_object() => {
-                    this.put_model(&id, at, answer["pick"].clone(), cx);
+                    let Some(row) = this.row_of(&id) else { return };
+                    let list = models(&row.kind);
+                    let slot = match answer.get("draftFrom") {
+                        Some(old) if old.is_object() => {
+                            list.iter().position(|pick| same_model(old, pick))
+                        }
+                        Some(_) => Some(list.len()),
+                        None => Some(at),
+                    };
+                    if let Some(slot) = slot {
+                        this.put_model(&id, slot, answer["pick"].clone(), cx);
+                    }
+                    if this.close_after_pick {
+                        this.close(cx);
+                    }
                 }
                 ModelPickerEvent::Picked(_) => {}
                 ModelPickerEvent::Failed(error) => {
+                    this.close_after_pick = false;
                     cx.emit(WorkKindsEvent::Failed(error.clone()));
                 }
                 ModelPickerEvent::Action(_) => this.remove_model(&id, at, cx),
@@ -877,6 +895,22 @@ impl WorkKinds {
         cx.notify();
     }
 
+    /// Keep an unsaved Settings addition editable if the server refused it.
+    pub(crate) fn restore_add(&mut self, mut kind: Value, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            return;
+        }
+        let id = format!("kind-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        kind["id"] = json!(id);
+        self.editing = Some(Editing {
+            id,
+            new: Some(kind),
+            name: None,
+            when: None,
+        });
+        cx.notify();
+    }
+
     /// "Add kind of work": opens the dialog of a new one, which is saved once it has a name.
     pub(crate) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(look) = self.look.as_ref().filter(|look| look.own_kinds) else {
@@ -987,6 +1021,14 @@ impl WorkKinds {
     /// Done, Escape, the X or a press beside the dialog: saves what was typed, and the new kind
     /// when it has a name.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
+        self.close_after_pick = self.editing.as_ref().is_some_and(|editing| {
+            self.pickers
+                .iter()
+                .any(|((_, id, _), field)| id == &editing.id && field.read(cx).resolving_draft())
+        });
+        if self.close_after_pick {
+            return;
+        }
         self.keep_typed(cx);
         self.fields.close_select();
         let new = self.editing.take().and_then(|editing| editing.new);
@@ -1027,7 +1069,7 @@ impl WorkKinds {
         let element = format!("{}-dialog", self.element_id(&id));
         let part = |name: &str| SharedString::from(format!("{element}-{name}"));
         let mut rows = Vec::new();
-        if own && shared {
+        if shared {
             rows.push(self.switch(
                 p,
                 part("used"),
@@ -1038,101 +1080,103 @@ impl WorkKinds {
                 cx,
             ));
         }
-        if own && !shared {
-            let name = self.typed(&id, "name", window, cx);
-            rows.push(editor_row(
-                p,
-                part("name"),
-                RowSpec::new("Name"),
-                settings_text_input(p, &name, Some(FIELD_WIDTH), false, window, cx),
-            ));
-        }
-        if own {
-            let when = self.typed(&id, "when", window, cx);
-            rows.push(editor_row(
-                p,
-                part("when"),
-                RowSpec::new("When"),
-                settings_text_input(p, &when, Some(FIELD_WIDTH), false, window, cx),
-            ));
-        }
-        let several = models(kind).len() > 1;
-        let add = self.add_model(p, true, &id, models(kind).len(), cx);
-        let list = self.models_list(p, true, kind, cx);
-        rows.push(setting_row_with_aside(
-            p,
-            part("models"),
-            RowSpec::new("Models").wide(),
-            None,
-            add,
-            list,
-            cx,
-        ));
-        if own {
-            rows.push(
-                self.switch(
+        if !shared || kind["unused"] != true {
+            if own && !shared {
+                let name = self.typed(&id, "name", window, cx);
+                rows.push(editor_row(
                     p,
-                    part("other-provider"),
-                    RowSpec::new("Another provider than the work")
-                        .hint("Skips models of the provider that did the work."),
-                    kind["otherProvider"] == true,
-                    &id,
-                    |kind, on| kind["otherProvider"] = json!(on),
+                    part("name"),
+                    RowSpec::new("Name"),
+                    settings_text_input(p, &name, Some(FIELD_WIDTH), false, window, cx),
+                ));
+            }
+            if own {
+                let when = self.typed(&id, "when", window, cx);
+                rows.push(editor_row(
+                    p,
+                    part("when"),
+                    RowSpec::new("When"),
+                    settings_text_input(p, &when, Some(FIELD_WIDTH), false, window, cx),
+                ));
+            }
+            let several = models(kind).len() > 1;
+            let add = self.add_model(p, true, &id, models(kind).len(), cx);
+            let list = self.models_list(p, true, kind, cx);
+            rows.push(setting_row_with_aside(
+                p,
+                part("models"),
+                RowSpec::new("Models").wide(),
+                None,
+                add,
+                list,
+                cx,
+            ));
+            if own {
+                rows.push(
+                    self.switch(
+                        p,
+                        part("other-provider"),
+                        RowSpec::new("Another provider than the work")
+                            .hint("Skips models of the provider that did the work."),
+                        kind["otherProvider"] == true,
+                        &id,
+                        |kind, on| kind["otherProvider"] = json!(on),
+                        cx,
+                    ),
+                );
+            }
+            if several {
+                let option = |label: &str, value: &str| SettingOption {
+                    label: label.to_string(),
+                    value: value.to_string(),
+                };
+                let of = id.clone();
+                let starts = settings_segmented(
+                    p,
+                    &part("starts"),
+                    &[
+                        option("First with room", FIRST),
+                        option("Most left to use", MOST_LEFT),
+                    ],
+                    Some(if kind["mostLeft"] == true {
+                        MOST_LEFT
+                    } else {
+                        FIRST
+                    }),
+                    move |this: &mut Self, next, _, cx| {
+                        this.set(&of, "mostLeft", json!(next == MOST_LEFT), cx)
+                    },
                     cx,
-                ),
-            );
-        }
-        if several {
-            let option = |label: &str, value: &str| SettingOption {
-                label: label.to_string(),
-                value: value.to_string(),
-            };
-            let of = id.clone();
-            let starts = settings_segmented(
-                p,
-                &part("starts"),
-                &[
-                    option("First with room", FIRST),
-                    option("Most left to use", MOST_LEFT),
-                ],
-                Some(if kind["mostLeft"] == true {
-                    MOST_LEFT
-                } else {
-                    FIRST
-                }),
-                move |this: &mut Self, next, _, cx| {
-                    this.set(&of, "mostLeft", json!(next == MOST_LEFT), cx)
-                },
-                cx,
-            );
-            rows.push(editor_row(
-                p,
-                part("start"),
-                RowSpec::new("Start with"),
-                starts,
-            ));
-        }
-        let computer = text(kind, "computer").to_string();
-        if look.computers.len() > 1 || !computer.is_empty() {
-            let of = id.clone();
-            let pick = computer_dropdown(
-                p,
-                part("computer-pick"),
-                computer_choices(&look.computers, &computer),
-                &computer,
-                ComputerDropdownLook::default(),
-                move |this: &mut Self, computer, _, cx| {
-                    this.set(&of, "computer", json!(computer), cx)
-                },
-                window,
-                cx,
-            );
-            rows.push(editor_row(
-                p,
-                part("computer"),
-                RowSpec::new("Computer"),
-                pick,
-            ));
+                );
+                rows.push(editor_row(
+                    p,
+                    part("start"),
+                    RowSpec::new("Start with"),
+                    starts,
+                ));
+            }
+            let computer = text(kind, "computer").to_string();
+            if look.computers.len() > 1 || !computer.is_empty() {
+                let of = id.clone();
+                let pick = computer_dropdown(
+                    p,
+                    part("computer-pick"),
+                    computer_choices(&look.computers, &computer),
+                    &computer,
+                    ComputerDropdownLook::default(),
+                    move |this: &mut Self, computer, _, cx| {
+                        this.set(&of, "computer", json!(computer), cx)
+                    },
+                    window,
+                    cx,
+                );
+                rows.push(editor_row(
+                    p,
+                    part("computer"),
+                    RowSpec::new("Computer"),
+                    pick,
+                ));
+            }
         }
         let body = settings_section(p, "", None, None, rows)?.into_any_element();
 
