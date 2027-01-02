@@ -61,10 +61,10 @@ impl GhostexGpuiApp {
         };
         let computer = (!local).then(|| {
             self.gx_store
-                .remote
-                .tabs()
-                .iter()
-                .find(|machine| machine.machine_id == machine_id)
+                .sidebar_list
+                .last_inputs
+                .host
+                .machine(&machine_id)
                 .map(|machine| machine.label.clone())
                 .unwrap_or_else(|| "that computer".to_string())
         });
