@@ -313,7 +313,10 @@ pub(crate) async fn rpc_envelope_with_timeout(
             };
             // As on desktop, keep the original request id after an unanswered send.
             // An editable "Not sent" row could send a second copy while gxserver is typing.
-            let code = if path == "/api/sendSessionChatMessage" {
+            let code = if matches!(
+                path,
+                "/api/sendSessionChatMessage" | "/api/queueSessionChatPrompt"
+            ) {
                 "sendInProgress"
             } else {
                 "requestTimeout"
