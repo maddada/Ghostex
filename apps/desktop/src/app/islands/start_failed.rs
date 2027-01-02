@@ -21,6 +21,7 @@ impl GhostexGpuiApp {
         front: bool,
         cx: &mut Context<Self>,
     ) {
+        self.island_pick_failed(key, cx);
         if !front && self.islands_fill_waiting_pane(key, None, cx) {
             return;
         }
