@@ -66,16 +66,21 @@ pub(crate) fn web_runtime_install_failure_notice(error: &str) -> String {
     "The web runtime could not be installed. Press Retry to try again.".to_string()
 }
 
-/// What the web views say when the runtime on disk did not start, by the kind of problem its
-/// check found (cef_component_window.rs).
+/// What the web views say when the runtime on disk did not start: by what the system said when it
+/// refused to load the runtime (`cef_load_refusal`, whose cause Retry alone does not fix), else
+/// by the kind of problem its check found (cef_component_window.rs).
 ///
 /// CDXC:CefRuntime 2026-11-30 WHY:
 /// GitHub #889: the card showed the check's own sentence, "The verified CEF component is missing its runtime library at C:\…\libcef.dll": internal words and a raw path, against the card wording rule (CDXC decision 2026-11-03: plain sentences, raw output only behind Details). The card now says what happened and what Retry does, and the exact reason opens with Details.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) fn web_runtime_start_failure_notice(
     kind: crate::cef_component_window::CefRuntimeProblemKind,
+    detail: &str,
 ) -> String {
-    use crate::cef_component_window::CefRuntimeProblemKind;
+    use crate::cef_component_window::{CefLoadRefusal, CefRuntimeProblemKind, cef_load_refusal};
+    if let Some(CefLoadRefusal::CodeSignatureInvalid) = cef_load_refusal(detail) {
+        return "macOS refused to load the web runtime because its code signature is not valid on this Mac. Reinstall Ghostex; if you built it yourself, sign it again on this Mac (codesign --force --deep --sign - on the app), then restart Ghostex.".to_string();
+    }
     match kind {
         CefRuntimeProblemKind::FilesUnusable => {
             "Some of the web runtime's files are missing or damaged. Press Retry to download a clean copy."
@@ -129,6 +134,28 @@ pub(crate) fn set_web_runtime_failure(notice: String, details: String) {
     set_web_runtime_state(WebRuntimeState::Failed(notice));
     if let Ok(mut current) = WEB_RUNTIME_FAILURE_DETAILS.lock() {
         *current = Some(details);
+    }
+}
+
+/// What a window that has no Retry or Details (a Live page window) says once the runtime failed to
+/// start: the notice, then the exact reason when there is one. `None` while it has not failed.
+pub(crate) fn web_runtime_start_failure_text() -> Option<String> {
+    match web_runtime_state() {
+        WebRuntimeState::Failed(notice) => {
+            let details = WEB_RUNTIME_FAILURE_DETAILS
+                .lock()
+                .ok()
+                .and_then(|details| details.clone());
+            Some(match details {
+                Some(details) => format!("{notice}\n\n{details}"),
+                None => notice,
+            })
+        }
+        WebRuntimeState::Unavailable(notice) => Some(match crate::cef::runtime_start_error() {
+            Some(error) if !notice.contains(&error) => format!("{notice}\n\n{error}"),
+            _ => notice,
+        }),
+        _ => None,
     }
 }
 
@@ -254,16 +281,22 @@ pub(crate) fn web_runtime_try_again_label(failure: WebRuntimeDownloadFailure) ->
 }
 
 /// What `ghostex browser open` (with or without `--background`) tells an agent while the runtime
-/// is not on this computer: that the download failed (and how it is tried again) when it did,
-/// otherwise that it is still loading.
-pub(crate) fn web_runtime_not_ready_agent_message() -> &'static str {
+/// cannot show pages: that it failed to start, with the reason, when it did; that the download
+/// failed (and how it is tried again) when it did; otherwise that it is still loading.
+pub(crate) fn web_runtime_not_ready_agent_message() -> std::borrow::Cow<'static, str> {
+    if let Some(failure) = web_runtime_start_failure_text() {
+        return format!(
+            "The Browser's web runtime failed to start, so the page cannot open, and Ghostex does not try again by itself. {failure}"
+        )
+        .into();
+    }
     // Removed counts while Chromium still runs until the next launch, too.
     let failure = if super::web_runtime_removed::web_runtime_removed() {
         Some(WebRuntimeDownloadFailure::Removed)
     } else {
         web_runtime_download_failure()
     };
-    match failure {
+    let message = match failure {
         Some(WebRuntimeDownloadFailure::Removed) => {
             "The user uninstalled Ghostex's built-in browser in Settings > Browser, so pages open in their default browser instead and the browser tools cannot drive them. Ask the user before suggesting they install it again."
         }
@@ -276,7 +309,8 @@ pub(crate) fn web_runtime_not_ready_agent_message() -> &'static str {
         None => {
             "The Browser's web runtime is still loading; Ghostex installs it on its own. Open the page again in a minute."
         }
-    }
+    };
+    message.into()
 }
 
 /// How far the running download is, in whole percent (`u8::MAX` while unknown: not downloading

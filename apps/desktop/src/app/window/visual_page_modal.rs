@@ -55,9 +55,9 @@ pub(crate) use send_bar::{ItemKind, SendBar};
 use super::native_modal_kit::*;
 use crate::app::helpers::menu_letters::menu_letter_reader;
 use crate::app::helpers::web_runtime::{
-    WebRuntimeState, web_runtime_download_failure, web_runtime_download_failure_line,
+    web_runtime_download_failure, web_runtime_download_failure_line,
     web_runtime_download_failure_title, web_runtime_loading, web_runtime_loading_message,
-    web_runtime_state, web_runtime_try_again_label,
+    web_runtime_start_failure_text, web_runtime_try_again_label,
 };
 use crate::app::helpers::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
@@ -599,15 +599,10 @@ impl GpuiVisualPageModalWindow {
             self.create_surface(window, cx);
             return;
         }
-        match web_runtime_state() {
-            WebRuntimeState::Failed(message) | WebRuntimeState::Unavailable(message) => {
-                open_timing::finish("webRuntimeFailed");
-                self.error = Some(message);
-            }
-            WebRuntimeState::NotInstalled
-            | WebRuntimeState::Installing(_)
-            | WebRuntimeState::Installed
-            | WebRuntimeState::Running => {}
+        // The window has no Retry or Details, so it says the failure and its exact reason at once.
+        if let Some(failure) = web_runtime_start_failure_text() {
+            open_timing::finish("webRuntimeFailed");
+            self.error = Some(failure);
         }
         cx.notify();
     }
@@ -1426,9 +1421,11 @@ impl GpuiVisualPageModalWindow {
         };
         let strip = drawn_edge(beside);
         // The spinner stands beside the round buttons, where its going moves nothing.
-        let spinner =
-            (!self.loaded && self.error.is_none() && web_runtime_download_failure().is_none())
-                .then(|| modal_spinner(glass.icon));
+        let spinner = (!self.loaded
+            && self.error.is_none()
+            && web_runtime_download_failure().is_none()
+            && web_runtime_start_failure_text().is_none())
+        .then(|| modal_spinner(glass.icon));
         let notice = self.notice.clone().map(|notice| {
             div()
                 .min_w_0()
@@ -1680,7 +1677,17 @@ impl Render for GpuiVisualPageModalWindow {
                             ),
                     ),
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
-                    None => this.child(opening_message()),
+                    // Opened after the runtime had already failed to start: nothing will start it
+                    // for this window (`request_cef_runtime` starts only an installed runtime).
+                    None => match web_runtime_start_failure_text() {
+                        Some(failure) => this.child(
+                            div()
+                                .px(px(28.0))
+                                .text_center()
+                                .child(crate::app::screenshot_mode::masked_string(failure)),
+                        ),
+                        None => this.child(opening_message()),
+                    },
                 }
             })
             // Under the page's view until the page's HTML is in: the view is see-through until it

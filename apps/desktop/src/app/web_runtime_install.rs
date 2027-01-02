@@ -105,8 +105,10 @@ impl GhostexGpuiApp {
         // the host log is where `gpui.cefRuntime.ready` is, and a report built from it showed no
         // failure at all (GitHub #889).
         let loaded = cef::loaded_library_path();
+        let error = cef_component_window::cef_runtime_log_text(&message);
         let details = serde_json::json!({
-            "error": cef_component_window::cef_runtime_log_text(&message),
+            "cause": cef_component_window::cef_load_refusal(&message)
+                .map(cef_component_window::CefLoadRefusal::log_name),
             "restartRequired": permanent,
             "loadedLibrary": loaded
                 .as_ref()
@@ -122,15 +124,17 @@ impl GhostexGpuiApp {
             "runtimeFolder": cef_component_window::cef_runtime_dir()
                 .map(|folder| cef_component_window::cef_runtime_folder_log_name(&folder)),
         });
-        support_logs::append(
+        support_logs::append_always_with_error(
             support_logs::GpuiSupportLog::CrashReports,
             "gpui.cefRuntime.startFailed",
             details.clone(),
+            &error,
         );
-        support_logs::append_always(
+        support_logs::append_always_with_error(
             support_logs::GpuiSupportLog::HostLifecycle,
             "gpui.cefRuntime.startFailed",
             details,
+            &error,
         );
         set_web_runtime_start_failed(!permanent);
         if permanent {
@@ -141,7 +145,10 @@ impl GhostexGpuiApp {
                 cx,
             );
         } else {
-            set_web_runtime_failure(web_runtime_start_failure_notice(problem.kind), message);
+            set_web_runtime_failure(
+                web_runtime_start_failure_notice(problem.kind, &message),
+                message,
+            );
             self.refresh_web_runtime_views(cx);
         }
     }
@@ -274,14 +281,14 @@ impl GhostexGpuiApp {
                 }
                 this.plugin_settings_action_progress.remove("cef");
                 if let Err(error) = &result {
-                    support_logs::append_always(
+                    support_logs::append_always_with_error(
                         support_logs::GpuiSupportLog::HostLifecycle,
                         "gpui.cefRuntime.installFailed",
                         serde_json::json!({
-                            "error": cef_component_window::cef_runtime_log_text(error),
                             "noConnection": crate::component_store::is_no_connection_failure(error),
                             "reinstall": reinstall,
                         }),
+                        &cef_component_window::cef_runtime_log_text(error),
                     );
                 }
                 let installed = !started && result.is_ok();

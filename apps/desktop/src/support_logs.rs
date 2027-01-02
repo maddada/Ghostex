@@ -350,6 +350,33 @@ pub fn append_always(log: GpuiSupportLog, event: &str, details: serde_json::Valu
     append_unconditionally(log, event, details);
 }
 
+/// `append_always` for a failure whose own message is what a reader needs: `error` is kept under
+/// `"error"` the way a panic's message is (`redact_crash_text`: each word holding a path becomes
+/// `[path]`, up to 1,000 characters), while the rest of `details` goes through the generic
+/// sanitizer as usual.
+///
+/// CDXC:CefRuntime 2027-01-01 WHY: the generic sanitizer replaces any text holding a slash or
+/// longer than 120 characters with `[redacted]`, and every load error names a file, so
+/// `gpui.cefRuntime.startFailed` on an Intel Mac said `"error":"[redacted]"` while macOS was
+/// refusing the framework's code signature (errno 85), and finding that took a separate manual
+/// test.
+pub fn append_always_with_error(
+    log: GpuiSupportLog,
+    event: &str,
+    details: serde_json::Value,
+    error: &str,
+) {
+    crate::crash_report::note_event(event);
+    let mut details = sanitize_json_value(details, 0);
+    if let Some(object) = details.as_object_mut() {
+        object.insert(
+            "error".to_string(),
+            redact_crash_text(error, MAX_CRASH_MESSAGE_CHARS).into(),
+        );
+    }
+    write_entry(log, event, details);
+}
+
 fn append_unconditionally(log: GpuiSupportLog, event: &str, details: serde_json::Value) {
     write_entry(log, event, sanitize_json_value(details, 0));
 }
