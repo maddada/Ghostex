@@ -204,6 +204,16 @@ impl GhostexGpuiApp {
         self.side_panel_instance.is_some()
     }
 
+    /// All open panel instances, including projects no longer shown in the owner.
+    pub(crate) fn popped_out_side_panel_apps(
+        &self,
+    ) -> impl Iterator<Item = gpui::Entity<Self>> + '_ {
+        self.side_panel_windows
+            .open
+            .values()
+            .filter_map(|panel| panel.app.upgrade())
+    }
+
     /// This project's side panel as it is now, to hand to another instance.
     pub(crate) fn side_panel_seed(&self) -> SidePanelSeed {
         SidePanelSeed {

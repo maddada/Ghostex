@@ -128,10 +128,7 @@ impl GhostexGpuiApp {
         if permanent {
             set_web_runtime_state(WebRuntimeState::Unavailable(cef_init_unavailable_notice()));
             self.refresh_web_runtime_views(cx);
-            crate::app::workspace_windows::refresh_web_runtime_views_in_other_windows(
-                cx.entity_id(),
-                cx,
-            );
+            crate::app::workspace_windows::refresh_web_runtime_views_in_other_windows(self, cx);
         } else {
             set_web_runtime_state(WebRuntimeState::Failed {
                 reason,
@@ -487,10 +484,7 @@ impl GhostexGpuiApp {
     /// once for the whole app, and each window shows its progress, failure and Try again.
     fn refresh_web_runtime_views_in_every_window(&mut self, cx: &mut gpui::Context<Self>) {
         self.refresh_web_runtime_views(cx);
-        crate::app::workspace_windows::repaint_web_runtime_views_in_other_windows(
-            cx.entity_id(),
-            cx,
-        );
+        crate::app::workspace_windows::repaint_web_runtime_views_in_other_windows(self, cx);
     }
 
     /// Redraws everything that shows the runtime's state: the web views' cards, the Settings row

@@ -388,55 +388,57 @@ pub(super) fn several_workspace_windows_open() -> bool {
     WORKSPACE_WINDOWS.with(|windows| windows.borrow().len() > 1)
 }
 
+/// Popped-out panels own their web views but are not workspace windows. Include them in
+/// runtime notifications without giving them workspace duties. The caller is mid-update:
+/// use its panel list directly and never read or update its entity, even when it is a panel.
+fn web_runtime_window_apps(
+    caller: Option<(gpui::EntityId, &GhostexGpuiApp)>,
+    cx: &App,
+) -> Vec<Entity<GhostexGpuiApp>> {
+    let mut apps = workspace_window_apps();
+    let mut panels = Vec::new();
+    for workspace in &apps {
+        let owner = match caller {
+            Some((id, app)) if workspace.entity_id() == id => app,
+            _ => workspace.read(cx),
+        };
+        panels.extend(owner.popped_out_side_panel_apps());
+    }
+    apps.extend(panels);
+    if let Some((id, _)) = caller {
+        apps.retain(|app| app.entity_id() != id);
+    }
+    apps
+}
+
 /// The CEF demand signal starts the web runtime in every open window, so each creates the web views
 /// it is waiting for once the runtime is ready (`cef::initialize` runs once).
 pub(crate) fn request_cef_runtime_in_every_window(cx: &mut App) {
-    let apps = WORKSPACE_WINDOWS.with(|windows| {
-        windows
-            .borrow()
-            .iter()
-            .map(|entry| entry.app.clone())
-            .collect::<Vec<_>>()
-    });
-    for app in apps {
-        let _ = app.update(cx, |app, cx| app.request_cef_runtime(cx));
+    for app in web_runtime_window_apps(None, cx) {
+        app.update(cx, |app, cx| app.request_cef_runtime(cx));
     }
 }
 
-/// Refreshes web-runtime prompts and modals in every other open workspace window (for example
-/// after CEF initialization fails permanently in this process). Skips `skip` to avoid re-entrantly
-/// updating the window already inside an entity update.
-pub(crate) fn refresh_web_runtime_views_in_other_windows(skip: gpui::EntityId, cx: &mut App) {
-    let apps = WORKSPACE_WINDOWS.with(|windows| {
-        windows
-            .borrow()
-            .iter()
-            .filter(|entry| entry.app.entity_id() != skip)
-            .map(|entry| entry.app.clone())
-            .collect::<Vec<_>>()
-    });
-    for app in apps {
-        let _ = app.update(cx, |app, cx| {
+/// Refreshes prompts and modals after a permanent initialization failure.
+pub(crate) fn refresh_web_runtime_views_in_other_windows(
+    caller: &GhostexGpuiApp,
+    cx: &mut Context<GhostexGpuiApp>,
+) {
+    for app in web_runtime_window_apps(Some((cx.entity_id(), caller)), cx) {
+        app.update(cx, |app, cx| {
             app.cef_runtime_requested = false;
             app.refresh_web_runtime_views(cx);
         });
     }
 }
 
-/// Repaints the web-runtime cards, dialogs and page windows of every other open workspace window
-/// while the runtime downloads (its progress, a failed download and Try again), so they read the
-/// same state as the window that runs the download. Skips `skip`, the window already updating.
-pub(crate) fn repaint_web_runtime_views_in_other_windows(skip: gpui::EntityId, cx: &mut App) {
-    let apps = WORKSPACE_WINDOWS.with(|windows| {
-        windows
-            .borrow()
-            .iter()
-            .filter(|entry| entry.app.entity_id() != skip)
-            .map(|entry| entry.app.clone())
-            .collect::<Vec<_>>()
-    });
-    for app in apps {
-        let _ = app.update(cx, |app, cx| app.refresh_web_runtime_views(cx));
+/// Repaints cards, dialogs and page windows when a download or retry changes state.
+pub(crate) fn repaint_web_runtime_views_in_other_windows(
+    caller: &GhostexGpuiApp,
+    cx: &mut Context<GhostexGpuiApp>,
+) {
+    for app in web_runtime_window_apps(Some((cx.entity_id(), caller)), cx) {
+        app.update(cx, |app, cx| app.refresh_web_runtime_views(cx));
     }
 }
 
