@@ -30,13 +30,13 @@ fn still_waiting(chat: &Chat) -> Vec<String> {
 
 /// Waits until the queue has said why the first of these messages is held.
 async fn held_by(chat: &Chat, kind: &str) -> Vec<Value> {
+    let mut rows = Vec::new();
     chat.until(kind, |chat| {
-        listed(chat, None)
-            .first()
-            .is_some_and(|row| row["heldBy"] == kind)
+        rows = listed(chat, None);
+        rows.first().is_some_and(|row| row["heldBy"] == kind)
     })
     .await;
-    listed(chat, None)
+    rows
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -81,15 +81,30 @@ async fn queued_messages_go_in_once_each_and_in_order_when_the_turn_ends_after_a
     for text in &texts {
         queues(&chat, text, false);
     }
+    let host = Host::open(&chat, None);
     let before = chat.runs_queue();
     held_by(&chat, "working").await;
     // The server goes down and comes back, the way it starts: cut-off rows first.
     drop(before);
+    // Only the first message reached the transcript before shutdown.
+    use crate::session_chat_send_requests::{begin, SendRequestKey};
+    let id = chat.waiting()[0].id.clone();
+    let key = SendRequestKey::new(&chat.project, &chat.session, &format!("queuedPrompt:{id}"));
+    let needles = crate::coordinators::delivery_needles(&texts[0]);
+    drop(begin(&chat.state.paths, &key, "queuedPromptDelivery", &needles).unwrap());
+    open_gxserver_database(&chat.state.paths)
+        .unwrap()
+        .execute(
+            "UPDATE session_chat_queued_prompts SET state = 'sending' WHERE promptId = ?1",
+            [&id],
+        )
+        .unwrap();
+    chat.write_row(json!({ "type": "user", "message": { "role": "user", "content": texts[0] } }));
+    chat.answers();
     crate::session_chat_queue::recover_session_chat_queue_after_restart(&chat.state.paths).unwrap();
     chat.set("agentActivity", json!({ "activity": "idle" }));
-    let host = Host::open(&chat, None);
     let _queue = chat.runs_queue();
-    all_taken(&host, &[&texts[0], &texts[1], &texts[2]]).await;
+    all_taken(&host, &[&texts[1], &texts[2]]).await;
     assert!(chat.waiting().is_empty());
 }
 
@@ -100,7 +115,14 @@ async fn a_sender_reads_what_waits_and_why() {
     let _host = Host::open_mid_turn(&chat);
     queues(&chat, &from("G1", "first"), false);
     queues(&chat, &from("G2", "second"), false);
-    queues(&chat, "the user's own", false);
+    let pasted = from("G1", "copied by the user");
+    crate::session_chat_send::sender_mark::note_user_send(
+        &chat.state.paths,
+        &chat.project,
+        &chat.session,
+        &pasted,
+    );
+    queues(&chat, &pasted, false);
     let _queue = chat.runs_queue();
     let rows = held_by(&chat, "working").await;
     assert_eq!(rows.len(), 2, "{rows:?}");
@@ -112,7 +134,7 @@ async fn a_sender_reads_what_waits_and_why() {
     let own = listed(&chat, Some("S1:P1:G2"));
     assert_eq!(own.len(), 1);
     assert_eq!(
-        (&own[0]["ahead"], &own[0]["heldBy"]),
+        (&rows[1]["ahead"], &rows[1]["heldBy"]),
         (&json!(1), &json!("working"))
     );
     let db = open_gxserver_database(&chat.state.paths).unwrap();
@@ -130,9 +152,28 @@ async fn a_sleeping_chat_and_one_at_its_limit_say_so() {
         .unwrap()
         .execute("UPDATE sessions SET lifecycleState = 'sleeping'", [])
         .unwrap();
-    queues(&asleep, &from("G1", "later"), false);
+    use crate::session_chat_send_wake::stand_in::{self, Daemon};
+    stand_in::set(
+        &asleep.state,
+        &asleep.session,
+        Daemon {
+            slow: std::time::Duration::from_secs(3),
+            ..Daemon::default()
+        },
+    );
+    let later = from("G1", "later");
+    queues(&asleep, &later, false);
     let _queue = asleep.runs_queue();
-    held_by(&asleep, "asleep").await;
+    held_by(&asleep, "starting").await;
+    asleep
+        .until("woken", |chat| chat.stored()["lifecycleState"] == "running")
+        .await;
+    let awake_host = Host::open(&asleep, None);
+    all_taken(&awake_host, &[&later]).await;
+    assert_eq!(
+        stand_in::get(&asleep.state, &asleep.session).unwrap().wakes,
+        1
+    );
 
     let limited = Chat::waiting_for_reset();
     let host = Host::open(&limited, None);
@@ -147,4 +188,80 @@ async fn a_sleeping_chat_and_one_at_its_limit_say_so() {
         .map(|row| row["message"].clone())
         .collect();
     assert_eq!(bodies, ["1", "2"]);
+    limited.moves();
+    all_taken(&host, &[&from("G1", "1"), &from("G1", "2")]).await;
+    assert!(limited.waiting().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_job_does_not_hold_the_next_queued_message() {
+    let chat = Chat::new("claude", json!({}));
+    chat.works();
+    let host = Host::open(&chat, None);
+    let text = from("G1", "after the turn");
+    queues(&chat, &text, false);
+    let _queue = chat.runs_queue();
+    held_by(&chat, "working").await;
+    let mut activity = chat.runtime("/agentActivity");
+    activity["backgroundOnlySince"] = json!(chrono::Utc::now().to_rfc3339());
+    chat.set("agentActivity", activity);
+    all_taken(&host, &[&text]).await;
+    assert!(chat.waiting().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_follow_up_does_not_release_the_earlier_message() {
+    let chat = Chat::new("claude", json!({}));
+    chat.works();
+    let _host = Host::open_mid_turn(&chat);
+    queues(&chat, &from("G1", "later"), false);
+    open_gxserver_database(&chat.state.paths)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_follow_up BEFORE INSERT ON session_chat_queued_prompts
+                        BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+    chat.agent_writes(&from("G1", "now")).await;
+    let waiting = chat.waiting();
+    assert_eq!(waiting.len(), 1);
+    assert!(!waiting[0].startup_send);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_retry_of_the_same_request_is_a_duplicate() {
+    let chat = Chat::waiting_for_reset();
+    let _host = Host::open(&chat, None);
+    chat.hits_limit();
+    let first = from("G1", "same");
+    queues(&chat, &first, false);
+    let second = from("G1", "different");
+    chat.agent_writes(&second).await;
+    for _ in 0..2 {
+        let body = json!({ "params": { "projectId": chat.project, "sessionId": chat.session,
+            "text": first, "sendRequestId": "another-message" } });
+        let _ = crate::session_chat_send::handle_send_session_chat_message_http(
+            &chat.state,
+            "/api/sendSessionChatMessage".to_string(),
+            "r1".to_string(),
+            &body,
+        )
+        .await;
+    }
+    assert_eq!(still_waiting(&chat), [first.clone(), second, first]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn held_counts_reflect_mid_turn_priority() {
+    let chat = Chat::new("claude", json!({}));
+    chat.works();
+    // This host cannot take even the highest-priority message during a turn.
+    let _host = Host::open(&chat, None);
+    queues(&chat, &from("G1", "next stop"), false);
+    queues(&chat, &from("G2", "as soon as possible"), true);
+    let _queue = chat.runs_queue();
+    let rows = held_by(&chat, "working").await;
+    assert_eq!(rows[0]["ahead"], 1);
+    assert_eq!(rows[1]["ahead"], 0);
+    assert_eq!(rows[1]["heldBy"], "working");
 }

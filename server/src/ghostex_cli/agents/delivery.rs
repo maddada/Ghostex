@@ -47,8 +47,10 @@ pub(super) fn print_send_receipt(result: &Value, full: bool, body_file: Option<&
     }
     if let Some(until) = result["heldUntil"].as_str() {
         compact["heldUntil"] = json!(until);
-        compact["note"] = result["note"].clone();
-    } else if text(result, "queuedReason") == "behindEarlier" && text(result, "status") == "pending"
+    }
+    if text(result, "mode") == "queue"
+        || (text(result, "queuedReason") == crate::session_chat_queue_agents::BEHIND_EARLIER
+            && text(result, "status") == "pending")
     {
         compact["note"] = result["note"].clone();
     } else if text(result, "status") == "queued" || text(result, "queuedReason") == "agentBusy" {
@@ -301,32 +303,21 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
                 .into(),
         ));
     }
-    let held = (args.delivery == Delivery::Queue && !duplicate)
+    let held = (args.delivery == Delivery::Queue && !duplicate && sender.is_some())
         .then(|| held_state(&recipient, &result, &flags))
         .flatten();
-    let held_note = match &held {
-        Some(Held::Waits(until)) => Some(format!(
-            "Not read yet. {until} Until then it waits, however long that takes: ghostex agents held {} shows why. Your next message there without --queue takes it in ahead of itself.",
+    let held_note = held.as_ref().map(|until| {
+        format!(
+            "{until} Check again with ghostex agents held {}.",
             text(&recipient, "globalRef"),
-        )),
-        _ => None,
-    };
-    let (status, note) = if matches!(held, Some(Held::Gone)) {
-        (
-            "accepted",
-            "The recipient was free, so Ghostex gave it the message right away.",
         )
-    } else if let Some(note) = held_note.as_deref() {
-        ("queued", note)
-    } else if args.delivery == Delivery::Queue {
-        (
-            "queued",
-            if duplicate {
-                "This request id was already queued; Ghostex did not queue it again."
-            } else {
-                "Queued until its turn ends. Ghostex delivers it as soon as the current reply finishes and its input is ready."
-            },
-        )
+    });
+    let (status, note) = if args.delivery == Delivery::Queue {
+        ("queued", held_note.as_deref().unwrap_or(if duplicate {
+            "This request was already queued. Ghostex did not queue it again."
+        } else {
+            "Ghostex queued the message. Delivery is unconfirmed. Check the recipient's chat before retrying."
+        }))
     } else if duplicate {
         if read_chat(&read_payload, DELIVERY_ROWS_BEFORE, &flags)
             .is_some_and(|chat| chat_shows(&chat, &body, &TranscriptRows::Known(HashSet::new())))
@@ -384,7 +375,7 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
             ),
             Some(crate::session_chat_queue_agents::BEHIND_EARLIER) => (
                 "pending",
-                "It goes in right behind your earlier messages to this recipient, as soon as the agent takes input. Do not send it again; ghostex agents held shows what still waits.",
+                "Waiting behind your earlier messages. Check ghostex agents held before retrying.",
             ),
             _ => (
                 "pending",
@@ -431,7 +422,7 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
         // The full receipt retains the message for older consumers and for scripts whose text is unavailable to the chat card.
         "message": body,
     });
-    if let Some(Held::Waits(until)) = &held {
+    if let Some(until) = &held {
         out["heldUntil"] = json!(until);
     }
     if let Some(reason) = queued_reason {
@@ -457,20 +448,12 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
     Ok(out)
 }
 
-/// Where a message sent with `--queue` stands a moment later.
-enum Held {
-    /// Why it waits, in a sentence.
-    Waits(String),
-    /// It left the queue already: the recipient was free.
-    Gone,
-}
-
 /// How long `--queue` waits to hear why its message is held: the queue looks once a second.
 const HELD_REASON_WINDOW: Duration = Duration::from_secs(4);
 
 /// Asks the recipient's Ghostex what holds the message just queued. `None` where it doesn't say: an
 /// older one, or no answer in time.
-fn held_state(recipient: &Value, result: &Value, flags: &Flags) -> Option<Held> {
+fn held_state(recipient: &Value, result: &Value, flags: &Flags) -> Option<String> {
     let prompt_id = result.pointer("/prompt/id")?.as_str()?;
     let started = Instant::now();
     loop {
@@ -481,18 +464,16 @@ fn held_state(recipient: &Value, result: &Value, flags: &Flags) -> Option<Held> 
             flags,
         )
         .ok()?;
-        let Some(row) = listed["queued"]
+        // A missing row can also mean failure or removal. Only a transcript proves delivery.
+        let row = listed["queued"]
             .as_array()?
             .iter()
-            .find(|row| row["promptId"] == prompt_id)
-        else {
-            return Some(Held::Gone);
-        };
+            .find(|row| row["promptId"] == prompt_id)?;
         if let Some(until) = row["heldUntil"]
             .as_str()
             .filter(|_| row["heldBy"] != "sending")
         {
-            return Some(Held::Waits(until.to_string()));
+            return Some(until.to_string());
         }
         if started.elapsed() >= HELD_REASON_WINDOW {
             return None;

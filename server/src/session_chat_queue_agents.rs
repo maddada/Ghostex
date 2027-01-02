@@ -18,74 +18,75 @@ use serde_json::{json, Value};
 
 use crate::domain::DomainStateError;
 use crate::session_chat_queue::{
-    bump_queue_version, read_session_chat_queue_snapshot_with, sql_error, with_write_tx,
-    SessionChatQueueSnapshot, SessionChatQueuedPrompt, SESSION_CHAT_QUEUE_STATE_QUEUED,
-    SESSION_CHAT_QUEUE_STATE_SENDING,
+    bump_queue_version, read_session_chat_queue_snapshot_with, sql_error, SessionChatQueuedPrompt,
+    SESSION_CHAT_QUEUE_STATE_QUEUED, SESSION_CHAT_QUEUE_STATE_SENDING,
 };
-use crate::session_chat_queue_undelivered::agent_message_reply_to;
+
+/// A user can paste an entire message, including the sender block, into their own queue.
+pub(crate) fn agent_message<'a>(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    text: &'a str,
+) -> Option<(&'a str, &'a str)> {
+    let parts = crate::coordinators::split_agent_message(text)?;
+    (!crate::session_chat_send::sender_mark::is_user_send_in(db, project_id, session_id, text))
+        .then_some((parts.reply_to, parts.body.trim()))
+}
 
 /// `queuedReason` of a message that goes in right behind its sender's earlier ones.
 pub(crate) const BEHIND_EARLIER: &str = "behindEarlier";
 
-/// Lets what the sender of `text` queued earlier for the next stop go in as soon as the agent takes
-/// input, and answers how many of its messages still wait: a new one goes behind them. 0 for a text
-/// that is no agent's message.
+/// Called inside the transaction appending a normal send. If that insert fails, the
+/// sender's earlier messages keep waiting for the end of the turn.
 pub(crate) fn release_earlier_from_sender(
     db: &Connection,
     project_id: &str,
     session_id: &str,
     text: &str,
-) -> Result<usize, DomainStateError> {
-    let Some((sender, _)) = agent_message_reply_to(text) else {
-        return Ok(0);
+) -> Result<(), DomainStateError> {
+    let Some((sender, _)) = agent_message(db, project_id, session_id, text) else {
+        return Ok(());
     };
-    with_write_tx(db, |db| {
-        let rows = {
-            let mut statement = db
-                .prepare(
-                    "SELECT promptId, text, state = 'queued' AND startupSend = 0
-                     FROM session_chat_queued_prompts
-                     WHERE projectId = ?1 AND sessionId = ?2
-                       AND state IN ('queued', 'sending') AND paused = 0",
-                )
-                .map_err(sql_error)?;
-            let rows = statement
-                .query_map(params![project_id, session_id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, bool>(2)?,
-                    ))
-                })
-                .map_err(sql_error)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(sql_error)?;
-            rows
-        };
-        let own: Vec<_> = rows
-            .into_iter()
-            .filter(|(_, text, _)| {
-                agent_message_reply_to(text).is_some_and(|(from, _)| from == sender)
-            })
-            .collect();
-        for (prompt_id, _, _) in own.iter().filter(|(_, _, for_next_stop)| *for_next_stop) {
-            let version = bump_queue_version(db, project_id, session_id)? as i64;
-            db.execute(
-                "UPDATE session_chat_queued_prompts
-                 SET startupSend = 1, updatedAt = ?4, version = ?5
-                 WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3",
-                params![
-                    prompt_id,
-                    project_id,
-                    session_id,
-                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    version
-                ],
-            )
-            .map_err(sql_error)?;
-        }
-        Ok(own.len())
-    })
+    let mut statement = db
+        .prepare(
+            "SELECT promptId, text FROM session_chat_queued_prompts
+         WHERE projectId = ?1 AND sessionId = ?2
+           AND state = 'queued' AND paused = 0 AND startupSend = 0",
+        )
+        .map_err(sql_error)?;
+    let ids = statement
+        .query_map(params![project_id, session_id], |row| {
+            let text: String = row.get(1)?;
+            if agent_message(db, project_id, session_id, &text)
+                .is_some_and(|(from, _)| from == sender)
+            {
+                row.get::<_, String>(0).map(Some)
+            } else {
+                Ok(None)
+            }
+        })
+        .map_err(sql_error)?
+        .filter_map(Result::transpose)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sql_error)?;
+    for prompt_id in ids {
+        let version = bump_queue_version(db, project_id, session_id)? as i64;
+        db.execute(
+            "UPDATE session_chat_queued_prompts
+             SET startupSend = 1, updatedAt = ?4, version = ?5
+             WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3",
+            params![
+                prompt_id,
+                project_id,
+                session_id,
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                version
+            ],
+        )
+        .map_err(sql_error)?;
+    }
+    Ok(())
 }
 
 /// Why the scheduler held a row at its last look, from the first look on: the row itself shows
@@ -124,24 +125,47 @@ pub(crate) fn waiting_agent_messages(
     sender: Option<&str>,
 ) -> Vec<Value> {
     let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
-    let ahead_of = |at: usize| {
-        snapshot.queue[..at]
+    // The scheduler can skip next-stop rows while the agent is working. Read its
+    // selected row and reason together, then drop the lock before reading the database.
+    let selected = {
+        let reasons = holds();
+        snapshot
+            .queue
             .iter()
             .filter(|row| !row.paused && waits(row))
-            .count()
+            .find_map(|row| reasons.get(&row.id).cloned().map(|hold| (row, hold)))
     };
+    let mid_turn = selected.as_ref().is_some_and(|(row, _)| row.startup_send)
+        && snapshot
+            .deliverable_head()
+            .is_some_and(|row| !row.startup_send);
+    let mut order: Vec<_> = snapshot
+        .queue
+        .iter()
+        .filter(|row| !row.paused && waits(row))
+        .collect();
+    if mid_turn {
+        order.sort_by_key(|row| !row.startup_send);
+    }
     snapshot
         .queue
         .iter()
-        .enumerate()
-        .filter(|(_, row)| waits(row))
-        .filter_map(|(at, row)| {
-            let (from, body) = agent_message_reply_to(&row.text)?;
+        .filter(|row| waits(row))
+        .filter_map(|row| {
+            let (from, body) = agent_message(db, project_id, session_id, &row.text)?;
             if sender.is_some_and(|sender| sender != from) {
                 return None;
             }
-            let ahead = ahead_of(at);
-            let (kind, until) = held_until(&snapshot, row, ahead);
+            let ahead = order
+                .iter()
+                .position(|other| other.id == row.id)
+                .unwrap_or(order.len());
+            let (kind, until) = held_until(
+                row,
+                ahead,
+                mid_turn,
+                selected.as_ref().map(|(_, hold)| hold),
+            );
             Some(json!({
                 "projectId": project_id,
                 "sessionId": session_id,
@@ -186,9 +210,10 @@ fn waits(row: &SessionChatQueuedPrompt) -> bool {
 /// A short word for what holds `row`, for a program, and the sentence. `None` while the scheduler
 /// has not looked at it yet.
 fn held_until(
-    snapshot: &SessionChatQueueSnapshot,
     row: &SessionChatQueuedPrompt,
     ahead: usize,
+    mid_turn: bool,
+    selected: Option<&Hold>,
 ) -> (Option<&'static str>, Option<String>) {
     if row.state == SESSION_CHAT_QUEUE_STATE_SENDING {
         return (Some("sending"), Some("It is going in now.".to_string()));
@@ -196,19 +221,18 @@ fn held_until(
     if row.paused {
         return (Some("paused"), row.wait_reason.clone());
     }
-    let holds = holds();
-    if let Some(hold) = holds.get(&row.id) {
-        return (Some(hold.kind), Some(hold.until.clone()));
+    if mid_turn && !row.startup_send {
+        return (
+            Some("working"),
+            Some("Sends when the agent finishes replying.".to_string()),
+        );
     }
-    // Only the row whose turn it is has a reason of its own; one behind it waits for the same.
-    let first = (snapshot.queue.iter())
-        .filter(|other| !other.paused)
-        .find_map(|other| holds.get(&other.id));
-    match first {
-        Some(hold) if ahead > 0 => (
+    match selected {
+        Some(hold) if ahead == 0 => (Some(hold.kind), Some(hold.until.clone())),
+        Some(hold) => (
             Some(hold.kind),
-            Some(format!("{} Waiting ahead of it: {ahead}.", hold.until)),
+            Some(format!("{} Messages ahead of yours: {ahead}.", hold.until)),
         ),
-        _ => (None, row.wait_reason.clone()),
+        None => (None, row.wait_reason.clone()),
     }
 }

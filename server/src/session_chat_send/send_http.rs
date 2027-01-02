@@ -912,58 +912,42 @@ async fn send_message_attempt(
         }
         // Keep FIFO order when earlier sent messages are still draining from the queue (for
         // example, right after a pending model change failed and released waiting messages).
-        // What this agent queued here for the next stop goes in ahead of it (session_chat_queue_agents.rs).
-        if !interrupt {
-            let released = crate::storage::open_gxserver_database(&state.paths)
-                .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
-                .and_then(|db| {
-                    crate::session_chat_queue_agents::release_earlier_from_sender(
-                        &db,
-                        &target.project_id,
-                        &target.session_id,
-                        &text,
-                    )
-                });
-            match released {
-                Ok(0) => {}
-                Ok(_) => {
-                    return crate::session_chat_send_wake::queue_startup_send_with_reason(
-                        state,
-                        endpoint_path,
-                        request_id,
-                        &params,
-                        &target,
-                        &text,
-                        Some(crate::session_chat_queue_agents::BEHIND_EARLIER),
-                    );
+        let waiting = crate::storage::open_gxserver_database(&state.paths)
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+            .and_then(|db| {
+                use crate::session_chat_queue_agents::agent_message;
+                let (project, session) = (&target.project_id, &target.session_id);
+                let queue = crate::session_chat_queue::read_snapshot(&db, project, session)?;
+                let sender = agent_message(&db, project, session, &text).map(|(sender, _)| sender);
+                let mut startup = false;
+                for prompt in &queue.queue {
+                    if prompt.paused || !matches!(prompt.state.as_str(), "queued" | "sending") {
+                        continue;
+                    }
+                    startup |= prompt.startup_send;
+                    if sender.is_some_and(|sender| {
+                        agent_message(&db, project, session, &prompt.text)
+                            .is_some_and(|(from, _)| from == sender)
+                    }) {
+                        return Ok((true, Some(crate::session_chat_queue_agents::BEHIND_EARLIER)));
+                    }
                 }
-                Err(error) => return domain_error_response(endpoint_path, request_id, error),
-            }
-        }
-        let has_waiting_startup_send = crate::storage::open_gxserver_database(&state.paths)
-            .ok()
-            .is_some_and(|db| {
-                crate::session_chat_queue::read_session_chat_queue_snapshot_with(
-                    &db,
-                    &target.project_id,
-                    &target.session_id,
-                )
-                .queue
-                .iter()
-                .any(|prompt| {
-                    prompt.startup_send
-                        && !prompt.paused
-                        && matches!(prompt.state.as_str(), "queued" | "sending")
-                })
+                Ok((startup, None))
             });
-        if has_waiting_startup_send {
-            return crate::session_chat_send_wake::queue_startup_send(
+        let (startup, reason) = match waiting {
+            Ok(waiting) => waiting,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+        };
+        // Release the older messages only in the transaction that adds this one.
+        if startup {
+            return crate::session_chat_send_wake::queue_startup_send_with_reason(
                 state,
                 endpoint_path,
                 request_id,
                 &params,
                 &target,
                 &text,
+                reason,
             );
         }
     }

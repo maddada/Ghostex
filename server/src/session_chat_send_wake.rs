@@ -1469,7 +1469,14 @@ fn queue_startup_send_inner(
     // waits for the starting agent (GitHub #531: a coordinator whose send printed no status) gets the
     // held copy back instead of a second one. The chat box (a `draftVersion`) is left alone: a
     // person may mean to send the same words twice.
-    if params.get("draftVersion").is_none_or(Value::is_null) {
+    // An agent can intentionally send the same words again after another message.
+    // The send ledger already deduplicates retries carrying the same request id.
+    let identified_agent_send = params
+        .get("sendRequestId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
+        && crate::coordinators::split_agent_message(text).is_some();
+    if !identified_agent_send && params.get("draftVersion").is_none_or(Value::is_null) {
         if let Some(held) = held_startup_send_with_text(state, target, text) {
             pause_if_late_rewind_failed(state, target, options.rewind_failure_gen_before_send);
             let mut payload = json!({

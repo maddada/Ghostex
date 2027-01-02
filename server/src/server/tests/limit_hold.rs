@@ -52,7 +52,7 @@ impl Chat {
     }
 
     /// What a switch leaves behind: the old login's limit is over.
-    fn moves(&self) {
+    pub(super) fn moves(&self) {
         self.set(
             "accountSuppressedUsageNoticeAt",
             json!(chrono::Utc::now().to_rfc3339()),

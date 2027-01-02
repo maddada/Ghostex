@@ -554,6 +554,13 @@ impl SessionChatQueueSnapshot {
     /// The first message that may go into a running turn, for when the row in front waits for that
     /// turn's end: it was not deferred on purpose, so it does not wait behind one that was.
     pub(crate) fn mid_turn_head(&self) -> Option<&SessionChatQueuedPrompt> {
+        if self
+            .queue
+            .iter()
+            .any(|row| row.state == SESSION_CHAT_QUEUE_STATE_SENDING)
+        {
+            return None;
+        }
         self.queue
             .iter()
             .find(|prompt| {
@@ -2272,11 +2279,6 @@ pub(crate) fn append_prompt(
     suggestions: Option<&str>,
 ) -> Result<SessionChatQueuedPrompt, DomainStateError> {
     with_write_tx(db, |db| {
-        if startup_send {
-            crate::session_chat_queue_agents::release_earlier_from_sender(
-                db, project_id, session_id, text,
-            )?;
-        }
         let count: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2",
@@ -2305,7 +2307,6 @@ pub(crate) fn append_prompt(
             Some(paths) => crate::session_chat_queue_attachments::store(paths, &id, images)?,
             None => Vec::new(),
         };
-        let next_version = bump_queue_version(db, project_id, session_id)?;
         let insert_paused = PAUSE_INSERT_IF_LATE_REWIND_AFTER
             .with(|cell| cell.get())
             .is_some_and(|expected_gen| {
@@ -2315,6 +2316,12 @@ pub(crate) fn append_prompt(
         // A row born paused is an ordinary paused queue row (with Resume and Send now), never a
         // startup send that would hide behind a local echo spinner or look like a worktree move.
         let startup_send = startup_send && !insert_paused;
+        if startup_send {
+            crate::session_chat_queue_agents::release_earlier_from_sender(
+                db, project_id, session_id, text,
+            )?;
+        }
+        let next_version = bump_queue_version(db, project_id, session_id)?;
         let prompt = SessionChatQueuedPrompt {
             id,
             text: text.to_string(),
