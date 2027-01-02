@@ -366,9 +366,10 @@ THREADS
   Autopilot would otherwise block. The usual delete checks still apply.
   Autopilot can answer a request to leave Plan mode. By default it keeps
   the thread planning. The user can let it approve leaving in Settings >
-  Agent Permissions. Autopilot answers at most 30 prompts per thread in a
-  rolling hour, including questions and approvals. Further requests can
-  reach the user. Never answer a thread's approval for them.
+  Agent Permissions. Each thread gets up to 30 Autopilot answers in
+  a rolling hour. Questions, forms and approvals share this limit.
+  Further requests can reach the user. Never answer a thread's approval
+  for them.
   Ghostex removes accept-all and reapplies the mode on restart or wake.
   It refuses other agent families, cloud boxes and remote computers too
   old to start a read-only thread.

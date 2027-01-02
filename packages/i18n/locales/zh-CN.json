@@ -5545,6 +5545,8 @@
   "Let me try a level before it saves": "保存前让我试用一个级别",
   "Let one more device connect through Easy Connect": "允许再有一台设备通过 Easy Connect 连接",
   "Let phones copy and paste with this computer. The phone shows the text and asks each time. Your computers have Share the clipboard.": "允许手机与这台电脑互相复制和粘贴。手机每次都会显示文本并询问。你的电脑之间使用“共享剪贴板”。",
+  "Let Autopilot approve leaving Plan mode to edit files. With Skip permissions, Claude can then run commands without asking, even pushes, merges, releases and posts that Autopilot would block.": "允许 Autopilot 批准退出计划模式以编辑文件。开启“跳过权限确认”后，Claude 就能直接运行命令，无需询问，甚至可以执行原本会被 Autopilot 拦截的推送、合并、发布版本和发帖操作。",
+  "Off by default. Let Autopilot approve leaving Plan mode to edit files. With Skip permissions, Claude can then run commands without asking, even pushes, merges, releases and posts that Autopilot would block.": "默认关闭。允许 Autopilot 批准退出计划模式以编辑文件。开启“跳过权限确认”后，Claude 就能直接运行命令，无需询问，甚至可以执行原本会被 Autopilot 拦截的推送、合并、发布版本和发帖操作。",
   "Let read-only helper threads leave plan mode": "允许只读助手线程退出计划模式",
   "Let read-only threads leave plan mode": "允许只读线程退出计划模式",
   "Let the agents on {name} link with this computer": "已允许 {name} 上的智能体与这台电脑关联",
