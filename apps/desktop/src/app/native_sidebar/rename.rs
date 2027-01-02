@@ -174,12 +174,6 @@ impl GhostexGpuiApp {
 
     pub(crate) fn native_sidebar_input_owns_focus(&self, window: &Window, cx: &gpui::App) -> bool {
         #[cfg(not(ghostex_web))]
-        if let Some(panel) = &self.native_sidebar.flow.space_panel
-            && panel.focus.is_focused(window)
-        {
-            return true;
-        }
-        #[cfg(not(ghostex_web))]
         if let Some(maker) = &self.native_sidebar.space_start.maker
             && maker.input.read(cx).focus_handle(cx).is_focused(window)
         {

@@ -23,8 +23,17 @@ const ARROW: f32 = 44.0;
 const SIDE: f32 = 76.0;
 const ABOVE: f32 = 56.0;
 
+/// A picture that is big now, and where it is drawn.
+pub(crate) enum ShownBig {
+    /// Over What's New, in the main window.
+    InWindow,
+    /// In a window of its own, over the update window.
+    OwnWindow(WindowHandle<Root>),
+}
+
 pub(crate) struct WhatsNewPictureWindow {
     app: WeakEntity<GhostexGpuiApp>,
+    in_window: bool,
     pictures: Vec<BigPicture>,
     index: usize,
     focus: FocusHandle,
@@ -41,6 +50,26 @@ impl GhostexGpuiApp {
             return;
         };
         self.close_whats_new_picture(cx);
+        if let Some(modal) = &self.in_window_modal {
+            let (app, frame) = (cx.weak_entity(), modal.frame.clone());
+            self.whats_new_picture = Some(ShownBig::InWindow);
+            cx.defer(move |cx| {
+                let _ = main.update(cx, |_, window, cx| {
+                    let focus = cx.focus_handle();
+                    let view = cx.new(|_| WhatsNewPictureWindow {
+                        app,
+                        in_window: true,
+                        pictures,
+                        index,
+                        focus: focus.clone(),
+                    });
+                    frame.update(cx, |frame, cx| {
+                        frame.lay_over(view.into(), focus, window, cx)
+                    });
+                });
+            });
+            return;
+        }
         let parent = self.parent_ns_view;
         let glass = crate::app::helpers::window_glass_active();
         let app = cx.weak_entity();
@@ -97,6 +126,7 @@ impl GhostexGpuiApp {
                     );
                     WhatsNewPictureWindow {
                         app: weak,
+                        in_window: false,
                         pictures,
                         index,
                         focus,
@@ -109,15 +139,29 @@ impl GhostexGpuiApp {
                 })
             });
             if let Ok(handle) = opened {
-                let _ = app.update(cx, |app, _| app.whats_new_picture = Some(handle));
+                let _ = app.update(cx, |app, _| {
+                    app.whats_new_picture = Some(ShownBig::OwnWindow(handle))
+                });
             }
         });
     }
 
-    /// Closes it and gives the keyboard back to the What's New window under it.
+    /// Closes it and gives the keyboard back to the dialog under it.
     pub(super) fn close_whats_new_picture(&mut self, cx: &mut Context<Self>) {
-        let Some(handle) = self.whats_new_picture.take() else {
-            return;
+        let handle = match self.whats_new_picture.take() {
+            Some(ShownBig::OwnWindow(handle)) => handle,
+            Some(ShownBig::InWindow) => {
+                let frame = self.in_window_modal.as_ref().map(|it| it.frame.clone());
+                if let (Some(main), Some(frame)) = (self.main_window_handle, frame) {
+                    cx.defer(move |cx| {
+                        let _ = main.update(cx, |_, window, cx| {
+                            frame.update(cx, |frame, cx| frame.take_over_away(window, cx));
+                        });
+                    });
+                }
+                return;
+            }
+            None => return,
         };
         let under: Option<WindowHandle<Root>> =
             self.native_app_modal.as_ref().map(|modal| modal.window);
@@ -190,7 +234,10 @@ impl Render for WhatsNewPictureWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ChatAppearance::current(&serde_json::Value::Null);
         let picture = self.pictures[self.index].clone();
-        crate::app::window::window_name::name_window(window, &picture.about.title, cx);
+        // The main window keeps its name.
+        if !self.in_window {
+            crate::app::window::window_name::name_window(window, &picture.about.title, cx);
+        }
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
@@ -280,13 +327,17 @@ impl Render for WhatsNewPictureWindow {
             }))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .w_full()
-                    .px(px(SIDE))
-                    .pt(px(ABOVE))
+                    .mx(px(SIDE))
+                    .mt(px(ABOVE))
                     .child(
+                        // Placed, not laid out: in the column its height followed its width, and
+                        // a wide window cut off the bottom.
                         img(picture.image.clone())
+                            .absolute()
+                            .inset_0()
                             .size_full()
                             .object_fit(ObjectFit::ScaleDown),
                     ),

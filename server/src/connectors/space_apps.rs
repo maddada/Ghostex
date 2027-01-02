@@ -102,7 +102,7 @@ impl SpaceApps {
 
     fn refused(&self, app: &str) -> String {
         format!(
-            "Chats in {} don't use {app}. The user picks their apps in Ghostex Flow: right-click the Space, then Accounts and connectors.",
+            "Chats in {} don't use {app}. The user picks their apps in Ghostex Flow: right-click the Space, then Edit Space > Connectors (Home: Accounts and connectors).",
             self.space
         )
     }

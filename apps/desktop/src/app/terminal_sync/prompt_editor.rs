@@ -15,6 +15,8 @@ use crate::app::helpers::project::colors::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::editor_daemon::*;
+#[cfg(target_os = "windows")]
+use crate::app::helpers::remote::machine_editor_front;
 use crate::app::helpers::remote::types::*;
 use crate::app::helpers::terminal_links::*;
 use crate::app::helpers::titlebar::urls_and_sessions::*;
@@ -195,7 +197,7 @@ impl GhostexGpuiApp {
             .detach();
             return;
         }
-        if gpui_prompt_editor_backend_setting_is_monaco()
+        if gpui_current_zmx_prompt_editor_attach_mode_is_monaco()
             && gpui_resolved_ghostex_editor_executable().is_none()
             && crate::app::first_use::obtainable(crate::app::first_use::PROMPT_EDITOR)
         {
@@ -587,6 +589,10 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        #[cfg(target_os = "windows")]
+        if gpui_prompt_editor_opens_machine_editor() {
+            machine_editor_front::MachineEditorWatch::start_at_key();
+        }
         view.update(cx, |view, cx| view.send_text_input("\u{7}", cx));
     }
 
@@ -605,6 +611,10 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        #[cfg(target_os = "windows")]
+        if gpui_prompt_editor_opens_machine_editor() {
+            machine_editor_front::MachineEditorWatch::start_at_key();
+        }
         view.update(cx, |view, cx| view.send_text_input("\u{10}editor\r", cx));
     }
 

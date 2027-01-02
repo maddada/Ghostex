@@ -644,7 +644,6 @@ impl NativeChatView {
         self.sync_composer_code(p, cx);
         let maximized = self.maximized_window.is_some();
         self.sync_composer_rows(p, window, cx);
-        self.settle_queue_rows(p, window, cx);
         let rows = self.composer_rows;
         let metrics = &*super::composer_animation::METRICS;
         let input = self.input.as_ref().unwrap().clone();
@@ -928,7 +927,6 @@ impl NativeChatView {
             first_message_card,
             attachment_previews,
             self.secret_tiles(None, p, cx),
-            self.render_queue(p, cx),
         ]
         .into_iter()
         .flatten()
@@ -959,7 +957,6 @@ impl NativeChatView {
                     },
                 ))
                 .children(self.quote_drag_listeners(cx))
-                .children(self.queue_drag_listeners(cx))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
@@ -1173,6 +1170,13 @@ impl NativeChatView {
             self.set_where_pill_shows_project(shows, cx);
             strip
         };
+        // The message that goes out next, under the pills; without them its line has the queue's
+        // button (queue.rs).
+        self.queue_pill_in_line = pills_strip.is_none();
+        let queue_pill = (self.queue_pill_in_line)
+            .then(|| self.queue_pill(p, cx))
+            .flatten();
+        let next_queued = self.render_next_queued(queue_pill, p, cx);
         footer = footer.child(
             div()
                 .relative()
@@ -1211,6 +1215,7 @@ impl NativeChatView {
                 .bg(p.composer_background)
                 .when(maximized, |this| this.flex_1().min_h_0())
                 .children(pills_strip)
+                .children(next_queued)
                 .child(
                     div()
                         .relative()

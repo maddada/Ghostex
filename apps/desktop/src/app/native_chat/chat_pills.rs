@@ -190,6 +190,7 @@ fn trigger_id(id: &str) -> &'static str {
         }
         super::boosts::BOOST_MENU => super::boosts::BOOST_TRIGGER,
         super::sent_history::SENT_MENU => super::sent_history::SENT_TRIGGER,
+        super::queue::QUEUE_MENU => super::queue::QUEUE_TRIGGER,
         _ => "chat-pill-subagents",
     }
 }
@@ -882,6 +883,9 @@ impl NativeChatView {
         if id == super::sent_history::SENT_MENU {
             return self.sent_history_menu_height();
         }
+        if id == super::queue::QUEUE_MENU {
+            return self.queue_menu_height();
+        }
         if id == "filesLinks" {
             let scale = ChatAppearance::current(&self.snapshot).scale;
             let pane = f32::from(self.bounds.get().size.height) / scale;
@@ -917,6 +921,7 @@ impl NativeChatView {
             super::boosts::BOOST_MENU => self.boost_menu_body(p, window, cx),
             super::boosts::BOOST_PREVIEW => self.boost_preview_body(p),
             super::sent_history::SENT_MENU => self.sent_history_menu_body(p, window, cx),
+            super::queue::QUEUE_MENU => self.queue_menu_body(p, window, cx),
             super::coordinator_board::BOARD_MENU => self.coordinator_board_menu_body(p, cx),
             super::session_details::SESSION_DETAILS_MENU => {
                 self.session_details_menu_body(p, window, cx)
@@ -989,6 +994,9 @@ impl NativeChatView {
         }
         if trigger == super::sent_history::SENT_TRIGGER {
             self.sent_history_menu_closed(cx);
+        }
+        if trigger == super::queue::QUEUE_TRIGGER {
+            self.queue_drag.let_go();
         }
     }
 }
