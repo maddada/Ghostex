@@ -251,6 +251,7 @@ mod tests {
         let presentation = json!({
             "title": "Pres",
             "displayTitle": "● Pres",
+            "sideChatParentSessionId": "G2",
             "activity": "Working",
             "agentIcon": "claude-icon",
             "zmxName": "g-1p",
@@ -288,6 +289,18 @@ mod tests {
         assert!(cli.get("actions").is_none());
         assert!(cli.get("attention").is_none());
         assert!(cli.get("groupId").is_none());
+        let mobile = to_mobile_session_list(
+            &json!({ "sessions": [cli] }),
+            &serde_json::Map::from_iter([("groupWorkingSessions".to_string(), json!(true))]),
+        );
+        let row = &mobile["sessions"][0];
+        assert_eq!(row["sideChatOf"]["parentSessionId"], "G2");
+        assert!(row.get("sideChatParentSessionId").is_none());
+        assert_eq!(mobile["groupWorkingSessions"], true);
+        let mut unprojected = session;
+        unprojected["runtimeSettings"]["sideChatParentSessionId"] = json!("G3");
+        let raw = to_cli_session(&unprojected, Some(&project), 0, None, None);
+        assert_eq!(raw["sideChatParentSessionId"], "G3");
     }
 
     #[test]
