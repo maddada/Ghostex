@@ -442,51 +442,6 @@ impl NativeChatView {
             || self.carry.in_flight()
     }
 
-    /// Import answers on a Live page card's menu (page_card.rs): picks the `.json` file an exported
-    /// page gave.
-    #[cfg(not(ghostex_web))]
-    pub(super) fn pick_exported_answers(&mut self, cx: &mut Context<Self>) {
-        use crate::app::helpers::file_dialog::*;
-
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import answers".into()),
-        });
-        cx.spawn(async move |this, cx| match await_file_dialog(paths).await {
-            FileDialogOutcome::Picked(paths) => {
-                let paths = paths
-                    .into_iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect();
-                let _ = this.update(cx, |this, cx| {
-                    if !this.import_exported_answers(paths, cx).is_empty() {
-                        cx.emit(super::state::NativeChatEvent::Host(json!({
-                            "type": "toast",
-                            "level": "warning",
-                            "title": "Answers not imported",
-                            "description": "Choose the .json file that an exported page gave.",
-                        })));
-                    }
-                });
-            }
-            FileDialogOutcome::Cancelled => {}
-            FileDialogOutcome::Unavailable(reason) => {
-                log_file_dialog_unavailable("sessionChat.importAnswers", &reason);
-                let _ = this.update(cx, |_, cx| {
-                    cx.emit(super::state::NativeChatEvent::Host(json!({
-                        "type": "toast",
-                        "level": "warning",
-                        "title": FileDialogKind::File.title(),
-                        "description": "Drop the answers file onto the chat box instead.",
-                    })));
-                });
-            }
-        })
-        .detach();
-    }
-
     /// The answers an exported page gave, as a `.json` file dropped, pasted or picked into the chat
     /// box: each goes to the chat core's import (packages/gx-chat-core/src/questions/page_import.rs)
     /// instead of being attached; the other paths are handed back. Files are read where the app

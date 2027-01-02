@@ -356,7 +356,7 @@ impl Start {
         if let Some(runtime) = &windows_runtime {
             self.build_env
                 .extend(runtime.build_environment(self.is_wsl, self.log.verbose));
-            runtime.ensure_downloaded(&self.log)?;
+            runtime.ensure_downloaded(&self.log, self.is_wsl)?;
         }
         if self.opts.prepare_only {
             self.log.finish_step();
