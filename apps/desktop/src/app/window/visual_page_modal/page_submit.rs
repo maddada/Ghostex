@@ -120,6 +120,7 @@ impl GpuiVisualPageModalWindow {
                         Some("close") => this.close_past_preview(cx),
                         _ => {}
                     },
+                    Some("painted") => this.arrive(cx),
                     Some("htmlReady") => {
                         this.follow_page(cx);
                         this.expect_send_bar(cx);

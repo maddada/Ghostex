@@ -936,18 +936,7 @@ impl NativeChatView {
     pub(super) fn keep_question_list_open(&mut self, cx: &mut Context<Self>) {
         self.question_list.stays = true;
         if let Some(menu) = &self.option_menu {
-            menu.update(cx, |menu, cx| menu.stay_open(cx));
-        }
-    }
-
-    /// `opened` shows what a row of that list opened: the list stays over it.
-    pub(crate) fn keep_list_over(&mut self, opened: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
-        if let Some(menu) = self
-            .option_menu
-            .as_ref()
-            .filter(|menu| menu.read(cx).stays())
-        {
-            menu.update(cx, |menu, cx| menu.stay_over(opened, cx));
+            menu.update(cx, |menu, _| menu.stay_open());
         }
     }
 

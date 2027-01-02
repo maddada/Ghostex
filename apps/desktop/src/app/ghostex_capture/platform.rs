@@ -293,7 +293,10 @@ pub(crate) fn raise_among_own(native: NativeWindow) {
     #[cfg(target_os = "windows")]
     windows::to_top(native);
     #[cfg(target_os = "linux")]
-    x11::raise(native);
+    {
+        x11::raise(native);
+        crate::linux_hyprland::usable_areas::raise_own_window(native as u32);
+    }
 }
 
 /// A window that pictures of the screen are taken without, by the system's number for it.

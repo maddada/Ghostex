@@ -194,8 +194,6 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     pill: Option<&'static str>,
     /// A row opened something and the menu waits for the next pick (`stay_open`).
     stays: bool,
-    /// Tells it when the window opened from it comes to the front, to go over it again.
-    over: Option<Subscription>,
     /// Whether the text box may still be getting the user's typing; see [`typing_belongs_to_message`].
     typing: TypingAtOpen,
     /// Its first panel opens above the trigger on this side of it (`NativeChatView::menu_side`).
@@ -406,7 +404,6 @@ impl ChatOptionMenu {
             return;
         }
         self.closed = true;
-        self.over = None;
         if self.stays {
             crate::app::window::popup_dismissal::set_staying_list(None);
         }
@@ -516,19 +513,10 @@ impl ChatOptionMenu {
     /// keyboard goes to what it opened.
     ///
     /// CDXC:SessionChat 2027-01-01 DECISION:
-    /// User: "for this one let's keep resources open when i click on one to open it please right now i keep needing to lcick again on it to pick anbother one". The list stays over what a row opened, and the user closes it: its pill, Escape in it or in the chat, or a click in Ghostex beside it. The click that puts the page aside leaves it, so the list is there for the next page; the click after that closes it. The phone's list stays under the page's sheet (ChatPills.tsx).
-    pub(in crate::app::native_chat) fn stay_open(&mut self, _cx: &mut Context<Self>) {
-        #[cfg(target_os = "linux")]
-        if !self.stays
-            && let Some(window) = self.windows.first().copied()
-        {
-            // The click that asks for this is still in that window.
-            _cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, _| {
-                    window.set_window_title(&crate::linux_hyprland::staying_menu_title())
-                });
-            });
-        }
+    /// User: "for this one let's keep resources open when i click on one to open it please right now i keep needing to lcick again on it to pick anbother one". The user closes it: its pill, Escape in it or in the chat, or a click in Ghostex beside it. The click that puts the page aside leaves it, so the list is there for the next page; the click after that closes it. The phone's list stays under the page's sheet (ChatPills.tsx).
+    /// CDXC:SessionChat 2027-01-02 DECISION:
+    /// User, of a list that went over the page: "it should remain open behind the live page not infront of it !!!". What a row opened is always in front (`bring_page_over_list`).
+    pub(in crate::app::native_chat) fn stay_open(&mut self) {
         self.stays = true;
         crate::app::window::popup_dismissal::set_staying_list(self.first_window());
     }
@@ -539,31 +527,6 @@ impl ChatOptionMenu {
 
     pub(in crate::app::native_chat) fn stays(&self) -> bool {
         self.stays && !self.closed
-    }
-
-    /// `opened` shows what a row opened: the menu stays over it, also after a click in it.
-    pub(in crate::app::native_chat) fn stay_over(
-        &mut self,
-        opened: gpui::AnyWindowHandle,
-        cx: &mut Context<Self>,
-    ) {
-        use crate::app::window::popup_dismissal::raise_staying_list;
-        let menu = cx.entity();
-        cx.defer(move |cx| {
-            let over = opened.update(cx, |_, window, cx| {
-                menu.update(cx, |_, cx| {
-                    cx.observe_window_activation(window, |_, window, cx| {
-                        if window.is_window_active() {
-                            raise_staying_list(cx);
-                        }
-                    })
-                })
-            });
-            menu.update(cx, |menu, cx| {
-                menu.over = over.ok();
-                raise_staying_list(cx);
-            });
-        });
     }
 
     /// A press in Ghostex outside the menu.
@@ -1675,7 +1638,6 @@ impl NativeChatView {
             selection_highlight,
             pill: None,
             stays: false,
-            over: None,
             typing,
             side,
         });

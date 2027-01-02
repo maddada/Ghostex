@@ -12,10 +12,11 @@
 
 use crate::app::core::*;
 use crate::app::model::app_modal_kind::*;
-use crate::app::native_app_modal_lifecycle::NativeAppModal;
+use crate::app::native_app_modal_lifecycle::{NativeAppModal, modal_root};
 use crate::app::native_chat::minimized_pages::{MinimizedPage, PageOwnerChat};
 use crate::app::open_outside::{Closed, Leaving};
 use crate::app::window::visual_page_modal::GpuiVisualPageModalWindow;
+use ghostex_gx_chat_core::PageStep;
 use gpui::{Entity, WindowHandle};
 use gpui_component::Root;
 
@@ -48,6 +49,23 @@ fn native_view(window: WindowHandle<Root>, cx: &mut gpui::App) -> Option<usize> 
         })
         .ok()
         .flatten()
+}
+
+/// Puts the page's window in front of the Chat Resources list, which the click on one of its rows
+/// brought to the front (`ChatOptionMenu::stay_open`).
+fn bring_page_over_list(window: WindowHandle<Root>, cx: &mut gpui::App) {
+    if !crate::app::window::popup_dismissal::a_list_stays_open() {
+        return;
+    }
+    cx.defer(move |cx| {
+        // macOS would put it over the app the user went to meanwhile.
+        if cfg!(target_os = "macos") && cx.active_window().is_none() {
+            return;
+        }
+        if let Some(native) = native_view(window, cx) {
+            crate::app::ghostex_capture::platform::raise_among_own(native);
+        }
+    });
 }
 
 impl GhostexGpuiApp {
@@ -217,6 +235,80 @@ impl GhostexGpuiApp {
         page.step().is_some().then(|| page.key())
     }
 
+    /// Whether the page a row, Previous or Next asks for is the one on screen, or the one on its way
+    /// there.
+    pub(crate) fn resources_page_there_already(
+        &self,
+        url: &str,
+        shown: bool,
+        step: Option<PageStep>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some((window, view)) = self.shown_visual_page() else {
+            return false;
+        };
+        if shown {
+            view.update(cx, |page, cx| {
+                page.drop_next_page();
+                page.set_step(step, cx);
+            });
+            bring_page_over_list(window, cx);
+            return true;
+        }
+        (view.read(cx).next_page()).is_some_and(|next| same_page(next.read(cx).url(), url))
+    }
+
+    /// Loads the page `build` makes under the one on screen, in its window (next_page.rs).
+    pub(crate) fn load_next_resources_page(
+        &mut self,
+        build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> Entity<GpuiVisualPageModalWindow>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some((window, shown)) = self.shown_visual_page() else {
+            return;
+        };
+        let _ = gpui::AnyWindowHandle::from(window).update(cx, |_, window, cx| {
+            let keyboard = window.focused(cx);
+            let page = build(window, cx);
+            // The page on screen has it until then.
+            if let Some(keyboard) = keyboard {
+                keyboard.focus(window, cx);
+            }
+            shown.update(cx, |shown, cx| shown.load_under(page, cx));
+        });
+    }
+
+    /// The page that loaded under the one on screen takes its place. That one closes.
+    pub(crate) fn show_next_resources_page(&mut self, key: u64, cx: &mut gpui::Context<Self>) {
+        let Some((window, old)) = self.shown_visual_page() else {
+            return;
+        };
+        let Some(page) = old.update(cx, |old, cx| old.take_next_page(key, cx)) else {
+            return;
+        };
+        let palette = self.gpui_native_modal_palette();
+        let _ = gpui::AnyWindowHandle::from(window).update(cx, |_, window, cx| {
+            window.replace_root(cx, |window, cx| {
+                modal_root(page.clone(), palette, true, None, window, cx)
+            });
+            page.update(cx, |page, cx| page.take_over(window, cx));
+            crate::app::window_activation::activate_window_if_frontmost(
+                window,
+                cx,
+                "next Live page",
+            );
+            old.update(cx, |old, cx| old.set_hidden(true, cx));
+        });
+        self.native_app_modal = Some(NativeAppModal {
+            kind: GpuiAppModalKind::VisualPage,
+            window,
+            view: page.into_any(),
+        });
+        bring_page_over_list(window, cx);
+        self.notify_minimized_page_chats(cx);
+        cx.notify();
+    }
+
     /// Whether the press in Ghostex at `at` put a page opened from Chat Resources aside.
     pub(crate) fn press_put_resources_page_aside(
         &self,
@@ -230,22 +322,6 @@ impl GhostexGpuiApp {
                 let page = view.read(cx);
                 page.step().is_some() && page.put_aside_by(at)
             })
-    }
-
-    /// A page opened from a Chat Resources list that stays open (`ChatOptionMenu::stay_open`) is
-    /// on screen: the list stays over it.
-    pub(crate) fn keep_resources_list_over_page(&self, cx: &mut gpui::Context<Self>) {
-        let Some((window, _)) = self.shown_visual_page() else {
-            return;
-        };
-        for chat in self
-            .native_chat_views
-            .values()
-            .chain(self.side_panel_chat_views())
-            .chain(self.island_chat_views())
-        {
-            chat.update(cx, |chat, cx| chat.keep_list_over(window.into(), cx));
-        }
     }
 
     /// The hidden page showing `url`, to bring back instead of opening the page a second time.

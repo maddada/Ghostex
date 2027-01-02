@@ -27,6 +27,7 @@ pub(crate) mod kept_draft;
 mod live_backdrop;
 mod more_menu;
 mod more_menu_panel;
+mod next_page;
 pub(crate) mod open_timing;
 mod page;
 mod page_submit;
@@ -179,6 +180,8 @@ pub(crate) enum VisualPageModalCommand {
         from: String,
         back: bool,
     },
+    /// A page that loaded under the shown one can take its place (`next_page.rs`).
+    Arrived,
     /// The button that moves the page beside the chat, or back into a popup.
     MovePlace,
     /// The Keep open pin was turned on or off: the app saves it for every page window after this
@@ -255,6 +258,10 @@ pub(crate) struct GpuiVisualPageModalWindow {
     owner_chat: Option<PageOwnerChat>,
     /// Its place in the Chat Resources list it was opened from, for Previous and Next.
     step: Option<PageStep>,
+    /// The page that loads under this one to take its place, and this page over it while it does
+    /// (`next_page.rs`).
+    next: Option<next_page::NextPage>,
+    under: Option<gpui::WeakEntity<Self>>,
     /// Previous or Next brought the page, which has not loaded yet: it starts at its top.
     from_top: bool,
     /// The press in Ghostex that put this page aside (`observe_presses_elsewhere`).
@@ -503,6 +510,8 @@ impl GpuiVisualPageModalWindow {
             key,
             owner_chat,
             step: None,
+            next: None,
+            under: None,
             from_top: false,
             put_aside_by: None,
             questions_left: false,
@@ -921,6 +930,7 @@ impl GpuiVisualPageModalWindow {
                     }
                 });
                 self.surface = Some(surface);
+                self.stay_under(cx);
                 self.start_slow_open_timer(cx);
                 self.follow_page_glass(window, cx);
             }
@@ -932,6 +942,7 @@ impl GpuiVisualPageModalWindow {
                 );
                 open_timing::finish("pageCreateFailed");
                 self.error = Some("This page could not be opened here.".to_string());
+                self.arrive(cx);
             }
         }
         cx.notify();
@@ -954,6 +965,7 @@ impl GpuiVisualPageModalWindow {
                 }
                 open_timing::mark("slowOpenShown");
                 this.slow_open = true;
+                this.arrive(cx);
                 cx.notify();
                 true
             });
@@ -986,6 +998,7 @@ impl GpuiVisualPageModalWindow {
     fn reveal_page(&mut self, cx: &mut Context<Self>) {
         self.slow_open = false;
         self._slow_open_timer = None;
+        self.arrive_once_painted(cx);
         if !view_waits_for_load() {
             return;
         }
@@ -1163,6 +1176,7 @@ impl GpuiVisualPageModalWindow {
     pub(crate) fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.hidden = hidden;
         if hidden {
+            self.drop_next_page();
             if let Some(surface) = &self.surface {
                 surface.update(cx, |view, _| view.stop_page_video());
             }
@@ -1383,7 +1397,7 @@ impl GpuiVisualPageModalWindow {
                 return button.opacity(0.4).cursor_default();
             }
             button.on_click(cx.listener(move |this, _, _, cx| {
-                let (Some(owner), Some(from)) = (this.owner_chat.clone(), this.page_id.clone())
+                let (Some(owner), Some(from)) = (this.owner_chat.clone(), this.step_from(cx))
                 else {
                     return;
                 };
@@ -1625,7 +1639,7 @@ impl Render for GpuiVisualPageModalWindow {
             self.broadcast_loaded = broadcast;
             self.reload_page(cx);
         }
-        if !self.beside() {
+        if !self.beside() && !self.is_under() {
             super::window_name::name_window(window, &self.title, cx);
         }
         let p = self.palette;
@@ -1743,11 +1757,11 @@ impl Render for GpuiVisualPageModalWindow {
             .flex_col()
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
+            .children(self.next_page_under())
             .child(crate::app::window::menu_press::watch_presses())
             // A press on the page itself reaches them as a page press.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.close_window_over(cx);
-                super::popup_dismissal::raise_staying_list(cx);
             }))
             .on_key_down(cx.listener(Self::on_key_down))
             // The ⋯ menu's own windows never take the keyboard: its letters are read here.
@@ -2020,7 +2034,6 @@ fn dismiss_page_context_menu_on_click_away(
                 if !super::popup_dismissal::page_press_closes_popups_in(own_window, press) {
                     return;
                 }
-                super::popup_dismissal::raise_staying_list(cx);
                 // The ⋯ menu opens from a GPUI click, never from the page, so any page press
                 // seen while it is open came after it (user: "allow me to close this pop up in
                 // live page by clicking on the live page").

@@ -544,6 +544,45 @@ pub(crate) fn pointer() -> Option<(f32, f32)> {
     ))
 }
 
+/// Puts the window `native` over Ghostex's others.
+///
+/// CDXC:SessionChat 2027-01-02 WHY:
+/// Hyprland takes no stacking request from an X11 window, and a click brings the clicked one to the front, so the Chat Resources list stayed over the page that one of its rows opened.
+pub(crate) fn raise_own_window(native: u32) {
+    let raise = move || {
+        let hyprland = crate::linux_x11_scale::HyprlandSocket::find()?;
+        // A page that just took the window's place names it in the next moment.
+        for _ in 0..10 {
+            let title = title(native)?;
+            let clients: serde_json::Value =
+                serde_json::from_str(hyprland.request("j/clients")?.trim()).ok()?;
+            let mut named = clients.as_array()?.iter().filter(|client| {
+                client["pid"].as_u64() == Some(std::process::id().into())
+                    && client["mapped"] == true
+                    && client["title"].as_str() == Some(title.as_str())
+            });
+            if let (Some(client), None) = (named.next(), named.next()) {
+                let window = format!("address:{}", client["address"].as_str()?);
+                let lua = format!(
+                    r#"eval hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{window}" }}))"#
+                );
+                if hyprland
+                    .request(&lua)
+                    .is_none_or(|answer| answer.trim() != "ok")
+                {
+                    hyprland.request(&format!("dispatch alterzorder top,{window}"))?;
+                }
+                return Some(());
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        None
+    };
+    let _ = std::thread::Builder::new()
+        .name("hyprland-raise".into())
+        .spawn(raise);
+}
+
 /// Moves the window there with the mouse left where it is (0.56 and later). `follow`: it is the
 /// active one and stays it.
 ///

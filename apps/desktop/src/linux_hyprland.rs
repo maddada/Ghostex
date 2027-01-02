@@ -265,33 +265,6 @@ fn apply_rule(directory: &PathBuf) {
     }
 }
 
-/// The title by which Hyprland finds a menu that stays open (`raise_staying_menu`). It is given
-/// once the menu is on screen, so the rules for untitled menus still hold.
-pub(crate) fn staying_menu_title() -> String {
-    format!("Ghostex menu {}", std::process::id())
-}
-
-/// Puts that menu over Ghostex's other windows.
-///
-/// CDXC:SessionChat 2027-01-01 WHY:
-/// Hyprland takes no stacking request from an X11 window, and a window that opens or is clicked goes over all others, so the page a row of Chat Resources opened covered the list that stays open for the next one.
-pub(crate) fn raise_staying_menu() {
-    let _ = std::thread::Builder::new()
-        .name("hyprland-raise-menu".into())
-        .spawn(move || {
-            let Some(hyprland) = crate::linux_x11_scale::HyprlandSocket::find() else {
-                return;
-            };
-            let window = format!("title:^({})$", staying_menu_title());
-            let lua = format!(
-                r#"eval hl.dispatch(hl.dsp.window.alter_zorder({{ mode = "top", window = "{window}" }}))"#
-            );
-            if hyprland.request(&lua).is_none_or(|answer| answer.trim() != "ok") {
-                let _ = hyprland.request(&format!("dispatch alterzorder top,{window}"));
-            }
-        });
-}
-
 fn apply_first_accepted(directory: &PathBuf, requests: &[String], what: &str) {
     let mut answers = Vec::new();
     for request in requests {
