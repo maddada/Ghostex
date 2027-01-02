@@ -1,6 +1,7 @@
 //! Stop in the Dev servers list: which server it may end, and how.
 //!
-//! CDXC:Resources 2027-01-01 DECISION:
+//! CDXC:Resources 2027-01-02 DECISION:
+//! User (Q4359): "offer a separate Force stop choice after five seconds — NEVER force stop automatically." This replaces automatic escalation, including when Windows cannot ask a console program to close.
 //! User (issue #3692, "build both"): Stop asks first, asks the server to close before it forces it, looks again who has the port at the moment of the click, and never ends a system program, Ghostex itself or an agent.
 //! The server is the process the row was drawn from, known by its pid and its start, so a pid the system gave to another program since is left alone. Only it and the workers that share its port are ended, never what else hangs below it: `vite --open` starts the user's own web browser as its child.
 //! SEE-ALSO: helpers/dev_servers.rs (the list), window/remote_sites.rs (the button and its question), packages/paths/src/agent_programs.rs (the agents' programs).
@@ -16,7 +17,7 @@ use crate::app::model::titlebar_panels::*;
 #[cfg(target_os = "windows")]
 use crate::windows_terminal_backend;
 
-/// How long a server gets to close by itself before it is forced to.
+/// How long a server gets to close by itself before Force stop is offered.
 pub(crate) const DEV_SERVER_CLOSE_SECONDS: u64 = 5;
 const POLL: Duration = Duration::from_millis(100);
 /// A tool that runs the server again (nodemon, pm2) does so within this time.
@@ -185,12 +186,26 @@ pub(crate) fn local_dev_server_processes(
         .collect()
 }
 
-/// Ends `server`, which had `port` when its row was drawn. The error is for the row. Blocks for
-/// up to a few seconds.
-pub(crate) fn stop_local_dev_server(server: &LocalDevServer, port: u16) -> Result<(), String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StopRequest {
+    Graceful,
+    Force,
+}
+
+pub(crate) enum StopOutcome {
+    Stopped,
+    StillRunning,
+}
+
+/// Each click checks the original server and its current port holders again.
+pub(crate) fn stop_local_dev_server(
+    server: &LocalDevServer,
+    port: u16,
+    request: StopRequest,
+) -> Result<StopOutcome, String> {
     let holders = port_holders(port)?;
     if holders.is_empty() {
-        return Ok(());
+        return Ok(StopOutcome::Stopped);
     }
     let facts = read_process_facts(&holders);
     if facts.get(&server.pid).map(|facts| &facts.started) != Some(&server.started) {
@@ -220,19 +235,27 @@ pub(crate) fn stop_local_dev_server(server: &LocalDevServer, port: u16) -> Resul
             return Err(kept.reason().to_string());
         }
     }
-    let Some(asked) = family.iter().find(|(pid, _)| *pid == main).cloned() else {
+    if !family.iter().any(|(pid, _)| *pid == main) {
         return Err(ghostex_i18n::tr("It couldn't be read, so nothing was stopped.").to_string());
-    };
-    if end_processes(&[main], false)? {
-        wait_until_gone(&[asked], Duration::from_secs(DEV_SERVER_CLOSE_SECONDS));
     }
-    let left = still_there(&family);
-    if !left.is_empty() {
-        end_processes(&left, true)?;
-        wait_until_gone(&family, Duration::from_secs(2));
-    }
-    if !still_there(&family).is_empty() {
-        return Err(ghostex_i18n::tr("It is still running.").to_string());
+    match request {
+        StopRequest::Graceful => {
+            end_processes(&[main], false)?;
+            wait_until_gone(&family, Duration::from_secs(DEV_SERVER_CLOSE_SECONDS));
+            if !still_there(&family).is_empty() {
+                return Ok(StopOutcome::StillRunning);
+            }
+        }
+        StopRequest::Force => {
+            let left = still_there(&family);
+            if !left.is_empty() {
+                end_processes(&left, true)?;
+                wait_until_gone(&family, Duration::from_secs(2));
+            }
+            if !still_there(&family).is_empty() {
+                return Err(ghostex_i18n::tr("It is still running.").to_string());
+            }
+        }
     }
     std::thread::sleep(COMES_BACK_WITHIN);
     let again = dev_server_holders(port)?;
@@ -242,7 +265,7 @@ pub(crate) fn stop_local_dev_server(server: &LocalDevServer, port: u16) -> Resul
         )
         .to_string());
     }
-    Ok(())
+    Ok(StopOutcome::Stopped)
 }
 
 /// Those of `family` that still run.
@@ -467,9 +490,9 @@ fn another_users() -> String {
     ghostex_i18n::tr("It belongs to another user, so Ghostex can't stop it.").to_string()
 }
 
-/// Asks `pids` to close, or ends them (`force`). False when they can't be asked.
+/// Asks `pids` to close, or ends them on an explicit Force stop.
 #[cfg(not(target_os = "windows"))]
-fn end_processes(pids: &[u32], force: bool) -> Result<bool, String> {
+fn end_processes(pids: &[u32], force: bool) -> Result<(), String> {
     let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
     for &pid in pids {
         if unsafe { libc::kill(pid as libc::pid_t, signal) } != 0
@@ -478,14 +501,14 @@ fn end_processes(pids: &[u32], force: bool) -> Result<bool, String> {
             return Err(another_users());
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Windows has no way to ask a console program alone: Ctrl+C reaches everything in its terminal,
 /// the agent there too. `taskkill` without `/F` asks a program with a window, and says no for the
-/// others, which are then ended.
+/// others. Either way the user gets the same wait and the same choice.
 #[cfg(target_os = "windows")]
-fn end_processes(pids: &[u32], force: bool) -> Result<bool, String> {
+fn end_processes(pids: &[u32], force: bool) -> Result<(), String> {
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
     use windows_sys::Win32::System::Threading::{
@@ -495,14 +518,12 @@ fn end_processes(pids: &[u32], force: bool) -> Result<bool, String> {
     let (native, linux): (Vec<u32>, Vec<u32>) = pids
         .iter()
         .partition(|pid| **pid & WINDOWS_PROCESS_ID_BIT != 0);
-    let mut asked = true;
     for pid in native.iter().map(|pid| pid & !WINDOWS_PROCESS_ID_BIT) {
         if !force {
-            asked &= std::process::Command::new("taskkill.exe")
+            let _ = std::process::Command::new("taskkill.exe")
                 .args(["/PID", &pid.to_string()])
                 .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .is_ok_and(|output| output.status.success());
+                .output();
             continue;
         }
         let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
@@ -518,7 +539,7 @@ fn end_processes(pids: &[u32], force: bool) -> Result<bool, String> {
     if !linux.is_empty() && !windows_terminal_backend::signal_dev_server(&linux, force) {
         return Err(another_users());
     }
-    Ok(asked)
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -639,6 +660,8 @@ mod tests {
             started: "an earlier one".into(),
             kept: None,
         };
-        assert!(stop_local_dev_server(&server, port).is_err());
+        for request in [StopRequest::Graceful, StopRequest::Force] {
+            assert!(stop_local_dev_server(&server, port, request).is_err());
+        }
     }
 }

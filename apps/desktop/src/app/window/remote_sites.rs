@@ -75,7 +75,7 @@ struct OpenMenu {
 /// Where the Stop of one row is.
 enum StopStep {
     /// The question under the row, before anything happens.
-    Asking,
+    Asking(StopRequest),
     Stopping,
     /// Why it still runs.
     Failed(String),
@@ -428,27 +428,31 @@ impl RemoteSitesPanel {
         let open = self.stop.as_ref().filter(|stop| stop.key == key);
         match open.map(|stop| &stop.step) {
             Some(StopStep::Stopping) => return,
-            Some(StopStep::Asking) if open.is_some_and(|stop| stop.server == *server) => {
+            Some(StopStep::Asking(_)) if open.is_some_and(|stop| stop.server == *server) => {
                 self.stop = None;
             }
             _ => {
                 self.stop = Some(StopOfRow {
                     key: key.to_string(),
                     server: server.clone(),
-                    step: StopStep::Asking,
+                    step: StopStep::Asking(StopRequest::Graceful),
                 });
             }
         }
         cx.notify();
     }
 
-    /// "Stop server" in the question.
-    fn stop_server(&mut self, key: String, port: u16, cx: &mut gpui::Context<Self>) {
-        let Some(stop) = self
-            .stop
-            .as_mut()
-            .filter(|stop| stop.key == key && matches!(stop.step, StopStep::Asking))
-        else {
+    /// A click belongs only to the question the user saw.
+    fn stop_server(
+        &mut self,
+        key: String,
+        port: u16,
+        request: StopRequest,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(stop) = self.stop.as_mut().filter(|stop| {
+            stop.key == key && matches!(stop.step, StopStep::Asking(shown) if shown == request)
+        }) else {
             return;
         };
         stop.step = StopStep::Stopping;
@@ -457,13 +461,22 @@ impl RemoteSitesPanel {
         let main_app = self.main_app.clone();
         let work = cx
             .background_executor()
-            .spawn(async move { stop_local_dev_server(&server, port) });
+            .spawn(async move { stop_local_dev_server(&server, port, request) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let failure = result.as_ref().err().cloned();
             let shown = this.update(cx, |panel, cx| {
                 match result {
-                    Ok(()) => {
+                    Ok(StopOutcome::StillRunning) => {
+                        if let Some(stop) = panel.stop.as_mut().filter(|stop| {
+                            stop.key == key
+                                && stop.server == ended
+                                && matches!(stop.step, StopStep::Stopping)
+                        }) {
+                            stop.step = StopStep::Asking(StopRequest::Force);
+                        }
+                    }
+                    Ok(StopOutcome::Stopped) => {
                         panel.stopped.push(ended);
                         panel.stop.take_if(|stop| stop.key == key);
                         for group in panel.groups.iter_mut().filter(|group| group.local) {
@@ -502,7 +515,7 @@ impl RemoteSitesPanel {
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         let stop = self.stop.as_ref().filter(|stop| stop.key == key)?;
-        let asking = matches!(stop.step, StopStep::Asking);
+        let asking = matches!(stop.step, StopStep::Asking(_));
         // Another server took the port while the question was open.
         if asking && site.local_server.as_ref() != Some(&stop.server) {
             return None;
@@ -512,12 +525,17 @@ impl RemoteSitesPanel {
         let port_text = port.to_string();
         let words = [("name", name.as_str()), ("port", port_text.as_str())];
         let (title, text) = match &stop.step {
-            StopStep::Asking => (
+            StopStep::Asking(StopRequest::Graceful) => (
                 ghostex_i18n::tr_args("Stop {name} on port {port}?", &words),
                 ghostex_i18n::tr_args(
-                    "Ghostex asks it to close, and ends it if it still runs after {seconds} seconds.",
+                    "If it’s still running after {seconds} seconds, you can choose Force stop.",
                     &[("seconds", &DEV_SERVER_CLOSE_SECONDS.to_string())],
                 ),
+            ),
+            StopStep::Asking(StopRequest::Force) => (
+                ghostex_i18n::tr_args("{name} is still running on port {port}", &words),
+                ghostex_i18n::tr("Force stop ends it immediately. Unsaved work may be lost.")
+                    .to_string(),
             ),
             StopStep::Stopping => (
                 ghostex_i18n::tr_args("Stopping {name} on port {port}…", &words),
@@ -571,16 +589,28 @@ impl RemoteSitesPanel {
                 .when(!matches!(stop.step, StopStep::Stopping), |this| {
                     this.child(cancel)
                 })
-                .when(asking, |this| {
-                    this.child(
-                        row_button(format!("stop-confirm-{key}"))
-                            .child(ghostex_i18n::tr("Stop server"))
-                            .text_color(chrome_color(0xe28b88, 0xb43d39))
-                            .on_click(cx.listener(move |panel, _, _, cx| {
-                                panel.stop_server(press_key.clone(), port, cx);
-                            })),
-                    )
-                })
+                .when_some(
+                    match stop.step {
+                        StopStep::Asking(request) => Some(request),
+                        _ => None,
+                    },
+                    |this, request| {
+                        let (id, label) = match request {
+                            StopRequest::Graceful => {
+                                ("stop-confirm", ghostex_i18n::tr("Stop server"))
+                            }
+                            StopRequest::Force => ("force-confirm", ghostex_i18n::tr("Force stop")),
+                        };
+                        this.child(
+                            row_button(format!("{id}-{key}"))
+                                .child(label)
+                                .text_color(chrome_color(0xe28b88, 0xb43d39))
+                                .on_click(cx.listener(move |panel, _, _, cx| {
+                                    panel.stop_server(press_key.clone(), port, request, cx);
+                                })),
+                        )
+                    },
+                )
                 .into_any_element(),
         )
     }
