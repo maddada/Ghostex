@@ -61,7 +61,7 @@ fn sort_rank(message: &ChatMessage) -> u8 {
 ///
 /// The TypeScript's last tie-break before the id was a `WeakMap` of arrival order, which only the
 /// incremental assembler filled. A list that reaches the projection through a read has no entries
-/// in it, so the id decides, which is what this reproduces.
+/// in it, so the id decides for transcript rows. Local echoes already arrive in send order.
 pub fn order_messages(messages: &[ChatRow]) -> Vec<ChatRow> {
     let mut ordered = messages.to_vec();
     ordered.sort_by(|left, right| order_cmp(left, right));
@@ -76,7 +76,15 @@ pub fn order_cmp(left: &ChatMessage, right: &ChatMessage) -> std::cmp::Ordering 
             (Some(a), Some(b)) => a.cmp(&b),
             _ => std::cmp::Ordering::Equal,
         })
-        .then_with(|| left.id.cmp(&right.id))
+        .then_with(|| {
+            // Local echoes have no file offset. A picture may use a queue id while the next
+            // message uses a numeric id. Keep the phone's order when both taps have one stamp.
+            if is_pending_message_id(&left.id) && is_pending_message_id(&right.id) {
+                std::cmp::Ordering::Equal
+            } else {
+                left.id.cmp(&right.id)
+            }
+        })
 }
 
 /// The leading part of [`order_cmp`]: the rank, then the time, a row without one first. Rows that
