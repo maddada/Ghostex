@@ -517,7 +517,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "showProjectEditorDiffFileCount",
             "showUntrackedProjectDiffWhenNoTrackedChanges",
             "highlightPendingQuestions",
-            "showShortSessionIds",
             "sessionsBoldCoordinatorTitle",
             "showCoordinatorLinks",
             "sidebarSessionLinks",
@@ -528,6 +527,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "sidebarTooltipDelayMs",
             "dimSleepingSessions",
             "dimInactiveProjects",
+            "showShortSessionIds",
         ],
     ),
     (
@@ -1144,7 +1144,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "showProjectEditorDiffFileCount",
             "showUntrackedProjectDiffWhenNoTrackedChanges",
             "highlightPendingQuestions",
-            "showShortSessionIds",
             "sessionsBoldCoordinatorTitle",
             "showCoordinatorLinks",
             "sidebarSessionLinks",
@@ -1155,6 +1154,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "sidebarTooltipDelayMs",
             "dimSleepingSessions",
             "dimInactiveProjects",
+            "showShortSessionIds",
         ],
     ),
     (

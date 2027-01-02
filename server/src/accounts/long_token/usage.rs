@@ -1018,6 +1018,15 @@ fn pull_peers(
 /// explanation of why usage could not be refreshed.
 /// BLOCKING.
 pub(crate) fn pull_now(state: &AppState, account_id: &str) -> Result<String, String> {
+    let (name, changed) = pull(state, account_id)?;
+    if changed {
+        state.accounts.invalidate();
+        endpoint::meters_changed(state);
+    }
+    Ok(name)
+}
+
+fn pull(state: &AppState, account_id: &str) -> Result<(String, bool), String> {
     let (peers, total) = pull_peers(state, account_id);
     if total == 0 {
         return Err(
@@ -1195,15 +1204,11 @@ pub(crate) fn pull_now(state: &AppState, account_id: &str) -> Result<String, Str
             }
         }
     }
-    if changed {
-        state.accounts.invalidate();
-        endpoint::meters_changed(state);
-    }
-    Ok(best.name)
+    Ok((best.name, changed))
 }
 
 /// Pulls fresh usage from connected computers for every ready one-year-token Claude account in
-/// `snapshot`. Returns `(any_pulled, errors_by_account_id)`.
+/// `snapshot`. Returns `(any_changed, errors_by_account_id)`.
 /// BLOCKING.
 pub(crate) fn pull_all_now(
     state: &AppState,
@@ -1220,13 +1225,13 @@ pub(crate) fn pull_all_now(
     if ids.is_empty() {
         return (false, HashMap::new());
     }
-    let results: Vec<(String, Result<String, String>)> = std::thread::scope(|scope| {
+    let results: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = ids
             .iter()
             .map(|id| {
                 std::thread::Builder::new()
                     .name("gx-account-pull-all".to_string())
-                    .spawn_scoped(scope, move || (id.clone(), pull_now(state, id)))
+                    .spawn_scoped(scope, move || (id.clone(), pull(state, id)))
             })
             .collect();
         handles
@@ -1234,17 +1239,17 @@ pub(crate) fn pull_all_now(
             .filter_map(|handle| handle.ok()?.join().ok())
             .collect()
     });
-    let mut any_pulled = false;
+    let mut any_changed = false;
     let mut errors = HashMap::new();
     for (id, result) in results {
         match result {
-            Ok(_) => any_pulled = true,
+            Ok((_, changed)) => any_changed |= changed,
             Err(message) => {
                 errors.insert(id, message);
             }
         }
     }
-    (any_pulled, errors)
+    (any_changed, errors)
 }
 
 /// The limits in a reading of `cswap list`'s shape.

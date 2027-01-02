@@ -448,7 +448,8 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
             }
             continue;
         }
-        if !candidate(session, &config, project, &key, supervisor.as_ref(), now) {
+        let own_project = autopilot::is_supervisor_project_id(&key.0);
+        if !candidate(session, &config, project, &key, own_project, now) {
             continue;
         }
         covered.insert(key.clone());
@@ -595,6 +596,7 @@ fn checkup(
     let history = super::autopilot_checkup::recent_history(state, now);
     let waiting = super::autopilot_judge::waiting_sessions();
     let handed = super::autopilot_judge::handed_sessions(now);
+    let watch = autopilot::read_watch(&state.paths);
     for session in sessions {
         let key = (
             text_field(session, "projectId"),
@@ -630,6 +632,7 @@ fn checkup(
                 carried_on_at: pilot.carried_on_at,
                 carry_on_failed: pilot.carry_on_failed,
                 job_ran_at: pilot.job_ran_at,
+                watched: watch.session(&key.0, &key.1),
             },
             seen,
             period_ms,
@@ -795,7 +798,7 @@ fn candidate(
     config: &AutopilotConfig,
     project: &Value,
     key: &SessionKey,
-    supervisor: Option<&SessionKey>,
+    own_project: bool,
     now: i64,
 ) -> bool {
     if session.get("kind").and_then(Value::as_str) != Some("agent")
@@ -818,14 +821,9 @@ fn candidate(
     if lifecycle != "running" && !(lifecycle == "sleeping" && recent()) {
         return false;
     }
-    // The supervisor is Autopilot's own: its wakes, not the rules, keep it going. One that was
-    // replaced stays as it is: told to carry on, it would work on beside the one in charge.
-    if supervisor == Some(key)
-        || autopilot::is_supervisor_session_in_project(
-            autopilot::is_supervisor_project_id(&key.0),
-            session,
-        )
-    {
+    // Every chat in Autopilot's own project is left out: the supervisor's wakes, not the rules, keep
+    // it going, and one that was replaced would, told to carry on, work on beside the one in charge.
+    if autopilot::is_supervisor_session_in_project(own_project, session) {
         return false;
     }
     config.covers(
@@ -2095,17 +2093,18 @@ mod nudge_due_tests {
             enabled: true,
             ..AutopilotConfig::default()
         };
-        let covered = |mark: Value| {
+        let covered = |own_project: bool, mark: bool| {
             let session = json!({
                 "projectId": key.0, "sessionId": key.1, "kind": "agent", "agentId": "claude",
                 "lifecycleState": "running", "lastActiveAt": crate::presentation::now_iso(),
                 "runtimeSettings": { autopilot::SUPERVISOR_LAUNCH_KEY: mark },
             });
             let project = json!({ "projectId": key.0, "path": "/nowhere" });
-            candidate(&session, &config, &project, &key, None, now_ms())
+            candidate(&session, &config, &project, &key, own_project, now_ms())
         };
-        assert!(covered(json!(false)));
-        assert!(!covered(json!(true)));
+        assert!(covered(false, false));
+        assert!(!covered(true, false));
+        assert!(!covered(false, true));
     }
 
     #[tokio::test]

@@ -79,6 +79,19 @@ pub(super) fn installed_codex_feature_names() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// BLOCKING, for a caller that holds nobody up: the features the installed Codex can still turn off
+/// (a removed one is listed but does nothing); none when it doesn't say.
+pub(super) fn codex_features_that_work() -> Vec<String> {
+    super::codex_daemon::installed_codex_answer_patiently(FEATURES, "features list")
+        .map(|listed| parse_codex_features_that_work(&listed))
+        .unwrap_or_default()
+}
+
+pub(super) fn parse_codex_features_that_work(listed: &str) -> Vec<String> {
+    let works = |line: &&str| line.split_whitespace().nth(1) != Some("removed");
+    parse_codex_feature_names(&listed.lines().filter(works).collect::<Vec<_>>().join("\n"))
+}
+
 fn parse_codex_feature_names(listed: &str) -> Vec<String> {
     listed
         .lines()
