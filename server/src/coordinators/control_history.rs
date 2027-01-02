@@ -592,6 +592,27 @@ fn write_edits(db: &Connection, k: &SessionKey, mut edits: Vec<Edit>) -> Result<
     write_metadata(db, &key, &row)
 }
 
+/// The record of changes for a coordinator that goes from one project to another. What it changed
+/// for all of the old project's coordinators stays there: Undo would write it into the new one's.
+pub(super) fn for_project(mut row: Value, from: &SessionKey, to: &SessionKey) -> Value {
+    if from.0 == to.0 {
+        return row;
+    }
+    if let Some(edits) = row.get_mut("edits").and_then(Value::as_array_mut) {
+        edits.retain_mut(|edit| {
+            edit["pieces"].as_array_mut().is_some_and(|pieces| {
+                pieces.retain(|piece| {
+                    piece["part"]
+                        .as_str()
+                        .is_some_and(|part| !part.starts_with("/shared"))
+                });
+                !pieces.is_empty()
+            })
+        });
+    }
+    row
+}
+
 /// Writes down what is different between `before` and `after`, both as they are saved.
 pub(super) fn note(
     db: &Connection,
@@ -798,6 +819,24 @@ mod tests {
     fn draft(value: Value) -> Value {
         let parsed: Draft = serde_json::from_value(value).expect("draft");
         whole(&parsed)
+    }
+
+    #[test]
+    fn what_was_changed_for_a_whole_project_stays_in_it() {
+        let key = |project: &str| -> SessionKey { (project.to_string(), "G1".to_string()) };
+        let row = json!({ "changes": [{ "number": 1 }], "edits": [
+            { "number": 2, "pieces": [{ "part": "/sharedMemory" }] },
+            { "number": 3, "pieces": [{ "part": "/memory" }, { "part": "/sharedStandingRules" }] },
+        ] });
+        let same_project = for_project(row.clone(), &key("P1"), &key("P1"));
+        assert_eq!(same_project, row);
+        let moved = for_project(row, &key("P1"), &key("P2"));
+        assert_eq!(
+            moved,
+            json!({ "changes": [{ "number": 1 }], "edits": [
+                { "number": 3, "pieces": [{ "part": "/memory" }] },
+            ] })
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@
 
 use super::{
     control::{storage, Config, Draft},
+    control_history as history,
     playbook::{digest, read_metadata, write_metadata},
     records::{now_iso, SessionKey},
 };
@@ -194,7 +195,7 @@ pub(super) fn copy_for_handoff(db: &Connection, from: &SessionKey, to: &SessionK
     if from == to {
         return Ok(());
     }
-    let row = read_metadata(db, &changes_key(from))?;
+    let row = history::for_project(read_metadata(db, &changes_key(from))?, from, to);
     if has_changes(&row) {
         write_metadata(db, &changes_key(to), &row)?;
     }
@@ -213,7 +214,7 @@ pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Resu
     if from == to {
         return Ok(());
     }
-    let row = read_metadata(db, &changes_key(from))?;
+    let row = history::for_project(read_metadata(db, &changes_key(from))?, from, to);
     db.execute("DELETE FROM metadata WHERE key = ?1", [changes_key(to)])
         .map_err(super::records::sql_error)?;
     db.execute("DELETE FROM metadata WHERE key = ?1", [changes_key(from)])
@@ -714,12 +715,13 @@ pub(super) fn settle_pending(
     if !applied.changed || !fresh {
         return Pending::Keep;
     }
-    let mut rebased = pending.clone();
-    let mut config = proposed.config.clone();
+    let mut next = proposed.clone();
     // A switch the proposal leaves alone follows the direct change.
     if switch.own(&proposed.config) == switch.own(&before.config) {
-        *switch.slot(&mut config) = switch.own(&applied.config);
+        *switch.slot(&mut next.config) = switch.own(&applied.config);
     }
-    rebased["draft"]["config"] = json!(config);
+    let mut rebased = pending.clone();
+    // As whole as its `base`: a part left out here would count as one it takes away.
+    rebased["draft"] = history::whole(&next);
     Pending::Rebase(rebased)
 }

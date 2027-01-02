@@ -75,10 +75,22 @@ enum Over {
     Profile,
 }
 
+/// What is taken as a whole, on top of what is saved.
+#[derive(Clone, PartialEq)]
+enum Take {
+    /// The coordinator's suggestion with this id.
+    Suggestion(Value),
+    /// The profile with this name.
+    Profile(String),
+    /// Everything as in Settings again.
+    Settings,
+}
+
 /// What an open panel asks its Ghostex for, one after the other.
 #[derive(Clone, PartialEq)]
 enum Ask {
     Save,
+    Take(Take),
     Dismiss,
     Undo(u64),
     SaveProfile(String),
@@ -244,8 +256,6 @@ pub(crate) struct ControlPanel {
     data: Value,
     /// `data["draft"]` with what the user changed since.
     draft: Value,
-    /// What the next save says beside the draft: the suggestion it takes, or that it is one change.
-    with: Value,
     /// The Thread models rows (work_kinds.rs).
     kinds: Entity<WorkKinds>,
     asks: VecDeque<Ask>,
@@ -289,6 +299,15 @@ impl ControlPanel {
             window.focus(&this.focus, cx);
         })
         .detach();
+        // Closed by the system, what is being typed counts as it does with the panel's own X.
+        let panel = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            let Some(panel) = panel.upgrade() else {
+                return true;
+            };
+            panel.update(cx, |this, cx| this.leave(PanelAction::Close, cx));
+            false
+        });
         let on = PickerHost::Window(remote.clone());
         let kinds = cx.new(|cx| WorkKinds::new(on, true, cx));
         cx.observe(&kinds, |_, _, cx| cx.notify()).detach();
@@ -313,7 +332,6 @@ impl ControlPanel {
             stacked: false,
             data: Value::Null,
             draft: Value::Null,
-            with: Value::Null,
             kinds,
             asks: VecDeque::new(),
             busy: false,
@@ -514,21 +532,23 @@ impl ControlPanel {
             self.error.clear();
             return;
         }
-        if !self.unsaved() && self.with.is_null() {
+        if !self.unsaved() {
             return;
         }
-        if self.older() && self.suggestion() && self.with["proposalId"].is_null() {
-            self.put_back();
-            self.error = "Use or dismiss your coordinator's suggestion first.".into();
-            return;
+        if self.older() && self.suggestion() {
+            return self.suggestion_first();
         }
         self.ask(Ask::Save, cx);
+    }
+    /// An older gxserver saves nothing else while a suggestion waits.
+    fn suggestion_first(&mut self) {
+        self.put_back();
+        self.error = "Use or dismiss your coordinator's suggestion first.".into();
     }
     /// Drops what isn't saved.
     fn put_back(&mut self) {
         let before = std::mem::replace(&mut self.draft, self.data["draft"].clone());
         self.keep_boxes_since(&before);
-        self.with = Value::Null;
         self.edit = None;
         self.error.clear();
     }
@@ -546,7 +566,14 @@ impl ControlPanel {
             return;
         }
         match self.asks.pop_front() {
-            Some(Ask::Save) => self.save(cx),
+            Some(Ask::Save) => self.save(None, cx),
+            // What the user changed goes first, so the suggestion comes on top of their words. When
+            // that is refused, they stay and nothing is taken (`refused`).
+            Some(Ask::Take(what)) if self.unsaved() => {
+                self.asks.push_front(Ask::Take(what));
+                self.save(None, cx)
+            }
+            Some(Ask::Take(what)) => self.save(Some(what), cx),
             Some(ask) => self.send(ask, cx),
             None => {
                 if let Some(action) = self.closing.take() {
@@ -557,25 +584,72 @@ impl ControlPanel {
             }
         }
     }
-    /// The save of everything that is changed, with the draft it sends. `None` while there is
-    /// nothing to save against yet.
-    fn save_request(&self) -> Option<(Value, Value)> {
+    /// The draft with `what` in it; `None` when that isn't there any more.
+    fn with_taken(&self, what: &Take, draft: &Value) -> Option<Value> {
+        let mut next = draft.clone();
+        match what {
+            Take::Suggestion(id) => {
+                let pending = &self.data["pending"];
+                return (pending["id"] == *id).then(|| pending["draft"].clone());
+            }
+            Take::Profile(name) => {
+                let profile = &self.data["profiles"][name.as_str()];
+                if !profile.is_object() {
+                    return None;
+                }
+                next["config"] = profile.clone();
+            }
+            Take::Settings => {
+                for (key, own) in next["config"].as_object_mut().into_iter().flatten() {
+                    // How an older Ghostex reads the kinds of work, and what only the chat turns on.
+                    if ["rules", "fallback", "cloudSubworkers"].contains(&key.as_str()) {
+                        continue;
+                    }
+                    *own = match own {
+                        Value::String(_) if key == "mode" || key == "profile" => json!(""),
+                        Value::Object(_) if key == "lowUsage" => no_low_usage(),
+                        Value::Object(_) => json!({}),
+                        Value::Array(_) => json!([]),
+                        _ => Value::Null,
+                    };
+                }
+            }
+        }
+        Some(next)
+    }
+    /// What a save sends: everything the user changed, or `what` and nothing of what they type
+    /// meanwhile, which their next save brings.
+    fn draft_to_save(&self, what: Option<&Take>) -> Option<Value> {
+        match what {
+            Some(what) => self.with_taken(what, &self.data["draft"]),
+            None => Some(self.draft.clone()),
+        }
+    }
+    /// The save, with the draft it sends. `None` while there is nothing to save against yet.
+    fn save_request(&self, what: Option<&Take>) -> Option<(Value, Value)> {
         if self.missing_revision() {
             return None;
         }
+        let sent = self.draft_to_save(what)?;
         let mut q = self.ids.clone();
         q["op"] = json!("save");
         q["revision"] = self.data["revision"].clone();
-        q["draft"] = self.draft.clone();
-        for (key, value) in self.with.as_object().into_iter().flatten() {
-            q[key] = value.clone();
+        q["draft"] = sent.clone();
+        match what {
+            Some(Take::Suggestion(id)) => q["proposalId"] = id.clone(),
+            Some(Take::Profile(_)) => q["together"] = json!("profile"),
+            Some(Take::Settings) => q["together"] = json!("settings"),
+            None => {}
         }
-        Some((q, self.draft.clone()))
+        Some((q, sent))
     }
     /// Sends the save, and again on top of what the coordinator or another device changed meanwhile.
-    fn save(&mut self, cx: &mut Context<Self>) {
-        if !self.unsaved() {
-            self.with = Value::Null;
+    fn save(&mut self, what: Option<Take>, cx: &mut Context<Self>) {
+        let next = self.draft_to_save(what.as_ref());
+        if next.is_none() && self.suggestion() && matches!(what, Some(Take::Suggestion(_))) {
+            self.error = "The suggestion changed. Look at it again.".into();
+        }
+        if next.is_none_or(|next| next == self.data["draft"]) {
             return self.next(cx);
         }
         self.busy = true;
@@ -584,7 +658,7 @@ impl ControlPanel {
         cx.spawn(async move |view, cx| {
             let mut refusal = String::new();
             for _ in 0..SAVE_TRIES {
-                let Ok(ready) = view.update(cx, |this, _| this.save_request()) else {
+                let Ok(ready) = view.update(cx, |this, _| this.save_request(what.as_ref())) else {
                     return;
                 };
                 let mut revision = Value::Null;
@@ -592,7 +666,9 @@ impl ControlPanel {
                     revision = request["revision"].clone();
                     match gx_rpc(remote.clone(), PANEL, request).await {
                         Ok(answer) => {
-                            let _ = view.update(cx, |this, cx| this.saved(&sent, answer, cx));
+                            let _ = view.update(cx, |this, cx| {
+                                this.saved(&sent, what.as_ref(), answer, cx)
+                            });
                             return;
                         }
                         Err(e) => refusal = e.message,
@@ -609,10 +685,8 @@ impl ControlPanel {
                     }
                 };
                 let goes_on = view.update(cx, |this, _| {
-                    let suggestion = this.with["proposalId"].clone();
-                    let same = suggestion.is_null() || latest["pending"]["id"] == suggestion;
                     this.take_latest(latest);
-                    same
+                    this.draft_to_save(what.as_ref()).is_some()
                 });
                 match goes_on {
                     Ok(true) => {}
@@ -624,11 +698,16 @@ impl ControlPanel {
         })
         .detach();
     }
-    fn saved(&mut self, sent: &Value, answer: Value, cx: &mut Context<Self>) {
+    fn saved(&mut self, sent: &Value, what: Option<&Take>, answer: Value, cx: &mut Context<Self>) {
         self.busy = false;
         self.error.clear();
-        let used = !self.with["proposalId"].is_null();
-        self.with = Value::Null;
+        // What the user changed since goes on top of what was saved. What is taken was never in
+        // their own draft, so there that is everything that isn't saved.
+        let base = match what {
+            Some(_) => self.data["draft"].clone(),
+            None => sent.clone(),
+        };
+        let mine = std::mem::take(&mut self.draft);
         if answer["draft"].is_object() && answer["revision"].is_string() {
             let older = self.older();
             let mut latest = self.data.clone();
@@ -643,9 +722,7 @@ impl ControlPanel {
                 latest["history"] = answer["history"].clone();
             }
             let latest = with_all_own_rows(latest);
-            let mine = std::mem::take(&mut self.draft);
-            self.draft = rebase(sent, &mine, &latest["draft"]);
-            self.keep_boxes_since(&mine);
+            self.draft = rebase(&base, &mine, &latest["draft"]);
             self.data = latest;
             self.cache(self.data.clone(), true, None, cx);
             // It tells what changed only when asked.
@@ -653,11 +730,14 @@ impl ControlPanel {
         } else {
             // Without the rules' ids, which only its next answer brings.
             self.cache(Value::Null, true, None, cx);
+            self.draft = rebase(&base, &mine, sent);
             self.data["draft"] = sent.clone();
             self.data["revision"] = Value::Null;
             self.refresh_due = true;
         }
-        if used && self.over == Over::Suggestion {
+        self.keep_boxes_since(&mine);
+        let used = matches!(what, Some(Take::Suggestion(_)));
+        if self.over == Over::Suggestion && (used || !self.suggestion()) {
             self.over = Over::Nothing;
         }
         self.next(cx);
@@ -666,11 +746,8 @@ impl ControlPanel {
     fn refused(&mut self, why: String, cx: &mut Context<Self>) {
         self.busy = false;
         self.closing = None;
-        self.asks.clear();
         // What was typed stays to be changed; a suggestion or a profile is simply not taken.
-        if !self.with.is_null() {
-            self.put_back();
-        }
+        self.asks.clear();
         self.error = if why.is_empty() {
             "This changed meanwhile. Look at it again.".into()
         } else {
@@ -684,7 +761,7 @@ impl ControlPanel {
         self.busy = true;
         let mut q = self.ids.clone();
         q["op"] = json!(match &ask {
-            Ask::Save => "save",
+            Ask::Save | Ask::Take(_) => "save",
             Ask::Dismiss => "dismiss",
             Ask::Undo(_) => "undo",
             Ask::SaveProfile(_) => "saveProfile",
@@ -723,7 +800,7 @@ impl ControlPanel {
     }
     fn answered(&mut self, ask: Ask, answer: Value, cx: &mut Context<Self>) {
         match ask {
-            Ask::Save => {}
+            Ask::Save | Ask::Take(_) => {}
             Ask::Dismiss => {
                 self.data["pending"] = json!({});
                 if answer["stamp"].is_string() {
@@ -1014,46 +1091,35 @@ impl ControlPanel {
 
     /// Takes the coordinator's suggestion.
     fn use_suggestion(&mut self, cx: &mut Context<Self>) {
-        let pending = self.data["pending"].clone();
-        let before = std::mem::replace(&mut self.draft, pending["draft"].clone());
-        self.keep_boxes_since(&before);
-        self.with = json!({ "proposalId": pending["id"] });
-        self.changed(cx);
+        if self.suggestion() {
+            self.take(Take::Suggestion(self.data["pending"]["id"].clone()), cx);
+        }
     }
     fn load_profile(&mut self, name: &str, cx: &mut Context<Self>) {
-        let profile = self.data["profiles"][name].clone();
-        if !profile.is_object() {
-            return;
-        }
-        self.put_config(profile, "profile", cx);
+        self.take(Take::Profile(name.into()), cx);
     }
     /// Everything that Settings has too follows it again.
     fn use_settings(&mut self, cx: &mut Context<Self>) {
-        let mut config = self.draft["config"].clone();
-        for (key, own) in config.as_object_mut().into_iter().flatten() {
-            // How an older Ghostex reads the kinds of work, and what only the chat turns on.
-            if ["rules", "fallback", "cloudSubworkers"].contains(&key.as_str()) {
-                continue;
-            }
-            *own = match own {
-                Value::String(_) if key == "mode" || key == "profile" => json!(""),
-                Value::Object(_) if key == "lowUsage" => no_low_usage(),
-                Value::Object(_) => json!({}),
-                Value::Array(_) => json!([]),
-                _ => Value::Null,
-            };
-        }
-        self.put_config(config, "settings", cx);
+        self.take(Take::Settings, cx);
     }
-    fn put_config(&mut self, config: Value, together: &str, cx: &mut Context<Self>) {
+    /// CDXC:CoordinatorControl 2027-01-02 WHY:
+    /// It never goes into `draft`, where what the user types is. Put there, it took the place of words whose save was refused or still on its way, and they were gone without a trace. It waits until those are saved and is then read from what gxserver answered last (`next`, `save`).
+    /// SEE-ALSO: apps/mobile/app/src/coordinators/controlPanelStore.ts (the same).
+    fn take(&mut self, what: Take, cx: &mut Context<Self>) {
         self.finish_row(true, cx);
-        let before = self.draft.clone();
-        self.draft["config"] = config;
-        self.keep_boxes_since(&before);
-        if self.unsaved() {
-            self.with = json!({ "together": together });
+        cx.notify();
+        if self.fresh() {
+            if let Some(next) = self.with_taken(&what, &self.draft) {
+                let before = std::mem::replace(&mut self.draft, next);
+                self.keep_boxes_since(&before);
+            }
+            return self.changed(cx);
         }
-        self.changed(cx);
+        let only_it = matches!(what, Take::Suggestion(_)) && !self.unsaved();
+        if self.older() && self.suggestion() && !only_it {
+            return self.suggestion_first();
+        }
+        self.ask(Ask::Take(what), cx);
     }
 
     /// Whether that computer's Ghostex has the rows of Settings here.
@@ -1206,5 +1272,154 @@ mod tests {
     fn a_second_open_reads_the_app_only_after_its_update(cx: &mut TestAppContext) {
         let snapshot = json!({ "draft": {}, "revision": "1", "stamp": "1" });
         assert_eq!(open_from_inside_an_update(Some(snapshot), cx), Some(7));
+    }
+    /// An open panel over `data`, which reaches no gxserver: what it asks for stays on its way.
+    fn open(data: Value, cx: &mut TestAppContext) -> gpui::WindowHandle<ControlPanel> {
+        cx.update(gpui_component::init);
+        cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                cx.new(|cx| {
+                    ControlPanel::new(
+                        ModalPalette::resolve(false, None),
+                        Rc::new(|_, _| {}),
+                        None,
+                        json!({ "projectId": "Ptest", "sessionId": "Gtest" }),
+                        PanelHeading::default(),
+                        None,
+                        Some(data),
+                        None,
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .expect("the panel's window")
+        })
+    }
+    fn with_a_suggestion() -> Value {
+        json!({
+            "draft": { "goal": "Saved", "instructions": "", "config": {} },
+            "revision": "r1",
+            "stamp": "s1",
+            "history": [],
+            "profiles": { "Shop": { "extraRules": "Be kind" } },
+            "pending": {
+                "id": "p1",
+                "revision": "r1",
+                "draft": { "goal": "Saved", "instructions": "Suggested", "config": {} },
+            },
+        })
+    }
+    /// What gxserver answers to the save of a goal: the suggestion is on top of it.
+    fn goal_saved() -> Value {
+        json!({
+            "draft": { "goal": "Typed", "instructions": "", "config": {} },
+            "revision": "r2",
+            "stamp": "s2",
+            "history": [],
+            "pending": {
+                "id": "p1",
+                "revision": "r2",
+                "draft": { "goal": "Typed", "instructions": "Suggested", "config": {} },
+            },
+        })
+    }
+
+    #[gpui::test]
+    fn words_that_were_refused_stay_when_a_suggestion_is_used(cx: &mut TestAppContext) {
+        let window = open(with_a_suggestion(), cx);
+        let test = |panel: &mut ControlPanel, _: &mut Window, cx: &mut Context<ControlPanel>| {
+            panel.put_text("/goal", "Typed");
+            panel.changed(cx);
+            panel.refused("Too long".into(), cx);
+            panel.use_suggestion(cx);
+            // The words are on their way again, alone; the suggestion waits for them.
+            assert!(panel.busy);
+            assert!(panel.asks == [Ask::Take(Take::Suggestion(json!("p1")))]);
+            assert_eq!(panel.draft["goal"], "Typed");
+            assert_eq!(panel.draft["instructions"], "");
+            panel.refused("Too long".into(), cx);
+            assert!(panel.asks.is_empty() && !panel.busy);
+            assert_eq!(panel.draft["goal"], "Typed");
+            assert_eq!(panel.error, "Too long");
+            assert!(panel.suggestion() && panel.unsaved());
+        };
+        window.update(cx, test).expect("the panel");
+    }
+
+    #[gpui::test]
+    fn a_suggestion_used_during_a_save_comes_on_top_of_it(cx: &mut TestAppContext) {
+        let window = open(with_a_suggestion(), cx);
+        let test = |panel: &mut ControlPanel, _: &mut Window, cx: &mut Context<ControlPanel>| {
+            panel.over = Over::Suggestion;
+            panel.put_text("/goal", "Typed");
+            panel.changed(cx);
+            let (first, sent) = panel.save_request(None).expect("the save of the goal");
+            assert!(first["proposalId"].is_null());
+            panel.use_suggestion(cx);
+            panel.saved(&sent, None, goal_saved(), cx);
+            // Now it is on its way, as gxserver put it on top of the words.
+            assert!(panel.busy && panel.asks.is_empty());
+            let what = Take::Suggestion(json!("p1"));
+            let (second, sent) = panel.save_request(Some(&what)).expect("the suggestion");
+            assert_eq!(second["proposalId"], "p1");
+            assert_eq!(second["revision"], "r2");
+            assert_eq!(second["draft"]["goal"], "Typed");
+            assert_eq!(second["draft"]["instructions"], "Suggested");
+            // Typed while it is on its way: kept, and not sent as part of it.
+            panel.put_text("/goal", "Typed again");
+            assert!(
+                panel
+                    .save_request(Some(&what))
+                    .is_some_and(|(_, now)| now == sent)
+            );
+            let mut answer = goal_saved();
+            answer["draft"] = sent.clone();
+            answer["revision"] = json!("r3");
+            answer["pending"] = json!({});
+            panel.saved(&sent, Some(&what), answer, cx);
+            assert_eq!(panel.data["draft"], sent);
+            assert_eq!(panel.draft["goal"], "Typed again");
+            assert_eq!(panel.draft["instructions"], "Suggested");
+            assert!(panel.over == Over::Nothing && !panel.suggestion());
+        };
+        window.update(cx, test).expect("the panel");
+    }
+
+    #[gpui::test]
+    fn what_is_typed_is_saved_before_the_system_closes_the_window(cx: &mut TestAppContext) {
+        let window = open(with_a_suggestion(), cx);
+        let typed = |panel: &mut ControlPanel, _: &mut Window, _: &mut Context<ControlPanel>| {
+            panel.put_text("/goal", "Typed");
+        };
+        window.update(cx, typed).expect("the panel");
+        let closes = gpui::VisualTestContext::from_window(window.into(), cx).simulate_close();
+        assert!(!closes, "the panel closes itself once it is saved");
+        let test = |panel: &mut ControlPanel, _: &mut Window, _: &mut Context<ControlPanel>| {
+            assert!(panel.busy && matches!(panel.closing, Some(PanelAction::Close)));
+        };
+        window.update(cx, test).expect("the panel");
+    }
+
+    #[gpui::test]
+    fn a_profile_loaded_during_a_save_is_one_change_of_its_own(cx: &mut TestAppContext) {
+        let window = open(with_a_suggestion(), cx);
+        let test = |panel: &mut ControlPanel, _: &mut Window, cx: &mut Context<ControlPanel>| {
+            panel.put_text("/goal", "Typed");
+            panel.changed(cx);
+            let (first, sent) = panel.save_request(None).expect("the save of the goal");
+            panel.load_profile("Shop", cx);
+            assert!(first["together"].is_null() && first["draft"]["config"] == json!({}));
+            panel.saved(&sent, None, goal_saved(), cx);
+            let what = Take::Profile("Shop".into());
+            let (second, _) = panel.save_request(Some(&what)).expect("the profile");
+            assert_eq!(second["together"], "profile");
+            assert_eq!(second["draft"]["goal"], "Typed");
+            assert_eq!(second["draft"]["config"]["extraRules"], "Be kind");
+            // Refused, nothing of it is left behind.
+            panel.refused("No".into(), cx);
+            assert!(!panel.unsaved());
+        };
+        window.update(cx, test).expect("the panel");
     }
 }

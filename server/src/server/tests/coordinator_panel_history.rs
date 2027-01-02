@@ -263,6 +263,55 @@ async fn a_suggestion_waits_while_the_user_changes_something_else() {
     assert_eq!(panel.read().await["draft"]["goal"], "");
 }
 
+/// The switch rewrites the suggestion that waits; the note after it puts it on top once more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suggestion_stays_usable_after_a_switch_and_a_note() {
+    let panel = Panel::new();
+    panel.propose(json!({"goal": "Ship it by Friday"})).await;
+    let id = panel.read().await["pending"]["id"].clone();
+    panel
+        .set(&panel.user(), "work-items", "off")
+        .await
+        .expect("the switch");
+    let saved = panel
+        .save(
+            |draft| draft["memory"] = json!(["Deploys on Tuesdays"]),
+            json!({}),
+        )
+        .await
+        .expect("the note");
+    assert_eq!(saved["pending"]["id"], id);
+    assert_eq!(saved["pending"]["revision"], saved["revision"]);
+
+    // Still one at a time, also after those changes.
+    let another = json!({
+        "revision": saved["revision"],
+        "patch": {"goal": "Ship it today"},
+    });
+    let me = panel.agent(&panel.coordinator);
+    let second = panel.call(&me, "propose", another).await;
+    assert_eq!(
+        second.expect_err("a second one"),
+        "A change already awaits review in the control panel."
+    );
+
+    let used = panel
+        .call(
+            &panel.user(),
+            "save",
+            json!({
+                "revision": saved["revision"],
+                "proposalId": id,
+                "draft": saved["pending"]["draft"],
+            }),
+        )
+        .await
+        .expect("use it");
+    assert_eq!(used["draft"]["goal"], "Ship it by Friday");
+    assert_eq!(used["draft"]["memory"], json!(["Deploys on Tuesdays"]));
+    assert_eq!(used["draft"]["config"]["workItems"], false);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_suggestion_the_user_did_themselves_is_gone() {
     let panel = Panel::new();

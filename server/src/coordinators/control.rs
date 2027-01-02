@@ -1427,7 +1427,8 @@ pub(crate) fn handle(
                     return Err(bad("The opening message has already been sent."));
                 }
                 if op == "propose" {
-                    if waiting["revision"] == rev {
+                    // One at a time: the one that waits is usable on top of what changed since.
+                    if pending["id"].is_string() && pending["revision"] == rev {
                         return Err(bad("A change already awaits review in the control panel."));
                     }
                     if let Some(rules) = next.standing_rules.as_mut() {
