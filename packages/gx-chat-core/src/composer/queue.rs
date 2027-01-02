@@ -291,6 +291,32 @@ pub fn queue_drop_place(kinds: &[QueueRowKind], from: usize, to: usize) -> usize
     to.clamp(from - above, from + below)
 }
 
+/// The row that goes out next: gxserver's `deliverable_head` (server/src/session_chat_queue.rs),
+/// read from what it says of each row. `None` while every one is paused, not sent or held back.
+/// One difference: gxserver also passes over a suggestion while its Undo is offered (`is_held`, at
+/// most a minute), which is not in what it sends, so such a row can be called next until then.
+pub fn next_in_queue(rows: &[crate::document::QueuedPrompt]) -> Option<usize> {
+    use crate::composer::queue_press::BEHIND_FAILED_WAIT_LABEL;
+    rows.iter().position(|row| {
+        row.paused.value() != Some(&true)
+            && row.state != "failed"
+            && row.wait_label.value().map(String::as_str) != Some(BEHIND_FAILED_WAIT_LABEL)
+    })
+}
+
+/// What the line of the message that goes out next says at its right: the reason it waits, unless
+/// that is only the turn it is queued behind, which is true of nearly every queue. The popup names
+/// that one too.
+pub fn next_status(row: &crate::document::QueuedPrompt) -> String {
+    use crate::composer::queue_press::{SETTLING_WAIT_LABEL, WORKING_WAIT_LABEL};
+    match row.wait_label.value().map(|label| label.trim()) {
+        Some(label) if label != WORKING_WAIT_LABEL && label != SETTLING_WAIT_LABEL => {
+            label.to_string()
+        }
+        _ => String::new(),
+    }
+}
+
 /// Both capability gates in one place: the daemon must have reported a `queue` array AND this
 /// host's transport must implement the method. Anything false hides that control outright instead
 /// of offering a button that 404s or silently does nothing.

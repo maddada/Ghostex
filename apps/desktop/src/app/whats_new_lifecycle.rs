@@ -186,14 +186,8 @@ impl GhostexGpuiApp {
                 app.open_gpui_feedback_modal(true, cx);
             }
         });
-        let (width, height) = self.gpui_native_modal_size_on_screen(
-            gpui::size(px(WHATS_NEW_MODAL_WIDTH), px(WHATS_NEW_MODAL_HEIGHT)),
-            cx,
-        );
-        self.open_native_app_modal(
+        self.open_in_window_modal(
             GpuiAppModalKind::WhatsNew,
-            width,
-            height,
             move |window, cx| {
                 let load = Arc::new(whats_new::pictures::load);
                 let all = Arc::new(whats_new::all_pages);
@@ -207,7 +201,7 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The window has removed itself; a picture of it that is still big goes with it.
+    /// A picture of it that is still big goes with it.
     fn leave_whats_new(&mut self, cx: &mut gpui::Context<Self>) {
         self.close_whats_new_picture(cx);
         self.release_native_app_modal_window(GpuiAppModalKind::WhatsNew, cx);

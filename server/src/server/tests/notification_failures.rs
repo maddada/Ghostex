@@ -405,6 +405,37 @@ async fn a_program_error_creates_a_failed_row_and_keeps_the_finished_activity() 
 }
 
 #[tokio::test]
+async fn a_program_error_during_retry_keeps_the_original_failure_marker() {
+    let fixture = Fixture::new();
+    let failure = "2026-12-30T12:00:00.000Z";
+    let session_id = fixture.session(
+        "codex",
+        "Retrying program",
+        json!({
+            "accountRecovery": { "status": "resumed", "attempt": 6, "failureNotifiedAt": failure },
+            "agentActivity": { "activity": "idle" },
+        }),
+    );
+    let db = open_gxserver_database(&fixture.state.paths).expect("db");
+    let repository = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
+    let marker = || {
+        repository
+            .get_session(&fixture.project_id, &session_id)
+            .expect("read")
+            .expect("session")["runtimeSettings"]["accountRecovery"]["failureNotifiedAt"]
+            .clone()
+    };
+    fixture.program_status(&session_id, "working", 1);
+    fixture.program_status(&session_id, "error", 2);
+    assert_eq!(marker(), failure);
+    assert!(fixture.rows(&session_id, "finished").is_empty());
+
+    fixture.program_status(&session_id, "working", 3);
+    fixture.program_status(&session_id, "done", 4);
+    assert!(marker().is_null());
+}
+
+#[tokio::test]
 async fn a_reapplied_program_report_does_not_notify_twice_but_a_new_error_in_attention_does() {
     let fixture = Fixture::new();
     let session_id = fixture.session("codex", "Program", json!({}));

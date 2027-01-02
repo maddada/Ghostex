@@ -85,7 +85,7 @@ impl NativeChatView {
         Some((height - self.inbox_queue_growth()).max(0.0))
     }
 
-    /// How much taller the queue above the chat box is than when the list's height was kept.
+    /// How much taller the chat box's line with the next queued message is than when the list's height was kept.
     pub(super) fn inbox_queue_growth(&self) -> f32 {
         let hold = self.board.inbox_hold.as_ref();
         let Some((_, before)) = hold.and_then(|hold| hold.height) else {

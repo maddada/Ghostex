@@ -94,12 +94,7 @@ pub fn look() -> Res<News> {
         bail!("This folder is on {on}, and cargo up only updates main. Go to main first: git switch main");
     }
     // Files git doesn't know are no obstacle, and the libraries are looked at one by one.
-    let changed = git(&[
-        "status",
-        "--porcelain=v1",
-        "--untracked-files=no",
-        "--ignore-submodules=all",
-    ])?;
+    let changed = uncommitted_tracked(root())?;
     if !changed.is_empty() {
         bail!(
             "These files have changes that aren't committed:\n{}\nCommit them on a branch of their own, or undo them, then run cargo up again. Nothing was changed.",
@@ -160,19 +155,60 @@ fn pins(commit: &str) -> Res<Vec<(String, String)>> {
         .collect())
 }
 
-/// Why a library can't be moved or built from: that would lose something, or put unfinished work in the app.
-fn own_work(path: &str, pin: &str) -> Option<String> {
-    let folder = root().join(path);
-    let changed = git_in(
-        &folder,
+/// Uncommitted tracked changes, ignoring Windows symlink-as-regular-file typechanges (` T <path>`)
+/// whose contents match the symlink target under `core.symlinks=false` (CDXC:Build 2027-01-02 WHY:
+/// clean submodules such as `.dependencies/gpui-component` and `.dependencies/zed` report ` T ` on
+/// `LICENSE*` symlinks when checked out on Windows without symlink privilege, blocking `cargo up`).
+fn uncommitted_tracked(folder: &Path) -> Res<String> {
+    let status_args = [
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=no",
+        "--ignore-submodules=all",
+    ];
+    let changed = git_in(folder, &status_args)?;
+    if !cfg!(windows) || changed.is_empty() || !changed.lines().any(|line| line.starts_with(" T "))
+    {
+        return Ok(changed);
+    }
+    let without_symlinks = git_in(
+        folder,
         &[
+            "-c",
+            "core.symlinks=false",
             "status",
             "--porcelain=v1",
             "--untracked-files=no",
             "--ignore-submodules=all",
         ],
-    )
-    .unwrap_or_else(|why| why.to_string());
+    )?;
+    Ok(filter_windows_symlink_typechanges(
+        &changed,
+        &without_symlinks,
+    ))
+}
+
+fn filter_windows_symlink_typechanges(normal: &str, without_symlinks: &str) -> String {
+    let real_paths: std::collections::HashSet<&str> = without_symlinks
+        .lines()
+        .filter_map(|line| line.get(3..))
+        .collect();
+    normal
+        .lines()
+        .filter(|line| {
+            let Some(path) = line.strip_prefix(" T ") else {
+                return true;
+            };
+            real_paths.contains(path)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Why a library can't be moved or built from: that would lose something, or put unfinished work in the app.
+fn own_work(path: &str, pin: &str) -> Option<String> {
+    let folder = root().join(path);
+    let changed = uncommitted_tracked(&folder).unwrap_or_else(|why| why.to_string());
     if !changed.is_empty() {
         return Some(format!(
             "{path} has changes that aren't committed:\n{}",
@@ -365,5 +401,26 @@ pub fn free_own_program(news: &News) {
     let aside = format!("up-old-{}.exe", std::process::id());
     for folder in [built.clone(), built.join("deps")] {
         let _ = std::fs::rename(folder.join("xtask.exe"), folder.join(&aside));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filter_windows_symlink_typechanges;
+
+    #[test]
+    fn windows_symlink_only_typechanges_are_ignored() {
+        let normal = " T crates/component-macros/LICENSE-APACHE\n T LICENSE-MIT";
+        assert_eq!(filter_windows_symlink_typechanges(normal, ""), "");
+    }
+
+    #[test]
+    fn real_changes_and_edited_symlinks_stay_flagged() {
+        let normal = " T crates/component-macros/LICENSE-APACHE\n T edited-link\n M src/lib.rs\nT  staged-typechange";
+        let without_symlinks = " M edited-link\n M src/lib.rs\nT  staged-typechange";
+        assert_eq!(
+            filter_windows_symlink_typechanges(normal, without_symlinks),
+            " T edited-link\n M src/lib.rs\nT  staged-typechange"
+        );
     }
 }

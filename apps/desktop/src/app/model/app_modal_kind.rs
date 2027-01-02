@@ -533,7 +533,7 @@ impl GpuiAppModalKind {
             /*
             CDXC:Spaces 2026-09-13 DECISION:
             User: make the New Space / Edit Space modal narrower, with every color swatch still on one line.
-            This supersedes the 2026-08-28 compact (760px) width. Height stays 380px GPUI content; native titlebar and frame are outside these bounds.
+            This supersedes the 2026-08-28 compact (760px) width. Edit Space in Ghostex Flow is wider since 2027-01-01, for the pages the user picked (CDXC:Spaces in app/window/space_editor_holds.rs). Height stays 380px GPUI content; native titlebar and frame are outside these bounds.
             */
             Self::SidebarSpaceEditor => size(
                 px(APP_MODAL_HOST_SIDEBAR_SPACE_EDITOR_WINDOW_WIDTH),
