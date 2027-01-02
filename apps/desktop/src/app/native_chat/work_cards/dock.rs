@@ -135,13 +135,15 @@ impl NativeChatView {
         }
         let has_dock_content =
             lists.any() || dock["catchUp"].is_object() || self.board.inbox_search.is_some();
-        if !has_dock_content && !board.is_object() {
+        // The usage warning's mark needs the bar, also over an empty Inbox (usage_mark.rs).
+        let marked = self.usage_mark().is_object();
+        if !has_dock_content && !board.is_object() && !marked {
             self.board.inbox_hold = None;
             return None;
         }
         // An ordinary session's bar stays away until it has an item (the user's "Nothing in
         // progress" bar is a coordinator's).
-        if !has_dock_content && board["own"] == true && board["empty"] == true {
+        if !has_dock_content && !marked && board["own"] == true && board["empty"] == true {
             self.board.inbox_hold = None;
             return None;
         }

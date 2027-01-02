@@ -754,7 +754,33 @@ impl Render for ChatOptionMenuPanel {
                         .pb(px(2.0 * scale))
                         .text_size(px(11.0 * scale))
                         .text_color(foreground.opacity(0.58))
-                        .child(label)
+                        .map(|this| {
+                            let strong = row["strong"] == true;
+                            let Some(value) = row["detail"].as_str() else {
+                                return this.child(div().child(label).when(strong, |title| {
+                                    title
+                                        .text_size(px(m.text * scale))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(foreground)
+                                }));
+                            };
+                            // A fact: its name, and how it stands at the right.
+                            this.text_size(px(12.0 * scale)).child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(m.row_gap * scale))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(foreground)
+                                            .child(label),
+                                    )
+                                    .child(div().flex_shrink_0().child(value.to_owned())),
+                            )
+                        })
                         .when_some(description, |this, description| {
                             this.child(
                                 div()

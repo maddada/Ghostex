@@ -30,7 +30,19 @@ pub fn prompt_key(prompt: Option<&InteractivePrompt>) -> Option<String> {
 
 /// Whether the notice card is on screen: it exists, its picker has not been answered, and it is
 /// not the detection the user closed.
+///
+/// The usage warning is never a card: it is the Inbox bar's mark (usage_mark.rs).
 pub fn notice_visible(state: &ChatState) -> bool {
+    let kind = state
+        .session
+        .terminal_notice
+        .as_ref()
+        .and_then(|notice| notice["kind"].as_str());
+    !kind.is_some_and(crate::questions::usage_mark::is_mark) && notice_current(state)
+}
+
+/// Whether the notice still stands, wherever it is shown: not answered, closed or covered.
+pub fn notice_current(state: &ChatState) -> bool {
     let Some(notice) = TerminalNotice::parse(state.session.terminal_notice.as_ref()) else {
         return false;
     };

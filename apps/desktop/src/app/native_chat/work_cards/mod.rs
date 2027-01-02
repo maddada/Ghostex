@@ -46,6 +46,7 @@ mod recent;
 mod row;
 mod row_parts;
 mod sizes;
+mod usage_mark;
 mod words;
 
 pub(super) use dock::dock_limit;

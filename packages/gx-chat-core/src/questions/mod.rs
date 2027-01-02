@@ -55,6 +55,7 @@ pub mod terminal_picker;
 pub mod terminal_prompts;
 pub mod trust_card;
 pub mod unreachable_retry;
+pub mod usage_mark;
 
 pub use crate::questions::actions::handle;
 pub use crate::questions::document::{document, document_with};

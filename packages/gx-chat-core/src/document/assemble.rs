@@ -114,6 +114,7 @@ pub fn assemble_with(
     menus::document_with(state, context, &mut document, &mut cache.model_menu);
     // The offline computer and the held messages are dock rows, once both are known.
     crate::extras::dock_stack::add(state, &mut document);
+    crate::questions::usage_mark::add(state, context, &mut document);
     let board = crate::extras::coordinator_board::project_kept_with_dock(
         state,
         context,

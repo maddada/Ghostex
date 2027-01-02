@@ -351,11 +351,18 @@ fn describe_counting(
                 .find(|w| w.model.is_some())
                 .or_else(|| windows.first())
             {
+                // It has room again once every one of them has reset.
+                let free_at = windows
+                    .iter()
+                    .map(&resets)
+                    .collect::<Option<Vec<_>>>()
+                    .and_then(|times| times.into_iter().max());
                 return Some(json!({
                     "account": name,
                     "accountId": a.id,
                     "why": "full",
                     "limit": window_name(window),
+                    "resetsAt": free_at.map(|at| at.to_rfc3339()),
                 }));
             }
             let room = read.is_some_and(|d| {

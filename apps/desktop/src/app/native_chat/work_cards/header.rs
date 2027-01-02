@@ -168,6 +168,17 @@ impl NativeChatView {
                 0.0
             }
             - catch_up_width;
+        // The usage warning's mark always keeps its place; only its word drops (usage_mark.rs).
+        let usage_mark = self.usage_mark();
+        let mark_width = |named: bool| {
+            if usage_mark.is_object() {
+                super::usage_mark::chip_width(&usage_mark, named, bar_font, p, cx) + HEAD_GAP
+            } else {
+                0.0
+            }
+        };
+        let (mark_short, mark_word) = (mark_width(false), mark_width(true) - mark_width(false));
+        let room = room - mark_short;
         // The search's button, or its field while it is open (inbox_search.rs). It is the first of
         // the buttons at the right, so the field opens into the bar's empty middle and no button
         // moves; in a narrow chat it takes what the Inbox icon and the other buttons leave.
@@ -206,7 +217,10 @@ impl NativeChatView {
                     words.then(|| name_of(group, *count)),
                 ));
             }
-            widths.iter().sum::<f32>() + HEAD_GAP * widths.len().saturating_sub(1) as f32 <= room
+            widths.iter().sum::<f32>()
+                + HEAD_GAP * widths.len().saturating_sub(1) as f32
+                + if words { mark_word } else { 0.0 }
+                <= room
         };
         let (named, show_inbox_text, show_moving) = [
             (true, true, true),
@@ -220,6 +234,9 @@ impl NativeChatView {
             .into_iter()
             .filter(|(group, _)| show_moving || *group != "moving")
             .collect();
+        let mark_chip = usage_mark
+            .is_object()
+            .then(|| self.usage_mark_chip(&usage_mark, named, p, cx));
         let chip_hover_bg = p.foreground.opacity(if p.light { 0.075 } else { 0.105 });
         let chip_active_bg = p.foreground.opacity(if p.light { 0.13 } else { 0.16 });
         let chip_hover_border = p.foreground.opacity(0.10);
@@ -417,7 +434,8 @@ impl NativeChatView {
                     .items_center()
                     .gap(px(HEAD_GAP * s))
                     .child(inbox_badge)
-                    .children(marks),
+                    .children(marks)
+                    .children(mark_chip),
             )
             .child(div().flex_1().min_w_0())
             .child(self.work_dock_search(searching, search_width, p, cx))

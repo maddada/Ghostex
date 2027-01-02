@@ -24,10 +24,6 @@ pub fn decorate(
     utc_offset_minutes: i32,
     clock: ClockFormat,
 ) {
-    if object.get("kind").and_then(Value::as_str) == Some(USAGE_WARNING_KIND) {
-        decorate_usage_warning(object, hide_account_emails);
-        return;
-    }
     if object.get("kind").and_then(Value::as_str) != Some("usageLimit") {
         return;
     }
@@ -221,7 +217,8 @@ pub fn decorate(
 /// Decorates an Antigravity (or other non-account-switched) `usageLimit` notice carrying
 /// `quotaWait` with plain wording, reset countdown, Wait for reset, Switch model, Terminal view,
 /// and Stop / Dismiss.
-/// The notice kind of the early warning before an account runs out (server/src/accounts/usage_warning.rs).
+/// The notice kind of the early warning before an account runs out (server/src/accounts/usage_warning.rs),
+/// which is a mark on the Inbox bar (usage_mark.rs).
 pub const USAGE_WARNING_KIND: &str = "usageWarning";
 
 /// The words on the one dropdown an account card folds its choices into.
@@ -230,8 +227,8 @@ pub const ACTION_MENU_LABEL: &str = "Choose what to do";
 /// CDXC:AgentProviders 2026-11-27 DECISION:
 /// User, answering the account-switch page (Q5296 A, the full card that says why, and the note on
 /// every choice): "I want the options there shown as one dropdown under choices, not as individual
-/// buttons ... so we can fit this even if the screen is narrower." The no-room limit card and the
-/// early-warning card keep their sentence on why, then carry `actionMenu`: `{ label, items }`, one
+/// buttons ... so we can fit this even if the screen is narrower." The no-room limit card
+/// keeps its sentence on why, then carries `actionMenu`: `{ label, items }`, one
 /// control that opens every choice. Each item has `id`, `label`, `kind` and, for the ones the chat
 /// answers, `answer`. The renderers handle four kinds themselves: `accountSignIn` (Settings >
 /// Accounts on `accountId`'s sign-in), `openAccountsSettings` (Settings > Accounts), `pickAccount`
@@ -240,7 +237,7 @@ pub const ACTION_MENU_LABEL: &str = "Choose what to do";
 /// the card, so the card fits a narrow chat column and the phone.
 /// SEE-ALSO: apps/desktop/src/app/native_chat/notice.rs (`notice_action_menu`),
 /// apps/mobile/app/src/chat/native/cards/NoticeCard.tsx.
-fn menu_item(id: &str, label: &str, kind: &str, answer: Option<Value>) -> Value {
+pub(super) fn menu_item(id: &str, label: &str, kind: &str, answer: Option<Value>) -> Value {
     let mut item = json!({ "id": id, "label": label, "kind": kind });
     if let Some(answer) = answer {
         item["answer"] = answer;
@@ -248,7 +245,7 @@ fn menu_item(id: &str, label: &str, kind: &str, answer: Option<Value>) -> Value 
     item
 }
 
-fn fix_item(fix: &AccountFix) -> Value {
+pub(super) fn fix_item(fix: &AccountFix) -> Value {
     let mut item = menu_item(
         &format!("{}:{}", fix.kind, fix.account_id),
         &fix.label,
@@ -336,111 +333,6 @@ fn wait_action_menu(
     // always show Not now, also before Wait was chosen; it only puts the card away.
     items.push(menu_item("dismiss", "Not now", "dismiss", None));
     json!({ "label": ACTION_MENU_LABEL, "items": items })
-}
-
-/// The early warning before an account runs out (`usageWarning`, server/src/accounts/usage_warning.rs):
-/// gxserver writes the title and the sentence; the chat adds the dropdown from its facts
-/// (`blocked`, the same reasons the no-room card names, and `coordinator`).
-///
-/// CDXC:AgentProviders 2026-11-27 DECISION:
-/// User: "i want a warning when you're about to run out of usage on the coordinator and the account
-/// for it isn't logged in". From the account-switch page: the card in the coordinator's chat is one
-/// of four places it shows (Q5294), and an account with room that is manual only is offered as
-/// "Use #2 for this coordinator", which never happens on its own (Q5298).
-fn decorate_usage_warning(object: &mut Map<String, Value>, hide_account_emails: bool) {
-    let Some(facts) = object
-        .get("usageWarning")
-        .and_then(Value::as_object)
-        .cloned()
-    else {
-        return;
-    };
-    let name = |value: &str| {
-        if hide_account_emails {
-            mask_account_text(value)
-        } else {
-            value.to_string()
-        }
-    };
-    let (_, fixes) = blocked_reasons(&facts, &name);
-    let coordinator = facts.get("coordinator").and_then(Value::as_bool) == Some(true);
-    let entry_for = |fix: &AccountFix| {
-        facts
-            .get("blocked")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find(|entry| {
-                entry.get("accountId").and_then(Value::as_str) == Some(fix.account_id.as_str())
-            })
-            .cloned()
-    };
-    let unread = |fix: &AccountFix| {
-        fix.kind == "accountUse" && entry_for(fix).is_some_and(|entry| entry["why"] == "unread")
-    };
-    // CDXC:AgentProviders 2026-12-05 DECISION:
-    // User, of the warning on m7-arch (2026-12-03): it "didn't offer switching to those accounts
-    // that were signed in". A signed-in account Ghostex can't pick by itself comes first as
-    // "Switch to 70", the account panel's own switch (`accountUse`, which shows the Switching
-    // Claude account card). It switches the card's session, so it is offered only on the
-    // coordinator's own account. Narrowed 2026-12-05 after the card offered an account whose
-    // last reading was already out: skip accounts out on the model you actually use. gxserver
-    // names such an account `full` by that window (server/src/accounts/limit_wait.rs), so only
-    // an account with no last reading, or one whose last reading has room, is offered here; a
-    // window of another model (Fable for an Opus session) never takes the offer away.
-    let mut items: Vec<Value> = if coordinator {
-        fixes
-            .iter()
-            .filter(|fix| unread(fix))
-            .map(fix_item)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    items.extend(
-        fixes
-            .iter()
-            .filter(|fix| fix.kind != "accountUse")
-            .map(fix_item),
-    );
-    items.push(menu_item(
-        "openAccountsSettings",
-        "Open Accounts settings",
-        "openAccountsSettings",
-        None,
-    ));
-    for fix in fixes
-        .iter()
-        .filter(|fix| fix.kind == "accountUse" && !unread(fix))
-    {
-        let mut item = fix_item(fix);
-        if coordinator {
-            let account = entry_for(fix)
-                .and_then(|entry| {
-                    entry
-                        .get("account")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .map(|account| name(account.trim()))
-                .unwrap_or_default();
-            if !account.is_empty() {
-                item["label"] = json!(format!("Use {account} for this coordinator"));
-            }
-        }
-        items.push(item);
-    }
-    items.push(menu_item(
-        "dismissUsageWarning",
-        "Not now",
-        "restartAgent",
-        Some(json!({ "kind": "restartAgent", "actionId": "dismissUsageWarning" })),
-    ));
-    object.insert("tone".to_string(), json!("warning"));
-    object.insert(
-        "actionMenu".to_string(),
-        json!({ "label": ACTION_MENU_LABEL, "items": items }),
-    );
 }
 
 /// `ACTION_MOVE` of server/src/accounts/grok_limit.rs.
@@ -947,7 +839,7 @@ fn next_model_answer(wait: &Map<String, Value>) -> Option<(String, Value)> {
 /// CDXC:AgentProviders 2026-11-22 DECISION in server/src/accounts/limit_wait.rs (`describe`): an
 /// account turned off here, one never signed in on this computer and one with room that is manual
 /// only are named too, each with its one-click fix.
-fn blocked_reasons(
+pub(super) fn blocked_reasons(
     wait: &Map<String, Value>,
     name: &impl Fn(&str) -> String,
 ) -> (Vec<String>, Vec<AccountFix>) {
@@ -1201,54 +1093,6 @@ mod tests {
         let detail = object["detail"].as_str().unwrap();
         assert!(detail.contains("at 4:30 PM"));
         assert!(!detail.contains("sharptabs.com@gmail.com"));
-    }
-
-    /// The early warning m7-arch showed on 2026-12-03, with the facts gxserver sends now: accounts
-    /// by their short names, and a signed-in account offered by name to switch to.
-    #[test]
-    fn usage_warning_menu_names_accounts_and_offers_the_switch() {
-        let labels = |facts: Value| {
-            let mut object = json!({
-                "kind": USAGE_WARNING_KIND,
-                "title": "Claude MS is at 96% of its week",
-                "usageWarning": facts,
-            })
-            .as_object()
-            .cloned()
-            .unwrap();
-            decorate(&mut object, false, NOW, DUBAI, ClockFormat::default());
-            object["actionMenu"]["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|item| item["label"].as_str().unwrap().to_string())
-                .collect::<Vec<_>>()
-        };
-        let blocked = json!([
-            { "account": "70", "accountId": "claude-70", "why": "unread" },
-            { "account": "71", "accountId": "claude-71", "why": "off" },
-            { "account": "SP", "accountId": "claude-sp", "why": "manual", "room": true },
-        ]);
-        assert_eq!(
-            labels(json!({ "account": "MS", "coordinator": true, "blocked": blocked })),
-            [
-                "Switch to 70",
-                "Turn on 71",
-                "Open Accounts settings",
-                "Use SP for this coordinator",
-                "Not now"
-            ]
-        );
-        // On a thread's account the switch would move the coordinator, so it isn't offered.
-        assert_eq!(
-            labels(json!({ "account": "MS", "coordinator": false, "blocked": blocked })),
-            [
-                "Turn on 71",
-                "Open Accounts settings",
-                "Use SP for this session",
-                "Not now"
-            ]
-        );
     }
 
     #[test]

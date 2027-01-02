@@ -274,6 +274,23 @@ pub fn keys(state: &ChatState, context: &crate::state::ChatContext) -> Vec<Strin
     keys
 }
 
+/// A `workDock` with nothing in it, for a chat whose dock only carries what is added here.
+pub fn empty_dock() -> Value {
+    json!({
+        "rows": [],
+        "hidden": false,
+        "limit": 4,
+        "phoneLimit": 3,
+        "more": { "type": "showCoordinatorBoardGroup", "group": "needs" },
+        "clearInbox": null,
+        "undoToast": null,
+        "recent": [],
+        "done": [],
+        "snoozed": [],
+        "answered": [],
+    })
+}
+
 /// Puts the computer's and the failed model change's rows into `workDock`, right after its approvals.
 pub fn add(state: &ChatState, document: &mut Document) {
     let rows = rows(state, document);
@@ -289,22 +306,7 @@ pub fn add(state: &ChatState, document: &mut Document) {
         ghostex_gx_protocol::Tri::Value(dock) if dock.is_object() => {
             ((**dock).clone(), dock["hidden"] == true)
         }
-        _ => (
-            json!({
-                "rows": [],
-                "hidden": false,
-                "limit": 4,
-                "phoneLimit": 3,
-                "more": { "type": "showCoordinatorBoardGroup", "group": "needs" },
-                "clearInbox": null,
-                "undoToast": null,
-                "recent": [],
-                "done": [],
-                "snoozed": [],
-                "answered": [],
-            }),
-            hidden_keys.is_some(),
-        ),
+        _ => (empty_dock(), hidden_keys.is_some()),
     };
     let existing: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
     let lead = existing

@@ -229,6 +229,33 @@ fn refused(
     })
 }
 
+/// Every limit reset claim goes to the security log with who ran it and how it ended.
+pub(crate) fn record_reset_claim(
+    target: String,
+    answer: &Result<Result<Value, DomainStateError>, tokio::task::JoinError>,
+) {
+    let outcome = match answer {
+        Ok(Ok(value)) if value["outcome"].as_str() == Some("success") => {
+            crate::audit::Outcome::Done
+        }
+        Ok(Ok(value)) => crate::audit::Outcome::Failed(
+            value["message"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .unwrap_or("Limit reset was not used.")
+                .to_string(),
+        ),
+        Ok(Err(error)) => crate::audit::Outcome::Failed(error.message.clone()),
+        Err(error) => crate::audit::Outcome::Failed(error.to_string()),
+    };
+    crate::audit::record(
+        crate::audit::Action::new("accounts.redeemReset", "Use a limit reset").target(target),
+        crate::audit::Actor::current(),
+        outcome,
+        None,
+    );
+}
+
 pub(crate) async fn handle_accounts_http(
     state: &AppState,
     caller: &crate::security::Principal,
@@ -280,28 +307,8 @@ pub(crate) async fn handle_accounts_http(
             None,
         );
     }
-    // Every limit reset claim goes to the security log with who ran it and how it ended.
     if let Some(target) = redeem_target {
-        let outcome = match &answer {
-            Ok(Ok(value)) if value["outcome"].as_str() == Some("success") => {
-                crate::audit::Outcome::Done
-            }
-            Ok(Ok(value)) => crate::audit::Outcome::Failed(
-                value["message"]
-                    .as_str()
-                    .filter(|m| !m.is_empty())
-                    .unwrap_or("Limit reset was not used.")
-                    .to_string(),
-            ),
-            Ok(Err(error)) => crate::audit::Outcome::Failed(error.message.clone()),
-            Err(error) => crate::audit::Outcome::Failed(error.to_string()),
-        };
-        crate::audit::record(
-            crate::audit::Action::new("accounts.redeemReset", "Use a limit reset").target(target),
-            crate::audit::Actor::current(),
-            outcome,
-            None,
-        );
+        record_reset_claim(target, &answer);
     }
     match answer {
         Ok(Ok(result)) => routed_json(

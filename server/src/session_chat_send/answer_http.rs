@@ -824,6 +824,55 @@ async fn answer_session_chat_prompt(
             ),
         };
     }
+    // The usage warning's Use a reset (accounts/usage_warning.rs `answer_use_reset`): a reset is
+    // the person's own, so only they spend it from here.
+    if kind == "useReset" {
+        if !caller.is_some_and(crate::security::Principal::is_users_own_caller) {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError {
+                    code: "forbidden",
+                    message: "Only you can press this, on one of your own devices.".to_string(),
+                },
+            );
+        }
+        let (worker_state, request) = (state.clone(), params.clone());
+        let answer = tokio::task::spawn_blocking(move || {
+            crate::accounts::usage_warning::answer_use_reset(&worker_state, &request)
+        })
+        .await;
+        let account = params
+            .get("accountId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(120)
+            .collect();
+        crate::server::accounts_http::record_reset_claim(account, &answer);
+        let refused = |message: &str| DomainStateError {
+            code: "invalidState",
+            message: if message.is_empty() {
+                "The reset was not used.".to_string()
+            } else {
+                message.to_string()
+            },
+        };
+        return match answer {
+            Ok(Ok(result)) if result["outcome"] == "success" => routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, json!({ "queued": false })),
+            ),
+            Ok(Ok(result)) => domain_error_response(
+                endpoint_path,
+                request_id,
+                refused(result["message"].as_str().unwrap_or_default()),
+            ),
+            Ok(Err(error)) => domain_error_response(endpoint_path, request_id, error),
+            Err(_) => domain_error_response(endpoint_path, request_id, refused("")),
+        };
+    }
     // Starring a page is the chat's own bookkeeping too: nothing reaches the agent
     // (session_chat_open_questions/starred_pages.rs `set_starred`).
     if kind == "pageStar" {

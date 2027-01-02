@@ -674,6 +674,27 @@ fn made_up_accounts(used: f64, now: DateTime<Utc>) -> (Registry, Snapshot, Strin
     (registry, snapshot, current)
 }
 
+/// Two made-up resets, for all usage or only for Fable.
+fn made_up_resets(kind: &str, now: DateTime<Utc>) -> Vec<ResetCredit> {
+    let fable = kind == "fable";
+    let clears: &[&str] = if fable {
+        &["seven_day_overage_included"]
+    } else {
+        &["five_hour", "seven_day", "seven_day_overage_included"]
+    };
+    [3, 20]
+        .map(|days| ResetCredit {
+            id: "made-up-reset".to_string(),
+            expires_at: Some((now + chrono::Duration::days(days)).to_rfc3339()),
+            note: None,
+            paused: false,
+            requires_limit: false,
+            clears: Some(clears.iter().map(|name| name.to_string()).collect()),
+            scope: fable.then(|| "Fable".to_string()),
+        })
+        .to_vec()
+}
+
 /// `/api/agentAccounts` `usageWarningSimulate`: `projectId`, `sessionId`, `card` (`warning`,
 /// `noRoom` or `clear`) and, for `warning`, an optional `usedPercent` (87 by default).
 pub(crate) fn simulate(
@@ -703,9 +724,23 @@ pub(crate) fn simulate(
         .and_then(Value::as_str)
         .map(str::to_string)
         .unwrap_or_else(|| "opus[1m]".to_string());
+    // `reset`: a made-up reset on ST, `all` for one of all its usage or `fable`; `full`: ST's week is
+    // out too, as when no account is left; `threads`: how many stop with the coordinator.
     let unnamed = params.get("unnamed").and_then(Value::as_bool) == Some(true);
+    let full = params.get("full").and_then(Value::as_bool) == Some(true);
+    let threads = params.get("threads").and_then(Value::as_u64).unwrap_or(2) as usize;
+    let reset = params.get("reset").and_then(Value::as_str);
     let made_up = |used: f64| {
-        let (mut registry, snapshot, current) = made_up_accounts(used, now);
+        let (mut registry, mut snapshot, current) = made_up_accounts(used, now);
+        if let Some(other) = snapshot.accounts.get_mut(1) {
+            if full {
+                other.usage[0].used_percent = 100.0;
+            }
+            if let Some(kind) = reset {
+                other.reset_credit_details = Some(made_up_resets(kind, now));
+                other.reset_credits = Some(2);
+            }
+        }
         if unnamed {
             for account in &mut registry.accounts {
                 account.name.clear();
@@ -738,7 +773,7 @@ pub(crate) fn simulate(
                 &snapshot,
                 Provider::Claude,
                 &current,
-                (true, 2),
+                (true, threads, threads),
                 &low,
                 Some(model.as_str()).filter(|model| !model.is_empty()),
                 None,
@@ -789,6 +824,47 @@ pub(crate) fn simulate(
     Ok(shown)
 }
 
+/// Takes a made-up warning off its chat; false when there was none.
+fn drop_simulated(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    let dropped = simulated().lock().ok().and_then(|mut simulated| {
+        let key = (project_id.to_string(), session_id.to_string());
+        matches!(simulated.get(&key), Some(Simulated::Warning(_)))
+            .then(|| simulated.remove(&key))
+            .flatten()
+    });
+    if dropped.is_some() {
+        crate::server::republish_session_chat(state, project_id, session_id);
+    }
+    dropped.is_some()
+}
+
+/// The menu's Use a reset (`kind: "useReset"` with `accountId`, `creditId` and `requestId`): the
+/// Usage panel's own claim, then the warning is looked at again. A reset that was not used is an
+/// error with its reason. On a made-up card nothing is claimed.
+pub(crate) fn answer_use_reset(
+    state: &AppState,
+    params: &serde_json::Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let text = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    if drop_simulated(state, &text("projectId"), &text("sessionId")) {
+        return Ok(json!({ "outcome": "success", "message": "" }));
+    }
+    let mut request = serde_json::Map::new();
+    request.insert("id".to_string(), json!(text("accountId")));
+    for key in ["creditId", "requestId"] {
+        request.insert(key.to_string(), json!(text(key)));
+    }
+    let result = super::reset_claim::redeem(state, &request)?;
+    refresh_now(state);
+    Ok(result)
+}
+
 /// The card's Not now: the warning about that account is put away in every chat (cards and
 /// to-dos) until its window resets.
 pub(crate) async fn answer_dismiss(
@@ -803,14 +879,7 @@ pub(crate) async fn answer_dismiss(
             .to_string()
     };
     let (project_id, session_id) = (text("projectId"), text("sessionId"));
-    let simulated_card = simulated().lock().ok().and_then(|mut simulated| {
-        let key = (project_id.clone(), session_id.clone());
-        matches!(simulated.get(&key), Some(Simulated::Warning(_)))
-            .then(|| simulated.remove(&key))
-            .flatten()
-    });
-    if simulated_card.is_some() {
-        crate::server::republish_session_chat(state, &project_id, &session_id);
+    if drop_simulated(state, &project_id, &session_id) {
         return Ok(());
     }
     let account_id = {
@@ -990,7 +1059,16 @@ fn another_can_take_over(
 /// Fable falling back to Opus is on, since a Fable session then carries on on any account with
 /// room (model_fallback.rs).
 fn room_model(state: &AppState, provider: Provider, session: &Value) -> Option<String> {
-    let model = [
+    let model = session_model(session)?;
+    let fable_falls_back = provider == Provider::Claude
+        && model.to_ascii_lowercase().contains("fable")
+        && super::model_fallback::enabled(state);
+    (!fable_falls_back).then_some(model)
+}
+
+/// The model `session` was started with.
+fn session_model(session: &Value) -> Option<String> {
+    [
         "/runtimeSettings/agentModelPin/model",
         "/runtimeSettings/agentModel",
         "/runtimeSettings/model",
@@ -998,11 +1076,8 @@ fn room_model(state: &AppState, provider: Provider, session: &Value) -> Option<S
     .iter()
     .find_map(|pointer| session.pointer(pointer).and_then(Value::as_str))
     .map(str::trim)
-    .filter(|model| !model.is_empty())?;
-    let fable_falls_back = provider == Provider::Claude
-        && model.to_ascii_lowercase().contains("fable")
-        && super::model_fallback::enabled(state);
-    (!fable_falls_back).then(|| model.to_string())
+    .filter(|model| !model.is_empty())
+    .map(str::to_string)
 }
 
 fn provider_label(provider: Provider) -> &'static str {
@@ -1160,7 +1235,7 @@ fn warning_card(
     snapshot: &Snapshot,
     provider: Provider,
     id: &str,
-    (on_it, threads_on_it): (bool, usize),
+    (on_it, threads_on_it, threads_that_stop): (bool, usize, usize),
     low: &Low,
     model: Option<&str>,
     pool: Option<&[String]>,
@@ -1203,10 +1278,172 @@ fn warning_card(
             "usedPercent": low.percent,
             "threshold": low.threshold,
             "resetsAt": low.resets_at.map(|at| at.to_rfc3339()),
+            "window": low.window_words,
             "coordinator": on_it,
+            // How many of its threads stop with the account.
+            "threads": threads_that_stop,
             "blocked": blocked,
+            "reset": useful_reset(registry, snapshot, provider, id, low, model, pool, now),
         }),
     }
+}
+
+/// The saved reset the card's menu offers, if one would really help now.
+///
+/// CDXC:AgentProviders 2027-01-02 DECISION:
+/// User, picking the quiet mark for this warning: "keep the menu with multiple things there / 1 of them should be use a reset but only when the resets available for one of my claude accounts is relevant (like if fable isn't out then don't suggest a fable reset because it would be useless to use it, but if i have a non-fable reset u can suggest that one for example". Another account whose limits are out comes first, when the reset clears every limit that stops this model there (the shared rule, autopilot_reset.rs `fit` and `frees`); else the account that runs low, when a reset for all its usage clears the limit it runs into and can be used before it is out. Only the person's own press spends it (answer_http.rs `useReset`).
+fn useful_reset(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    current: &str,
+    low: &Low,
+    model: Option<&str>,
+    pool: Option<&[String]>,
+    now: DateTime<Utc>,
+) -> Option<Value> {
+    use super::autopilot_reset::{fit, frees};
+    use ghostex_gx_protocol::limit_resets::{names_limit, ResetFit};
+    let usable = |credit: &&ResetCredit| {
+        !credit.paused
+            && parse_time(credit.expires_at.as_deref()).is_none_or(|expires| expires > now)
+    };
+    let soonest = |a: &&ResetCredit, b: &&ResetCredit| {
+        let at = |credit: &ResetCredit| {
+            parse_time(credit.expires_at.as_deref()).unwrap_or(DateTime::<Utc>::MAX_UTC)
+        };
+        at(a).cmp(&at(b))
+    };
+    let mut best: Option<(bool, DateTime<Utc>, Value)> = None;
+    for saved in registry.accounts.iter().filter(|a| {
+        a.provider == provider
+            && (a.id == current || (a.takes_chats() && super::workspace_pool::in_pool(&a.id, pool)))
+    }) {
+        let Some(reading) = snapshot.accounts.iter().find(|d| {
+            endpoint::account_id(d) == saved.id && d.status == "ready" && d.usage_error.is_none()
+        }) else {
+            continue;
+        };
+        let credits = reading.reset_credit_details.as_deref().unwrap_or(&[]);
+        let is_current = saved.id == current;
+        let stops: Vec<&UsageWindow> = reading
+            .limits()
+            .filter(|w| super::autopilot::window_applies_to_model(w, model))
+            .filter(|w| {
+                if is_current {
+                    w.id == low.window_id
+                } else {
+                    w.used_percent >= 100.0
+                }
+            })
+            .collect();
+        // It lifts by itself within half an hour: nothing worth a reset.
+        let lifts_at = stops
+            .iter()
+            .filter_map(|w| parse_time(w.resets_at.as_deref()))
+            .max();
+        if stops.is_empty() || lifts_at.is_some_and(|at| at <= now + chrono::Duration::minutes(30))
+        {
+            continue;
+        }
+        let helps = |credit: &&ResetCredit| {
+            let clears_all =
+                frees(credit, &stops) || credit.clears.is_none() && provider == Provider::Codex;
+            if is_current {
+                clears_all && credit.scope.is_none() && !credit.requires_limit
+            } else {
+                clears_all && fit(reading, credit) == ResetFit::Helps
+            }
+        };
+        let Some(credit) = credits.iter().filter(usable).filter(helps).min_by(soonest) else {
+            continue;
+        };
+        let left = credits.iter().filter(usable).count();
+        let clears: Vec<&str> = reading
+            .limits()
+            .filter(|w| match &credit.clears {
+                Some(names) => names
+                    .iter()
+                    .any(|name| names_limit(name, &w.id, w.model.as_deref())),
+                None => w.model.is_none(),
+            })
+            .map(|w| w.model.as_deref().unwrap_or(&w.label))
+            .collect();
+        let expires = parse_time(credit.expires_at.as_deref()).unwrap_or(DateTime::<Utc>::MAX_UTC);
+        let offer = json!({
+            "accountId": saved.id,
+            "account": saved.display_name(),
+            "creditId": credit.id,
+            "requestId": reset_request_id(&saved.id, &credit.id, left, lifts_at),
+            "scope": credit.scope,
+            "clears": clears,
+            "leftAfter": left.saturating_sub(1),
+        });
+        if best
+            .as_ref()
+            .is_none_or(|(current, at, _)| (is_current, expires) < (*current, *at))
+        {
+            best = Some((is_current, expires, offer));
+        }
+    }
+    best.map(|(_, _, offer)| offer)
+}
+
+/// The claim's idempotency key, the same for as long as the card offers the same reset, so an
+/// answer sent again after a lost reply can never spend a second one.
+fn reset_request_id(
+    account_id: &str,
+    credit_id: &str,
+    left: usize,
+    lifts_at: Option<DateTime<Utc>>,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let hour = lifts_at.map_or(0, |at| (at.timestamp() + 1800) / 3600);
+    let hash = Sha256::digest(format!("{account_id}|{credit_id}|{left}|{hour}"));
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&hash[..16]);
+    uuid::Builder::from_random_bytes(bytes)
+        .into_uuid()
+        .to_string()
+}
+
+/// How many of `threads` on account `id` really stop when it runs out: a thread whose list has
+/// another model with room goes on with that one (next_model.rs).
+fn threads_that_stop(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    registry: &Registry,
+    snapshot: &Snapshot,
+    threads: &[Value],
+    (provider, id): (Provider, &str),
+    pool: Option<&[String]>,
+) -> usize {
+    threads
+        .iter()
+        .filter(|thread| {
+            session_account(state, repository, registry, thread)
+                .is_some_and(|(own, on)| own == provider && on == id)
+        })
+        .filter(|thread| {
+            let policy = launch::effective_policy(registry, provider, thread);
+            if !policy.enabled || policy.at_limit != LimitAction::Switch {
+                return true;
+            }
+            let model = session_model(thread).unwrap_or_default();
+            let accounts = super::next_model::Accounts {
+                registry,
+                snapshot,
+                provider,
+                current: Some(id),
+                priority: policy.priority,
+                pool,
+            };
+            !matches!(
+                super::next_model::next(state, repository, thread, &model, Some(&accounts)),
+                Ok(super::next_model::Next::Go(_))
+            )
+        })
+        .count()
 }
 
 /// What a coordinator's Needs you line should say now.
@@ -1410,12 +1647,21 @@ fn pass_with_snapshot(
                 })
                 .max_by(|a, b| a.4.percent.total_cmp(&b.4.percent));
             if let Some((id, provider, on_it, threads_on_it, low, model)) = warning {
+                let stopping = threads_that_stop(
+                    state,
+                    &repository,
+                    &registry,
+                    snapshot,
+                    &threads,
+                    (provider, &id),
+                    pool.as_deref(),
+                );
                 let card = warning_card(
                     &registry,
                     snapshot,
                     provider,
                     &id,
-                    (on_it, threads_on_it),
+                    (on_it, threads_on_it, stopping),
                     &low,
                     model.as_deref(),
                     pool.as_deref(),
@@ -1759,4 +2005,85 @@ fn pass_with_snapshot(
         crate::server::republish_session_chat(state, &project_id, &session_id);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reset offered on the made-up accounts, where ST's week is out (`full`) or not.
+    fn offered(kind: &str, full: bool, model: &str) -> Option<Value> {
+        let now = Utc::now();
+        let (registry, mut snapshot, current) = made_up_accounts(72.0, now);
+        let other = &mut snapshot.accounts[1];
+        if full {
+            other.usage[0].used_percent = 100.0;
+        }
+        other.reset_credit_details = Some(made_up_resets(kind, now));
+        let low = low(&snapshot.accounts[0], now, |_| false).unwrap();
+        useful_reset(
+            &registry,
+            &snapshot,
+            Provider::Claude,
+            &current,
+            &low,
+            Some(model),
+            None,
+            now,
+        )
+    }
+
+    #[test]
+    fn a_reset_is_offered_only_where_it_gives_room() {
+        let all = offered("all", true, "opus").expect("its week is out and the reset clears it");
+        assert_eq!(all["account"], "ST");
+        assert_eq!(all["leftAfter"], 1);
+        // The user's example: a Fable reset does nothing for a full week, or for an Opus chat.
+        assert_eq!(offered("fable", true, "opus"), None);
+        assert_eq!(offered("fable", false, "opus"), None);
+        assert_eq!(offered("fable", true, "fable"), None);
+        // Fable itself is out there and the chat runs on it.
+        let fable = offered("fable", false, "fable").expect("the Fable limit is what is out");
+        assert_eq!(fable["scope"], "Fable");
+        // Nothing is out for this model: that account takes over by itself.
+        assert_eq!(offered("all", false, "opus"), None);
+    }
+
+    #[test]
+    fn the_account_running_low_offers_only_a_reset_it_can_use_now() {
+        let now = Utc::now();
+        let (registry, mut snapshot, current) = made_up_accounts(72.0, now);
+        let low = low(&snapshot.accounts[0], now, |_| false).unwrap();
+        let mut offer = |resets: Vec<ResetCredit>| {
+            snapshot.accounts[0].reset_credit_details = Some(resets);
+            useful_reset(
+                &registry,
+                &snapshot,
+                Provider::Claude,
+                &current,
+                &low,
+                Some("opus"),
+                None,
+                now,
+            )
+        };
+        assert_eq!(
+            offer(made_up_resets("all", now)).map(|reset| reset["account"].clone()),
+            Some(json!("MS"))
+        );
+        assert_eq!(offer(made_up_resets("fable", now)), None);
+        let changed = |change: fn(&mut ResetCredit)| {
+            let mut resets = made_up_resets("all", now);
+            resets.iter_mut().for_each(change);
+            resets
+        };
+        assert_eq!(offer(changed(|reset| reset.requires_limit = true)), None);
+        assert_eq!(offer(changed(|reset| reset.paused = true)), None);
+        assert_eq!(
+            offer(changed(
+                |reset| reset.expires_at = Some("2026-01-01T00:00:00Z".to_string())
+            )),
+            None
+        );
+    }
 }

@@ -1151,7 +1151,9 @@ const NOTICE_ACTION_MENU_WIDTH: f32 = 420.0;
 
 /// The chat menu's rows for a card's `actionMenu`: Settings > Accounts for a sign-in, the account
 /// panel as Pick an account's submenu, the card's Dismiss, and every other item's own answer.
-fn notice_action_menu_rows(notice: &Value, snapshot: &Value) -> Vec<Value> {
+/// The rows of a menu of choices the chat core worded (`actionMenu`): a card's dropdown, or the
+/// usage mark's menu (work_cards/usage_mark.rs).
+pub(super) fn notice_action_menu_rows(notice: &Value, snapshot: &Value) -> Vec<Value> {
     notice["actionMenu"]["items"]
         .as_array()
         .into_iter()
@@ -1181,10 +1183,17 @@ fn notice_action_menu_rows(notice: &Value, snapshot: &Value) -> Vec<Value> {
                     "command": { "type": "dismissNotice" },
                 })),
                 _ => item["answer"].is_object().then(|| {
-                    json!({
+                    let mut row = json!({
                         "label": label,
                         "command": { "type": "answer", "answer": item["answer"].clone() },
-                    })
+                    });
+                    // What a choice that can't be taken back does, and its question in the row.
+                    for key in ["description", "confirm", "confirmLabel"] {
+                        if !item[key].is_null() {
+                            row[key] = item[key].clone();
+                        }
+                    }
+                    row
                 }),
             }
         })
