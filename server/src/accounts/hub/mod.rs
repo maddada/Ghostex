@@ -22,8 +22,9 @@ pub(crate) mod sidebar;
 mod signin;
 mod store;
 mod usage_reads;
+use usage_reads::refresh;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -112,11 +113,6 @@ fn forget_reading(id: &str) {
         .remove(id);
 }
 
-fn reading_now() -> &'static Mutex<HashSet<String>> {
-    static NOW: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    NOW.get_or_init(Default::default)
-}
-
 /// A reading is refreshed after two minutes, like the other accounts' usage.
 const FRESH_FOR: Duration = Duration::from_secs(120);
 
@@ -188,78 +184,6 @@ fn account_from_file(file: &Value, now: DateTime<Utc>) -> Option<AccountReading>
         usage: Vec::new(),
         usage_error: None,
     })
-}
-
-/// Reads a hub's accounts, routing settings, and each account's usage, and keeps the result.
-fn refresh(paths: &GxserverPaths, hub: &store::Hub) {
-    if !reading_now()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(hub.id.clone())
-    {
-        return;
-    }
-    let previous = reading(&hub.id);
-    let store_reading = |reading: Reading| {
-        readings()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(hub.id.clone(), reading);
-    };
-    let listed = (|| -> Result<(String, Vec<Value>, client::RoutingInfo), String> {
-        let key = store::open_key(paths, &hub.management_key)?;
-        let files = client::auth_files(&hub.url, &key)?;
-        let routing = client::read_routing(&hub.url, &key).unwrap_or_default();
-        Ok((key, files, routing))
-    })();
-    match listed {
-        Ok((key, files, routing)) => {
-            let now = Utc::now();
-            let mut accounts: Vec<AccountReading> = files
-                .iter()
-                .filter_map(|file| account_from_file(file, now))
-                .collect();
-            let updated_at = Some(Utc::now().to_rfc3339());
-            // Usage comes from each account's last reading, and due ones are read one at a time
-            // (usage_reads.rs); the list shows at once and each new reading as it lands.
-            usage_reads::fill(paths, hub, &key, &mut accounts, &files, |accounts| {
-                store_reading(Reading {
-                    error: None,
-                    accounts: accounts.to_vec(),
-                    session_affinity: routing.session_affinity,
-                    routing_strategy: routing.strategy.clone(),
-                    updated_at: updated_at.clone(),
-                    fetched_at: Instant::now(),
-                    google_logins: google_logins(&files),
-                });
-            });
-            store_reading(Reading {
-                error: None,
-                accounts,
-                session_affinity: routing.session_affinity,
-                routing_strategy: routing.strategy,
-                updated_at,
-                fetched_at: Instant::now(),
-                google_logins: google_logins(&files),
-            });
-        }
-        Err(error) => store_reading(Reading {
-            error: Some(error),
-            accounts: previous
-                .as_ref()
-                .map(|p| p.accounts.clone())
-                .unwrap_or_default(),
-            session_affinity: previous.as_ref().and_then(|p| p.session_affinity),
-            routing_strategy: previous.as_ref().and_then(|p| p.routing_strategy.clone()),
-            updated_at: previous.as_ref().and_then(|p| p.updated_at.clone()),
-            fetched_at: Instant::now(),
-            google_logins: previous.map(|p| p.google_logins).unwrap_or_default(),
-        }),
-    }
-    reading_now()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&hub.id);
 }
 
 /// The providers of the hub's Google logins in its credential list: any whose provider names
@@ -528,17 +452,14 @@ pub(crate) fn rows(paths: &GxserverPaths, wait: Wait) -> Vec<Value> {
             None if wait != Wait::Never => now.push(hub.clone()),
             Some(_) if wait == Wait::Always => now.push(hub.clone()),
             Some(cached) if cached.fetched_at.elapsed() < FRESH_FOR => {}
-            _ => {
-                let (paths, hub) = (paths.clone(), hub.clone());
-                std::thread::spawn(move || refresh(&paths, &hub));
-            }
+            _ => usage_reads::poll_list(paths, hub),
         }
     }
     let threads: Vec<_> = now
         .into_iter()
         .map(|hub| {
             let paths = paths.clone();
-            std::thread::spawn(move || refresh(&paths, &hub))
+            std::thread::spawn(move || usage_reads::refresh_list(&paths, &hub, wait))
         })
         .collect();
     for thread in threads {
@@ -624,7 +545,8 @@ pub(crate) fn pool_free_at(hub_id: &str, provider: Provider) -> Option<DateTime<
         let paths = crate::paths::get_gxserver_paths(None);
         if let Some(hub) = store::find(&paths, hub_id).filter(|hub| !hub.management_key.is_empty())
         {
-            refresh(&paths, &hub);
+            usage_reads::refresh_list(&paths, &hub, Wait::FirstRead);
+            usage_reads::wait_for_usage(hub_id);
         }
     }
     let reading = reading(hub_id)?;
@@ -1070,7 +992,6 @@ pub(crate) fn handle(
                 .ok_or_else(|| DomainStateError::not_found("That hub was already removed."))?;
             hubs.remove(index);
             store::write(paths, &hubs).map_err(io_error)?;
-            forget_reading(&id);
             usage_reads::forget(&id);
             launch::forget_key(paths.agent_config_home_dir(), &id);
         }
@@ -1159,6 +1080,7 @@ pub(crate) fn handle(
             if let Some(key) = client_key {
                 hub.client_key = key;
             }
+            let management_changed = management_key.is_some() || clear_management_key;
             if let Some(key) = management_key {
                 hub.management_key = key;
             } else if clear_management_key {
@@ -1170,13 +1092,16 @@ pub(crate) fn handle(
             let saved = hub.clone();
             store::write(paths, &hubs).map_err(io_error)?;
             if let Some(next) = moved {
-                forget_reading(&id);
                 usage_reads::forget(&id);
                 launch::forget_key(paths.agent_config_home_dir(), &id);
                 refresh_soon(paths, &saved);
                 return Ok(Handled::Moved { from: id, to: next });
             }
-            // The last reading stays on screen until the new one lands, so no meter blinks.
+            // Old credentials must not keep polling or populate the new account list.
+            if management_changed {
+                usage_reads::forget(&id);
+            }
+            // Label and client-key edits keep the last meters on screen.
             checked_logins()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1203,44 +1128,9 @@ pub(crate) enum Handled {
 /// Immediately reads `hub`'s updated account list after a sign-in completes (keeping existing
 /// accounts' cached usage so meters don't blink), then refreshes usage in the background.
 pub(super) fn refresh_after_sign_in(paths: &GxserverPaths, hub: &store::Hub) {
-    if hub.management_key.is_empty() {
-        return;
-    }
-    if let Ok(key) = store::open_key(paths, &hub.management_key) {
-        if let Ok(files) = client::auth_files(&hub.url, &key) {
-            let now = Utc::now();
-            let previous = reading(&hub.id);
-            let mut accounts: Vec<AccountReading> = files
-                .iter()
-                .filter_map(|file| account_from_file(file, now))
-                .collect();
-            if let Some(prev) = &previous {
-                for account in &mut accounts {
-                    if let Some(old) = prev
-                        .accounts
-                        .iter()
-                        .find(|a| a.auth_index == account.auth_index)
-                    {
-                        account.usage = old.usage.clone();
-                        account.usage_error = old.usage_error.clone();
-                    }
-                }
-            }
-            readings().lock().unwrap_or_else(|e| e.into_inner()).insert(
-                hub.id.clone(),
-                Reading {
-                    error: None,
-                    accounts,
-                    updated_at: Some(Utc::now().to_rfc3339()),
-                    fetched_at: Instant::now(),
-                    session_affinity: previous.as_ref().and_then(|p| p.session_affinity),
-                    routing_strategy: previous.and_then(|p| p.routing_strategy),
-                    google_logins: google_logins(&files),
-                },
-            );
-        }
-    }
-    refresh_soon(paths, hub);
+    // Use the same serialized list and key checks as an edit, including
+    // invalidation if this hub is removed while the request is in flight.
+    refresh(paths, hub);
 }
 
 /// Reads `hub` again in the background, keeping its last reading meanwhile.
