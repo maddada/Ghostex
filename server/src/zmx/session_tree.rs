@@ -107,6 +107,58 @@ pub(crate) fn process_tree_rows_below(roots: &[i64]) -> Vec<ProcessRow> {
     return platform::process_tree_rows_fresh(roots);
 }
 
+/// One process list for a round that looks at many sessions one after the other. Make a new one for
+/// every round: a list kept longer would show commands that ended, or miss ones that started.
+///
+/// CDXC:ServerDaemon 2026-12-31 WHY:
+/// On Linux every tree read scans the whole process table. Doing that for each Native Claude chat with a background command repeated the same scan about 20 times every five seconds on one busy machine.
+#[derive(Default)]
+pub(crate) struct RoundProcessList {
+    #[cfg(target_os = "linux")]
+    list: std::cell::RefCell<Option<std::sync::Arc<crate::proc_snapshot_linux::ProcSnapshot>>>,
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) reads: std::cell::Cell<usize>,
+}
+
+#[cfg(target_os = "linux")]
+impl RoundProcessList {
+    /// Returns the rows and whether they came from a new scan. A root missing from
+    /// the shared list may itself have started since the last scan.
+    pub(crate) fn tree_rows_below(
+        &self,
+        root: i64,
+        refresh: bool,
+    ) -> Option<(Vec<ProcessRow>, bool)> {
+        let mut list = self.list.borrow_mut();
+        let pid = u32::try_from(root).ok()?;
+        if let Some(snapshot) = list
+            .as_ref()
+            .filter(|s| !refresh && s.entries().contains_key(&pid))
+        {
+            // A child may still hold the output after its shell exits. Verify each
+            // link before walking the tree, including PID reuse under the same parent.
+            let mut rows = platform::walk_rows(snapshot, &[root]);
+            rows.retain(|row| {
+                if row.pid() == root {
+                    return true;
+                }
+                let Ok(pid) = u32::try_from(row.pid()) else {
+                    return false;
+                };
+                crate::proc_snapshot_linux::read_proc_stat(pid).is_some_and(|stat| {
+                    stat.ppid == row.ppid()
+                        && stat.start_ticks == snapshot.entries()[&pid].stat.start_ticks
+                })
+            });
+            return Some((rows, false));
+        }
+        #[cfg(test)]
+        self.reads.set(self.reads.get() + 1);
+        *list = crate::proc_snapshot_linux::snapshot_fresh();
+        Some((platform::walk_rows(list.as_deref()?, &[root]), true))
+    }
+}
+
 /// The most rows `process_tree_rows_below` gives: a reply this long may have been cut short, so a
 /// caller that must not miss a process cannot take it as the whole tree.
 #[cfg(unix)]
@@ -316,7 +368,7 @@ mod platform {
         walk_rows(&snapshot, root_pids)
     }
 
-    fn walk_rows(snapshot: &ProcSnapshot, root_pids: &[i64]) -> Vec<ProcessRow> {
+    pub(super) fn walk_rows(snapshot: &ProcSnapshot, root_pids: &[i64]) -> Vec<ProcessRow> {
         walk(snapshot, root_pids)
             .into_iter()
             .map(|process| {

@@ -295,6 +295,7 @@ fn refresh_fleet_status(
     }
     let now_iso = crate::presentation::now_iso();
     let mut live_claude_keys = HashSet::new();
+    let processes = crate::zmx::RoundProcessList::default();
     for session in loop_state.sessions.iter() {
         if stopping() {
             return;
@@ -490,7 +491,9 @@ fn refresh_fleet_status(
                     )
                     .ok()
                     .map(|tasks| {
-                        if tasks.is_empty() || !crate::session_details::agent_job_runs(session) {
+                        if tasks.is_empty()
+                            || !crate::session_details::agent_job_runs_in_round(session, &processes)
+                        {
                             None
                         } else {
                             background_tasks_activity("claude", tasks, &now_iso)

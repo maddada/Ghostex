@@ -90,9 +90,12 @@ pub(super) struct ProcessTree {
 #[cfg(unix)]
 impl ProcessTree {
     pub(super) fn read(roots: &[i64]) -> Self {
+        Self::from_rows(crate::zmx::process_tree_rows_below(roots))
+    }
+
+    pub(super) fn from_rows(listed: Vec<crate::zmx::ProcessRow>) -> Self {
         let mut rows = HashMap::new();
         let mut children: HashMap<i64, Vec<i64>> = HashMap::new();
-        let listed = crate::zmx::process_tree_rows_below(roots);
         let capped = listed.len() >= crate::zmx::process_tree_rows_limit();
         for row in listed {
             children.entry(row.ppid()).or_default().push(row.pid());

@@ -41,7 +41,8 @@ mod skills;
 mod timers;
 
 pub(crate) use background::{
-    agent_job_runs, enrich_claude_tasks_latest_activity, stop_support_for_tasks,
+    agent_job_runs, agent_job_runs_in_round, enrich_claude_tasks_latest_activity,
+    stop_support_for_tasks,
 };
 pub(crate) use changes::{read_changes, read_changes_now};
 pub(crate) use codex::{
