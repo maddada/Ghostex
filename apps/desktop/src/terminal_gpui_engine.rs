@@ -499,7 +499,7 @@ impl GpuiEngineTerminalRecord {
 
 /// The JetBrains Mono Nerd Font faces the ghostty tree carries (Regular, Bold,
 /// Italic, BoldItalic) packed into one zstd frame by build.rs.
-const TERMINAL_FONT_FACES_FRAME: &[u8] =
+static TERMINAL_FONT_FACES_FRAME: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/terminal_font_faces.zst"));
 /// Byte length of each face in the unpacked frame, in registration order.
 const TERMINAL_FONT_FACE_LENGTHS: [usize; 4] =
