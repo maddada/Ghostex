@@ -761,6 +761,17 @@ fn sends(request: &Request) -> Part {
     Part::new(does, targets)
 }
 
+/// Whether a tool of an app Ghostex knows is named for sending: `mcp__mail__gmail_send_message`.
+/// Only for the card's words: [`super::asked`] alone says what is held.
+fn sends_by_name(tool: &str) -> bool {
+    let name = tool.rsplit("__").next().unwrap_or(tool);
+    super::connector::is_connector_or_mcp(tool)
+        && service(tool).is_some()
+        && (name.split(['_', '-', '.']))
+            .find(|word| !word.is_empty() && service(word).is_none())
+            .is_some_and(|word| matches!(word, "send" | "post" | "publish" | "reply"))
+}
+
 /// A sign-in, an identity check or a payment.
 fn persons(request: &Request, commands: &[&Command]) -> Part {
     for command in commands {
@@ -971,6 +982,10 @@ pub(in crate::server) fn plain_step(request: &Request) -> Option<PlainStep> {
                 },
             ));
         }
+    }
+    // An app's own "send" says what it does, also where that crosses no limit.
+    if !request.never && request.limits.is_empty() && sends_by_name(&tool) {
+        parts.push((None, sends(request)));
     }
     if !request.never && request.limits.is_empty() && parts.is_empty() {
         return (!step.note.is_empty()).then_some(step);
@@ -1195,6 +1210,18 @@ mod tests {
         ] {
             assert!(!held("bash", text).named, "{text}");
         }
+    }
+
+    /// An app's send is named whether or not Autopilot holds it; its reads are not.
+    #[test]
+    fn an_apps_send_says_who_gets_it() {
+        let call = r#"{"to":"orders@example.com","body":"Hello"}"#;
+        let sent = held("mcp__claude_ai_gmail__send_message", call);
+        assert_eq!(sent.question, "Send an email with Gmail?");
+        assert_eq!(sent.targets, ["to orders@example.com"]);
+        assert!(sent.named);
+        assert!(!sends_by_name("mcp__claude_ai_gmail__search_messages"));
+        assert!(!sends_by_name("mcp__slack__slack_get_post"));
     }
 
     /// Two deletes, pushes or merges in one command are all on the card.
