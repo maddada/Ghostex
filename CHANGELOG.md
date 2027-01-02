@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.

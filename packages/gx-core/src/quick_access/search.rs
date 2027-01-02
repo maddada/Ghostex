@@ -11,6 +11,7 @@
 //! fast never queues searches nobody will read.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
@@ -69,6 +70,17 @@ pub(crate) struct SearchState {
     pub(crate) gone: BTreeSet<String>,
     /// Each group's rows as last shown.
     shown: Vec<(String, Vec<String>)>,
+    /// Full row keys, so an ID shared by two computers never collapses their chats.
+    pub(crate) exact: Vec<String>,
+    /// An outstanding command can outlive the hit, even across a settings change.
+    pub(crate) id_hits: Arc<BTreeSet<String>>,
+    /// CDXC:CommandPalette 2026-12-29 WHY:
+    /// A chat can still match by name below the visible results. Dropping its row could redirect the preview to the first result.
+    pub(crate) previewed: BTreeSet<String>,
+    /// Losing a chosen result is not the deliberate advance after Cmd+Enter.
+    pub(crate) lost_choice: bool,
+    /// An ID match led this list, so "more" counts only its hidden chats, also once the match is gone.
+    ids_led: bool,
     /// The rows the user is moving over, which later answers must not move.
     held: Option<Vec<(String, Vec<String>)>>,
     pub(crate) preview: PreviewState,
@@ -82,17 +94,23 @@ impl SearchState {
         self.pages.clear();
         self.gone.clear();
         self.shown.clear();
-        self.held = None;
+        self.id_hits = Arc::default();
+        self.release_order();
         self.preview = PreviewState::default();
     }
 
     /// The query, kind or a filter changed: the list starts over.
     pub(crate) fn release_order(&mut self) {
+        self.lost_choice = false;
+        self.exact.clear();
+        self.previewed.clear();
+        self.ids_led = false;
         self.held = None;
     }
 
     /// The user chose a row, so the ones on screen stay where they are.
     pub(crate) fn hold_order(&mut self) {
+        self.lost_choice = false;
         if self.held.is_none() {
             self.held = Some(self.shown.clone());
         }
@@ -125,11 +143,31 @@ impl SearchState {
 
     /// `groups` in the held order, at most `cap` rows each. Rows that arrived since are added
     /// under a heading of their own at the end.
+    ///
+    /// CDXC:CommandPalette 2026-12-29 WHY:
+    /// A late ID match can extend a group past its usual limit. Separate counts for repeated headings would double-count hidden chats.
     pub(crate) fn arrange(
         &mut self,
         groups: Vec<(QuickAccessGroup, usize)>,
     ) -> Vec<QuickAccessGroup> {
-        let arranged = match &self.held {
+        let chats = groups.iter().find(|(g, _)| g.key == "chats");
+        let total = chats.map_or(0, |(g, cap)| g.rows.len().min(*cap) + g.more as usize);
+        if let (Some(held), Some(_)) = (&mut self.held, chats) {
+            if !self.exact.is_empty() {
+                for (_, keys) in held.iter_mut() {
+                    keys.retain(|key| !self.exact.contains(key));
+                }
+                if let Some((_, keys)) = held
+                    .iter_mut()
+                    .find(|(k, _)| k.strip_suffix(LATE).unwrap_or(k) == "chats")
+                {
+                    keys.splice(..0, self.exact.iter().cloned());
+                } else {
+                    held.push(("chats".into(), self.exact.clone()));
+                }
+            }
+        }
+        let mut arranged = match &self.held {
             None => groups
                 .into_iter()
                 .map(|(mut group, cap)| {
@@ -137,10 +175,29 @@ impl SearchState {
                     group
                 })
                 .collect(),
-            Some(held) => arrange_held(held, groups),
+            Some(held) => arrange_held(held, groups, &self.previewed),
         };
         self.note_shown(&arranged);
+        self.previewed
+            .retain(|key| self.shown.iter().any(|(_, rows)| rows.contains(key)));
+        self.exact
+            .retain(|key| self.shown.iter().any(|(_, rows)| rows.contains(key)));
+        for key in &self.exact {
+            if !self.id_hits.contains(key) {
+                Arc::make_mut(&mut self.id_hits).insert(key.clone());
+            }
+        }
+        self.ids_led = !self.exact.is_empty() || self.held.is_some() && self.ids_led;
         if let Some(held) = self.held.take() {
+            if self.ids_led || !self.previewed.is_empty() {
+                let mut chats = arranged
+                    .iter_mut()
+                    .filter(|g| g.key.strip_suffix(LATE).unwrap_or(&g.key) == "chats");
+                if let Some(first) = chats.next() {
+                    let shown = first.rows.len() + chats.map(|g| g.rows.len()).sum::<usize>();
+                    first.more = total.saturating_sub(shown) as u64;
+                }
+            }
             self.held = Some(self.with_reopening(held));
         }
         arranged
@@ -224,6 +281,7 @@ fn is_stand_in(row: &str) -> bool {
 fn arrange_held(
     held: &[(String, Vec<String>)],
     groups: Vec<(QuickAccessGroup, usize)>,
+    previewed: &BTreeSet<String>,
 ) -> Vec<QuickAccessGroup> {
     let mut order: Vec<String> = Vec::new();
     let mut headers: BTreeMap<String, QuickAccessGroup> = BTreeMap::new();
@@ -232,7 +290,7 @@ fn arrange_held(
     for (mut group, cap) in groups {
         for (at, row) in std::mem::take(&mut group.rows).into_iter().enumerate() {
             let key = row.key().to_string();
-            if at < cap {
+            if at < cap || previewed.contains(&key) {
                 fresh.push((group.key.clone(), key.clone()));
             }
             rows.insert(key, row);

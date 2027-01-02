@@ -156,18 +156,6 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        #[cfg(target_os = "windows")]
-        let params = if remote_machine_id.is_none() {
-            match gpui_add_project_dialog_translate_local_windows_paths(operation, params) {
-                Ok(params) => params,
-                Err(error) => {
-                    on_result(self, Err(error), cx);
-                    return;
-                }
-            }
-        } else {
-            params
-        };
         let target = match remote_machine_id.as_deref() {
             Some(remote_machine_id) => {
                 match self.gpui_remote_gxserver_request_target(remote_machine_id) {
@@ -220,6 +208,12 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let result = background
                 .spawn(async move {
+                    #[cfg(target_os = "windows")]
+                    let params = if target.is_none() {
+                        gpui_add_project_dialog_translate_local_windows_paths(operation, params)?
+                    } else {
+                        params
+                    };
                     let result = gpui_add_project_dialog_rpc_result(
                         target.as_ref(),
                         endpoint,
