@@ -24,6 +24,11 @@ fn broker() -> ! {
 }
 unsafe extern "system" fn on(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if message == WM_CHAR && (w == 7 || w == 14) {
+        // as the rule is for a person at the computer: no other program may take the front from here on
+        if std::path::Path::new(r"C:\look\lock-on").exists() {
+            let locked = unsafe { LockSetForegroundWindow(LSFW_LOCK) };
+            std::fs::write(r"C:\look\locked.txt", format!("locked {locked}")).unwrap();
+        }
         if w == 7 { machine_editor_front::MachineEditorWatch::start_at_key(); }
         let _ = std::fs::copy(r"C:\look\next.txt", GO);
         return 0;

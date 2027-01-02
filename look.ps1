@@ -50,7 +50,7 @@ Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction Silentl
 Copy-Item C:\harness\release\harness.exe C:\harness\release\ghostex.exe
 $H='C:\harness\release\host.exe'; Get-CimInstance Win32_Process -Filter "Name='wsl.exe' or Name='WindowsTerminal.exe'" | ForEach-Object { "      foreign: $($_.Name) [$($_.CommandLine)] parent $((Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName)" }
 $k='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe'; New-Item -Force $k | Out-Null; Set-ItemProperty $k Debugger "$H none"; Get-Process wsl,WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
- $broker=Start-Process $H -ArgumentList broker -WindowStyle Hidden -PassThru; $hostp=Start-Process $H -PassThru; Start-Sleep 2
+ Register-ScheduledTask -TaskName rye-broker -Force -Action (New-ScheduledTaskAction -Execute $H -Argument broker) -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive) | Out-Null; Start-ScheduledTask -TaskName rye-broker; Start-Sleep 2; $broker=Get-Process host | Select-Object -First 1; "      helper: $($broker.Id) session $($broker.SessionId), mine $((Get-Process -Id $PID).SessionId)"; $hostp=Start-Process $H -PassThru; Start-Sleep 2
 function Front { $f=[string][W]::GetForegroundWindow(); $l=[W]::All() | Where-Object { $_.Split('|')[0] -eq $f } | Select-Object -First 1; if($l){ $l + '|' + (Get-Process -Id ([int]$l.Split('|')[1]) -ErrorAction SilentlyContinue).Path } else { "none $f" } }
 function HostFront { Get-Process StartMenuExperienceHost,SearchHost,wsl,WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force; $h=[IntPtr][long](([W]::All() | Where-Object { $_ -like '*|RyeHost|*' } | Select-Object -First 1).Split('|')[0])
   for($i=0;$i -lt 5 -and [W]::GetForegroundWindow() -ne $h;$i++){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 600 } 
@@ -67,8 +67,8 @@ function Case($n,$key,$want,$twice,$text){ $f="$D\rye-$n.md"; Set-Content -Liter
 Say (Get-Content "$D\lock.txt")
 function NoNotepad { Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
 function NoCharmap { Get-Process charmap -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
-foreach($r in 1,2){ Say "== round $r"
-Case "classic-n$r" '^n' 'host' $false 'ordinary program (Character Map) WITHOUT the code: it stays behind'; "      runs: $(@(Get-Process charmap -ErrorAction SilentlyContinue).Count)"; NoCharmap
+foreach($r in 1,2){ if($r -eq 2){ Set-Content "$D\lock-on" 1 }; Say "== round $r$(if($r -eq 2){', front locked at the key'})"
+Case "classic-n$r" '^n' 'host' $false 'ordinary program (Character Map) WITHOUT the code: it stays behind'; "      lock: $(Get-Content "$D\locked.txt" -ErrorAction SilentlyContinue)"; "      runs: $(@(Get-Process charmap -ErrorAction SilentlyContinue).Count)"; NoCharmap
 Case "classic-g$r" '^g' 'charmap' $false 'ordinary program WITH the code: it comes in front'; NoCharmap
 Case "none$r" '^g' 'notepad' $false 'newer Notepad, none open: it comes in front'
 Case "open$r" '^g' 'notepad' $false 'newer Notepad, already open behind the app: the new file comes in front'
