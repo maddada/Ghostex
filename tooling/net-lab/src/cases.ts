@@ -614,7 +614,7 @@ type LongChat = {
   then?: keyof typeof THEN;
 };
 /** At 400 kbit/s such a chat takes up to 50 s, twice its size on the line. */
-const LONG = 120;
+const LONG_LIMIT = 120;
 /** All of the chat tapped at `tap` is there when no more rows have come for 4 s; its rows, each time they grew. */
 async function allRows(phone: Phone, tap: number, fresh: number | null): Promise<{ at: number; count: number }[]> {
   const rows = () =>
@@ -622,7 +622,7 @@ async function allRows(phone: Phone, tap: number, fresh: number | null): Promise
       at: number;
       count: number;
     }[];
-  for (const until = Date.now() + LONG * 1000; Date.now() < until; await Bun.sleep(200))
+  for (const until = Date.now() + LONG_LIMIT * 1000; Date.now() < until; await Bun.sleep(200))
     if (Date.now() - Math.max(rows().at(-1)?.at ?? Infinity, tap + (fresh ?? 0)) > 4000) break;
   return rows();
 }
@@ -694,21 +694,22 @@ const newLongChat = (
       lab.connectionDies();
     }
     const silentAt = Date.now();
-    const meanwhile = then === 'writesMeanwhile' ? Bun.sleep(3000).then(() => send(lab, phone, sent, LONG)) : undefined;
+    const meanwhile =
+      then === 'writesMeanwhile' ? Bun.sleep(3000).then(() => send(lab, phone, sent, LONG_LIMIT)) : undefined;
     const [chatSaved, chatFresh] = await Promise.all([
-      after(phone, 'chat.painted', tap, LONG),
-      after(phone, 'chat.live', tap, LONG),
+      after(phone, 'chat.painted', tap, LONG_LIMIT),
+      after(phone, 'chat.live', tap, LONG_LIMIT),
     ]);
     if (phone.reports.some(({ event, at, by }) => event === 'chat.painted' && at >= tap && by === 'saved rows'))
       phone.faults.push('the phone had rows of this chat before the tap');
     // While the rest of it may still be on its way.
-    const early = then === 'writes' ? await send(lab, phone, sent, LONG) : await meanwhile;
+    const early = then === 'writes' ? await send(lab, phone, sent, LONG_LIMIT) : await meanwhile;
     // The message sent meanwhile and its answer are up to three more.
     const rows = await allRows(phone, tap, chatFresh);
     const all = rows.at(-1)?.count ?? Infinity;
     const chatWhole = (rows.find(({ count }) => count >= all - 3)?.at ?? NaN) - tap || null;
     if (away > 0) listFresh = await after(phone, 'list.fresh', from);
-    const sendAccepted = early === undefined ? await send(lab, phone, sent, LONG) : early;
+    const sendAccepted = early === undefined ? await send(lab, phone, sent, LONG_LIMIT) : early;
     return {
       ...noticed(phone, dies > 0 ? silentAt : from),
       listFresh,
