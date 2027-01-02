@@ -418,7 +418,12 @@ fn secret_of(state: &ChatState, row: &Value) -> Value {
     let Some(card) = crate::extras::secret_requests::card_of(state, id) else {
         return Value::Null;
     };
-    let keeps = card["keepMenu"].as_array().into_iter().flatten();
+    let keeps: Vec<_> = card["keepMenu"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|keep| json!({ "value": keep["value"], "label": keep["label"], "note": keep["note"] }))
+        .collect();
     json!({
         "requestId": id,
         // It is a thread's, shown in its coordinator's chat.
@@ -427,9 +432,12 @@ fn secret_of(state: &ChatState, row: &Value) -> Value {
         "placeholder": card["placeholder"],
         "note": card["note"],
         "keepLabel": card["keepLabel"],
-        "keeps": keeps
-            .map(|keep| json!({ "value": keep["command"]["keep"], "label": keep["label"], "note": keep["note"] }))
+        // Earlier desktops filter unknown labels but save by index in the original list.
+        // Keep their three indices stable and give newer clients the complete ordered menu.
+        "keeps": keeps.iter()
+            .filter(|keep| matches!(text(keep, "value"), "always" | "week" | "month"))
             .collect::<Vec<_>>(),
+        "keepChoices": keeps,
         "canReply": card["reply"].is_object(),
         "replied": card["replied"],
         "refuseKeys": card["reply"]["refuseKeys"],
@@ -946,4 +954,29 @@ pub fn restores(state: &ChatState, context: &ChatContext, id: &str) -> Option<Va
         queued: &crate::extras::suggestion_queue::rows(state),
     }
     .way_back(id)
+}
+
+#[test]
+fn old_inbox_clients_still_save_by_the_same_three_indices() {
+    let mut state = ChatState::default();
+    crate::extras::secret_requests::receive(
+        &mut state,
+        json!([{
+            "id": "r", "label": "Example", "status": "pending", "keepChoice": true
+        }]),
+    );
+    let secret = secret_of(&state, &json!({"kind": "secret", "requestId": "r"}));
+    let values = |key: &str| {
+        secret[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| text(item, "value"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(values("keeps"), ["always", "week", "month"]);
+    assert_eq!(
+        values("keepChoices"),
+        ["always", "hour", "day", "threeDays", "week", "month"]
+    );
 }

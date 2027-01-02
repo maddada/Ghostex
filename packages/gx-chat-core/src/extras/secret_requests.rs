@@ -12,6 +12,10 @@
 //! CDXC:Secrets 2026-11-30 DECISION:
 //! User: "When saving the key successfully, please make it show a green lock icon, and have a button to close this card on bottom right." Then, on the Live page with pictures: "Make the close button say "Got it". Make the lock's green like the green we have for done icons in the chat transcript. Make the close button not on it's own row please. Make the lock icon vertically sligned with the title of the card pls". A saved card (`saved`) draws its lock, icon only, in the green of the transcript's done check badge (`badge.fill` in visual/single-line-card.json), and "Got it" (`closeLabel`, shown when `dismissible`) sits at the right of its title row; every secret card's lock sits level with its title. Got it sends `answerSecretRequest` with `{ type: "dismiss" }`; gxserver marks the request dismissed and leaves it out of every chat's `secretRequests`, so it stays closed on reload and on the user's other devices while the waiting CLI can still collect its file. The button shows only when gxserver says the row can be closed, so an older gxserver keeps today's card.
 
+mod keep;
+use keep::{keep_choice, KEEP_CHOICES, KEEP_LABEL};
+pub use keep::{keep_rejected, UNSUPPORTED_KEEP};
+
 use serde_json::{json, Value};
 
 use crate::action::UserAction;
@@ -24,40 +28,6 @@ const REFERENCE_PLACEHOLDER: &str = "Paste the secret or an op:// reference";
 /// The note of a card from a gxserver that keeps every file a day and offers no choice.
 const LEGACY_PRIVACY_NOTE: &str =
     "Kept out of the chat. Saved to a private file only this agent's commands can read, deleted after 24 hours.";
-const KEEP_LABEL: &str = "Keep";
-
-/// How long a saved secret's file is kept: `(value, menu label, the card's note, the saved
-/// card's line)`, the default first.
-///
-/// CDXC:Secrets 2026-12-05 DECISION:
-/// User: "lets please make it not save for 24h by default. let the user pick, but by default make it save without expiry but user can pick to save for 1 week or 1 month if they want from dropdown in the card". The open card has a Keep menu (No expiry, preselected; 1 week; 1 month) whose pick is sent as `answer.keep` with Save. The menu shows only when gxserver says it keeps the file for the time picked (`keepChoice` on the row); an older gxserver keeps today's 24 hour note and no menu.
-/// SEE-ALSO: server/src/secret_requests/store.rs (`SecretKeep`, the sweep), apps/desktop/src/app/native_chat/secret_request.rs, apps/mobile/app/src/chat/native/cards/SecretRequestCard.tsx.
-const KEEP_CHOICES: [(&str, &str, &str, &str); 3] = [
-    (
-        "always",
-        "No expiry",
-        "Kept out of the chat. Saved to a private file only this agent's commands can read, with no expiry.",
-        "Saved privately, no expiry",
-    ),
-    (
-        "week",
-        "1 week",
-        "Kept out of the chat. Saved to a private file only this agent's commands can read, deleted after 1 week.",
-        "Saved privately for 1 week",
-    ),
-    (
-        "month",
-        "1 month",
-        "Kept out of the chat. Saved to a private file only this agent's commands can read, deleted after 1 month.",
-        "Saved privately for 1 month",
-    ),
-];
-
-fn keep_choice(
-    value: &str,
-) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
-    KEEP_CHOICES.iter().find(|choice| choice.0 == value)
-}
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
@@ -544,6 +514,13 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
         .and_then(keep_choice);
     if !dismiss && !decline && action.param("secret").is_none() {
         if let Some(choice) = picked_keep.filter(|_| keep_offered) {
+            let errors = &mut state.extras.panels.secret_request_errors;
+            if errors
+                .get(&id)
+                .is_some_and(|error| error == UNSUPPORTED_KEEP)
+            {
+                errors.remove(&id);
+            }
             state
                 .extras
                 .panels
@@ -617,6 +594,13 @@ pub fn answer(state: &mut ChatState, action: &UserAction, request_id: u64) -> Op
             save["type"] = json!("attach");
             // Kept with the file, so agents can tell what it is for (`ghostex secret list`).
             save["label"] = json!(name);
+        }
+        if !keep_offered && panels.secret_request_keep.contains_key(&id) {
+            panels
+                .secret_request_errors
+                .insert(id, UNSUPPORTED_KEEP.into());
+            state.core.request_publish();
+            return None;
         }
         if keep_offered {
             let keep = panels
@@ -704,14 +688,22 @@ pub fn settle_attachment(
         return None;
     }
     panels.secret_request_calls.remove(&request_id);
+    let refused = answer.as_ref().is_err_and(|message| keep_rejected(message));
     let Some(path) = answer
         .ok()
         .and_then(|v| v["file"].as_str())
         .filter(|s| !s.is_empty() && !s.contains(['\n', '\r']))
     else {
-        panels
-            .secret_request_errors
-            .insert(ATTACH.into(), "Could not save privately. Try again.".into());
+        panels.secret_request_errors.insert(
+            ATTACH.into(),
+            if refused {
+                UNSUPPORTED_KEEP
+            } else {
+                "Could not save privately. Try again."
+            }
+            .into(),
+        );
+        state.core.request_publish();
         return Some(vec![]);
     };
     let reference = format!(
@@ -796,7 +788,9 @@ pub fn settle(state: &mut ChatState, request_id: u64, answer: Result<&Value, Str
         if matches!(call.kind.as_str(), "dismiss" | "decline") {
             panels.secret_request_optimistic_closed.remove(&call.id);
         }
-        let message = if message.trim().is_empty() {
+        let message = if call.kind == "save" && keep_rejected(&message) {
+            UNSUPPORTED_KEEP.to_string()
+        } else if message.trim().is_empty() {
             "Could not answer the request. Try again.".to_string()
         } else {
             message
@@ -860,6 +854,100 @@ mod tests {
         assert!(settle(&mut state, 7, Err("Could not save".to_string())));
         assert_eq!(project(&state)[0]["error"], "Could not save");
         assert_eq!(project(&state)[0]["busy"], false);
+    }
+
+    #[test]
+    fn keep_menu_sends_exactly_the_selection_and_an_old_server_cannot_extend_it() {
+        let mut rows = row("pending");
+        rows[0]["keepChoice"] = json!(true);
+        let mut state = state_with(rows.clone());
+        state.session.secret_lines = Some(Vec::new());
+        let card = &project(&state)[0];
+        assert_eq!(card["keep"], "always");
+        let menu = card["keepMenu"].as_array().unwrap();
+        let labels: Vec<_> = menu.iter().map(|item| text(item, "label")).collect();
+        assert_eq!(
+            labels,
+            [
+                "No expiry",
+                "1 hour",
+                "1 day",
+                "3 days",
+                "1 week",
+                "1 month"
+            ]
+        );
+        let save = action(json!({"requestId":"r1", "secret":"fixture"}));
+        for (item, key) in menu
+            .iter()
+            .zip(["always", "hour", "day", "threeDays", "week", "month"])
+        {
+            assert!(answer(&mut state, &action(item["command"].clone()), 1).is_none());
+            let Effect::SendRpc { params, .. } = answer(&mut state, &save, 2).unwrap() else {
+                panic!("expected Save");
+            };
+            assert_eq!(params["answer"]["keep"], key);
+            if matches!(key, "hour" | "day" | "threeDays") {
+                let old = "answer.keep must be always, week or month.";
+                assert!(settle(&mut state, 2, Err(old.into())));
+                receive(&mut state, rows.clone());
+                let card = &project(&state)[0];
+                assert_eq!(card["open"], true);
+                assert_eq!(card["busy"], false);
+                assert_eq!(card["error"], UNSUPPORTED_KEEP);
+                assert_eq!(card["keep"], key);
+                assert!(text(card, "note").contains(text(item, "label")));
+                assert!(!card.to_string().contains("fixture"));
+                let Effect::SendRpc { params, .. } = answer(&mut state, &save, 3).unwrap() else {
+                    panic!("expected manual retry");
+                };
+                assert_eq!(params["answer"]["keep"], key);
+                settle(&mut state, 3, Err(old.into()));
+            } else {
+                settle(&mut state, 2, Err("Offline".into()));
+            }
+        }
+    }
+
+    #[test]
+    fn losing_keep_support_does_not_send_a_save_without_the_pick() {
+        let mut rows = row("pending");
+        rows[0]["keepChoice"] = json!(true);
+        let mut state = state_with(rows);
+        answer(
+            &mut state,
+            &action(json!({"requestId":"r1","keep":"hour"})),
+            1,
+        );
+        receive(&mut state, row("pending"));
+        let save = action(json!({"requestId":"r1","secret":"fixture"}));
+        assert!(answer(&mut state, &save, 2).is_none());
+        assert_eq!(project(&state)[0]["error"], UNSUPPORTED_KEEP);
+    }
+
+    #[test]
+    fn an_unsupported_attachment_expiry_keeps_the_form_open() {
+        let mut state = ChatState::default();
+        state.session.can_attach_secret = true;
+        open_attachment(&mut state);
+        answer(
+            &mut state,
+            &action(json!({"requestId":ATTACH,"keep":"day"})),
+            1,
+        );
+        let save = action(json!({"requestId":ATTACH,"name":"Example","secret":"fixture"}));
+        let Some(Effect::SendRpc { params, .. }) = answer(&mut state, &save, 2) else {
+            panic!()
+        };
+        assert_eq!(params["answer"]["keep"], "day");
+        let old = "answer.keep must be always, week or month.";
+        assert!(settle_attachment(&mut state, 2, Err(old.into()))
+            .unwrap()
+            .is_empty());
+        let card = &project(&state)[0];
+        assert_eq!(card["open"], true);
+        assert_eq!(card["keep"], "day");
+        assert_eq!(card["error"], UNSUPPORTED_KEEP);
     }
 
     #[test]

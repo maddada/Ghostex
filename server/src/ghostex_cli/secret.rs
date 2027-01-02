@@ -278,6 +278,9 @@ fn describe(outcome: &Value) -> Value {
     // How long the user chose to keep it; a gxserver that sends no choice deletes it after a day.
     let kept = match outcome.get("keep").and_then(Value::as_str) {
         Some("always") => "kept with no expiry",
+        Some("hour") => "deleted after 1 hour",
+        Some("day") => "deleted after 1 day",
+        Some("threeDays") => "deleted after 3 days",
         Some("week") => "deleted after 1 week",
         Some("month") => "deleted after 1 month",
         _ => "deleted after 24 hours",

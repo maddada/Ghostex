@@ -24,7 +24,8 @@ The command waits for the answer and prints JSON:
 
 - `{"status":"saved","file":"<path>","keep":"…","next":"…"}`: the value is in
   that file (owner-only). The user picks how long it is kept on the card: no
-  expiry (the default), 1 week or 1 month; `keep` and `next` say which.
+  expiry (the default), 1 hour, 1 day, 3 days, 1 week or 1 month.
+  `keep` and `next` say which.
 - `{"status":"replied","reply":"…","id":"…"}` with exit code 1: the user wrote
   back instead ("where do I find this?", "use the old one"). Nothing is saved or
   declined and the card is still open. Act on the reply. If you still need the

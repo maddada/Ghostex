@@ -5,7 +5,9 @@
 //! typed is there when the card is opened again, and is dropped with the request. It is in no draft,
 //! and nothing but Save reads it.
 
+use ghostex_gx_chat_core::extras::secret_requests::{UNSUPPORTED_KEEP, keep_label, keep_rejected};
 use ghostex_gx_core::InboxStepId;
+use ghostex_i18n::tr;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
@@ -32,15 +34,16 @@ pub(super) struct SecretBox {
     /// The item it is for.
     key: String,
     input: Entity<InputState>,
-    keep: usize,
+    keep: Option<String>,
     busy: bool,
     error: String,
     _events: Subscription,
 }
 
 fn keeps(row: &Value) -> &[Value] {
-    row["secret"]["keeps"]
+    row["secret"]["keepChoices"]
         .as_array()
+        .or_else(|| row["secret"]["keeps"].as_array())
         .map_or(&[][..], Vec::as_slice)
 }
 
@@ -88,7 +91,7 @@ impl InboxPage {
         self.run_view.secret = Some(SecretBox {
             key,
             input,
-            keep: 0,
+            keep: None,
             busy: false,
             error: String::new(),
             _events: events,
@@ -143,8 +146,19 @@ impl InboxPage {
             return;
         }
         let mut answer = json!({ "type": "save", "secret": value });
-        if let Some(keep) = keeps(&row).get(secret.keep) {
-            answer["keep"] = keep["value"].clone();
+        if let Some(selected) = &secret.keep
+            && !keeps(&row)
+                .iter()
+                .any(|keep| text(keep, "value") == selected)
+        {
+            return;
+        }
+        if let Some(keep) = secret
+            .keep
+            .as_deref()
+            .or_else(|| keeps(&row).first().map(|k| text(k, "value")))
+        {
+            answer["keep"] = json!(keep);
         }
         self.send_run_secret(answer, cx);
     }
@@ -204,7 +218,11 @@ impl InboxPage {
                     }
                     (Err(words), Some(secret)) => {
                         secret.busy = false;
-                        secret.error = words;
+                        secret.error = if keep_rejected(&words) {
+                            UNSUPPORTED_KEEP.to_owned()
+                        } else {
+                            words
+                        };
                     }
                     _ => {}
                 }
@@ -286,7 +304,16 @@ impl InboxPage {
     /// Whether the open request is being answered, and whether it can be saved.
     fn run_secret_state(&self, cx: &gpui::App) -> Option<(bool, bool)> {
         let own = self.run_view.secret.as_ref()?;
-        let ready = !own.busy && !own.input.read(cx).value().trim().is_empty();
+        let available = own.keep.as_ref().is_none_or(|selected| {
+            self.run(cx)
+                .and_then(|run| self.run_item(&run))
+                .is_some_and(|(_, row)| {
+                    keeps(&row)
+                        .iter()
+                        .any(|keep| text(keep, "value") == selected)
+                })
+        });
+        let ready = available && !own.busy && !own.input.read(cx).value().trim().is_empty();
         Some((own.busy, ready))
     }
 
@@ -333,10 +360,10 @@ impl InboxPage {
         let own = self.run_view.secret.as_ref()?;
         let secret = &row["secret"];
         let keeps = keeps(row);
-        let note = match keeps.get(own.keep) {
-            Some(keep) if keeps.len() > 1 => text(keep, "note"),
-            _ => text(secret, "note"),
-        };
+        let selected = own.keep.as_deref().unwrap_or("always");
+        let picked = keeps.iter().find(|keep| text(keep, "value") == selected);
+        let unavailable = own.keep.is_some() && picked.is_none();
+        let note = picked.map_or_else(|| text(secret, "note"), |keep| text(keep, "note"));
         let words = |words: String, color: gpui::Rgba| {
             div()
                 .w_full()
@@ -345,12 +372,11 @@ impl InboxPage {
                 .text_color(hsla(color))
                 .child(words)
         };
-        let items: Vec<ModalSegmentedItem> = keeps
+        let choices: Vec<_> = keeps
             .iter()
             .filter_map(|keep| {
-                let label =
-                    ghostex_gx_chat_core::extras::secret_requests::keep_label(text(keep, "value"))?;
-                Some(ModalSegmentedItem { icon: None, label })
+                let value = text(keep, "value");
+                Some((value, keep_label(value)?))
             })
             .collect();
         let replied = text(secret, "replied");
@@ -380,30 +406,37 @@ impl InboxPage {
                             .text_size(at(14.0)),
                     ),
             )
-            .when(!own.error.is_empty(), |form| {
-                form.child(words(own.error.clone(), p.destructive))
+            .when(unavailable || !own.error.is_empty(), |form| {
+                let error = if unavailable {
+                    UNSUPPORTED_KEEP
+                } else {
+                    &own.error
+                };
+                form.child(words(tr(error).to_owned(), p.destructive))
             })
             .when(!replied.is_empty(), |form| {
                 form.child(words(masked_string(replied), p.muted))
             })
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_start()
-                    .gap(at(6.0))
-                    .child(div().flex_shrink_0().pt(at(2.0)).child(icon_at(
-                        "titlebar/shield-check.svg",
-                        13.0,
-                        p.muted,
-                    )))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(words(note.to_string(), p.muted)),
-                    ),
-            )
-            .when(items.len() > 1, |form| {
+            .when(!unavailable, |form| {
+                form.child(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap(at(6.0))
+                        .child(div().flex_shrink_0().pt(at(2.0)).child(icon_at(
+                            "titlebar/shield-check.svg",
+                            13.0,
+                            p.muted,
+                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(words(tr(note).to_owned(), p.muted)),
+                        ),
+                )
+            })
+            .when(choices.len() > 1, |form| {
                 form.child(
                     h_flex()
                         .w_full()
@@ -414,21 +447,43 @@ impl InboxPage {
                                 .flex_shrink_0()
                                 .text_size(at(ROW_TEXT))
                                 .text_color(hsla(p.muted))
-                                .child(text(secret, "keepLabel").to_string()),
+                                .child(tr(text(secret, "keepLabel")).to_owned()),
                         )
-                        .child(div().w(at(270.0)).child(modal_segmented_control(
-                            p,
-                            "inbox-run-secret-keep",
-                            &items,
-                            own.keep,
-                            |this: &mut Self, keep, _, cx| {
-                                if let Some(own) = &mut this.run_view.secret {
-                                    own.keep = keep;
-                                    cx.notify();
-                                }
-                            },
-                            cx,
-                        ))),
+                        .child(v_flex().flex_1().gap(at(4.0)).children(
+                            choices.chunks(3).enumerate().map(|(row, chunk)| {
+                                let id = if row == 0 {
+                                    "inbox-run-secret-keep"
+                                } else {
+                                    "inbox-run-secret-keep-more"
+                                };
+                                let items: Vec<_> = chunk
+                                    .iter()
+                                    .map(|&(_, label)| ModalSegmentedItem { icon: None, label })
+                                    .collect();
+                                let values: Vec<_> =
+                                    chunk.iter().map(|&(value, _)| value.to_owned()).collect();
+                                let index = values
+                                    .iter()
+                                    .position(|value| value == selected)
+                                    .unwrap_or(usize::MAX);
+                                modal_segmented_control(
+                                    p,
+                                    id,
+                                    &items,
+                                    index,
+                                    move |this: &mut Self, keep, _, cx| {
+                                        if let Some(own) = &mut this.run_view.secret
+                                            && !own.busy
+                                        {
+                                            own.keep = Some(values[keep].clone());
+                                            own.error.clear();
+                                            cx.notify();
+                                        }
+                                    },
+                                    cx,
+                                )
+                            }),
+                        )),
                 )
             });
         Some(form.into_any_element())

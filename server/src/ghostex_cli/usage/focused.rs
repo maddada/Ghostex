@@ -1249,8 +1249,8 @@ at most 60). The value never enters the chat, the transcript or your context. Pr
   {"status":"saved","file":"<owner-only file>","next":"…"}   read it inside the command
   {"status":"replied","reply":"…","id":"…","next":"…"}       exit code 1; the user wrote back, the card is still open
   {"status":"declined"|"timedOut"|"cancelled","next":"…"}    exit code 1
-The file has no expiry unless the user picked 1 week or 1 month when answering (its "next" says
-which). Asking again for the same --label while its card is open waits on that card (no second
+The file has no expiry by default. The user can pick 1 hour, 1 day, 3 days, 1 week or 1 month.
+The "next" field says which. Asking again for the same --label while its card is open waits on that card (no second
 one); asking within an hour of a saved answer (yours, or your coordinator's in this project)
 returns that file with "reused":true. --ask-again shows a new card when that answer was wrong. Use it only inside the command that needs it, e.g.
   CLOUDFLARE_API_TOKEN="$(cat '<file>')" wrangler whoami
