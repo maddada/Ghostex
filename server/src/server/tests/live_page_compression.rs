@@ -78,9 +78,10 @@ fn gunzip(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-async fn publish_live_page(state: &Arc<AppState>, html: &str) -> String {
-    let prepared = crate::visual_pages::prepare_page(html, std::path::Path::new("/"))
-        .expect("prepare synthetic Live page");
+pub(crate) async fn publish_compression_report(state: &Arc<AppState>) -> String {
+    let prepared =
+        crate::visual_pages::prepare_page(&synthetic_live_page_html(), std::path::Path::new("/"))
+            .expect("prepare synthetic Live page");
     let published = route_http(
         state.clone(),
         rpc_request(
@@ -122,7 +123,7 @@ fn vary_tokens(headers: &HeaderMap) -> Vec<String> {
 async fn direct_live_page_negotiates_gzip_preserves_headers_cache_and_fallbacks() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = test_app_state(get_gxserver_paths(Some(temp.path().join("home"))));
-    let id = publish_live_page(&state, &synthetic_live_page_html()).await;
+    let id = publish_compression_report(&state).await;
     let uri = format!("/visual/{id}?gx-theme-menu=1&gx-assets=1&gx-pictures=1080");
 
     // 1. Baseline uncompressed request (absent Accept-Encoding).
@@ -414,7 +415,7 @@ async fn relayed_live_page_compresses_both_legs_without_double_compression_or_br
     let temp_b = tempfile::tempdir().expect("temp B");
     let state_a = test_app_state_for(get_gxserver_paths(Some(temp_a.path().join("home"))), "S6A");
     let state_b = test_app_state_for(get_gxserver_paths(Some(temp_b.path().join("home"))), "S6B");
-    let page_id = publish_live_page(&state_b, &synthetic_live_page_html()).await;
+    let page_id = publish_compression_report(&state_b).await;
 
     // Bind B's peer listener (`handle_peer_http_request`) and A's main listener (`handle_http_request`).
     let peer_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
