@@ -241,7 +241,7 @@ pub(super) fn new_page_id() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(super) fn is_page_id(id: &str) -> bool {
+pub(crate) fn is_page_id(id: &str) -> bool {
     id.len() == 32
         && id
             .bytes()

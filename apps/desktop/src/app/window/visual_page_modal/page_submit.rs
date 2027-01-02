@@ -114,6 +114,11 @@ impl GpuiVisualPageModalWindow {
                     // The Tab key's press on one of the window's own buttons (send_bar.js).
                     Some("windowButton") => match message["id"].as_str() {
                         Some("more") => this.toggle_more_menu(window, cx),
+                        Some("share") => {
+                            this.close_more_menu(cx);
+                            let page_window = gpui::Window::window_handle(window);
+                            this.open_share(Some(page_window), cx);
+                        }
                         Some("pin") => this.toggle_keep_open(cx),
                         Some("hide") => (this.host)(super::VisualPageModalCommand::Hide, cx),
                         Some("fit") => this.toggle_window_fit(window, cx),
