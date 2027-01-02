@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Quit All Agents.** Open the menu at the top of the sidebar, then **Ghostex**, or Quick Access: it stops every agent on this computer and keeps Ghostex, your terminals and your chats. Open the chats you want to carry on with. Every row of that menu now says on hover what it does and what keeps running.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.

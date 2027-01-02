@@ -106,6 +106,8 @@ pub struct MenuItem {
     /// Text behind an (i) icon at the row's end, shown as a tooltip while it is hovered (a tap
     /// shows it on the phone).
     pub info: Option<String>,
+    /// What the row does, beside the menu while the pointer rests on it.
+    pub tooltip: Option<String>,
     /// A project or group header's button that starts a session there (`startsSession`): with
     /// Always show new session on headers on, the header draws these at rest, not only on hover.
     pub starts_session: bool,
@@ -197,6 +199,12 @@ impl MenuItem {
         self
     }
 
+    /// The row's hint; none when `text` is empty.
+    pub(crate) fn with_tooltip(mut self, text: &str) -> Self {
+        self.tooltip = (!text.is_empty()).then(|| text.to_string());
+        self
+    }
+
     pub(crate) fn with_letter(mut self, letter: char) -> Self {
         self.letter = Some(letter);
         self
@@ -258,6 +266,7 @@ impl MenuItem {
         text("menuOwner", &self.menu_owner);
         text("hotkey", &self.hotkey);
         text("info", &self.info);
+        text("tooltip", &self.tooltip);
         text("letter", &self.letter.map(String::from));
         text("confirmLabel", &self.confirm_label.map(String::from));
         let mut flag = |key: &str, value: bool| {

@@ -526,7 +526,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         let mut updates = Vec::new();
         let mut app = Vec::new();
         for action in APP_LIFECYCLE_ACTIONS {
-            // A line sets Restart and the two Quits apart from New Window and How Ghostex Works.
+            // A line sets Restart and the Quits apart from New Window and How Ghostex Works.
             if action.id == "restart" {
                 app.push(MenuItem::separator());
             }
@@ -534,20 +534,19 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
                 action.title,
                 action.icon,
                 MenuCommand::command(message::app_lifecycle(action.id)),
-            );
+            )
+            .with_tooltip(action.hint);
             if action.in_updates_menu() {
                 updates.push(row);
                 continue;
             }
             // CDXC:ContextMenus 2026-12-06 DECISION:
-            // User (Q615): Restart and the two Quits ask "Are you sure?" in their own row before they run, the same confirm-in-place as the other menu rows (crate::confirm_in_place); they acted at once before. The other rows still run on the first press.
-            app.push(
-                if matches!(action.id, "restart" | "quit" | "quitWithBackgroundServices") {
-                    row.with_confirm()
-                } else {
-                    row
-                },
-            );
+            // User (Q615): Restart and the two Quits ask "Are you sure?" in their own row before they run, the same confirm-in-place as the other menu rows (crate::confirm_in_place); they acted at once before. The other rows still run on the first press. Quit All Agents asks the same way since 2027-01-02 (`AppLifecycleAction::confirms`).
+            app.push(if action.confirms() {
+                row.with_confirm()
+            } else {
+                row
+            });
         }
         updates.push(MenuItem::separator());
         updates.push(intent(

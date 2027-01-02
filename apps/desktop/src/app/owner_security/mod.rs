@@ -245,6 +245,9 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         }
         // Its other calls carry it too: one of them may give an app more.
         "/api/outsideApps" => params.get("op").and_then(Value::as_str) != Some("read"),
+        // Quit All Agents (gx_store/quit_all_agents.rs), for this computer only: gxserver takes it
+        // from the user's own click.
+        "/api/stopAllAgents" => true,
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"

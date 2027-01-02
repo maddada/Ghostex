@@ -81,7 +81,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// What's New, New Window, Check for Updates, Restart and the two Quits, from the sidebar menu or a Quick
+    /// What's New, New Window, Check for Updates, Restart and the Quits, from the sidebar menu or a Quick
     /// Access Commands row: the same actions the macOS menu bar dispatches, so each has one handler
     /// (helpers/os_cli/main_menus.rs, and main.rs for New Window). Deferred because the click
     /// arrives inside a window update, where dispatching into the active window is refused.
@@ -103,6 +103,11 @@ impl GhostexGpuiApp {
         }
         if action == "whatsNew" {
             self.open_whats_new(cx);
+            return;
+        }
+        // Its row already asked "Are you sure?".
+        if action == ghostex_gx_core::QUIT_ALL_AGENTS_ACTION {
+            self.quit_all_agents(cx);
             return;
         }
         if action == "howGhostexWorks" {

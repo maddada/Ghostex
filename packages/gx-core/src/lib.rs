@@ -99,7 +99,7 @@ pub use crate::agentbox::{
     SessionAgentbox, LOCAL_RUN_LOCATION,
 };
 pub use crate::app_lifecycle::{
-    AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE,
+    AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE, QUIT_ALL_AGENTS_ACTION,
 };
 pub use crate::attention::{
     AgentActivityReport, AttentionAlerts, ATTENTION_PATCH_TTL_MS, ESCAPE_DONE_SUPPRESSION_MS,
