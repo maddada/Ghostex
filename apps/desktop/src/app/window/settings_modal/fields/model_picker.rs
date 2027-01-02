@@ -1752,10 +1752,11 @@ impl Render for ModelPickerField {
         let line = self.line.clone();
         let no_room = line.as_ref().and_then(|line| line.no_room.clone());
         let greyed = no_room.is_some();
-        let remove = line
-            .as_ref()
-            .filter(|line| line.removes)
-            .map(|line| self.line_remove(&p, line, cx));
+        let remove = line.as_ref().map(|line| match line.removes {
+            true => self.line_remove(&p, line, cx),
+            // Its room, so "No room" stands at one place in every list.
+            false => div().flex_shrink_0().w(px(24.0)).into_any_element(),
+        });
         let trigger = div()
             .id(SharedString::from(format!("{}-pick", self.config.id)))
             .role(gpui::Role::ComboBox)
