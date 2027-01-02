@@ -520,7 +520,7 @@ impl GhostexGpuiApp {
         url: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        let page = |this: &Self| {
+        let page = move |this: &Self| {
             let tab = this.browser_tabs.active_tab_for_pane(pane_id)?;
             Some((tab.id, tab.url.clone()))
         };

@@ -15,11 +15,13 @@ use crate::app::helpers::os_cli::notifications::*;
 use crate::app::helpers::remote::browser_sites::*;
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
+use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::window::titlebar_panels::*;
 use crate::prelude::*;
 use crate::shared_settings;
 use futures::{FutureExt as _, StreamExt as _};
-use gpui::img;
+use gpui_component::ElementExt as _;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone)]
@@ -693,10 +695,9 @@ impl RemoteSitesPanel {
         } else {
             crate::app::screenshot_mode::masked_string(group.name.clone()).to_string()
         };
-        // This computer is looked at again every few seconds, which needs no word.
-        let state = if group.local && !group.sites.is_empty() {
-            None
-        } else if group.loading {
+        // This computer is looked at again every few seconds: only the first look needs a word.
+        let looking = group.loading && (!group.local || self.local_checked_at.is_none());
+        let state = if looking {
             Some(if group.connected {
                 ghostex_i18n::tr("Checking…")
             } else {
@@ -728,7 +729,7 @@ impl RemoteSitesPanel {
                         ),
                 )
             });
-        let none = group.connected && !group.loading && group.error.is_none();
+        let none = group.connected && !looking && group.error.is_none();
         v_flex()
             .w_full()
             .flex_shrink_0()

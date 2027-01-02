@@ -12,6 +12,7 @@ use crate::app::model::browser_tabs::types::*;
 use crate::app::model::runtime_state::GpuiRemoteGxserverRequestTarget;
 use crate::data_url_image::*;
 use crate::prelude::*;
+use gpui::ImageFormat;
 use gpui::http_client::Url;
 use html5ever::tendril::TendrilSink;
 use html5ever::{local_name, namespace_url, ns};
