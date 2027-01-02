@@ -114,7 +114,7 @@ pub(crate) fn kept_your_image(path: &str) -> Result<PathBuf, String> {
 }
 
 /// The kept file of `artwork`, whether or not it is there yet.
-pub(crate) fn kept_path(artwork: &Artwork) -> PathBuf {
+fn kept_path(artwork: &Artwork) -> PathBuf {
     art_dir().join(artwork_file_name(artwork))
 }
 

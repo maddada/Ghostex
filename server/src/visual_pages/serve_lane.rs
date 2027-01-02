@@ -93,8 +93,6 @@ pub(super) struct ServedKey {
     /// The width a phone asked its large pictures at (phone_pictures.rs).
     pub(super) pictures: Option<u32>,
     pub(super) policy: String,
-    /// The artworks of its cover, outside the app (cover.rs).
-    pub(super) cover: Option<super::cover::Cover>,
     /// Served with its text masked for Broadcast mode (broadcast_mask.rs).
     pub(super) broadcast: bool,
 }
