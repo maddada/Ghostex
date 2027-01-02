@@ -12,6 +12,7 @@ pub(crate) mod app_update;
 pub(crate) mod app_update_question;
 pub(crate) mod attach_request;
 pub(crate) mod attach_terminal;
+mod beside;
 pub(crate) mod chat_computers;
 mod chat_from_row;
 pub(crate) mod clone_job_and_preview;

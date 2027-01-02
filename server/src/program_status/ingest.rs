@@ -44,6 +44,9 @@ struct SnapshotWire {
     records: Vec<ProgramStatusRecord>,
 }
 
+/// A program error uses the same attention as a finished turn but keeps its failure episode.
+pub(crate) const PROGRAM_STATUS_ERROR_PARAM: &str = "programStatusError";
+
 #[cfg_attr(unix, allow(dead_code))]
 pub(crate) fn parse_program_status_line(line: &str) -> Option<ProgramStatusLine> {
     if !line.trim_start().starts_with("{\"programStatus") {
@@ -322,6 +325,9 @@ pub(crate) fn apply_program_status(
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
     params.insert("programStatusActivity".to_string(), json!(activity));
+    if effective == "error" {
+        params.insert(PROGRAM_STATUS_ERROR_PARAM.to_string(), json!(true));
+    }
     if let Some(source) = attention_source {
         params.insert("attentionSource".to_string(), json!(source));
     }

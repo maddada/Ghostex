@@ -650,9 +650,7 @@ impl GhostexGpuiApp {
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
                 let settings = settings_id(app);
-                if app.native_app_modal.is_none()
-                    && app.app_modal_window.is_none()
-                    && (settings.is_none() || settings == settings_before)
+                if !app.has_open_app_modal() && (settings.is_none() || settings == settings_before)
                 {
                     app.session_popup_activate(id, cx);
                 }

@@ -185,7 +185,7 @@ whenever its key was enrolled, because the scope isn't signed (CDXC:Security 202
 `security.json`), lapses after 12 hours (`DOOR_SESSION_TTL_MS`, the app opens another), and is
 known only on `DOOR_SESSION_ENDPOINTS` (pairing codes, approvals, paired devices, the connect-back
 signature, `securityStatus`, and what only the user may click, such as `/api/sharing` for a page's
-copy online and `/api/sendPageToClaude`); every other route, socket and relay answers 401. The "act as you"
+link on GitHub or claude.ai and `/api/sendPageToClaude`); every other route, socket and relay answers 401. The "act as you"
 card ends with a PIN (four words for an app older than 13.7.0, which has no PIN) from SHA-256 of the request's own nonce (made by gxserver for that
 request) and the key id (`approval::owner_key_words_input`); the asking app gets the request back
 and shows the same one. The card says what the key may do (door only, or everything for an

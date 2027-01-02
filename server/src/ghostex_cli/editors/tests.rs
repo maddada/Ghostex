@@ -460,3 +460,12 @@ fn a_session_with_another_xdg_state_home_finds_gxservers_marker() {
     // The wrapper itself still lands where the shell's own environment puts it.
     assert!(shell_own.join("prompt-editor").is_file());
 }
+
+#[test]
+fn on_windows_the_agent_waits_for_an_editor_with_a_window() {
+    let script = windows_machine_editor_script("code --wait", r"C:\Temp\it's.md");
+    let lines: Vec<&str> = script.lines().collect();
+    assert_eq!(lines[1], r"& code --wait 'C:\Temp\it''s.md'");
+    assert!(lines[3].contains("ParentProcessId=$PID") && lines[3].contains("Wait-Process"));
+    assert_eq!(lines[4], "exit $gxCode");
+}
