@@ -284,15 +284,16 @@ pub(super) fn look(
         }
     }
     let watched = waited_for?;
-    Some(why(
+    let (reason, last) = why(
         &format!(
-            "You said {} ago to look again now, and nothing changed since. You noted: \"{}\"",
-            minutes(now - watched.at_ms),
-            watched.note
+            "You said {} ago to look again now, and nothing changed since.",
+            minutes(now - watched.at_ms)
         ),
         look.gate,
         look.session,
-    ))
+    );
+    let noted = super::autopilot_judge::quoted("You noted then", &watched.note);
+    Some((reason, format!("{noted}\n\n{last}")))
 }
 
 /// The reason with the session's last words as the detail.

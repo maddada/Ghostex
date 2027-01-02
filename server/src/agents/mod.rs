@@ -92,7 +92,10 @@ pub(crate) use home_secret_folders::*;
 pub(crate) use identity::*;
 pub(crate) use kept_out_files::KeptOut;
 pub(crate) use launch_plan::*;
-pub(crate) use lean_text_job::{lean_claude_text_job_flags, lean_codex_text_job_flags};
+pub(crate) use lean_text_job::{
+    by_its_path, codex_ran_read_only, lean_claude_text_job_flags, lean_codex_text_job_flags,
+    no_server_is_on, wait_for_text_job_flags, without_tools, WithoutTools,
+};
 pub(crate) use marked_handovers::*;
 pub(crate) use no_conversation::*;
 pub(crate) use provisional_title::*;
