@@ -9,7 +9,9 @@
 //! icons with their counts (pills_strip.rs, 2026-12-26); when the row does not fit, the last ones go
 //! into one "+N" pill that opens a list of them, with their names.
 
-use super::chat_pills::{inline_dots, pill_dot_color, pill_menu_column, pill_menu_header};
+use super::chat_pills::{
+    autopilot_dot, inline_dots, pill_dot_color, pill_menu_column, pill_menu_header,
+};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -183,15 +185,7 @@ impl NativeChatView {
                             .text_color(p.foreground)
                             .child(name),
                     )
-                    .when(pill["switch"] == true, |row| {
-                        row.child(
-                            div()
-                                .size(px(7.0 * s))
-                                .rounded_full()
-                                .flex_shrink_0()
-                                .bg(gpui::rgb(super::chat_pills::AUTOPILOT_ON_COLOR)),
-                        )
-                    })
+                    .when(pill["switch"] == true, |row| row.child(autopilot_dot(p)))
                     .children((!dots.is_empty()).then(|| inline_dots(&dots, p)))
                     .when(!count.is_empty(), |row| {
                         row.child(

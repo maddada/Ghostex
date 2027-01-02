@@ -2,9 +2,7 @@
 //! on every chat frame (server/src/autopilot/mod.rs). A coordinator's chat always has the pill, as
 //! Autopilot's own switch (on or off for everything it covers); every other chat has it only while
 //! Autopilot is on, as that session's switch, so a session can be taken out of it (or put back).
-//! The desktop and the web build draw it as "Autopilot" with a green dot while on and as
-//! "Autopilot off" while off; a click opens its small menu (native_chat/chat_pills.rs), whose rows
-//! are the pill's `menu`.
+//! The airplane has a foreground dot while on. Its menu opens on click or tap.
 //!
 //! CDXC:Autopilot 2026-11-10 DECISION:
 //! User: "just say 'Autopilot is on/off' for this tooltip for the pill above the composer". The pill's tooltip (its `ariaLabel`) is just "Autopilot is on" or "Autopilot is off"; a session's own switch says "Autopilot is on for this session" or "... off for this session", and the offline one "Autopilot is waiting for the network". No summary sentence, no "Opens its menu".

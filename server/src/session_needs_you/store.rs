@@ -953,8 +953,13 @@ impl NewItem {
         // Never allow `needs-you add` (including worker threads) to create a separate Inbox ping
         // pointing at a Live page or linking `/visual/<id>`: put the question inside the Live page
         // itself (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609 in ask_guard.rs).
-        if let Some(refusal) = crate::coordinators::live_page_pointer_refusal(&title, &self.detail)
-        {
+        if let Some(refusal) = crate::coordinators::live_page_pointer_refusal(
+            [&title, &self.detail, &self.command]
+                .into_iter()
+                .chain(&answers)
+                .chain(&self.answer_details)
+                .map(String::as_str),
+        ) {
             return Err(DomainStateError::bad_request(refusal));
         }
         // A decision gets its choices as answer buttons, never typed into --detail (the why is at

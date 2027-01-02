@@ -499,7 +499,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "unifiedSessionOrder",
             "unifiedOneLineCards",
             "sidebarWhenClosed",
-            "sidebarSeparateByMachine",
             "sidebarMergeRepositoryCopies",
             "groupWorkingSessions",
             "sidebarHideProjectsWithoutSessions",
@@ -528,6 +527,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "sidebarTooltipDelayMs",
             "dimSleepingSessions",
             "dimInactiveProjects",
+            "showShortSessionIds",
         ],
     ),
     (
@@ -1126,7 +1126,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "unifiedSessionOrder",
             "unifiedOneLineCards",
             "sidebarWhenClosed",
-            "sidebarSeparateByMachine",
             "sidebarMergeRepositoryCopies",
             "groupWorkingSessions",
             "sidebarHideProjectsWithoutSessions",
@@ -1155,6 +1154,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "sidebarTooltipDelayMs",
             "dimSleepingSessions",
             "dimInactiveProjects",
+            "showShortSessionIds",
         ],
     ),
     (

@@ -235,6 +235,21 @@ impl HeldSender {
         }
     }
 
+    /// The sending session as a message's `Reply to` names it.
+    fn global_ref(&self, server_id: &str) -> Option<String> {
+        let (server, (project, session)) = match self {
+            Self::User => return None,
+            Self::Session(project, session) => (server_id, (project, session)),
+            Self::Peer {
+                server_id, session, ..
+            } => {
+                let (project, session) = session.as_ref()?;
+                (server_id.as_str(), (project, session))
+            }
+        };
+        Some(format!("{server}:{project}:{session}"))
+    }
+
     /// Whether `note` is this sender's to withdraw (the user's: every one) or list as its own.
     fn owns(&self, note: &Value) -> bool {
         let field = |key: &str| from_field(note, key);
@@ -602,6 +617,16 @@ pub(crate) struct RemoteNotice {
     pub notice: String,
 }
 
+fn remote_sender(note: &Value) -> Option<(String, (String, String))> {
+    Some((
+        from_field(note, "serverId")?,
+        (
+            from_field(note, "projectId")?,
+            from_field(note, "sessionId")?,
+        ),
+    ))
+}
+
 /// Drops what is held for `project_id:session_id` when it is closed, suppressing notices when
 /// `close_actor` says the sender or its coordinator closed/resolved it (or when the target thread
 /// is already resolved), and coalescing multiple held notes per sender into ONE compact notice.
@@ -612,6 +637,7 @@ fn drop_held_for_closed_target(
     session_id: &str,
     session: Option<&Value>,
     close_actor: Option<&crate::session_chat_queue_undelivered::CloseActor>,
+    remote_slots: usize,
 ) -> (Vec<DroppedHeldNote>, Vec<RemoteNotice>) {
     use ghostex_gx_chat_core::transcript::delivery_notice::{
         format_delivery_notice, short_first_line, DELIVERY_NOTICE_PREVIEW_MAX_CHARS,
@@ -619,11 +645,26 @@ fn drop_held_for_closed_target(
 
     let held = {
         let _lock = lock();
-        let row = read_row(db, project_id, session_id);
-        if row.waiting.is_empty() || write_held(db, project_id, session_id, &row, &[]).is_err() {
+        let mut row = read_row(db, project_id, session_id);
+        // One notice per remote sender, even for nonadjacent notes. Leave
+        // overflow in this row while still settling every local sender.
+        let mut selected = std::collections::HashSet::new();
+        let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut row.waiting)
+            .into_iter()
+            .partition(|note| {
+                let Some(sender) = remote_sender(note) else {
+                    return true;
+                };
+                if selected.len() == remote_slots {
+                    return selected.contains(&sender);
+                }
+                selected.insert(sender);
+                true
+            });
+        if ready.is_empty() || write_held(db, project_id, session_id, &row, &later).is_err() {
             return (Vec::new(), Vec::new());
         }
-        row.waiting
+        ready
     };
 
     let mut dropped = Vec::new();
@@ -651,10 +692,7 @@ fn drop_held_for_closed_target(
         std::collections::BTreeMap::new();
 
     for note in held {
-        let remote_sender = from_field(&note, "serverId")
-            .zip(from_field(&note, "projectId"))
-            .zip(from_field(&note, "sessionId"))
-            .map(|((server, project), session)| (server, (project, session)));
+        let remote_sender = remote_sender(&note);
         let local_sender = note_sender(&note);
         if local_sender.is_none() && remote_sender.is_none() {
             continue;
@@ -785,6 +823,7 @@ fn drop_held_for_closed_target(
 pub(crate) fn drop_held_for_closed_sessions(
     db: &rusqlite::Connection,
     server_id: &str,
+    remote_slots: usize,
 ) -> (Vec<DroppedHeldNote>, Vec<RemoteNotice>) {
     let mut dropped = Vec::new();
     let mut remote = Vec::new();
@@ -813,6 +852,7 @@ pub(crate) fn drop_held_for_closed_sessions(
             &session_id,
             session.as_ref(),
             None,
+            remote_slots.saturating_sub(remote.len()),
         );
         dropped.extend(target_dropped);
         remote.extend(target_remote);
@@ -939,6 +979,7 @@ pub(crate) fn settle_held_for_closed_session_with_actor(
         session_id,
         session.as_ref(),
         Some(close_actor),
+        usize::MAX,
     );
     (settle_dropped_cards(db, dropped), remote)
 }
@@ -949,8 +990,9 @@ pub(crate) fn settle_held_for_closed_session_with_actor(
 pub(crate) fn settle_held_for_closed_sessions(
     db: &rusqlite::Connection,
     server_id: &str,
+    remote_slots: usize,
 ) -> (Vec<(String, String)>, Vec<RemoteNotice>) {
-    let (dropped, remote) = drop_held_for_closed_sessions(db, server_id);
+    let (dropped, remote) = drop_held_for_closed_sessions(db, server_id, remote_slots);
     (settle_dropped_cards(db, dropped), remote)
 }
 
@@ -1115,6 +1157,7 @@ fn held_with_next(
     db: &rusqlite::Connection,
     body: &Value,
     caller: &HeldSender,
+    server_id: &str,
 ) -> Result<Value, DomainStateError> {
     let recipient = param(body, "projectId")
         .zip(param(body, "sessionId"))
@@ -1143,7 +1186,20 @@ fn held_with_next(
                         .collect(),
                 }
             };
-            Ok(json!({ "held": held }))
+            use crate::session_chat_queue_agents as queued;
+            let queued = match &recipient {
+                Some(recipient) => {
+                    queued::waiting_agent_messages(db, &recipient.0, &recipient.1, None)
+                }
+                None => match caller.global_ref(server_id) {
+                    Some(sender) => queued::waiting_agent_messages_anywhere(db, Some(&sender)),
+                    None if *caller == HeldSender::User => {
+                        queued::waiting_agent_messages_anywhere(db, None)
+                    }
+                    None => Vec::new(),
+                },
+            };
+            Ok(json!({ "held": held, "queued": queued }))
         }
         "withdraw" => {
             let Some(recipient) = recipient else {
@@ -1208,7 +1264,8 @@ fn held_with_next(
 
 /// `/api/heldWithNext`: `{action: "list", projectId?, sessionId?, senderProjectId?,
 /// senderSessionId?}` lists what is held for a session (or, with no session, what the sending
-/// session holds anywhere); `{action: "withdraw", projectId, sessionId, sendRequestIds | all}`
+/// session holds anywhere), and in `queued` what agents sent that waits in its queue
+/// (session_chat_queue_agents.rs); `{action: "withdraw", projectId, sessionId, sendRequestIds | all}`
 /// withdraws the sender's own (the user's: any).
 pub(crate) fn handle_held_with_next_http(
     state: &AppState,
@@ -1220,7 +1277,7 @@ pub(crate) fn handle_held_with_next_http(
     let result = HeldSender::of(caller, body).and_then(|sender| {
         open_gxserver_database(&state.paths)
             .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
-            .and_then(|db| held_with_next(&db, body, &sender))
+            .and_then(|db| held_with_next(&db, body, &sender, state.metadata.server_id.as_str()))
     });
     match result {
         Ok(answer) => routed_json(
@@ -1423,6 +1480,33 @@ mod tests {
         rig.other.execute_batch("COMMIT").expect("commit");
         deletion.join().expect("delete");
         assert_eq!(rig.stored(), ["moved here"]);
+    }
+
+    #[test]
+    fn closed_session_keeps_remote_notices_until_dispatch_has_room() {
+        let rig = Rig::holding(&[]);
+        let note = |session: &str, text: &str| {
+            json!({
+                "text":text, "from":{"serverId":"S2","projectId":"P2","sessionId":session}
+            })
+        };
+        let notes = [
+            note("G2", "first"),
+            note("G3", "second"),
+            note("G2", "third"),
+        ];
+        write_stored(&rig.db, CHAT.0, CHAT.1, &notes).unwrap();
+        assert!(drop_held_for_closed_sessions(&rig.db, "S1", 0).1.is_empty());
+        assert_eq!(rig.held(), ["first", "second", "third"]);
+        let (_, sent) = drop_held_for_closed_sessions(&rig.db, "S1", 1);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].sender.1, "G2");
+        assert_eq!(rig.held(), ["second"]);
+        let reopened = open_gxserver_database(&rig.paths).unwrap();
+        let (_, sent) = drop_held_for_closed_sessions(&reopened, "S1", 1);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].sender.1, "G3");
+        assert!(rig.held().is_empty());
     }
 
     #[test]

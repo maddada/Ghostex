@@ -16,7 +16,11 @@ pub(super) fn recover_running_automation_runs(
     let running = read_running_runs(db)?;
     for run in running {
         // A run its watcher still follows is the watcher's to end (runtime.rs `RunWatch`).
-        if is_run_watched(&run.id) {
+        let Some(watch) = RunWatch::claim(&run.id) else {
+            continue;
+        };
+        // A worker may have finished after read_running_runs took its snapshot.
+        if !is_run_active(db, &run.project_id, &run.id)? {
             continue;
         }
         let Some(session_id) = run.session_id.as_deref() else {
@@ -63,7 +67,7 @@ pub(super) fn recover_running_automation_runs(
             */
             runtime.spawn_run_watcher(
                 run.project_id,
-                run.id,
+                watch,
                 session_project_id,
                 session_id.to_string(),
                 None,

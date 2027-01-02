@@ -17,9 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// `GET /api/session` answers at most 50 per page; 20 pages keep a scan bounded.
+/// `GET /api/session` answers at most 50 per page; 20 pages and a 20 s total budget keep a scan bounded.
 const PAGE_LIMIT: usize = 50;
 const MAX_PAGES: usize = 20;
+const TOTAL_SCAN_BUDGET: Duration = Duration::from_secs(20);
 
 pub(super) fn read_opencode_conversations(home: &Path) -> Vec<Conversation> {
     let service = crate::session_chat_opencode::Client::discover_for_home(home)
@@ -52,7 +53,11 @@ pub(super) fn read_opencode_conversations(home: &Path) -> Vec<Conversation> {
     let mut conversations = Vec::new();
     let mut cursor: Option<String> = None;
     let mut seen = std::collections::HashSet::new();
+    let started = Instant::now();
     for _ in 0..MAX_PAGES {
+        if started.elapsed() >= TOTAL_SCAN_BUDGET {
+            break;
+        }
         let Some(response) = page(cursor.as_deref()) else {
             break;
         };

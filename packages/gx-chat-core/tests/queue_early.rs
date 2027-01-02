@@ -429,6 +429,43 @@ fn stashing_queues_paused_on_first_frame_and_skips_unsend() {
     assert_eq!(call["text"], "check later");
 }
 
+/// The computer refuses the message's first id because an earlier copy was taken back, and the same
+/// words go under another one: what was stashed or paused stays paused there, or the agent gets it.
+#[test]
+fn a_paused_message_stays_paused_when_it_goes_under_another_id() {
+    for stashed in [true, false] {
+        let mut host = Host::new(Vec::new());
+        host.core.state_mut().session.queue_paused = true;
+        host.slow_draft = !stashed;
+        host.act(
+            json!({ "type": "queue", "paused": stashed, "text": "check later",
+            "sendRequestId": "m1", "draftVersion": { "draftId": "d1", "revision": 1 } }),
+        );
+        if !stashed {
+            host.press("pauseQueue", json!({ "paused": true }));
+            host.answer(
+                ChatRpcMethod::SetSessionChatDraft,
+                RpcOutcome::Ok { result: json!({}) },
+            );
+        }
+        assert_eq!(host.call(QUEUE).expect("it leaves")["paused"], true);
+        host.answer(
+            QUEUE,
+            RpcOutcome::Err {
+                code: Some("sendTakenBack".into()),
+                message: "none".into(),
+                endpoint: None,
+            },
+        );
+        let again = host.call(QUEUE).expect("it goes again").clone();
+        assert!(!["", "m1"].contains(&again["sendRequestId"].as_str().unwrap_or("")));
+        assert_eq!(again["paused"], true, "stashed: {stashed}");
+        let shown = host.rows();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].paused.value(), Some(&true));
+    }
+}
+
 /// Side chat messages never reach the main agent, which Resume or Send now on a stashed one would
 /// do: Stash says no, and the words stay in the chat box.
 #[test]

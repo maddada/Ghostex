@@ -389,6 +389,13 @@ pub(crate) fn installed_helper_version(home: &Path, provider: Provider) -> Optio
         .value
 }
 
+/// Only the selected usage reader requires 0.3.10. Older helpers still list and launch accounts.
+pub(super) fn supports_codex_usage_batch(home: &Path) -> bool {
+    const MINIMUM: &str = "0.3.10";
+    installed_helper_version(home, Provider::Codex)
+        .is_some_and(|version| !managed_tools::tools::newer(MINIMUM, &version))
+}
+
 /// Codex Swap is installed but too old to add an account without asking for its email.
 pub(crate) fn codex_swap_needs_update_to_add(home: &Path) -> bool {
     installed_helper_version(home, Provider::Codex).is_some_and(|version| {
@@ -706,14 +713,234 @@ pub(super) fn update_outdated(home: &Path) {
     let Some(executable) = helpers::executable(home, Provider::Claude.helper()) else {
         return;
     };
-    let replace = match installed_version(&executable) {
-        Some(version) => claude_swap_build::must_replace(&version),
-        None => cfg!(windows) && claude_swap_build::pinned().is_some(),
-    };
-    if replace {
+    let version = installed_version(&executable);
+    if should_auto_replace_claude_swap(
+        home,
+        &executable,
+        version.as_deref(),
+        &PinProbeEnv::from_os(),
+    ) {
         // An install Ghostex cannot place stays as it is; Settings > Accounts says so.
         let _ = install_wanted_in_background(home);
     }
+}
+
+/// Environment roots consulted without spawning any subprocess when locating a copied Windows
+/// `uv`/`pipx` launcher's virtual environment.
+#[derive(Default)]
+struct PinProbeEnv {
+    uv_tool_dir: Option<PathBuf>,
+    xdg_data_home: Option<PathBuf>,
+    appdata: Option<PathBuf>,
+    local_appdata: Option<PathBuf>,
+    pipx_local_venvs: Option<PathBuf>,
+    pipx_home: Option<PathBuf>,
+    pipx_bin_dir: Option<PathBuf>,
+}
+
+impl PinProbeEnv {
+    fn from_os() -> Self {
+        let env = |name: &str| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+        };
+        Self {
+            uv_tool_dir: env("UV_TOOL_DIR"),
+            xdg_data_home: env("XDG_DATA_HOME"),
+            appdata: env("APPDATA"),
+            local_appdata: env("LOCALAPPDATA"),
+            pipx_local_venvs: env("PIPX_LOCAL_VENVS"),
+            pipx_home: env("PIPX_HOME"),
+            pipx_bin_dir: env("PIPX_BIN_DIR"),
+        }
+    }
+}
+
+/// Whether the hourly background check should replace the installed `cswap` at `executable`.
+///
+/// Leaves an install carrying `cswap-pin` alone only when its version is known and at least
+/// `claude_swap_build::MIN_PIN_KEEP_VERSION` (1.9.0), so the hourly check does not swap a current
+/// pinned install for our bare wheel and break the user's pin. Older installs (where `cswap-pin`
+/// was injected manually) and broken installs (`version == None`, e.g. on Windows) are still
+/// replaced as before. Settings > Accounts keeps its manual Update button; note that an upstream
+/// pinned install left alone here runs without #448 and #711.
+fn should_auto_replace_claude_swap(
+    home: &Path,
+    executable: &Path,
+    version: Option<&str>,
+    env: &PinProbeEnv,
+) -> bool {
+    let replace = match version {
+        Some(version) => claude_swap_build::must_replace(version),
+        None => cfg!(windows) && claude_swap_build::pinned().is_some(),
+    };
+    if !replace {
+        return false;
+    }
+    let keep_pinned = version.is_some_and(claude_swap_build::meets_pin_keep_floor)
+        && claude_swap_has_pin(home, executable, env);
+    !keep_pinned
+}
+
+/// Pure-filesystem check (never starts `cswap`, `uv`, `pipx`, or `python`) for whether the tool
+/// virtual environment backing `executable` has `cswap-pin` installed. Any unreadable folder
+/// returns `false`, so the hourly check behaves as before.
+fn claude_swap_has_pin(home: &Path, executable: &Path, env: &PinProbeEnv) -> bool {
+    let resolved = executable
+        .canonicalize()
+        .unwrap_or_else(|_| executable.to_path_buf());
+    if let Some(venv) = direct_venv_root(&resolved) {
+        return venv_has_cswap_pin(&venv);
+    }
+
+    let exec_keys = [
+        raw_path_key(executable),
+        normalized_path_key(executable),
+        normalized_path_key(&resolved),
+    ];
+    let uv_venvs = [
+        env.uv_tool_dir.clone(),
+        env.xdg_data_home
+            .as_ref()
+            .map(|data| data.join("uv").join("tools")),
+        env.appdata
+            .as_ref()
+            .map(|data| data.join("uv").join("data").join("tools")),
+        env.appdata
+            .as_ref()
+            .map(|data| data.join("uv").join("tools")),
+        Some(home.join(".local").join("share").join("uv").join("tools")),
+    ];
+    for tools_dir in uv_venvs.into_iter().flatten() {
+        let venv = tools_dir.join("claude-swap");
+        let launchers = claude_swap_switch::receipt_launchers(&venv);
+        if launchers.iter().any(|launcher| {
+            exec_keys.contains(&raw_path_key(launcher))
+                || exec_keys.contains(&normalized_path_key(launcher))
+        }) {
+            return venv_has_cswap_pin(&venv);
+        }
+    }
+
+    let exec_name = executable
+        .file_name()
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let in_pipx_bin = executable.parent().is_some_and(|parent| {
+        let parent_key = normalized_path_key(parent);
+        [
+            env.pipx_bin_dir.clone(),
+            Some(home.join(".local").join("bin")),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|dir| normalized_path_key(&dir) == parent_key)
+    });
+    if in_pipx_bin && !exec_name.is_empty() {
+        let pipx_venvs = [
+            env.pipx_local_venvs.clone(),
+            env.pipx_home.as_ref().map(|root| root.join("venvs")),
+            env.xdg_data_home
+                .as_ref()
+                .map(|data| data.join("pipx").join("venvs")),
+            env.local_appdata
+                .as_ref()
+                .map(|data| data.join("pipx").join("pipx").join("venvs")),
+            Some(home.join("pipx").join("venvs")),
+            Some(home.join(".local").join("pipx").join("venvs")),
+            Some(home.join(".local").join("share").join("pipx").join("venvs")),
+        ];
+        for venvs_dir in pipx_venvs.into_iter().flatten() {
+            let venv = venvs_dir.join("claude-swap");
+            if pipx_metadata_owns_app(&venv, &exec_name) {
+                return venv_has_cswap_pin(&venv);
+            }
+        }
+    }
+    false
+}
+
+/// Path key without `canonicalize`, so a receipt containing backslashes or an uncanonicalized
+/// symlink prefix (such as `/var` vs `/private/var` on macOS) still matches cleanly.
+fn raw_path_key(path: &Path) -> String {
+    let mut text = path.to_string_lossy().replace('\\', "/");
+    if let Some(stripped) = text.strip_prefix("//?/") {
+        text = stripped.to_string();
+    }
+    text.to_lowercase()
+}
+
+/// Normalized path key matching `claude_swap_switch::uv_wrote_launcher` across POSIX and Windows
+/// separators and optional Windows verbatim prefixes (`\\?\`).
+fn normalized_path_key(path: &Path) -> String {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    raw_path_key(&resolved)
+}
+
+/// If `resolved` lives inside a Python tool venv (`<venv>/bin/cswap` or `<venv>/Scripts/cswap.exe`),
+/// returns `<venv>`. Checks for a venv marker (`pyvenv.cfg`, `uv-receipt.toml`, or
+/// `pipx_metadata.json`) so system directories such as `/usr/local` are never treated as a venv.
+fn direct_venv_root(resolved: &Path) -> Option<PathBuf> {
+    let parent = resolved.parent()?;
+    let parent_name = parent.file_name()?.to_str()?;
+    if !parent_name.eq_ignore_ascii_case("bin") && !parent_name.eq_ignore_ascii_case("scripts") {
+        return None;
+    }
+    let venv = parent.parent()?;
+    let is_venv = venv.join("pyvenv.cfg").is_file()
+        || venv.join("uv-receipt.toml").is_file()
+        || venv.join("pipx_metadata.json").is_file();
+    is_venv.then(|| venv.to_path_buf())
+}
+
+/// Whether a `pipx` venv's `pipx_metadata.json` lists `exec_name` (e.g. `cswap` or `cswap.exe`)
+/// among its installed apps. Unreadable or invalid metadata returns `false`.
+fn pipx_metadata_owns_app(venv: &Path, exec_name: &str) -> bool {
+    let Ok(raw) = std::fs::read_to_string(venv.join("pipx_metadata.json")) else {
+        return false;
+    };
+    let Ok(meta) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    meta.pointer("/main_package/apps")
+        .and_then(Value::as_array)
+        .is_some_and(|apps| {
+            apps.iter()
+                .filter_map(Value::as_str)
+                .any(|app| app.eq_ignore_ascii_case(exec_name))
+        })
+}
+
+/// Checks POSIX (`lib/python*/site-packages`, `lib64/python*/site-packages`) and Windows
+/// (`Lib/site-packages`) inside `venv` for `cswap_pin` or `cswap_pin-*.dist-info` / `.egg-info`.
+/// Any unreadable folder returns `false`.
+fn venv_has_cswap_pin(venv: &Path) -> bool {
+    let mut site_dirs = vec![
+        venv.join("Lib").join("site-packages"),
+        venv.join("lib").join("site-packages"),
+    ];
+    for lib_name in ["lib", "lib64"] {
+        if let Ok(entries) = std::fs::read_dir(venv.join(lib_name)) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.starts_with("python") {
+                    site_dirs.push(entry.path().join("site-packages"));
+                }
+            }
+        }
+    }
+    site_dirs.into_iter().any(|dir| {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            name == "cswap_pin"
+                || (name.starts_with("cswap_pin-")
+                    && (name.ends_with(".dist-info") || name.ends_with(".egg-info")))
+        })
+    })
 }
 
 async fn run_work(
@@ -912,5 +1139,294 @@ mod tests {
             );
         }
         assert!(uv.work(Action::Install).is_none());
+    }
+
+    fn write_uv_receipt(venv: &Path, launcher: &str) {
+        let escaped = launcher.replace('\\', "\\\\");
+        std::fs::write(
+            venv.join("uv-receipt.toml"),
+            format!(
+                "[tool]\nentrypoints = [{{ name = \"cswap\", install-path = \"{escaped}\" }}]\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn write_pipx_metadata(venv: &Path, app: &str) {
+        std::fs::write(
+            venv.join("pipx_metadata.json"),
+            serde_json::json!({ "main_package": { "apps": [app] } }).to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn hourly_check_skips_uv_install_with_cswap_pin_and_replaces_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let venv = home.join(".local/share/uv/tools/claude-swap");
+        let bin = venv.join("bin");
+        let site = venv.join("lib/python3.13/site-packages");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(venv.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        let real_bin = bin.join("cswap");
+        std::fs::write(&real_bin, "#!/bin/sh\n").unwrap();
+        let local_bin = home.join(".local/bin");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        let shim = local_bin.join("cswap");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real_bin, &shim).unwrap();
+        #[cfg(not(unix))]
+        let shim = real_bin.clone();
+
+        let env = PinProbeEnv::default();
+        // Without cswap-pin: hourly check replaces upstream 1.9.0 with Ghostex's build.
+        assert!(should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.9.0"),
+            &env
+        ));
+
+        let without_pin_none = should_auto_replace_claude_swap(home, &shim, None, &env);
+
+        // With cswap-pin installed in site-packages: hourly check leaves known >= 1.9.0 alone,
+        // still replaces older versions (1.0.0.post2+ghostex, 1.8.0), and treats version == None
+        // the same as without the pin (repairs broken Windows installs).
+        std::fs::create_dir_all(site.join("cswap_pin")).unwrap();
+        assert!(!should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.9.0"),
+            &env
+        ));
+        assert!(!should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.10.0"),
+            &env
+        ));
+        assert!(should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.0.0.post2+ghostex"),
+            &env
+        ));
+        assert!(should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.8.0"),
+            &env
+        ));
+        assert_eq!(
+            should_auto_replace_claude_swap(home, &shim, None, &env),
+            without_pin_none
+        );
+    }
+
+    #[test]
+    fn hourly_check_skips_pipx_install_with_cswap_pin_and_replaces_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let venv = home.join(".local/share/pipx/venvs/claude-swap");
+        let bin = venv.join("bin");
+        let site = venv.join("lib/python3.12/site-packages");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&site).unwrap();
+        write_pipx_metadata(&venv, "cswap");
+        let real_bin = bin.join("cswap");
+        std::fs::write(&real_bin, "#!/bin/sh\n").unwrap();
+        let local_bin = home.join(".local/bin");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        let shim = local_bin.join("cswap");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real_bin, &shim).unwrap();
+        #[cfg(not(unix))]
+        let shim = real_bin.clone();
+
+        let env = PinProbeEnv::default();
+        assert!(should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.9.0"),
+            &env
+        ));
+
+        std::fs::create_dir_all(site.join("cswap_pin-0.1.447.dist-info")).unwrap();
+        assert!(!should_auto_replace_claude_swap(
+            home,
+            &shim,
+            Some("1.9.0"),
+            &env
+        ));
+    }
+
+    #[test]
+    fn hourly_check_handles_windows_uv_and_pipx_paths_with_and_without_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("Users/tester");
+        let local_bin = home.join(".local/bin");
+        let appdata = dir.path().join("Users/tester/AppData/Roaming");
+        let local_appdata = dir.path().join("Users/tester/AppData/Local");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        let shim = local_bin.join("cswap.exe");
+        std::fs::write(&shim, b"MZ").unwrap();
+
+        // 1. Windows uv layout: copied cswap.exe shim + AppData\Roaming\uv\tools\claude-swap\Lib\site-packages
+        //    with Windows backslashes in uv-receipt.toml.
+        let uv_venv = appdata.join("uv/tools/claude-swap");
+        let uv_site = uv_venv.join("Lib/site-packages");
+        std::fs::create_dir_all(&uv_site).unwrap();
+        let backslash_shim = shim.to_string_lossy().replace('/', "\\");
+        write_uv_receipt(&uv_venv, &backslash_shim);
+
+        let uv_env = PinProbeEnv {
+            appdata: Some(appdata.clone()),
+            ..PinProbeEnv::default()
+        };
+        assert!(should_auto_replace_claude_swap(
+            &home,
+            &shim,
+            Some("1.9.0"),
+            &uv_env
+        ));
+        std::fs::create_dir_all(uv_site.join("cswap_pin")).unwrap();
+        assert!(!should_auto_replace_claude_swap(
+            &home,
+            &shim,
+            Some("1.9.0"),
+            &uv_env
+        ));
+
+        // 2. Direct Windows Scripts\cswap.exe inside a venv.
+        let scripts_bin = uv_venv.join("Scripts/cswap.exe");
+        std::fs::create_dir_all(scripts_bin.parent().unwrap()).unwrap();
+        std::fs::write(&scripts_bin, b"MZ").unwrap();
+        assert!(!should_auto_replace_claude_swap(
+            &home,
+            &scripts_bin,
+            Some("1.9.0"),
+            &PinProbeEnv::default()
+        ));
+
+        // 3. Windows pipx layout: copied cswap.exe shim + AppData\Local\pipx\pipx\venvs\claude-swap\Lib\site-packages.
+        let pipx_venv = local_appdata.join("pipx/pipx/venvs/claude-swap");
+        let pipx_site = pipx_venv.join("Lib/site-packages");
+        std::fs::create_dir_all(&pipx_site).unwrap();
+        write_pipx_metadata(&pipx_venv, "cswap.exe");
+
+        let pipx_env = PinProbeEnv {
+            local_appdata: Some(local_appdata.clone()),
+            ..PinProbeEnv::default()
+        };
+        assert!(should_auto_replace_claude_swap(
+            &home,
+            &shim,
+            Some("1.9.0"),
+            &pipx_env
+        ));
+        std::fs::create_dir_all(pipx_site.join("cswap_pin-0.1.447.dist-info")).unwrap();
+        assert!(!should_auto_replace_claude_swap(
+            &home,
+            &shim,
+            Some("1.9.0"),
+            &pipx_env
+        ));
+    }
+
+    #[test]
+    fn hourly_check_behaves_as_today_when_install_folder_is_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+
+        // Non-directory site-packages (ENOTDIR on every OS, including root/Windows) and corrupt
+        // receipt/metadata must fall back to replacing as today.
+        let uv_broken = home.join("broken-uv/uv/tools/claude-swap");
+        std::fs::create_dir_all(uv_broken.join("bin")).unwrap();
+        std::fs::create_dir_all(uv_broken.join("lib/python3.13")).unwrap();
+        std::fs::write(uv_broken.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+        std::fs::write(uv_broken.join("lib/python3.13/site-packages"), "not a dir").unwrap();
+        let uv_broken_exec = uv_broken.join("bin/cswap");
+        std::fs::write(&uv_broken_exec, "#!/bin/sh\n").unwrap();
+        assert!(should_auto_replace_claude_swap(
+            home,
+            &uv_broken_exec,
+            Some("1.9.0"),
+            &PinProbeEnv::default()
+        ));
+
+        let pipx_broken = home.join("broken-pipx/pipx/venvs/claude-swap");
+        std::fs::create_dir_all(pipx_broken.join("bin")).unwrap();
+        std::fs::write(pipx_broken.join("pipx_metadata.json"), "{invalid json").unwrap();
+        std::fs::write(pipx_broken.join("Lib"), "not a dir").unwrap();
+        let pipx_broken_exec = pipx_broken.join("bin/cswap");
+        std::fs::write(&pipx_broken_exec, "#!/bin/sh\n").unwrap();
+        assert!(should_auto_replace_claude_swap(
+            home,
+            &pipx_broken_exec,
+            Some("1.9.0"),
+            &PinProbeEnv::default()
+        ));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            // Unreadable uv site-packages: falls back to replacing as today.
+            let uv_venv = home.join(".local/share/uv/tools/claude-swap");
+            let uv_bin = uv_venv.join("bin");
+            let uv_site = uv_venv.join("lib/python3.13/site-packages");
+            std::fs::create_dir_all(&uv_bin).unwrap();
+            std::fs::create_dir_all(uv_site.join("cswap_pin")).unwrap();
+            std::fs::write(uv_venv.join("pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+            let uv_exec = uv_bin.join("cswap");
+            std::fs::write(&uv_exec, "#!/bin/sh\n").unwrap();
+
+            // Unreadable pipx site-packages: falls back to replacing as today.
+            let pipx_venv = home.join(".local/share/pipx/venvs/claude-swap");
+            let pipx_bin = pipx_venv.join("bin");
+            let pipx_site = pipx_venv.join("lib/python3.13/site-packages");
+            std::fs::create_dir_all(&pipx_bin).unwrap();
+            std::fs::create_dir_all(pipx_site.join("cswap_pin")).unwrap();
+            write_pipx_metadata(&pipx_venv, "cswap");
+            let pipx_exec = pipx_bin.join("cswap");
+            std::fs::write(&pipx_exec, "#!/bin/sh\n").unwrap();
+
+            let env = PinProbeEnv::default();
+            assert!(!should_auto_replace_claude_swap(
+                home,
+                &uv_exec,
+                Some("1.9.0"),
+                &env
+            ));
+            assert!(!should_auto_replace_claude_swap(
+                home,
+                &pipx_exec,
+                Some("1.9.0"),
+                &env
+            ));
+
+            std::fs::set_permissions(&uv_site, std::fs::Permissions::from_mode(0o000)).unwrap();
+            std::fs::set_permissions(&pipx_site, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let os_enforced = std::fs::read_dir(&uv_site).is_err();
+            let uv_unreadable =
+                should_auto_replace_claude_swap(home, &uv_exec, Some("1.9.0"), &env);
+            let pipx_unreadable =
+                should_auto_replace_claude_swap(home, &pipx_exec, Some("1.9.0"), &env);
+            std::fs::set_permissions(&uv_site, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&pipx_site, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            if os_enforced {
+                assert!(
+                    uv_unreadable,
+                    "unreadable uv site-packages must fall back to replacing"
+                );
+                assert!(
+                    pipx_unreadable,
+                    "unreadable pipx site-packages must fall back to replacing"
+                );
+            }
+        }
     }
 }

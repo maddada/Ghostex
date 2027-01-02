@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
+use crate::server::{reading, ReadingLane};
 use crate::session_chat::now_epoch_ms;
 
 /// How long a read goes on with nobody waiting. It has to stay longer than the longest pause of an
@@ -180,9 +181,7 @@ pub(crate) async fn read_for_one<R: Send + 'static>(
         }
     }
     let _give_up = GiveUp(Arc::clone(&progress));
-    tokio::task::spawn_blocking(move || within(&progress, work))
-        .await
-        .ok()
+    reading(ReadingLane::Transcripts, move || within(&progress, work)).await
 }
 
 /// One running read.
@@ -247,7 +246,7 @@ where
             progress: Arc::clone(&progress),
             answer,
         };
-        tokio::task::spawn_blocking(move || {
+        let read = reading(ReadingLane::Transcripts, move || {
             // Also after a panic: the next one to ask starts a new read.
             let finished = Finished {
                 reads: self,
@@ -264,6 +263,8 @@ where
             drop(finished);
             let _ = answered.send(Some(Arc::new(value)));
         });
+        // On its own: the read goes on when the one who asked for it is gone (`NOBODY_WAITS_FOR`).
+        tokio::spawn(read);
         reader
     }
 }

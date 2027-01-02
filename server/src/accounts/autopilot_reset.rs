@@ -126,20 +126,24 @@ pub(super) fn frees(credit: &ResetCredit, limited: &[&UsageWindow]) -> bool {
     })
 }
 
-/// The reset Autopilot would use from the account's last reading: the soonest-expiring one that
-/// clears every used-up limit. Refused while the reading is older than 10 minutes, while no limit
-/// is used up, when a used-up limit has no reset time, and when the limit lifts on its own within
-/// 30 minutes.
-fn pick(account: &DiscoveredAccount, now: DateTime<Utc>) -> Result<ResetCredit, &'static str> {
-    let fresh = account.status == "ready"
+/// The same reading must be current for an automatic reset and a warning's reset offer.
+pub(super) fn current_reading(account: &DiscoveredAccount, now: DateTime<Utc>) -> bool {
+    account.status == "ready"
         && account.usage_error.is_none()
         && !account.usage_stale
         && account
             .usage_updated_at
             .as_deref()
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            .is_some_and(|t| now - t.with_timezone(&Utc) < Span::minutes(10));
-    if !fresh {
+            .is_some_and(|t| now - t.with_timezone(&Utc) < Span::minutes(10))
+}
+
+/// The reset Autopilot would use from the account's last reading: the soonest-expiring one that
+/// clears every used-up limit. Refused while the reading is older than 10 minutes, while no limit
+/// is used up, when a used-up limit has no reset time, and when the limit lifts on its own within
+/// 30 minutes.
+fn pick(account: &DiscoveredAccount, now: DateTime<Utc>) -> Result<ResetCredit, &'static str> {
+    if !current_reading(account, now) {
         return Err("Its usage reading is not current.");
     }
     let limited: Vec<&UsageWindow> = account

@@ -193,7 +193,7 @@ pub(super) enum Login {
 
 fn unread() -> DomainStateError {
     DomainStateError::bad_request(
-        "The account's saved login couldn't be read. Unlock the computer, then try again.",
+        "The account's saved login couldn't be read. Check that the computer is unlocked and the saved login is accessible and intact.",
     )
 }
 
@@ -841,4 +841,73 @@ pub(super) fn run_swap(home: &Path, swap: &Path, arguments: &[&str], input: &[u8
         ok: status.success(),
         output,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row() -> SwapRow {
+        SwapRow {
+            slot: "1".to_string(),
+            email: "a@example.com".to_string(),
+            organization: "org-1".to_string(),
+            organization_name: "Org".to_string(),
+            account_uuid: "uuid-1".to_string(),
+        }
+    }
+
+    #[test]
+    fn login_never_reports_nothing_for_unreadable_empty_or_corrupt_enc() {
+        use base64::Engine;
+        let tmp = tempfile::tempdir().unwrap();
+        let swap_root = claude_resets::swap_root(tmp.path());
+        let creds_dir = swap_root.join("credentials");
+        std::fs::create_dir_all(&creds_dir).unwrap();
+        let enc = creds_dir.join(".creds-1-a@example.com.enc");
+        let r = row();
+
+        // Missing .enc -> Login::Nothing.
+        assert_eq!(login(tmp.path(), &r).unwrap(), Login::Nothing);
+
+        // Empty .enc -> error (must NOT lead to `cswap import --force`).
+        std::fs::write(&enc, "  \n").unwrap();
+        assert!(login(tmp.path(), &r).is_err());
+
+        // Corrupt base64 .enc -> error (must NOT lead to `--force`).
+        std::fs::write(&enc, "!!!not-base64!!!").unwrap();
+        assert!(login(tmp.path(), &r).is_err());
+
+        // Valid setup token -> Login::Token(_).
+        let token_json =
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat-12345","scopes":["user:inference"]}}"#;
+        std::fs::write(
+            &enc,
+            base64::engine::general_purpose::STANDARD.encode(token_json),
+        )
+        .unwrap();
+        assert_eq!(
+            login(tmp.path(), &r).unwrap(),
+            Login::Token(held::fingerprint("sk-ant-oat-12345"))
+        );
+
+        // Unreadable .enc (directory at path, plus chmod 000 on Unix) -> Err (must NOT lead to `--force`).
+        std::fs::remove_file(&enc).unwrap();
+        std::fs::create_dir(&enc).unwrap();
+        assert!(login(tmp.path(), &r).is_err());
+        std::fs::remove_dir(&enc).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&enc, "e30=").unwrap();
+            std::fs::set_permissions(&enc, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let result = login(tmp.path(), &r);
+            std::fs::set_permissions(&enc, std::fs::Permissions::from_mode(0o600)).unwrap();
+            // Skip assertion only if running as root where mode 000 stays readable.
+            if unsafe { libc::geteuid() } != 0 {
+                assert!(result.is_err());
+            }
+        }
+    }
 }

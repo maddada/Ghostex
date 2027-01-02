@@ -311,7 +311,7 @@ fn rows(
         s,
         "markComputerYouAreOn",
         "Mark the computer you're on",
-        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
+        "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
         false,
         cx,
     ) {
@@ -355,6 +355,19 @@ fn rows(
         cx,
     ) {
         rows.push(("dimInactiveProjects", row));
+    }
+    // CDXC:Settings 2027-01-02 DECISION: User: "Pls put this on phone and on pc to be last setting
+    // under power user flags on both". So a new row of this page goes above it.
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "showShortSessionIds",
+        "Show short session IDs",
+        "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
+        false,
+        cx,
+    ) {
+        rows.push(("showShortSessionIds", row));
     }
     rows.into_iter()
         .map(|(key, row)| lit_row(key, row, cx))
@@ -472,7 +485,7 @@ fn layout_rows(
     // The Project / Unified switch (CDXC:Sidebar 2026-10-30 on SIDEBAR_VIEW_OPTIONS).
     if g.visible(s, "sidebarView") {
         let spec = RowSpec::new("Sidebar")
-            .description("Project sidebar lists each project with its sessions under it. Unified sidebar shows every session in one list, with the ones that need you on top. Both show every connected computer together unless Computers is set to A tab each.")
+            .description("Project sidebar lists each project with its sessions under it. Unified sidebar shows every session in one list, with the ones that need you on top. Both show every connected computer together.")
             .modified(g.values.is_modified("sidebarView"));
         if let Some(row) = page.segmented(
             g,
@@ -640,51 +653,32 @@ fn layout_rows(
             ),
         ));
     }
-    // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it. One list for every
-    // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
-    // sidebar_view/merged.rs).
-    if let Some(row) = page.bool_choice(
+    // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs (on by default).
+    // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it.
+    if let Some(row) = page.toggle(
         g,
         s,
-        "sidebarSeparateByMachine",
-        "Computers",
-        "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
-        [("One list", false), ("A tab each", true)],
-        false,
+        "sidebarMergeRepositoryCopies",
+        "Merge copies of the same repository",
+        "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
+        true,
         cx,
     ) {
-        rows.push(("sidebarSeparateByMachine", row));
-    }
-    // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs (on by default);
-    // A tab each already keeps every copy apart.
-    if !g.values.bool("sidebarSeparateByMachine") {
-        if let Some(row) = page.toggle(
-            g,
-            s,
-            "sidebarMergeRepositoryCopies",
-            "Merge copies of the same repository",
-            "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
-            true,
-            cx,
-        ) {
-            rows.push(("sidebarMergeRepositoryCopies", row));
-        }
+        rows.push(("sidebarMergeRepositoryCopies", row));
     }
     if !unified {
         // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs (an advanced
-        // row, off by default); Separate by machine gives each computer its own tab instead.
-        if !g.values.bool("sidebarSeparateByMachine") {
-            if let Some(row) = page.toggle(
-                g,
-                s,
-                "sidebarHideDisconnectedMachines",
-                "Hide sessions and projects from computers that aren't connected",
-                "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
-                true,
-                cx,
-            ) {
-                rows.push(("sidebarHideDisconnectedMachines", row));
-            }
+        // row, off by default).
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "sidebarHideDisconnectedMachines",
+            "Hide sessions and projects from computers that aren't connected",
+            "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
+            true,
+            cx,
+        ) {
+            rows.push(("sidebarHideDisconnectedMachines", row));
         }
     }
     // The sidebar's Sort & Filter menu writes the same setting (CDXC:Sidebar 2026-10-05 in gx-core

@@ -1697,6 +1697,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::connected_computers::mesh::ENDPOINT
         | crate::connected_computers::mesh::REQUESTS_ENDPOINT
         | crate::connected_computers::mesh::PHONES_ENDPOINT
+        | crate::phone_net_log::ENDPOINT
         | "/api/registerConnectedComputer"
         | "/api/unregisterConnectedComputer"
         | "/api/listConnectedComputers"
@@ -1704,6 +1705,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::connected_computers::agent_trial::ENDPOINT
         | "/api/issueComputerGrant"
         | "/api/revokeComputerGrant" => full_local(path),
+        // The finished list the CLI prints for a phone (sessions_list_stream.rs), whole, so only this computer's own clients ask for it.
+        crate::server::sessions_list_stream::READ_MOBILE_SUMMARY_ENDPOINT => full_local(path),
         // CDXC:RemoteMachines 2026-11-08 WHY: a message held for a computer that is offline (connected_computers/held_sends.rs) is sent later with that computer's token, so only this computer's own clients (and a phone through its tunnel) may hold, list or cancel one.
         "/api/holdSessionChatSend"
         | "/api/listHeldSessionChatSends"

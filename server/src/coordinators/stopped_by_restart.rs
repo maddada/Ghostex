@@ -40,6 +40,7 @@ use std::sync::{Mutex, OnceLock};
 use serde_json::{json, Map, Value};
 
 use super::records::{list_open_threads, now_iso, SessionKey};
+use crate::carry_on_compaction::Sizes;
 use crate::domain::DomainRepository;
 use crate::session_chat_notice::{
     SessionChatTerminalNotice, SessionChatTerminalNoticeAction,
@@ -105,6 +106,8 @@ pub struct StoppedThread {
     pub at: String,
     /// Its agent has a compact command.
     pub compactable: bool,
+    /// Its size is the one of Claude coordinators and their threads (`Sizes::of`).
+    pub follows_coordinator_size: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -117,31 +120,35 @@ struct HeldThreads {
 
 impl HeldThreads {
     /// Whether a thread is at or above the size, so the checkbox covers only those.
-    fn any_above(&self, threshold: u64) -> bool {
+    fn any_above(&self, sizes: Sizes) -> bool {
         self.threads
             .iter()
-            .any(|thread| thread.compactable && is_above(thread, threshold))
+            .any(|thread| thread.compactable && is_above(thread, sizes))
     }
 
     /// Whether the older clients' single checkbox, when ticked, covers this thread: with a thread
     /// above the size only those, otherwise every one that can be.
-    fn covered_by_single(&self, thread: &StoppedThread, threshold: u64) -> bool {
-        thread.compactable && (!self.any_above(threshold) || is_above(thread, threshold))
+    fn covered_by_single(&self, thread: &StoppedThread, sizes: Sizes) -> bool {
+        thread.compactable && (!self.any_above(sizes) || is_above(thread, sizes))
     }
 
     /// Whether Carry on compacts this thread first: its tick.
-    fn ticked(&self, thread: &StoppedThread, threshold: u64) -> bool {
+    fn ticked(&self, thread: &StoppedThread, sizes: Sizes) -> bool {
         thread.compactable
             && self
                 .ticks
                 .get(&thread.key)
                 .copied()
-                .unwrap_or_else(|| is_above(thread, threshold))
+                .unwrap_or_else(|| is_above(thread, sizes))
     }
 }
 
-fn is_above(thread: &StoppedThread, threshold: u64) -> bool {
-    thread.tokens.is_some_and(|tokens| tokens >= threshold)
+fn is_above(thread: &StoppedThread, sizes: Sizes) -> bool {
+    thread.tokens.is_some_and(|tokens| {
+        sizes
+            .of(thread.follows_coordinator_size)
+            .is_some_and(|size| tokens >= size)
+    })
 }
 
 /// The threads each coordinator's card lists, by coordinator.
@@ -311,6 +318,11 @@ pub fn note_restart(repository: &DomainRepository<'_>, cut_off: &[SessionKey], h
                 tokens: record["tokens"].as_u64(),
                 at: record["at"].as_str().unwrap_or_default().to_string(),
                 compactable: crate::carry_on_compaction::compact_command(&session).is_some(),
+                follows_coordinator_size:
+                    crate::agents::claude_idle_compaction::follows_coordinator_size(
+                        repository.db,
+                        &session,
+                    ),
             });
     }
     if let Ok(mut held) = held().lock() {
@@ -365,7 +377,7 @@ pub fn stopped_threads_card(
     } else {
         format!("{count} worker threads stopped when Ghostex closed")
     };
-    let threshold = crate::carry_on_compaction::threshold();
+    let sizes = Sizes::read();
     let names: Vec<String> = card
         .threads
         .iter()
@@ -402,20 +414,14 @@ pub fn stopped_threads_card(
     if any_compactable {
         // Clients older than the per-thread rows draw this one checkbox (Q66): ticked while any
         // thread is, and a click ticks or unticks all it covers.
-        let label = if card.any_above(threshold) {
-            format!(
-                "Compact the ones above {} first",
-                crate::carry_on_compaction::short_tokens(threshold)
-            )
+        let label = if card.any_above(sizes) {
+            "Compact the long ones first".to_string()
         } else if card.threads.len() == 1 {
             "Compact it first".to_string()
         } else {
             "Compact them first".to_string()
         };
-        let any_ticked = card
-            .threads
-            .iter()
-            .any(|thread| card.ticked(thread, threshold));
+        let any_ticked = card.threads.iter().any(|thread| card.ticked(thread, sizes));
         notice.checkbox = Some(json!({
             "id": "compactFirst",
             "label": label,
@@ -431,7 +437,7 @@ pub fn stopped_threads_card(
             .zip(&names)
             .filter(|(thread, _)| thread.compactable)
             .map(|(thread, name)| {
-                let ticked = card.ticked(thread, threshold);
+                let ticked = card.ticked(thread, sizes);
                 json!({
                     "id": format!("compactFirst:{}:{}", thread.key.0, thread.key.1),
                     "label": name,
@@ -483,7 +489,7 @@ pub fn set_stopped_threads_compact(
     let Some(card) = held.get_mut(coordinator) else {
         return false;
     };
-    let threshold = crate::carry_on_compaction::threshold();
+    let sizes = Sizes::read();
     let ticks: Vec<(SessionKey, bool)> = card
         .threads
         .iter()
@@ -491,7 +497,7 @@ pub fn set_stopped_threads_compact(
             Some(key) => (&listed.key == key).then(|| (listed.key.clone(), checked)),
             None => Some((
                 listed.key.clone(),
-                checked && card.covered_by_single(listed, threshold),
+                checked && card.covered_by_single(listed, sizes),
             )),
         })
         .collect();
@@ -508,11 +514,11 @@ pub fn take_stopped_threads(coordinator: &SessionKey) -> Vec<(StoppedThread, boo
     else {
         return Vec::new();
     };
-    let threshold = crate::carry_on_compaction::threshold();
+    let sizes = Sizes::read();
     card.threads
         .iter()
         .map(|thread| {
-            let compact = card.ticked(thread, threshold);
+            let compact = card.ticked(thread, sizes);
             (thread.clone(), compact)
         })
         .collect()

@@ -194,16 +194,15 @@ async fn route_http_unboxed(
 
     // `GET /visual/<id>/export` is the page's exported file, as a download (exported.rs).
     if method == Method::GET && crate::visual_pages::is_export_route(&path) {
-        return crate::visual_pages::download_exported_page(state.paths.root_dir.clone(), path)
-            .await;
+        return crate::visual_pages::download_exported_page(
+            state.paths.root_dir.clone(),
+            path,
+            parts.headers,
+        )
+        .await;
     }
 
     if method == Method::GET && path.starts_with(crate::visual_pages::VISUAL_PAGE_ROUTE_PREFIX) {
-        let host = parts
-            .headers
-            .get(axum::http::header::HOST)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
         let query = parts.uri.query().map(str::to_string);
         crate::visual_pages::number_opened_page(&state, &path).await;
         return crate::visual_pages::serve(
@@ -211,9 +210,8 @@ async fn route_http_unboxed(
             state.metadata.server_id.as_str().to_string(),
             path,
             query,
-            host,
             linked_port,
-            crate::visual_pages::saves::opened_in_app(&parts.headers),
+            parts.headers,
         )
         .await;
     }
@@ -946,6 +944,14 @@ async fn route_http_unboxed(
         return response;
     }
     if endpoint.path == super::super::held_answers::HOLD_ANSWER_ENDPOINT {
+        // This one reads the database, or writes to it.
+        if body_json["params"]["op"] == "check" {
+            let (state, headers) = (Arc::clone(&state), parts.headers.clone());
+            let check = move || {
+                super::super::held_answers::handle(&state, &headers, request_id, &body_json)
+            };
+            return super::super::blocking_section(check).await;
+        }
         return super::super::held_answers::handle(&state, &parts.headers, request_id, &body_json);
     }
     if let Some(response) =
@@ -1105,6 +1111,12 @@ async fn route_http_unboxed(
     .await
     {
         return response;
+    }
+    if endpoint.path == "/api/health/server" {
+        if let Principal::Device { device_id } = &caller {
+            let link = query_value(&parts.uri, "netLink");
+            crate::phone_net_log::endpoint_confirmed(&state.paths, device_id, link);
+        }
     }
     let request = RouteHttpRequest {
         state,

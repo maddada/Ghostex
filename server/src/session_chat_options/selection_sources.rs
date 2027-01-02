@@ -388,7 +388,7 @@ pub(crate) fn read_claude_statusline_reading(
         fast,
         plan: None,
         context_usage: (!context_usage.is_empty()).then_some(context_usage),
-        claude_status: claude_statusline_status_value(payload).map(with_idle_compaction),
+        claude_status: claude_statusline_status_value(payload),
         codex_status: None,
         cursor_status: None,
         hermes_status: None,
@@ -410,22 +410,21 @@ pub(crate) fn read_claude_statusline_reading(
 /// The prompt cache with the smallest context Claude compacts while idle, while Settings > Agents >
 /// Claude Code's Compact idle chats is on, for the context panel's Cache card (`idleCompactAt` in
 /// gx-chat-core menus/context/rows.rs). Unit tests read no settings file.
-fn with_idle_compaction(mut status: Value) -> Value {
+fn with_idle_compaction(db: &rusqlite::Connection, session: &Value, status: &mut Value) {
     if cfg!(test) {
-        return status;
+        return;
     }
-    let compaction = crate::agents::claude_idle_compaction::ClaudeCompaction::read();
-    if let Some(cache) = status
-        .get_mut("promptCache")
-        .and_then(Value::as_object_mut)
-        .filter(|_| compaction.idle_compaction)
-    {
-        cache.insert(
-            "idleCompactMinTokens".to_string(),
-            json!(compaction.idle_min_tokens),
-        );
+    let Some(cache) = status.get_mut("promptCache").and_then(Value::as_object_mut) else {
+        return;
+    };
+    use crate::agents::idle_compaction::{IdleCompactAgent, IdleCompactionSettings};
+    let settings = IdleCompactionSettings::read(&crate::paths::get_gxserver_paths(None));
+    let agent = IdleCompactAgent::Claude;
+    if settings.enabled(agent) {
+        if let Some(tokens) = settings.min_tokens_of(db, session, agent) {
+            cache.insert("idleCompactMinTokens".to_string(), json!(tokens));
+        }
     }
-    status
 }
 
 /*
@@ -953,14 +952,16 @@ pub(super) fn read_session_chat_stored_selections(
     });
     // The hooks record Claude's own session id and transcript path on the
     // session row; both the statusline sidecar and the task store hang off them.
-    let (claude_session_id, claude_session_path) = (agent == Some(SessionChatOptionAgent::Claude))
+    let claude_session = (agent == Some(SessionChatOptionAgent::Claude))
         .then(|| {
             repository
                 .get_session(project_id, session_id)
                 .ok()
                 .flatten()
         })
-        .flatten()
+        .flatten();
+    let (claude_session_id, claude_session_path) = claude_session
+        .as_ref()
         .map(|session| {
             let runtime_text = |key: &str| {
                 session
@@ -977,7 +978,7 @@ pub(super) fn read_session_chat_stored_selections(
             )
         })
         .unwrap_or((None, None));
-    let statusline = match agent {
+    let mut statusline = match agent {
         Some(SessionChatOptionAgent::Claude) => read_session_chat_statusline_selection(
             hook_state_directory,
             claude_session_id.as_deref(),
@@ -1019,6 +1020,14 @@ pub(super) fn read_session_chat_stored_selections(
         }
         _ => None,
     };
+    if let (Some(session), Some(status)) = (
+        claude_session.as_ref(),
+        statusline
+            .as_mut()
+            .and_then(|selection| selection.claude_status.as_mut()),
+    ) {
+        with_idle_compaction(repository.db, session, status);
+    }
     let (transcript, statusline) = if agent == Some(SessionChatOptionAgent::Claude) {
         with_claude_last_size(
             transcript,

@@ -57,7 +57,7 @@ const NO_CUT_GROWTH: f64 = 0.02;
 /// How far towards the size Ghostex compacts a coordinator at its summary is prepared.
 ///
 /// CDXC:Coordinators 2026-12-26 WHY:
-/// Ghostex compacts a coordinator from 200K (server/coordinator_compaction.rs), below the
+/// Ghostex compacted a coordinator from 200K then (server/coordinator_compaction.rs), below the
 /// 239K where 65% of Claude's own 367K point starts a summary, so no coordinator ever had one
 /// ready and its user waited the whole time (116 s on 2026-12-26). Later than 65%, because the
 /// messages after the summary are kept word for word and count towards the next compaction: at 85%
@@ -275,10 +275,11 @@ fn coordinator_point() -> Option<u64> {
     }
     let paths = crate::paths::get_gxserver_paths(None);
     let saved = crate::shared_settings_file::read_shared_settings(&paths);
-    use crate::agents::claude_idle_compaction::{managed_idle_min_tokens, ClaudeCompaction};
+    use crate::agents::claude_idle_compaction::{coordinator_compact_tokens, ClaudeCompaction};
     ClaudeCompaction::from_settings(saved.as_ref())
         .idle_compaction
-        .then(|| managed_idle_min_tokens(saved.as_ref()))
+        .then(|| coordinator_compact_tokens(saved.as_ref()))
+        .flatten()
 }
 
 /// Whether the settings file itself says on, rather than the default: what a Codex chat needs where

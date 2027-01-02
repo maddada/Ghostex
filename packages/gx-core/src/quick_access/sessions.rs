@@ -146,7 +146,7 @@ impl SessionsTabState {
     }
 
     /// CDXC:RemoteMachines 2026-11-21 DECISION:
-    /// User: "when i click on a project's header and open history then please show me sessions for the project on all my machines when i have separate by machine off. right now i only saw my macbook last closed sessions didn't see the ones on my windows machine". With Separate by machine off, a project header's History lists the closed sessions of every copy the one list merged into that entry (each connected computer's, and a second clone here), newest first, each row naming its computer with its icon; a computer that can't be reached gets an "<computer> is offline" line. Picking another project in the filter drops back to that one project. With Separate by machine on, History lists the one computer's project, as before.
+    /// User: "when i click on a project's header and open history then please show me sessions for the project on all my machines when i have separate by machine off. right now i only saw my macbook last closed sessions didn't see the ones on my windows machine". A project header's History lists the closed sessions of every copy the one list merged into that entry (each connected computer's, and a second clone here), newest first, each row naming its computer with its icon; a computer that can't be reached gets an "<computer> is offline" line. Picking another project in the filter drops back to that one project.
     pub(crate) fn spans_copies(&self) -> bool {
         !self.project_id.is_empty()
             && self.project_copies.len() > 1

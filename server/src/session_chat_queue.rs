@@ -45,6 +45,9 @@ use crate::{
 /// can never grow the state database without limit.
 pub const SESSION_CHAT_QUEUE_MAX_PROMPTS: usize = 200;
 
+/// `queuedReason` of a message that goes in right behind its sender's earlier ones.
+pub const BEHIND_EARLIER: &str = "behindEarlier";
+
 pub const SESSION_CHAT_QUEUE_STATE_QUEUED: &str = "queued";
 pub const SESSION_CHAT_QUEUE_STATE_SENDING: &str = "sending";
 pub const SESSION_CHAT_QUEUE_STATE_FAILED: &str = "failed";
@@ -52,13 +55,8 @@ pub const SESSION_CHAT_QUEUE_STATE_FAILED: &str = "failed";
 /// What a paused row's status chip says, and its tooltip. Worded here so every client, an older
 /// phone that has no Pause control included, shows the same chip.
 pub(crate) use ghostex_gx_chat_core::composer::queue_press::{
-    PAUSED_WAIT_LABEL, PAUSED_WAIT_REASON,
+    BEHIND_FAILED_WAIT_LABEL, BEHIND_FAILED_WAIT_REASON, PAUSED_WAIT_LABEL, PAUSED_WAIT_REASON,
 };
-
-/// What a message held back by one that was not sent shows (`held_behind_failed`).
-pub(crate) const BEHIND_FAILED_WAIT_REASON: &str =
-    "An earlier message wasn’t sent. Retry or remove it to send this one.";
-pub(crate) const BEHIND_FAILED_WAIT_LABEL: &str = "Held back";
 
 /// Kept on a `queued` row that was mid-delivery when gxserver went down (`recover_session_chat_queue_after_restart`): the agent may already have it, so its delivery reads the transcript first. Never on the wire.
 pub const SESSION_CHAT_QUEUE_RESTART_REASON: &str =
@@ -548,6 +546,27 @@ impl SessionChatQueueSnapshot {
                     && !held_behind_failed(&self.queue, *at)
             })
             .map(|(_, prompt)| prompt)
+            .filter(|prompt| prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED)
+    }
+
+    /// The first message that may go into a running turn, for when the row in front waits for that
+    /// turn's end: it was not deferred on purpose, so it does not wait behind one that was.
+    pub(crate) fn mid_turn_head(&self) -> Option<&SessionChatQueuedPrompt> {
+        if self
+            .queue
+            .iter()
+            .any(|row| row.state == SESSION_CHAT_QUEUE_STATE_SENDING)
+        {
+            return None;
+        }
+        self.queue
+            .iter()
+            .find(|prompt| {
+                prompt.startup_send
+                    && !prompt.paused
+                    && !prompt.is_held()
+                    && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED
+            })
             .filter(|prompt| prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED)
     }
 }
@@ -1606,6 +1625,7 @@ impl ClaimedDelivery {
                 outcome
             }
             Begin::Sent(_) => Ok(()),
+            Begin::TakenBack => Err(crate::session_chat_send_requests::taken_back()),
             Begin::InFlight(_) | Begin::Interrupted { .. } => Err(DomainStateError::bad_request(
                 "This message is going to the agent now, so it can't be changed.",
             )),
@@ -2286,7 +2306,6 @@ pub(crate) fn append_prompt(
             Some(paths) => crate::session_chat_queue_attachments::store(paths, &id, images)?,
             None => Vec::new(),
         };
-        let next_version = bump_queue_version(db, project_id, session_id)?;
         let insert_paused = PAUSE_INSERT_IF_LATE_REWIND_AFTER
             .with(|cell| cell.get())
             .is_some_and(|expected_gen| {
@@ -2296,6 +2315,12 @@ pub(crate) fn append_prompt(
         // A row born paused is an ordinary paused queue row (with Resume and Send now), never a
         // startup send that would hide behind a local echo spinner or look like a worktree move.
         let startup_send = startup_send && !insert_paused;
+        if startup_send {
+            crate::session_chat_queue_agents::release_earlier_from_sender(
+                db, project_id, session_id, text,
+            )?;
+        }
+        let next_version = bump_queue_version(db, project_id, session_id)?;
         let prompt = SessionChatQueuedPrompt {
             id,
             text: text.to_string(),

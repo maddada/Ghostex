@@ -27,6 +27,7 @@ pub(crate) mod kept_draft;
 mod live_backdrop;
 mod more_menu;
 mod more_menu_panel;
+mod next_page;
 pub(crate) mod open_timing;
 mod page;
 mod page_submit;
@@ -121,10 +122,9 @@ pub(crate) use place::{PageArea, PagePlace};
 const REFRESH_ROOM: f32 = 104.0;
 /// Previous, Next and "100 of 100" with their gaps.
 const STEP_ROOM: f32 = 2.0 * CONTROL_SIZE + 90.0;
-/// The page a press of Previous or Next asks for has opened by then, or it won't.
-const STEP_OPENS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 const ICON_CLOSE: &str = "titlebar/x.svg";
 const ICON_MORE: &str = "titlebar/dots.svg";
+const ICON_SHARE: &str = crate::app::window::share_link_popover::view::ICON_SHARE;
 const ICON_REFRESH: &str = "titlebar/refresh.svg";
 const ICON_PREVIOUS: &str = "titlebar/chevron-left.svg";
 const ICON_NEXT: &str = "titlebar/chevron-right.svg";
@@ -181,6 +181,8 @@ pub(crate) enum VisualPageModalCommand {
         from: String,
         back: bool,
     },
+    /// A page that loaded under the shown one can take its place (`next_page.rs`).
+    Arrived,
     /// The button that moves the page beside the chat, or back into a popup.
     MovePlace,
     /// The Keep open pin was turned on or off: the app saves it for every page window after this
@@ -209,11 +211,6 @@ pub(crate) enum VisualPageModalCommand {
         open: serde_json::Value,
         beside: bool,
     },
-    /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
-    /// (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), and keeps the window open.
-    ExportPage { url: String },
-    /// Hands the page at `url` to a new chat with Claude (app/visual_page_to_claude.rs).
-    SendToClaude { url: String },
     /// Prints the page `surface` shows to a PDF (app/visual_page_pdf.rs), and keeps the window open.
     ExportPdf { surface: Option<Entity<CefSurface>> },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
@@ -257,9 +254,14 @@ pub(crate) struct GpuiVisualPageModalWindow {
     owner_chat: Option<PageOwnerChat>,
     /// Its place in the Chat Resources list it was opened from, for Previous and Next.
     step: Option<PageStep>,
-    /// When one of them was last pressed: the page that opens takes this one's place, so this one
-    /// closes instead of leaving a pill (`close_stepped_visual_pages`).
-    stepped_at: Option<Instant>,
+    /// The page that loads under this one to take its place, and this page over it while it does
+    /// (`next_page.rs`).
+    next: Option<next_page::NextPage>,
+    under: Option<gpui::WeakEntity<Self>>,
+    /// Previous or Next brought the page, which has not loaded yet: it starts at its top.
+    from_top: bool,
+    /// The press in Ghostex that put this page aside (`observe_presses_elsewhere`).
+    put_aside_by: Option<Instant>,
     /// gxserver says a question on the page has no answer yet (`source.rs`).
     questions_left: bool,
     /// Who sent the page: the agent, the chat's name and when (`sender` and `createdAtMs` of
@@ -504,7 +506,10 @@ impl GpuiVisualPageModalWindow {
             key,
             owner_chat,
             step: None,
-            stepped_at: None,
+            next: None,
+            under: None,
+            from_top: false,
+            put_aside_by: None,
             questions_left: false,
             sender: None,
             bar_group: bar_group::BarGroup::default(),
@@ -890,6 +895,11 @@ impl GpuiVisualPageModalWindow {
                 // CDXC:SessionChat 2026-12-03 WHY:
                 // On Windows a Live page window showed a flat grey box over its glass for about half a second before the page (reported 2026-12-03): the browser's view was on screen in its default background colour until the page's first frame, over a surface filled with the same colour. The view is now held see-through until the page has painted (cef/shell/page_first_paint.rs) and the surface fills nothing, so the window's backdrop (`glass.rs`, from its first frame on) shows until the page appears on it.
                 CefSurface::hold_until_first_paint(&surface, cx);
+                if std::mem::take(&mut self.from_top)
+                    && let Some(id) = &self.page_id
+                {
+                    surface.read(cx).add_page_script(&page::from_top_script(id));
+                }
                 surface.read(cx).add_page_script(page::PAGE_SCRIPT);
                 surface
                     .read(cx)
@@ -916,6 +926,7 @@ impl GpuiVisualPageModalWindow {
                     }
                 });
                 self.surface = Some(surface);
+                self.stay_under(cx);
                 self.start_slow_open_timer(cx);
                 self.follow_page_glass(window, cx);
             }
@@ -927,6 +938,7 @@ impl GpuiVisualPageModalWindow {
                 );
                 open_timing::finish("pageCreateFailed");
                 self.error = Some("This page could not be opened here.".to_string());
+                self.arrive(cx);
             }
         }
         cx.notify();
@@ -949,6 +961,7 @@ impl GpuiVisualPageModalWindow {
                 }
                 open_timing::mark("slowOpenShown");
                 this.slow_open = true;
+                this.arrive(cx);
                 cx.notify();
                 true
             });
@@ -1053,11 +1066,18 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// A click away hides the window (CDXC:SessionChat 2026-11-11 DECISION above), unless the Keep
-    /// open pin is on (`keep_open`).
-    fn click_away(&mut self, cx: &mut Context<Self>) {
-        if !self.hidden && !self.beside() && !self.keep_open && !self.has_window_over(cx) {
+    /// open pin is on (`keep_open`). Says whether it did.
+    fn click_away(&mut self, cx: &mut Context<Self>) -> bool {
+        let hides = !self.hidden && !self.beside() && !self.keep_open && !self.has_window_over(cx);
+        if hides {
             (self.host)(VisualPageModalCommand::Hide, cx);
         }
+        hides
+    }
+
+    /// Whether the press at `at` put this page aside.
+    pub(crate) fn put_aside_by(&self, at: Instant) -> bool {
+        self.put_aside_by == Some(at)
     }
 
     /// The Keep open pin's click: the window takes it at once, and the app saves it for the page
@@ -1151,6 +1171,7 @@ impl GpuiVisualPageModalWindow {
     pub(crate) fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.hidden = hidden;
         if hidden {
+            self.drop_next_page();
             if let Some(surface) = &self.surface {
                 surface.update(cx, |view, _| view.stop_page_video());
             }
@@ -1337,20 +1358,29 @@ impl GpuiVisualPageModalWindow {
             .child(label)
     }
 
-    /// Shows Previous and Next for a page opened from Chat Resources.
+    /// Shows Previous and Next for a page opened from Chat Resources, and the page from its top
+    /// when one of them brought it.
     pub(crate) fn set_step(&mut self, step: Option<PageStep>, cx: &mut Context<Self>) {
-        self.step = step;
+        if step.is_some_and(|step| step.from_top) {
+            match &self.surface {
+                Some(surface) => {
+                    surface.update(cx, |surface, _| {
+                        surface.execute_app_owned_script(page::TO_TOP)
+                    });
+                }
+                None => self.from_top = true,
+            }
+        }
+        // Only this once: Undo and a move beside the chat open the page where the reader was.
+        self.step = step.map(|step| PageStep {
+            from_top: false,
+            ..step
+        });
         cx.notify();
     }
 
     pub(crate) fn step(&self) -> Option<PageStep> {
         self.step
-    }
-
-    /// Whether Previous or Next was just pressed on this page.
-    pub(crate) fn stepped_away(&self) -> bool {
-        self.stepped_at
-            .is_some_and(|at| at.elapsed() < STEP_OPENS_WITHIN)
     }
 
     /// Previous page, Next page and "14 of 86" for a page opened from Chat Resources.
@@ -1362,12 +1392,11 @@ impl GpuiVisualPageModalWindow {
                 return button.opacity(0.4).cursor_default();
             }
             button.on_click(cx.listener(move |this, _, _, cx| {
-                let (Some(owner), Some(from)) = (this.owner_chat.clone(), this.page_id.clone())
+                let (Some(owner), Some(from)) = (this.owner_chat.clone(), this.step_from(cx))
                 else {
                     return;
                 };
                 this.close_more_menu(cx);
-                this.stepped_at = Some(Instant::now());
                 (this.host)(VisualPageModalCommand::Step { owner, from, back }, cx)
             }))
         };
@@ -1409,7 +1438,7 @@ impl GpuiVisualPageModalWindow {
         let refresh = self.source_changed || self.refreshing;
         let beside = self.beside();
         // The round buttons with their gaps and inset, and the Refresh pill at its widest.
-        let buttons = if beside { 2.0 } else { 5.0 } + if self.place.can_move { 1.0 } else { 0.0 };
+        let buttons = if beside { 2.0 } else { 6.0 } + if self.place.can_move { 1.0 } else { 0.0 };
         let taken = CONTROL_INSET
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
@@ -1489,7 +1518,16 @@ impl GpuiVisualPageModalWindow {
             this.close_more_menu(cx);
             this.toggle_keep_open(cx);
         }));
-        // The ⋯ menu (Export page, Import answers, Open in browser) is one button among these
+        // CDXC:LivePages 2027-01-01 DECISION:
+        // User: "different share icon, i like the 3 connected dots one, and please move it to be on the right side of the 3 dots" (Q4162). Share stands right of ⋯ in either corner. Beside a chat the bar has no room for it: there it is the menu's first way out.
+        let share = control_button("visual-page-share", ICON_SHARE, "Share", glass).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.close_more_menu(cx);
+                let page_window = gpui::Window::window_handle(window);
+                this.open_share(Some(page_window), cx);
+            }),
+        );
+        // The ⋯ menu (Copy reference, Open in browser, Star page) is one button among these
         // controls (CDXC:SessionChat 2026-11-13 DECISION in more_menu.rs), beyond the pin; its
         // button's bounds place the menu.
         let more_bounds = self.more_button.clone();
@@ -1505,12 +1543,13 @@ impl GpuiVisualPageModalWindow {
                 .size_full(),
             );
         let place = self.place_button(glass, cx);
-        let (close, fit, hide, pin, more) = (
+        let (close, fit, hide, pin, more, share) = (
             ringed("close", close),
             (!beside).then(|| ringed("fit", fit)),
             (!beside).then(|| ringed("hide", hide)),
             (!beside).then(|| ringed("pin", pin)),
             ringed("more", more),
+            (!beside).then(|| ringed("share", share)),
         );
         let refresh = refresh.then(|| self.refresh_button(glass, cx));
         // The X sits in the band's left corner on macOS, before the status, and ends the right
@@ -1526,6 +1565,7 @@ impl GpuiVisualPageModalWindow {
                         .children(pin)
                         .children(place)
                         .child(more)
+                        .children(share)
                         .children(refresh),
                 ),
                 None,
@@ -1538,6 +1578,7 @@ impl GpuiVisualPageModalWindow {
                         .gap(px(6.0))
                         .children(refresh)
                         .child(more)
+                        .children(share)
                         .children(place)
                         .children(pin)
                         .children(hide)
@@ -1605,7 +1646,8 @@ impl Render for GpuiVisualPageModalWindow {
             self.broadcast_loaded = broadcast;
             self.reload_page(cx);
         }
-        if !self.beside() {
+        self.arrive_once_painted(window, cx);
+        if !self.beside() && !self.is_under() {
             super::window_name::name_window(window, &self.title, cx);
         }
         let p = self.palette;
@@ -1723,6 +1765,7 @@ impl Render for GpuiVisualPageModalWindow {
             .flex_col()
             .overflow_hidden()
             .bg(gpui::rgb(page_top))
+            .children(self.next_page_under())
             .child(crate::app::window::menu_press::watch_presses())
             // A press on the page itself reaches them as a page press.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
@@ -1878,7 +1921,9 @@ fn observe_presses_elsewhere(
                 return;
             }
             this.counted_press = Some(press.at);
-            this.click_away(cx);
+            if this.click_away(cx) {
+                this.put_aside_by = Some(press.at);
+            }
         },
     )
 }

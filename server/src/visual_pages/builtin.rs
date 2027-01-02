@@ -21,7 +21,7 @@ pub(super) const BUILTIN_END: &str = "<!--/gx-builtin-->";
 /// `serve.rs upgrade_relayed_page`): any newer Ghostex release upgrades older peers automatically
 /// without a manual bump, and bumping `KIT_REV` upgrades dev builds within the same version
 /// without ever downgrading a newer peer's block.
-pub(super) const KIT_REV: u32 = 10;
+pub(super) const KIT_REV: u32 = 11;
 const KIT_REV_PREFIX: &str = "<!--gx-kit:";
 const KIT_REV_SUFFIX: &str = "-->";
 const MARKETING_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");

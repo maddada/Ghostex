@@ -132,6 +132,7 @@ mod autopilot_http;
 mod autopilot_judge;
 mod autopilot_limit_words;
 mod autopilot_safe_command;
+mod autopilot_small_check;
 pub(crate) mod autopilot_terminal_card;
 /// An in-process call of a gxserver endpoint as gxserver itself (no_project/move_chat.rs uses it).
 pub(crate) use autopilot_judge::internal_rpc;
@@ -185,11 +186,14 @@ mod fork_bring_back_http;
 pub(crate) use blocking_pool::blocking_background;
 pub use blocking_pool::{set_blocking_pool_thread_hooks, BlockingPoolThreadHooks};
 mod http_dispatch;
+mod reading_lane;
+mod sessions_list_history;
+pub(crate) use reading_lane::{reading, ReadingLane};
 pub mod http_endpoints;
 pub mod http_infra;
 mod lead_runtime;
 mod left_workers_refresh;
-mod link_compression;
+pub(crate) mod link_compression;
 pub(crate) mod machine_integrations_http;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos_login_recovery;
@@ -244,7 +248,7 @@ pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
 pub(crate) use coordinator_work_menu::{
-    handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
+    add_models_without_room, handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
 };
 pub(crate) use http_dispatch::{blocking_section, mark_off_worker, request_client_address};
 pub(crate) use security_http::approvals_require_presence;
@@ -315,8 +319,9 @@ pub(crate) use session_remove::{
     note_made_there, note_started, remove_session_row, remove_unstarted_terminal,
 };
 pub(crate) use session_repair_gate::{
-    all_snapshot_sessions_fresh, has_fresh_full_repair, has_fresh_full_repair_at_revision,
-    repair_all_sometimes, run_due_full_repair_passes, run_due_repair_passes,
+    all_rows_fresh, all_snapshot_sessions_fresh, has_fresh_full_repair,
+    has_fresh_full_repair_at_revision, repair_all_sometimes, repair_rows_beside,
+    run_due_full_repair_passes, run_due_repair_passes, LIST_REPAIR_WAIT,
 };
 pub(crate) use session_state_sync::*;
 pub(crate) use side_chat_http::{after_side_chat_start, handle_side_chat_http};

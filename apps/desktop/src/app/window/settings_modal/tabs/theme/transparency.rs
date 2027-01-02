@@ -157,7 +157,28 @@ fn status_note(blocked: bool) -> &'static str {
 pub(in super::super) const LINUX_NO_BLUR_NOTE: &str = "Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.";
 
 /// What Blur says on Windows while Desktop and windows shows behind the glass.
-pub(in super::super) const WINDOWS_BLUR_DESCRIPTION: &str = "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.";
+const WINDOWS_BLUR_DESCRIPTION: &str = "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.";
+
+/// What Blur says there on Windows 10, where Ghostex draws the glass itself (`draws_own_glass` in
+/// gpui_windows window.rs holds the decision).
+const WINDOWS_10_BLUR_DESCRIPTION: &str = "Windows 10's own blur makes windows lag behind the mouse, so Ghostex shows your blurred desktop picture instead. Acrylic and Plain blur look the same there. Off shows what is behind sharp.";
+
+/// Whether Windows 10's blur is stood in for by the blurred wallpaper.
+fn draws_own_glass() -> bool {
+    #[cfg(target_os = "windows")]
+    return gpui_windows::draws_own_glass();
+    #[cfg(not(target_os = "windows"))]
+    false
+}
+
+/// What the Windows blur choice says on this Windows.
+fn windows_blur_description() -> &'static str {
+    if draws_own_glass() {
+        WINDOWS_10_BLUR_DESCRIPTION
+    } else {
+        WINDOWS_BLUR_DESCRIPTION
+    }
+}
 
 /// Whether Blur is the Windows blur choice (`windowGlassWindowsBlur`; the decision is on
 /// `WINDOW_GLASS_WINDOWS_BLUR` in app/helpers/window_glass.rs): on Windows, while Desktop and
@@ -368,7 +389,7 @@ impl ThemeTab {
         if glass_on && windows_blur_shown(&values) && visible("windowGlassWindowsBlur") {
             rows.push(windows_blur_field(
                 &p,
-                t.spec_plain("windowGlassWindowsBlur", "Blur", WINDOWS_BLUR_DESCRIPTION)
+                t.spec_plain("windowGlassWindowsBlur", "Blur", windows_blur_description())
                     .dependent(),
                 &values,
                 Some(reset_key::<Self>("windowGlassWindowsBlur")),
@@ -428,6 +449,7 @@ impl ThemeTab {
             "Higher shows more of the animated background through the sidebar and the work area."
         } else if windows_blur_shown(&values)
             && values.string("windowGlassWindowsBlur") == "acrylic"
+            && !draws_own_glass()
         {
             "Higher shows more of what is behind the window. Acrylic keeps Windows' own grey frost even at 100; Blur set to Plain blur or Off lets it go fully clear."
         } else {
@@ -510,6 +532,7 @@ impl ThemeTab {
             "customImage" => {
                 "A picture you chose earlier shows behind the glass now. Pick one of these to see through the window instead, or put any picture behind the window with Your image\u{2026} in Artwork above."
             }
+            "desktopAndWindows" if draws_own_glass() => WINDOWS_10_BLUR_DESCRIPTION,
             _ => "Everything behind the window, softly blurred, or just your desktop picture.",
         };
         let tiles: Vec<AnyElement> = SHOW_BEHIND
@@ -518,6 +541,11 @@ impl ThemeTab {
                 let picked = *value == source;
                 let image = self.art_image(&format!("source-{value}"), || art::source_art(value));
                 let value = *value;
+                let sub = if value == "desktopAndWindows" && draws_own_glass() {
+                    "Your desktop picture, blurred"
+                } else {
+                    *sub
+                };
                 h_flex()
                     .id(SharedString::from(format!("theme-glass-source-{value}")))
                     .flex_1()
@@ -593,7 +621,7 @@ impl ThemeTab {
                                     .text_size(px(11.0))
                                     .line_height(px(13.0))
                                     .text_color(hsla(p.muted))
-                                    .child(*sub),
+                                    .child(sub),
                             ),
                     )
                     .into_any_element()

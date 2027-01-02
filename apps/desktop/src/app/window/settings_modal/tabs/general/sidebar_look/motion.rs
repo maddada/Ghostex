@@ -35,12 +35,10 @@ pub(super) enum Part {
     EmptyProject,
     /// The faded sessions of a computer that isn't connected (`sidebarHideDisconnectedMachines`).
     OfflineRow,
-    /// A tab for each computer (`sidebarSeparateByMachine`).
-    ComputerTabs,
     /// A group of sessions inside a project (`allowSubprojectSessionGroups`).
     SessionGroup,
     /// A second copy of a repository as its own project: while `sidebarMergeRepositoryCopies` is
-    /// off, and always with a tab per computer.
+    /// off.
     RepoCopy,
     /// The row of Space icons at the top (`sidebarSpacesEnabled`).
     SpacesBar,
@@ -59,6 +57,7 @@ pub(super) enum Part {
     DiffStats,
     FileCount,
     LastActive,
+    ShortSessionIds,
     /// Agent icons only while a row is pointed at.
     AgentIconsOnHover,
     QuestionHighlight,
@@ -86,7 +85,6 @@ impl Part {
             Part::WorkingSection => "Working section",
             Part::EmptyProject => "Projects without sessions",
             Part::OfflineRow => "Offline computer's sessions",
-            Part::ComputerTabs => "A tab per computer",
             Part::SessionGroup => "Session group in a project",
             Part::RepoCopy => "Repository copy as its own project",
             Part::SpacesBar => "Spaces bar",
@@ -99,6 +97,7 @@ impl Part {
             Part::DiffStats => "Project git stats",
             Part::FileCount => "Changed-file count",
             Part::LastActive => "Last active time",
+            Part::ShortSessionIds => "Short session IDs",
             Part::AgentIconsOnHover => "Agent icons only on hover",
             Part::QuestionHighlight => "Unanswered question highlight",
             Part::BoldCoordinator => "Bold coordinator title",
@@ -125,7 +124,6 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "sidebarView" | "unifiedSessionOrder" | "unifiedOneLineCards" | "projectSessionOrder" => {
             &[Part::SessionList]
         }
-        "sidebarSeparateByMachine" => &[Part::ComputerTabs],
         "sidebarMergeRepositoryCopies" => &[Part::RepoCopy],
         "allowSubprojectSessionGroups" => &[Part::SessionGroup],
         "sidebarSpacesEnabled" => &[Part::SpacesBar],
@@ -147,6 +145,7 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
             Part::FileCount,
         ],
         "highlightPendingQuestions" => &[Part::QuestionHighlight],
+        "showShortSessionIds" => &[Part::ShortSessionIds],
         "sessionsBoldCoordinatorTitle" => &[Part::BoldCoordinator],
         "showCoordinatorLinks" => &[Part::CoordinatorLinks, Part::CoordinatorLinksLine],
         "sidebarSessionLinks" => &[Part::LinksSelected, Part::LinksOther, Part::LinkBadges],
@@ -182,16 +181,15 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
         ),
         (
             Part::OfflineRow,
-            !layout.unified && !layout.separate && !on("sidebarHideDisconnectedMachines"),
+            !layout.unified && !on("sidebarHideDisconnectedMachines"),
         ),
-        (Part::ComputerTabs, layout.separate),
         (
             Part::SessionGroup,
             !layout.unified && on("allowSubprojectSessionGroups"),
         ),
         (
             Part::RepoCopy,
-            !layout.unified && (layout.separate || !on("sidebarMergeRepositoryCopies")),
+            !layout.unified && !on("sidebarMergeRepositoryCopies"),
         ),
         (Part::SpacesBar, spaces),
         (
@@ -212,6 +210,7 @@ fn parts(values: &SettingsValues) -> Vec<(Part, bool)> {
         (Part::DiffStats, !on("hideProjectHeaderDiffStats")),
         (Part::FileCount, on("showProjectEditorDiffFileCount")),
         (Part::LastActive, !on("hideLastActiveTimeOnSessionCards")),
+        (Part::ShortSessionIds, on("showShortSessionIds")),
         (
             Part::AgentIconsOnHover,
             on("hideSessionAgentIconUntilHover"),
@@ -253,8 +252,6 @@ pub(super) struct Layout {
     pub(super) tags: bool,
     /// The Unified sidebar grouped by project.
     pub(super) by_project: bool,
-    /// A tab for each computer.
-    pub(super) separate: bool,
     /// `unifiedSessionOrder` or `projectSessionOrder`, for the sidebar shown.
     pub(super) order: String,
 }
@@ -266,7 +263,6 @@ impl Layout {
             unified,
             tags: unified && values.bool("groupSessionsByTags"),
             by_project: unified && values.bool("unifiedGroupByProject"),
-            separate: values.bool("sidebarSeparateByMachine"),
             order: values.string(if unified {
                 "unifiedSessionOrder"
             } else {

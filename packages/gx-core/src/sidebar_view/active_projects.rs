@@ -21,7 +21,6 @@ use ghostex_gx_protocol::presentation::PresentationGbotsBot;
 use crate::keys::{ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
 
-use super::inputs::{SidebarInputs, LOCAL_MACHINE_ID};
 use super::projects::normalize_worktree;
 use super::text::parse_iso_ms;
 use super::view::SessionRow;
@@ -346,24 +345,4 @@ pub(crate) fn is_agents_folder(path: &str) -> bool {
                 .any(|at| at[1] == "ghostex" && matches!(at[0], ".cache" | ".config"))
     };
     parts.contains(&"agent-work") || scratchpad() || ghostex()
-}
-
-/// Whether the Project sidebar's list takes every machine's projects (`merged.rs`): always unless
-/// Separate by machine, and with it while this computer's Active projects is selected, so the list
-/// still spans every connected computer (Q2655 A). The machine tabs stay (assemble.rs).
-pub fn project_list_merges_machines(inputs: &SidebarInputs) -> bool {
-    !inputs.settings.separate_by_machine || active_projects_selected_here(inputs)
-}
-
-fn active_projects_selected_here(inputs: &SidebarInputs) -> bool {
-    inputs.settings.active_projects
-        && inputs.settings.sidebar_spaces_enabled
-        && inputs.ui.selected_machine_id == LOCAL_MACHINE_ID
-        && inputs
-            .ui
-            .collapse
-            .selected_space_by_section
-            .get(&inputs.ui.section_key())
-            .map(String::as_str)
-            == Some(ACTIVE_SPACE_ID)
 }

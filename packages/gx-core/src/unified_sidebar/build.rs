@@ -43,6 +43,7 @@ pub struct UnifiedSettings {
     /// Show Hidden: the Space filter offers hidden Spaces too (CDXC:Spaces 2026-11-21 in
     /// sidebar_view/spaces.rs `Space::shown`).
     pub show_hidden: bool,
+    pub show_short_session_ids: bool,
 }
 
 /// What the header's filter keeps. An empty set keeps everything of its kind; the kinds narrow
@@ -114,12 +115,11 @@ impl UnifiedFilter {
     }
 }
 
-/// Whether every word of the text search is in a row's title, project, branch or machine.
+/// Each word must match the title, project, branch, machine or an enabled short ID.
 ///
 /// CDXC:Sidebar 2026-10-31 DECISION:
 /// User (Q854; where you type it moved with Q880, see native_sidebar/unified/filter_bar.rs): searching looks in the list itself: the title, the project and the branch, for a reporter with a hundred projects who could not find one in the filter menu. Each word has to match somewhere, in any order and any case, so "acme fix" finds the acme session whose title says fix. The machine's name counts too, so "studio" narrows to that computer. Searching runs after the filter menu's picks and over every shelf, so a snoozed session is findable.
 fn query_matches(query: &str, row: &UnifiedRow) -> bool {
-    let words = query.split_whitespace().map(str::to_lowercase);
     let session = &row.session.row;
     let branch = session.menu_facts.branch.as_deref().unwrap_or_default();
     let machine = row.machine_label.as_deref().unwrap_or_default();
@@ -131,7 +131,14 @@ fn query_matches(query: &str, row: &UnifiedRow) -> bool {
     ]
     .join("\n")
     .to_lowercase();
-    words.into_iter().all(|word| haystack.contains(&word))
+    query.split_whitespace().all(|word| {
+        haystack.contains(&word.to_lowercase())
+            || (row.show_short_session_ids
+                && session
+                    .key
+                    .as_ref()
+                    .is_some_and(|key| key.matches_short_id_word(word)))
+    })
 }
 
 /// Where a row sits.
@@ -260,6 +267,8 @@ pub struct UnifiedRow {
     pub shown: bool,
     /// The row itself passes the filter and search.
     pub matched: bool,
+    /// A reveal tests the same row again after lifting unrelated filter picks.
+    pub show_short_session_ids: bool,
     /// A row under it, or itself, passes the filter and search.
     pub subtree_matched: bool,
     /// Set on a row with threads under it.
@@ -622,7 +631,7 @@ pub fn build_unified_sidebar_scoped(
 /// [`build_unified_sidebar`] with the list scoped to the active Space (`unified_space_scope`).
 ///
 /// CDXC:Spaces 2026-11-05 DECISION:
-/// The active Space scopes the list and the header's filter narrows inside it. Only the scope's machine is scoped: its projects outside the Space leave the list, the filter's Projects and Remove, the shelves, Drafts and the total, as if that machine had only the Space's projects, so an empty Space says so instead of "nothing matches". That machine's Spaces leave the filter menu, because the Space row above the list is how one is picked now and a second Space pick could only empty the list; a saved pick of one stays saved and narrows again once Spaces is off. Other machines are not scoped: their Spaces are theirs, no row on screen shows which one they are on, and hiding their sessions would leave the Unified sidebar no way to reach them, so they stay in every Space with their machine's name on the card, and their Spaces stay in the filter menu to narrow them. That is Separate by machine only: in the one list (the default since 2026-11-05) the Spaces are shared by every machine (`settings_sync`), so every machine's cards are scoped by the one active Space, and no machine's Spaces stay in the filter menu. Drafts are scoped like any card: a draft is a session of a project, and it shows in its project's Space.
+/// The active Space scopes the list and the header's filter narrows inside it. Only the scope's machine is scoped: its projects outside the Space leave the list, the filter's Projects and Remove, the shelves, Drafts and the total, as if that machine had only the Space's projects, so an empty Space says so instead of "nothing matches". That machine's Spaces leave the filter menu, because the Space row above the list is how one is picked now and a second Space pick could only empty the list; a saved pick of one stays saved and narrows again once Spaces is off. Other machines are not scoped: their Spaces are theirs, no row on screen shows which one they are on, and hiding their sessions would leave the Unified sidebar no way to reach them, so they stay in every Space with their machine's name on the card, and their Spaces stay in the filter menu to narrow them. That is a list of one computer only: in the one list (the sidebar's own, CDXC:RemoteMachines 2027-01-02 in sidebar_view/merged.rs) the Spaces are shared by every machine (`settings_sync`), so every machine's cards are scoped by the one active Space, and no machine's Spaces stay in the filter menu. Drafts are scoped like any card: a draft is a session of a project, and it shows in its project's Space.
 ///
 /// `folds` are the coordinators the user unfolded and whose older threads they listed.
 pub fn build_unified_sidebar_folded(
@@ -825,6 +834,7 @@ pub fn build_unified_sidebar_folded(
                     threads: Vec::new(),
                     shown: true,
                     matched: false,
+                    show_short_session_ids: settings.show_short_session_ids,
                     subtree_matched: false,
                     crew: None,
                     cleanup_in_banner: false,

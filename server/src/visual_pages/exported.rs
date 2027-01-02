@@ -15,7 +15,7 @@ use std::{fs, path::Path};
 
 use axum::{
     body::Body,
-    http::{header, HeaderValue, Response, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, Response, StatusCode},
     response::IntoResponse,
 };
 use serde_json::{json, Value};
@@ -113,6 +113,7 @@ fn export(
         html,
         &format!("<script>window.__gxExported={marker};</script>"),
     );
+    let html = super::cover::with_cover(html, super::cover::Reader::Copy);
     let mut room = film_room(&html, film_bytes);
     let html = pictures_inside(html, &mut room, film);
     let (html, films_left_out) = films_inside(html, room, film);
@@ -161,28 +162,43 @@ fn file_name(title: &str) -> String {
 pub(crate) async fn download(
     gxserver_state_dir: std::path::PathBuf,
     path: String,
+    request_headers: HeaderMap,
 ) -> RoutedResponse {
     let id = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .and_then(|rest| rest.strip_suffix(VISUAL_PAGE_EXPORT_SUFFIX))
         .filter(|id| is_page_id(id))
         .map(str::to_string);
+    let wants_gzip =
+        crate::server::link_compression::request_allows_compression(&Method::GET, &request_headers);
     let exported = match id {
         Some(id) => tokio::task::spawn_blocking(move || {
-            exported_page(&gxserver_state_dir, &id, MAX_FILM_BYTES)
+            let exported = exported_page(&gxserver_state_dir, &id, MAX_FILM_BYTES)?;
+            let gzipped = wants_gzip
+                .then(|| crate::server::link_compression::encode_gzip(exported.html.as_bytes()))
+                .flatten();
+            Some((exported, gzipped))
         })
         .await
         .ok()
         .flatten(),
         None => None,
     };
-    let Some(exported) = exported else {
+    let Some((exported, gzipped)) = exported else {
         return RoutedResponse {
             endpoint_path: None,
             response: StatusCode::NOT_FOUND.into_response(),
         };
     };
-    let mut response = Response::new(Body::from(exported.html));
+    let raw_len = exported.html.len();
+    let (body, gzipped_len) = match gzipped {
+        Some(gz) => {
+            let len = gz.len();
+            (Body::from(gz), Some(len))
+        }
+        None => (Body::from(exported.html), None),
+    };
+    let mut response = Response::new(body);
     let disposition = format!("attachment; filename=\"{}\"", exported.file_name);
     for (name, value) in [
         (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -194,6 +210,14 @@ pub(crate) async fn download(
         if let Ok(value) = HeaderValue::from_str(value) {
             response.headers_mut().insert(name, value);
         }
+    }
+    if let Some(len) = gzipped_len {
+        crate::server::link_compression::apply_gzip_headers(response.headers_mut(), len);
+    } else {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_LENGTH, HeaderValue::from(raw_len));
+        crate::server::link_compression::append_vary_accept_encoding(response.headers_mut());
     }
     RoutedResponse {
         endpoint_path: None,

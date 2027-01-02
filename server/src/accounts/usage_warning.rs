@@ -773,7 +773,7 @@ pub(crate) fn simulate(
                 &snapshot,
                 Provider::Claude,
                 &current,
-                (true, threads, threads),
+                (true, threads),
                 &low,
                 Some(model.as_str()).filter(|model| !model.is_empty()),
                 None,
@@ -838,6 +838,15 @@ fn drop_simulated(state: &AppState, project_id: &str, session_id: &str) -> bool 
     dropped.is_some()
 }
 
+/// The menu may still be open after a dismissal or a change of account, model or credit.
+fn matches_offer(offer: &Value, answer: &serde_json::Map<String, Value>) -> bool {
+    ["accountId", "creditId", "requestId"].iter().all(|&key| {
+        offer[key].as_str().is_some_and(|value| {
+            !value.is_empty() && answer.get(key).and_then(Value::as_str) == Some(value)
+        })
+    })
+}
+
 /// The menu's Use a reset (`kind: "useReset"` with `accountId`, `creditId` and `requestId`): the
 /// Usage panel's own claim, then the warning is looked at again. A reset that was not used is an
 /// error with its reason. On a made-up card nothing is claimed.
@@ -852,8 +861,27 @@ pub(crate) fn answer_use_reset(
             .unwrap_or_default()
             .to_string()
     };
-    if drop_simulated(state, &text("projectId"), &text("sessionId")) {
+    let key = (text("projectId"), text("sessionId"));
+    if drop_simulated(state, &key.0, &key.1) {
         return Ok(json!({ "outcome": "success", "message": "" }));
+    }
+    let changed = || DomainStateError {
+        code: "invalidState",
+        message: "The usage warning changed. No reset was used.".to_string(),
+    };
+    // Re-evaluate the offer using the latest local readings and session choices. Never
+    // hold the warning lock while the claim talks to the provider.
+    let snapshot = runtime::current_snapshot();
+    if snapshot.fetched_at.is_none() {
+        return Err(changed());
+    }
+    pass_with_snapshot(state, &snapshot, Utc::now())?;
+    if !cards().lock().ok().is_some_and(|cards| {
+        cards
+            .get(&key)
+            .is_some_and(|card| matches_offer(&card.facts["reset"], params))
+    }) {
+        return Err(changed());
     }
     let mut request = serde_json::Map::new();
     request.insert("id".to_string(), json!(text("accountId")));
@@ -1235,7 +1263,7 @@ fn warning_card(
     snapshot: &Snapshot,
     provider: Provider,
     id: &str,
-    (on_it, threads_on_it, threads_that_stop): (bool, usize, usize),
+    (on_it, threads_that_stop): (bool, usize),
     low: &Low,
     model: Option<&str>,
     pool: Option<&[String]>,
@@ -1251,21 +1279,19 @@ fn warning_card(
         low.percent.floor(),
         low.window_words
     );
-    let who = match (on_it, threads_on_it) {
-        (true, 0) => "This coordinator runs".to_string(),
-        (true, 1) => "This coordinator and 1 thread run".to_string(),
-        (true, n) => format!("This coordinator and {n} threads run"),
-        (false, 1) => "1 of its threads runs".to_string(),
-        (false, n) => format!("{n} of its threads run"),
-    };
     let until = low
         .resets_at
         .map(|at| format!(" until {}", local_clock(at)))
         .unwrap_or_default();
-    let detail = format!(
-        "{who} on {account}. {}, so when {account} runs out they stop{until}.",
-        blocked_sentence(&blocked)
-    );
+    let impact = match (on_it, threads_that_stop) {
+        (false, 0) => "At 100%, the threads continue on another model.".to_string(),
+        (true, 0) => format!("At 100%, this coordinator pauses{until}."),
+        (true, 1) => format!("At 100%, this coordinator and 1 thread pause{until}."),
+        (true, n) => format!("At 100%, this coordinator and {n} threads pause{until}."),
+        (false, 1) => format!("At 100%, 1 thread pauses{until}."),
+        (false, n) => format!("At 100%, {n} threads pause{until}."),
+    };
+    let detail = format!("{}. {impact}", blocked_sentence(&blocked));
     Card {
         episode,
         threshold: low.threshold,
@@ -1303,8 +1329,16 @@ fn useful_reset(
     pool: Option<&[String]>,
     now: DateTime<Utc>,
 ) -> Option<Value> {
-    use super::autopilot_reset::{fit, frees};
+    use super::autopilot_reset::{current_reading, fit, frees};
     use ghostex_gx_protocol::limit_resets::{names_limit, ResetFit};
+    if provider != Provider::Claude
+        || !snapshot
+            .accounts
+            .iter()
+            .any(|d| endpoint::account_id(d) == current && current_reading(d, now))
+    {
+        return None;
+    }
     let usable = |credit: &&ResetCredit| {
         !credit.paused
             && parse_time(credit.expires_at.as_deref()).is_none_or(|expires| expires > now)
@@ -1321,7 +1355,9 @@ fn useful_reset(
             && (a.id == current || (a.takes_chats() && super::workspace_pool::in_pool(&a.id, pool)))
     }) {
         let Some(reading) = snapshot.accounts.iter().find(|d| {
-            endpoint::account_id(d) == saved.id && d.status == "ready" && d.usage_error.is_none()
+            endpoint::account_id(d) == saved.id
+                && current_reading(d, now)
+                && d.reset_credits_error.is_none()
         }) else {
             continue;
         };
@@ -1415,9 +1451,19 @@ fn threads_that_stop(
     registry: &Registry,
     snapshot: &Snapshot,
     threads: &[Value],
-    (provider, id): (Provider, &str),
+    (provider, id, window_id): (Provider, &str, &str),
     pool: Option<&[String]>,
 ) -> usize {
+    // A different model on this account shares the window that is about to fill.
+    let mut at_limit = snapshot.clone();
+    if let Some(window) = at_limit
+        .accounts
+        .iter_mut()
+        .find(|d| endpoint::account_id(d) == id)
+        .and_then(|d| d.usage.iter_mut().find(|w| w.id == window_id))
+    {
+        window.used_percent = 100.0;
+    }
     threads
         .iter()
         .filter(|thread| {
@@ -1432,7 +1478,7 @@ fn threads_that_stop(
             let model = session_model(thread).unwrap_or_default();
             let accounts = super::next_model::Accounts {
                 registry,
-                snapshot,
+                snapshot: &at_limit,
                 provider,
                 current: Some(id),
                 priority: policy.priority,
@@ -1590,7 +1636,7 @@ fn pass_with_snapshot(
             }
 
             // The early warning: the fullest account this coordinator or its threads use.
-            let mut in_use: BTreeMap<(String, String), (Provider, bool, usize)> = BTreeMap::new();
+            let mut in_use: BTreeMap<(String, String), (Provider, bool)> = BTreeMap::new();
             // The model whose windows count for each account: the coordinator's when it is on it,
             // else its first thread's on it (`room_model`).
             let mut models: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
@@ -1599,7 +1645,7 @@ fn pass_with_snapshot(
                 models
                     .entry(key.clone())
                     .or_insert_with(|| room_model(state, provider, &session));
-                in_use.entry(key).or_insert((provider, false, 0)).1 = true;
+                in_use.insert(key, (provider, true));
             }
             for thread in &threads {
                 if let Some((provider, id)) = session_account(state, &repository, &registry, thread)
@@ -1608,7 +1654,7 @@ fn pass_with_snapshot(
                     models
                         .entry(key.clone())
                         .or_insert_with(|| room_model(state, provider, thread));
-                    in_use.entry(key).or_insert((provider, false, 0)).2 += 1;
+                    in_use.entry(key).or_insert((provider, false));
                 }
             }
             let model_of = |key: &(String, String)| models.get(key).cloned().flatten();
@@ -1623,7 +1669,7 @@ fn pass_with_snapshot(
                 });
             let warning = in_use
                 .iter()
-                .filter_map(|(key, (provider, on_it, threads_on_it))| {
+                .filter_map(|(key, (provider, on_it))| {
                     let id = &key.1;
                     let reading = snapshot
                         .accounts
@@ -1643,17 +1689,17 @@ fn pass_with_snapshot(
                     ) {
                         return None;
                     }
-                    Some((id.clone(), *provider, *on_it, *threads_on_it, low, model))
+                    Some((id.clone(), *provider, *on_it, low, model))
                 })
-                .max_by(|a, b| a.4.percent.total_cmp(&b.4.percent));
-            if let Some((id, provider, on_it, threads_on_it, low, model)) = warning {
+                .max_by(|a, b| a.3.percent.total_cmp(&b.3.percent));
+            if let Some((id, provider, on_it, low, model)) = warning {
                 let stopping = threads_that_stop(
                     state,
                     &repository,
                     &registry,
                     snapshot,
                     &threads,
-                    (provider, &id),
+                    (provider, &id, &low.window_id),
                     pool.as_deref(),
                 );
                 let card = warning_card(
@@ -1661,7 +1707,7 @@ fn pass_with_snapshot(
                     snapshot,
                     provider,
                     &id,
-                    (on_it, threads_on_it, stopping),
+                    (on_it, stopping),
                     &low,
                     model.as_deref(),
                     pool.as_deref(),
@@ -1707,7 +1753,7 @@ fn pass_with_snapshot(
                             format!("Sign in to another {label} account before {account} runs out")
                         },
                         detail: if switchable && on_it {
-                            format!("{title}. {detail} Switch from the card in this coordinator's chat.")
+                            format!("{title}. {detail} Press the percentage on the Inbox bar to switch accounts.")
                         } else {
                             format!("{title}. {detail} Sign in in Settings > Accounts.")
                         },
@@ -1724,7 +1770,7 @@ fn pass_with_snapshot(
                     .filter(|ep| !reset_episodes.contains(*ep))
                     .and_then(|ep| ep.split('|').next())
                     .is_some_and(|account_id| {
-                        in_use.iter().any(|(key, (provider, _, _))| {
+                        in_use.iter().any(|(key, (provider, _))| {
                             key.1 == account_id
                                 && !another_can_take_over(
                                     &registry,
@@ -1982,7 +2028,9 @@ fn pass_with_snapshot(
             return Ok(());
         };
         for key in kept_cards {
-            if let Some(existing) = cards.get(&key).cloned() {
+            if let Some(mut existing) = cards.get(&key).cloned() {
+                // A transient read failure keeps the warning but cannot justify spending a reset.
+                existing.facts["reset"] = Value::Null;
                 next_cards.entry(key).or_insert(existing);
             }
         }
@@ -2031,6 +2079,19 @@ mod tests {
             None,
             now,
         )
+    }
+
+    #[test]
+    fn confirmation_belongs_to_the_specific_offer() {
+        let offer = offered("all", true, "opus").unwrap();
+        let answer = offer.as_object().unwrap();
+        assert!(matches_offer(&offer, answer));
+        assert!(!matches_offer(&Value::Null, answer));
+        for key in ["accountId", "creditId", "requestId"] {
+            let mut changed = offer.clone();
+            changed[key] = json!("different");
+            assert!(!matches_offer(&changed, answer));
+        }
     }
 
     #[test]

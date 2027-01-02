@@ -111,6 +111,7 @@ pub(super) fn handle(
             });
             sent
         }
+        Begin::TakenBack => Err(send_ledger::taken_back()),
         // Ghostex stopped in the middle of it, so it may be in the chat already.
         Begin::Interrupted { .. } | Begin::InFlight(_) => Err(bad(
             "Ghostex restarted while sending it. Check the chat before you send it again.",

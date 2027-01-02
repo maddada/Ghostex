@@ -323,11 +323,6 @@ fn settled_dead_session_activity(fresh: &Value, project_id: &str, session_id: &s
                 }
             }
         }
-        // "terminalExited" drops the user's Stop, but the next start still asks for it: messages a
-        // dead host held wait for the user after a Stop (`session_chat_native_watch::host_died`).
-        if prev.get("userInterrupted") == Some(&Value::Bool(true)) {
-            next.insert("userInterrupted".to_string(), Value::Bool(true));
-        }
     }
     activity_update.activity
 }
@@ -525,7 +520,7 @@ fn old_session_interruption_time_ms(session: &Value, min_ms: i64) -> i64 {
 }
 
 /// Settles agent sessions that were stored `"working"` when gxserver stopped and whose terminal
-/// daemon is confirmed dead at startup (e.g. Windows updates where `Update.exe` ends `wmx.exe`,
+/// daemon is confirmed dead at startup (e.g. a Windows update from a version that ends `wmx.exe`,
 /// crashes, reboots, or wire-generation cycles), marking their cut-off turn interrupted so the
 /// chat shows "Agent was interrupted" instead of staying stuck on "Thinking...".
 ///

@@ -45,6 +45,11 @@ pub(super) struct Picked {
     of_row: bool,
     /// What was typed for the chat until now.
     typed: String,
+    /// The terminal it takes the place of, which goes on until this one is there
+    /// (terminal_computer.rs).
+    instead_of: Option<SessionKey>,
+    /// The strip it belongs in though its project has another one.
+    lane: Option<String>,
 }
 
 impl GhostexGpuiApp {
@@ -56,12 +61,11 @@ impl GhostexGpuiApp {
         start: impl FnOnce(&mut Self, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> bool {
-        self.islands.picked.retain(|picked| picked.pane != pane);
         let project = match terminal {
             true => None,
             false => self.gx_store_flow_chat_project(cx),
         };
-        self.islands.picked.push(Picked {
+        let picked = Picked {
             pane,
             terminal,
             project,
@@ -69,7 +73,49 @@ impl GhostexGpuiApp {
             closed: false,
             of_row: false,
             typed: String::new(),
-        });
+            instead_of: None,
+            lane: None,
+        };
+        self.island_waits_with(picked, start, cx)
+    }
+
+    /// The same for a terminal of `project`, which takes the place of `instead_of` and belongs in
+    /// the strip `lane` when that is not its project's. The pane goes when nothing comes.
+    pub(super) fn island_waits_for_terminal(
+        &mut self,
+        pane: ContentId,
+        project: &ProjectKey,
+        instead_of: Option<SessionKey>,
+        lane: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let group = project.to_sidebar_group_id();
+        let picked = Picked {
+            pane,
+            terminal: true,
+            project: Some(project.clone()),
+            row: None,
+            closed: false,
+            of_row: true,
+            typed: String::new(),
+            instead_of,
+            lane,
+        };
+        let start = move |app: &mut Self, cx: &mut Context<Self>| {
+            app.gx_store_create_terminal(Some(&group), cx).detach();
+        };
+        self.island_waits_with(picked, start, cx)
+    }
+
+    fn island_waits_with(
+        &mut self,
+        picked: Picked,
+        start: impl FnOnce(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (pane, terminal) = (picked.pane, picked.terminal);
+        self.islands.picked.retain(|picked| picked.pane != pane);
+        self.islands.picked.push(picked);
         start(self, cx);
         let Some(picked) = self.picked_in(pane) else {
             // Its card is there already.
@@ -93,6 +139,12 @@ impl GhostexGpuiApp {
                 let Some(goes) = waits.map(|picked| picked.of_row) else {
                     return;
                 };
+                let mut picks = app.islands.picked.iter_mut();
+                let before = picks.find(|picked| picked.pane == pane);
+                let before = before.and_then(|picked| picked.instead_of.take());
+                if let Some(before) = before {
+                    app.island_terminal_is_back(before, pane, cx);
+                }
                 app.islands.picked.retain(|picked| picked.pane != pane);
                 if let Some(stage) = app.islands.stage.clone().filter(|_| goes) {
                     stage.update(cx, |stage, cx| stage.remove_contents(&[pane], cx));
@@ -151,7 +203,11 @@ impl GhostexGpuiApp {
             return;
         }
         picked[at].row = Some(row.clone());
-        if self.islands.focused == Some(picked[at].pane) {
+        let lane = picked[at].lane.take();
+        if let Some(lane) = lane {
+            self.gx_store_row_goes_in_lane(row, lane);
+        }
+        if self.islands.focused == Some(self.islands.picked[at].pane) {
             self.islands_user_opened(row);
         }
     }
@@ -164,11 +220,16 @@ impl GhostexGpuiApp {
         real: &SessionKey,
         cx: &mut Context<Self>,
     ) {
+        self.gx_store_row_in_lane_was_made(row, real, cx);
         let mut picked = self.islands.picked.iter_mut();
         let Some(picked) = picked.find(|picked| picked.row.as_ref() == Some(row)) else {
             return;
         };
         picked.row = Some(real.clone());
+        let (pane, before) = (picked.pane, picked.instead_of.take());
+        if let Some(before) = before {
+            self.island_terminal_moved(before, pane, real.clone(), cx);
+        }
         if self.islands.opened.as_ref() == Some(row) {
             self.islands.opened = Some(real.clone());
         }
@@ -188,7 +249,7 @@ impl GhostexGpuiApp {
     /// none yet.
     pub(crate) fn islands_pick_ended(&mut self, row: Option<&SessionKey>, cx: &mut Context<Self>) {
         let picked = std::mem::take(&mut self.islands.picked);
-        let (ended, wait): (Vec<_>, Vec<_>) = picked
+        let (mut ended, wait): (Vec<_>, Vec<_>) = picked
             .into_iter()
             .partition(|picked| picked.row.as_ref() == row);
         self.islands.picked = wait;
@@ -200,6 +261,12 @@ impl GhostexGpuiApp {
             let made = picked.row.as_ref();
             if let Some(made) = made.filter(|made| !is_pending_session_id(&made.session_id)) {
                 self.box_opens_with(made, &picked.typed);
+            }
+        }
+        // A terminal that was to go for it is in its tab again.
+        for picked in &mut ended {
+            if let Some(before) = picked.instead_of.take() {
+                self.island_terminal_is_back(before, picked.pane, cx);
             }
         }
         let gone = ended.iter().filter(|picked| picked.of_row);
@@ -228,6 +295,17 @@ impl GhostexGpuiApp {
             self.box_opens_with(session, &typed);
         }
         self.islands.contents.view(pane).map(|_| pane)
+    }
+
+    /// `row` did not start and gets its card: the terminal it was to take the place of is back beside
+    /// it.
+    pub(super) fn island_pick_failed(&mut self, row: &SessionKey, cx: &mut Context<Self>) {
+        let mut picked = self.islands.picked.iter_mut();
+        let picked = picked.find(|picked| picked.row.as_ref() == Some(row));
+        let before = picked.and_then(|picked| Some((picked.pane, picked.instead_of.take()?)));
+        if let Some((pane, before)) = before {
+            self.island_terminal_is_back(before, pane, cx);
+        }
     }
 
     /// Whether something was typed for the chat that `row` stands for.
@@ -394,6 +472,8 @@ impl GhostexGpuiApp {
             closed: false,
             of_row: true,
             typed: String::new(),
+            instead_of: None,
+            lane: None,
         });
         if !has_row {
             self.end_pick_without_row(content.id, cx);

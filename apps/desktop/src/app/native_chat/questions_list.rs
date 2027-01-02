@@ -143,6 +143,8 @@ pub(super) struct QuestionList {
     scale: std::cell::Cell<f32>,
     /// What was open in the list when it closed, until it is drawn again.
     left: std::cell::RefCell<Option<LeftAt>>,
+    /// The open list stays while what a row opened is read (`keep_question_list_open`).
+    pub(super) stays: bool,
     /// The row marked "Last opened" as the reader last saw it or clicked it.
     opened_seen: std::cell::RefCell<Option<String>>,
     /// The filter dropdown's trigger, in screen space, which its pick list opens below.
@@ -324,6 +326,7 @@ impl NativeChatView {
     pub(super) fn questions_menu_closed(&mut self, cx: &mut Context<Self>) {
         self.question_list.tick = None;
         self.question_list.search = None;
+        self.question_list.stays = false;
         self.question_list.held.set(0.0);
         self.question_list.auto_more.set(false);
         self.question_list.auto_asked_at.set(None);
@@ -348,20 +351,23 @@ impl NativeChatView {
     }
 
     /// Puts a list opened again where it was left, or to the row last opened when a page's
-    /// Previous or Next moved on since (`stepPage`).
+    /// Previous or Next moved on since (`stepPage`). One that stayed open follows them too.
     fn restore_question_list_place(&self, last_opened: Option<&str>, height: f32, s: f32) {
         let list = &self.question_list;
         let moved_on = last_opened != list.opened_seen.borrow().as_deref();
         *list.opened_seen.borrow_mut() = last_opened.map(str::to_string);
-        let Some(left) = list.left.borrow_mut().take() else {
+        let left = list.left.borrow_mut().take();
+        if left.is_none() && !(list.stays && moved_on) {
             return;
-        };
+        }
         let rows = list.rows_at.borrow();
         let top_of = |id: &str| rows.iter().find(|(row, _)| row == id).map(|(_, top)| *top);
-        let mut past = left
-            .row
-            .and_then(|(id, over)| Some(top_of(&id)? + over))
-            .unwrap_or(0.0);
+        let mut past = match left {
+            Some(left) => (left.row)
+                .and_then(|(id, over)| Some(top_of(&id)? + over))
+                .unwrap_or(0.0),
+            None => -f32::from(list.scroll.offset().y) / s,
+        };
         let shown = height.min(LIST_MAX);
         if moved_on
             && let Some(top) = last_opened.and_then(top_of)
@@ -1238,7 +1244,7 @@ impl NativeChatView {
                     json!({"type": "jumpToQuestion", "id": jump, "list": true}),
                     cx,
                 );
-                this.close_pill_menu(cx);
+                this.keep_question_list_open(cx);
             }))
             .into_any_element()
     }
