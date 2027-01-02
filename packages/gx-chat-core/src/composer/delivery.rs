@@ -302,6 +302,32 @@ pub(crate) fn keep_failed_combined_send(
     );
 }
 
+/// A safety copy was being delivered when its server stopped. Leave a visible
+/// choice, never a draft the next Enter could send again.
+pub(super) fn keep_uncertain(
+    state: &mut ChatState,
+    context: &ChatContext,
+    text: &str,
+    queued: bool,
+    paused: bool,
+) {
+    let id = crate::session::sends::begin_send(state, context, text, &[]);
+    let Some(at) = state.pending.sends.iter().position(|entry| entry.id == id) else {
+        return;
+    };
+    let echo = state.pending.sends.remove(at);
+    push_failed_unsent_row(
+        state,
+        UnsentSend {
+            echo, typed: text.to_string(), text: text.to_string(),
+            mode: if queued || paused { SubmissionMode::Queue } else { SubmissionMode::Send },
+            image_paths: Vec::new(), send_request_id: None, interrupt: false, paused,
+        },
+        "Delivery uncertain. Check the chat before retrying. The agent may already have this message.",
+        Some("sendOutcomeUnknown"),
+    );
+}
+
 fn push_failed_unsent_row(
     state: &mut ChatState,
     mut unsent: UnsentSend,
@@ -315,11 +341,15 @@ fn push_failed_unsent_row(
     unsent.echo.startup_delivery = Some(StartupDelivery {
         prompt_id: format!("{UNSENT_PROMPT_PREFIX}{}", unsent.echo.id),
         state: "failed".to_string(),
-        error_message: Some(if reason.is_empty() {
-            "Not sent.".to_string()
-        } else {
-            format!("Not sent. {reason}")
-        }),
+        error_message: Some(
+            if code == Some("sendOutcomeUnknown") && !reason.is_empty() {
+                reason.to_string()
+            } else if reason.is_empty() {
+                "Not sent.".to_string()
+            } else {
+                format!("Not sent. {reason}")
+            },
+        ),
         wait_reason: None,
         slow_start: None,
     });

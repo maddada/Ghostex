@@ -244,6 +244,36 @@ pub(crate) mod pages {
     }
 }
 
+/// A server restart can erase the in-memory hold after typing but before recording
+/// success. Only a missing or refused attempt proves that the draft is safe to return.
+fn check_delivery(
+    paths: &crate::paths::GxserverPaths,
+    key: Key,
+    send: &crate::session_chat_send_requests::SendRequestKey,
+) -> Value {
+    use crate::session_chat_send_requests as ledger;
+
+    let pending = match locked().get(&key) {
+        Some(Held::Waiting(..)) => true,
+        Some(Held::Sent { answer, .. }) => answer.borrow().is_none(),
+        _ => false,
+    };
+    if pending || ledger::in_flight(send) {
+        return json!({ "waiting": true, "sent": false });
+    }
+    match ledger::on_disk(paths, send) {
+        Ok(Some(Some(_))) => json!({ "waiting": false, "sent": true }),
+        // Older apps understand only waiting and sent. Keep them from returning a
+        // draft that may have gone out. Newer ones show the unresolved message.
+        Ok(Some(None)) => json!({ "waiting": true, "sent": false, "unknown": true }),
+        Err(_) => json!({ "waiting": true, "sent": false }),
+        Ok(None) => {
+            locked().insert(key, Held::Dropped(Instant::now()));
+            json!({ "waiting": false, "sent": false })
+        }
+    }
+}
+
 /// `{op: "hold", holdId, forMs, method, body, then?}` keeps a copy of an answer; `{op: "cancel",
 /// holdId}` (Undo) drops it, and says `sent` when it was too late; `{op: "check", holdId,
 /// sendRequestId}` says whether that message went out (`sent`) or still may (`waiting`), and drops
@@ -292,17 +322,7 @@ pub(super) fn handle(
         );
         // A chat closed right after Enter and opened again asks while its message is still being
         // typed: "not sent" there would hand the words back for a second send.
-        let waiting = match locked().get(&key) {
-            Some(Held::Waiting(..)) => true,
-            Some(Held::Sent { answer, .. }) => answer.borrow().is_none(),
-            _ => false,
-        } || crate::session_chat_send_requests::in_flight(&send);
-        let sent = !waiting
-            && crate::session_chat_send_requests::stored_send_result(&state.paths, &send).is_some();
-        if !waiting && !sent {
-            locked().insert(key, Held::Dropped(Instant::now()));
-        }
-        return done(json!({ "waiting": waiting, "sent": sent }));
+        return done(check_delivery(&state.paths, key, &send));
     }
     let method = text("method");
     let Some(mut inner) = params["body"].as_object().cloned() else {
@@ -459,4 +479,28 @@ pub(super) async fn claim(
         endpoint_path: Some(endpoint_path.to_string()),
         response: rebuild(&kept),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_chat_send_requests as ledger;
+
+    #[test]
+    fn interrupted_hold_is_unknown_until_delivery_is_proven() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+        crate::storage::initialize_gxserver_storage(&paths).unwrap();
+        let send = ledger::SendRequestKey::new("held-test", "chat", "interrupted-hold");
+        let hold = [0x97; 32];
+        let check = || check_delivery(&paths, hold, &send);
+        let attempt = ledger::begin(&paths, &send, "/api/sendSessionChatMessage", &[]).unwrap();
+        assert_eq!(check(), json!({"waiting":true,"sent":false}));
+        // Simulate a crash after typing. Leave a durable sending row but no live attempt.
+        drop(attempt);
+        assert!(!ledger::in_flight(&send));
+        assert_eq!(check(), json!({"waiting":true,"sent":false,"unknown":true}));
+        ledger::mark_sent(&paths, &send, &json!({"recoveredAfterRestart":true}));
+        assert_eq!(check(), json!({"waiting":false,"sent":true}));
+    }
 }

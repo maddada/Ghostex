@@ -31,6 +31,9 @@ struct Host {
     /// Client storage refuses every write.
     storage_fails: bool,
     unreachable: bool,
+    interrupted: bool,
+    delay_ms: f64,
+    delayed: Vec<(f64, u64, RpcOutcome)>,
     record: Option<String>,
     checks: Vec<Value>,
     notices: Vec<String>,
@@ -60,6 +63,9 @@ impl Host {
             host_actions: Vec::new(),
             storage_fails: false,
             unreachable: false,
+            interrupted: false,
+            delay_ms: 0.0,
+            delayed: Vec::new(),
             record: None,
             checks: Vec::new(),
             notices: Vec::new(),
@@ -105,7 +111,7 @@ impl Host {
                 if let Effect::SendRpc {
                     method: ChatRpcMethod::HoldSessionChatAnswer,
                     params,
-                    ..
+                    request_id,
                 } = &effect
                 {
                     if params["op"] == "hold" {
@@ -144,11 +150,20 @@ impl Host {
                                 let waiting =
                                     !sent && at.is_some_and(|at| self.copies[at].1.is_some());
                                 response = RpcOutcome::Ok {
-                                    result: json!({"waiting":waiting,"sent":sent}),
+                                    result: if self.interrupted {
+                                        json!({"waiting":true,"sent":false,"unknown":true})
+                                    } else {
+                                        json!({"waiting":waiting,"sent":sent})
+                                    },
                                 };
                             }
                             _ => {}
                         }
+                    }
+                    if self.delay_ms > 0.0 && params["op"] != "hold" {
+                        self.delayed
+                            .push((self.now_ms + self.delay_ms, *request_id, response));
+                        continue;
                     }
                 }
                 let answer = match effect {
@@ -232,6 +247,17 @@ impl Host {
     fn wait(&mut self, ms: f64) {
         self.now_ms += ms;
         self.drive(Event::Tick);
+        while let Some(at) = self
+            .delayed
+            .iter()
+            .position(|(due, _, _)| *due <= self.now_ms)
+        {
+            let (_, request_id, outcome) = self.delayed.remove(at);
+            self.drive(Event::RpcSettled {
+                request_id,
+                outcome: Box::new(outcome),
+            });
+        }
     }
 
     /// The user's rows the chat draws: (text, its `startupDelivery`).
@@ -956,6 +982,7 @@ mod held_countdown {
             let mut reopened = Self::new();
             reopened.now_ms = self.now_ms;
             reopened.copies.clone_from(&self.copies);
+            reopened.interrupted = self.interrupted;
             reopened.drive(Event::StorageLoaded {
                 key: StorageKey {
                     store: "unsend".into(),
@@ -1123,6 +1150,67 @@ mod held_countdown {
             host.wait(60_000.0);
             assert_eq!(host.sent(), ["a", "b"]);
             assert_eq!(host.copies_left(), [""; 0]);
+        }
+    }
+
+    #[test]
+    fn replies_after_six_seconds_settle_both_cancel_and_check() {
+        let mut host = Host::new();
+        host.type_in("a");
+        host.hold(0);
+        host.delay_ms = 6_000.0;
+        let id = host.counting()[0]["id"].clone();
+        host.act(json!({"type":"unsend","messageId":id}));
+        host.let_go();
+        for second in 1..=11 {
+            host.wait(1_000.0);
+            if second == 6 {
+                assert_eq!(host.checks.len(), 1, "the first cancel reply counted");
+            }
+            assert_eq!(
+                host.returned_drafts, 0,
+                "a late cancel cannot answer a check"
+            );
+        }
+        host.wait(1_000.0);
+        assert_eq!(host.returned_drafts, 1, "the first check reply counted");
+        assert!(host.counting().is_empty());
+        host.wait(6_000.0);
+        assert_eq!(
+            host.returned_drafts, 1,
+            "a stale check cannot restore twice"
+        );
+        assert!(host.delivered.is_empty());
+    }
+
+    #[test]
+    fn an_interrupted_delivery_never_looks_like_a_safe_unsend_even_after_reopening() {
+        let mut host = Host::new();
+        host.type_in("a");
+        host.hold(0);
+        host.unreachable = true;
+        let id = host.counting()[0]["id"].clone();
+        host.act(json!({"type":"unsend","messageId":id}));
+        host.wait(10_000.0);
+        // The server typed the message and restarted without recording its result.
+        host.copies.clear();
+        host.interrupted = true;
+        host.unreachable = false;
+        let mut reopened = host.reopen();
+        for chat in [&mut host, &mut reopened] {
+            chat.wait(6_000.0);
+            assert!(chat.counting().is_empty());
+            assert_eq!(chat.returned_drafts, 0);
+            assert!(chat.delivered.is_empty());
+            let rows = chat.rows();
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].1["errorMessage"]
+                .as_str()
+                .unwrap()
+                .starts_with("Delivery uncertain"));
+            let mut again = chat.reopen();
+            assert_eq!(again.rows(), rows);
+            assert_eq!(again.returned_drafts, 0);
         }
     }
 

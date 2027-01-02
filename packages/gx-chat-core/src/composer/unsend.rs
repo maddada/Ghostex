@@ -224,7 +224,9 @@ struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     echo: Option<String>,
     until_ms: i64,
-    /// What gxserver calls its copy, when that is not its first name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paused: bool,
+    /// What gxserver calls its active copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy: Option<String>,
     /// It failed for good: it comes back as its row, not into the chat box.
@@ -237,7 +239,7 @@ struct Kept {
 }
 
 /// A message's id, its words, whether it failed, and its copy's name and deadline ([`marks`]).
-type Mark = (String, String, bool, Option<String>, i64);
+type Mark = (String, String, bool, Option<String>, i64, bool);
 
 #[derive(Clone, Debug, PartialEq)]
 struct LeftOver {
@@ -1462,6 +1464,20 @@ fn settle_rpc(
         .position(|left| left.request == Some(request_id))
     {
         state.core.claim_refusal();
+        if matches!(outcome, RpcOutcome::Ok { result } if result["unknown"] == true) {
+            let left = unsend.left_over.remove(at).kept;
+            if let Some(echo) = &left.echo {
+                sends::drop_send(state, echo);
+            }
+            crate::composer::delivery::keep_uncertain(
+                state,
+                context,
+                &left.text,
+                left.echo.is_none(),
+                left.paused,
+            );
+            return Vec::new();
+        }
         let again = match outcome {
             RpcOutcome::Err { code, .. } => unanswered(code.as_deref()),
             RpcOutcome::Ok { result } => result["waiting"] == true,
@@ -1631,6 +1647,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                 text: masked(submission.typed_text()),
                 version: submission.version.clone(),
                 echo: submission.pending_id.clone(),
+                paused: crate::composer::queue_early::paused(state, Some(id)),
                 until_ms: active.as_ref().map_or(0, |(_, until)| *until),
                 copy: active.map(|(name, _)| name),
                 unsent: None,
@@ -1652,6 +1669,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
             echo: None,
             until_ms: 0,
             copy: None,
+            paused: unsent.paused,
             unsent: whole.then(|| KeptUnsent::of(unsent)),
             moved: None,
         }
@@ -1663,6 +1681,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         echo: waiting.pending_id.clone(),
         // Only a real server deadline matters here. A moving hover deadline would write
         // storage every second. A nonzero value also marks an unsent wait on an older server.
+        paused: crate::composer::queue_early::paused(state, Some(&waiting.id)),
         until_ms: match waiting.copy {
             Copy::Kept { until_ms, .. } => until_ms,
             Copy::Owed | Copy::None => 1,
@@ -1693,6 +1712,7 @@ fn marks(kept: &[Kept]) -> Vec<Mark> {
                 kept.unsent.is_some(),
                 kept.copy.clone(),
                 kept.until_ms,
+                kept.paused,
             )
         })
         .collect()
@@ -1757,6 +1777,7 @@ pub fn hand_over(
                 until_ms: 0,
                 copy: None,
                 unsent: None,
+                paused: false,
                 moved: Some(KeptSend {
                     queued_prompt_id: prompt_id.clone(),
                     ..KeptSend::of(echo)
@@ -1827,7 +1848,7 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
                 .composer
                 .unsend
                 .recorded
-                .push((kept.id, kept.text, false, None, 0));
+                .push((kept.id, kept.text, false, None, 0, false));
             // A chat first opened here much later has its message in the transcript.
             if ((now - moved.sent_at_ms) as f64) < KEPT_SEND_MAX_AGE_MS {
                 // In the order they were sent.
