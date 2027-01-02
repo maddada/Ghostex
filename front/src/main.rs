@@ -1,3 +1,4 @@
+#![windows_subsystem = "windows"]
 // Stand-in for Ghostex's window. Ctrl+G: machine_editor_front.rs (the app's file, unchanged) watches, and a second,
 // background process starts `ghostex prompt-editor <file>`, as gxserver's terminal does. Ctrl+N: the same without the watch
 mod machine_editor_front;
