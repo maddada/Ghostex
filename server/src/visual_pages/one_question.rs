@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::{
     markup::{elements, rendered_markup, tokens, Token},
-    prepare::decode_entities,
+    prepare::{decode_entities, parse_start_tag},
     questions::{attribute, parse_questions},
     store::{edit_record, page_source_path, read_record_shared},
 };
@@ -25,23 +25,11 @@ use crate::{
 };
 
 /// How a replacement record identifies the card to withdraw: `{projectId, sessionId, tag}`.
-const CARD_KEY: &str = "questionCard";
+pub(super) const CARD_KEY: &str = "questionCard";
 /// A short line under the title, with the same limit as the title.
 const LEDE_CHARS: usize = super::store::VISUAL_PAGE_TITLE_MAX_CHARS;
-/// What only a picture, a drawing or a film can say.
-const SEEN: &[&str] = &[
-    "img",
-    "picture",
-    "video",
-    "svg",
-    "canvas",
-    "gx-gallery",
-    "gx-compare",
-];
-/// Tags whose words read the same as plain text.
-const PLAIN: &[&str] = &[
-    "p", "br", "b", "strong", "em", "i", "span", "code", "small", "div",
-];
+/// A choice must still mean the same thing when reduced to a line of text.
+const INLINE: &[&str] = &["b", "strong", "em", "i", "span", "code"];
 
 /// What `ghostex show` is told of a question that went out as a card.
 pub(super) struct Published {
@@ -58,18 +46,8 @@ fn card_of(page_title: &str, html: &str) -> Result<NewItem, &'static str> {
     let [question] = questions.as_slice() else {
         return Err("");
     };
-    // Ghostex's own script, which every prepared page starts with, sends answers too.
-    let own = super::builtin::published_block(html).map_or(html, |block| &html[block.end..]);
-    if own.contains("ghostex.submit(") {
-        return Err("the page sends answers of its own");
-    }
+    check_markup(html)?;
     let markup = rendered_markup(html);
-    // rendered_markup removes whole iframes, including the drawing itself.
-    if holds(&markup, SEEN)
-        || tokens(own).any(|token| matches!(token, Token::Start(tag) if tag.name == "iframe"))
-    {
-        return Err("it has a picture, drawing or video");
-    }
     if question.text {
         return Err("it is answered in words or with menus, not with a choice");
     }
@@ -89,28 +67,21 @@ fn card_of(page_title: &str, html: &str) -> Result<NewItem, &'static str> {
     }) {
         return Err("two of its choices have the same words, or one has none");
     }
-    let picked_on_page = tokens(&markup).any(|token| match token {
-        Token::Start(tag) => {
-            matches!(tag.name.as_str(), "gx-pick" | "gx-example")
-                || ["data-pick", "data-choice", "data-question"]
-                    .iter()
-                    .any(|name| tag.head.contains(name))
-        }
-        _ => false,
-    });
-    if picked_on_page {
-        return Err("its choices are shown and picked on the page itself");
-    }
     let Some(body) = elements(&markup, "gx-question").into_iter().next() else {
         return Err("");
     };
     for choice in elements(body.inner, "gx-choice") {
-        if elements(choice.inner, "small")
-            .iter()
-            .any(|small| !words(small.inner).is_empty())
-        {
+        if !only_inline(choice.inner) {
             return Err("a choice has an explanation");
         }
+    }
+    let headings = elements(&markup, "h1");
+    if headings.len() > 1
+        || headings.first().is_some_and(|heading| {
+            !only_inline(heading.inner) || words(heading.inner) != page_title.trim()
+        })
+    {
+        return Err("its heading says more than the page title");
     }
     let about = without(body.inner, &["gx-choice"]);
     let rest = without(&markup, &["gx-question", "h1"]);
@@ -119,18 +90,25 @@ fn card_of(page_title: &str, html: &str) -> Result<NewItem, &'static str> {
             .is_some_and(|class| class.split_whitespace().any(|name| name == "gx-lede"))
     });
     let detail = lede.as_ref().map(|p| words(p.inner)).unwrap_or_default();
-    if !only_plain(&about)
-        || !words(&about).is_empty()
+    if !words(&about).is_empty()
         || words(&rest) != detail
-        || elements(&markup, "h1").len() > 1
-        || lede.is_some_and(|p| !only_plain(p.inner))
+        || lede.is_some_and(|p| !only_inline(p.inner))
         || detail.contains('\n')
         || detail.chars().count() > LEDE_CHARS
     {
         return Err("there is more to read than the question and a short introduction");
     }
+    let title = card_title(page_title, &question.title);
+    let page = page_title.trim();
+    let detail = if title.to_lowercase().contains(&page.to_lowercase()) || detail == page {
+        detail
+    } else if detail.is_empty() {
+        page.to_string()
+    } else {
+        format!("{page}\n\n{detail}")
+    };
     Ok(NewItem {
-        title: card_title(page_title, &question.title),
+        title,
         detail,
         recommended: question
             .choices
@@ -173,15 +151,66 @@ fn card_title(page: &str, question: &str) -> String {
     }
 }
 
-fn holds(markup: &str, names: &[&str]) -> bool {
-    tokens(markup).any(
-        |token| matches!(token, Token::Start(tag) if names.contains(&tag.name.as_str()) || tag.head.contains("gx-canvas")),
-    )
+/// Check the original tags before rendered_markup hides styles, scripts and frames.
+/// The parts builder includes its question stylesheet even on a bare question.
+fn check_markup(html: &str) -> Result<(), &'static str> {
+    let builtin = super::builtin::published_block(html).unwrap_or_default();
+    if html[builtin.end..].contains("ghostex.submit(") {
+        return Err("the page sends answers of its own");
+    }
+    for token in tokens(html) {
+        let Token::Start(tag) = token else { continue };
+        if builtin.contains(&tag.start) {
+            continue;
+        }
+        let Some(start) = parse_start_tag(html, tag.start) else {
+            return Err("some of its content needs the page");
+        };
+        if start.attribute("style").is_some() || tag.head.contains("gx-canvas") {
+            return Err("it has a picture, drawing or video");
+        }
+        if start
+            .attribute("class")
+            .is_some_and(|class| class.trim() != "gx-lede")
+            || start
+                .attributes
+                .iter()
+                .any(|(name, _)| name.starts_with("on"))
+        {
+            return Err("it has custom content that buttons cannot show");
+        }
+        if ["data-pick", "data-choice", "data-question"]
+            .iter()
+            .any(|name| start.attribute(name).is_some())
+        {
+            return Err("its choices are shown and picked on the page itself");
+        }
+        match tag.name.as_str() {
+            "html" | "head" | "meta" | "title" | "body" | "header" | "h1" | "p" | "br" | "div"
+            | "gx-questions" | "gx-question" | "gx-choice" | "small" => {}
+            name if INLINE.contains(&name) => {}
+            "script" if start.attribute("type") == Some("application/json") => {}
+            "style"
+                if html[tag.end..]
+                    .trim_start()
+                    .strip_prefix(include_str!("parts/look/question.css").trim())
+                    .is_some_and(|tail| tail.trim_start().starts_with("</style>")) => {}
+            "img" | "picture" | "video" | "svg" | "canvas" | "iframe" | "gx-gallery"
+            | "gx-compare" => {
+                return Err("it has a picture, drawing or video");
+            }
+            "style" => return Err("it uses custom styles that buttons cannot show"),
+            "script" => return Err("it runs its own script"),
+            "a" => return Err("it includes a link"),
+            _ => return Err("some of its content needs the page"),
+        }
+    }
+    Ok(())
 }
 
-fn only_plain(markup: &str) -> bool {
+fn only_inline(markup: &str) -> bool {
     !tokens(markup)
-        .any(|token| matches!(token, Token::Start(tag) if !PLAIN.contains(&tag.name.as_str())))
+        .any(|token| matches!(token, Token::Start(tag) if !INLINE.contains(&tag.name.as_str())))
 }
 
 /// `markup` without its elements of these names.
@@ -391,13 +420,7 @@ pub(super) fn publish(
         .collect();
     crate::coordinators::note_page_shown_with_replaced(&db, &key, title, source, &id, &titles);
     if !earlier.is_empty() {
-        super::retire::retire_for_caller(
-            state,
-            caller,
-            &earlier,
-            legacy.then_some((&id, title)),
-            false,
-        );
+        super::retire::retire_for_caller(state, caller, &earlier, None, false);
     }
     if let Some(source) = source {
         super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
@@ -480,7 +503,7 @@ mod tests {
     #[test]
     fn bare_question_keeps_choices_recommendation_and_short_summary() {
         let bare = card_of("Colors", &page(ASK)).unwrap();
-        assert!(bare.detail.is_empty());
+        assert_eq!(bare.detail, "Colors");
         assert_eq!(bare.answers, ["Blue", "Green"]);
         assert_eq!(bare.recommended, "Blue");
         let dir = tempfile::tempdir().unwrap();
@@ -491,7 +514,7 @@ mod tests {
         let source = parts::page::build(&spec, dir.path()).unwrap();
         let prepared = prepare::prepare_page(&source, dir.path()).unwrap();
         let card = card_of("Colors", &prepared.html).unwrap();
-        assert_eq!(card.detail, "For the new toolbar.");
+        assert_eq!(card.detail, "Colors\n\nFor the new toolbar.");
         assert!(card.checked().is_ok());
     }
 
@@ -517,9 +540,63 @@ mod tests {
         }
         assert!(card_of(
             "Colors",
-            &page(&format!("<script>'<img>'</script><!-- <svg> -->{ASK}"))
+            &page(&format!(
+                "<script type='application/json'>\"'<img>'\"</script><!-- <svg> -->{ASK}"
+            ))
         )
         .is_ok());
+    }
+
+    #[test]
+    fn a_swatch_a_link_or_an_extra_line_in_a_choice_needs_the_page() {
+        for choice in [
+            r#"<span class="dot" style="background:#e11d48"></span>Red"#,
+            "<span STYLE = 'background:blue'></span>Blue",
+            "<a href='https://example.org'>Blue</a>",
+            "Blue<p>Free</p>",
+            "Blue<div>Free</div>",
+        ] {
+            assert!(
+                card_of("Colors", &page(&ASK.replace("Blue", choice))).is_err(),
+                "{choice}"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_styles_and_unknown_content_are_never_discarded() {
+        for content in [
+            "<style>.mock{background:red}</style><div class='mock'></div>",
+            "<style>div{background:red}</style><div></div>",
+            "<audio></audio>",
+            "<object></object>",
+            "<embed>",
+            "<color-sample></color-sample>",
+        ] {
+            assert!(
+                card_of("Colors", &page(&format!("{content}{ASK}"))).is_err(),
+                "{content}"
+            );
+            assert!(card_of(
+                "Colors",
+                &page(&ASK.replace(
+                    "<gx-choice recommended>",
+                    &format!("{content}<gx-choice recommended>")
+                ))
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn the_title_stays_with_the_question_and_a_different_heading_keeps_the_page() {
+        let title = "Sidebar: where the pin button goes";
+        let ask = ASK.replace("Which color should we use?", "Which side should we use?");
+        let card = card_of(title, &page(&format!("<h1>{title}</h1>{ask}"))).unwrap();
+        assert_eq!(card.detail, title);
+        assert!(card_of(title, &page(&format!("<h1>Toolbar</h1>{ask}"))).is_err());
+        let card = card_of("Which side should we use?", &page(&ask)).unwrap();
+        assert!(card.detail.is_empty());
     }
 
     #[test]
