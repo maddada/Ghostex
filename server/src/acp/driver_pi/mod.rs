@@ -381,25 +381,30 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .snapshot_json();
                     ep.ack(id, true, snap, None);
                 }
-                "interrupt_only" => {
-                    cancel_all_pending_requests(&transport, &state);
-                    let sent = transport
-                        .call("abort", json!({}), Duration::from_secs(3))
-                        .is_ok();
-                    ep.ack(
-                        id,
-                        sent,
-                        json!({ "requested": sent }),
-                        (!sent).then_some("Could not interrupt Pi."),
-                    );
-                }
-                "abort" => {
+                "interrupt_only" | "abort" => {
                     {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         if s.working || s.is_compacting {
                             s.last_turn_interrupted = true;
                         }
-                        s.held_prompts.clear();
+                        // A prompt handed to Pi during compaction can exist only here.
+                        // Quit All Agents must not discard it or Pi's own pending input.
+                        if kind == "abort" {
+                            s.held_prompts.clear();
+                        }
+                    }
+                    if kind == "interrupt_only" {
+                        cancel_all_pending_requests(&transport, &state);
+                        let sent = transport
+                            .call("abort", json!({}), Duration::from_secs(3))
+                            .is_ok();
+                        ep.ack(
+                            id,
+                            sent,
+                            json!({ "requested": sent }),
+                            (!sent).then_some("Could not interrupt Pi."),
+                        );
+                        continue;
                     }
                     let deadline = Instant::now() + Duration::from_secs(5);
                     cancel_all_pending_requests(&transport, &state);

@@ -366,7 +366,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     cancel_all_pending_requests(&proc.transport, &state);
                     {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.abort_all_prompt_waiters();
+                        s.finish_cancel_request(kind == "interrupt_only");
                     }
                     if kind == "interrupt_only" {
                         ep.ack(id, true, json!({ "requested": true }), None);

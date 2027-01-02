@@ -210,16 +210,25 @@ impl Host {
     /// `pause` makes it stop listening for that long after its first answer about its state, the
     /// way a host that is busy starting its agent does.
     pub(super) fn open(chat: &Chat, pause: Option<Duration>) -> Self {
-        Self::open_as(chat, pause, false)
+        Self::open_as(chat, pause, false, false)
     }
 
     /// One whose agent is in the middle of a turn and takes messages into it, as Claude Code's and
     /// Codex's do.
     pub(super) fn open_mid_turn(chat: &Chat) -> Self {
-        Self::open_as(chat, None, true)
+        Self::open_as(chat, None, true, false)
     }
 
-    fn open_as(chat: &Chat, pause: Option<Duration>, mid_turn: bool) -> Self {
+    pub(super) fn refusing_interrupt(chat: &Chat) -> Self {
+        Self::open_as(chat, None, true, true)
+    }
+
+    fn open_as(
+        chat: &Chat,
+        pause: Option<Duration>,
+        mid_turn: bool,
+        refuse_interrupt: bool,
+    ) -> Self {
         let taken = Arc::new(Mutex::new(Vec::new()));
         let interrupts = Arc::new(Mutex::new(Vec::new()));
         let received = interrupts.clone();
@@ -267,8 +276,9 @@ impl Host {
                         }
                         json!({ "accepted": true })
                     };
+                    let refused = refuse_interrupt && command["kind"] == "interrupt_only";
                     let ack = json!({ "action": "ack", "sessionRef": reference,
-                        "id": command["id"], "ok": true, "result": result });
+                        "id": command["id"], "ok": !refused, "result": result });
                     let _ =
                         crate::pi_chat_channel::dispatch(&state, ack.as_object().unwrap()).await;
                 }

@@ -370,6 +370,14 @@ impl GrokState {
         true
     }
 
+    pub(super) fn finish_cancel_request(&mut self, interrupt_only: bool) {
+        // Synthesizing "cancelled" wakes the prompt watcher and marks Grok idle.
+        // Quit All Agents needs the real reply, even if Grok ignores the request.
+        if !interrupt_only {
+            self.abort_all_prompt_waiters();
+        }
+    }
+
     pub(super) fn abort_all_prompt_waiters(&mut self) {
         let drained: Vec<PendingPromptWaiter> = self.pending_prompt_waiters.drain(..).collect();
         for waiter in drained {
@@ -620,4 +628,32 @@ impl GrokState {
             "childExited": self.child_exited,
         })
     }
+}
+
+#[test]
+fn stop_all_agents_waits_for_groks_own_cancel_reply() {
+    let mut state = GrokState::new(
+        "grok",
+        AcpApprovalLevel::Ask,
+        GrokLaunchMode::Default,
+        false,
+        PathBuf::new(),
+        vec![],
+    );
+    let answer = state.register_prompt_waiter("chat".into(), "turn".into());
+    state.finish_cancel_request(true);
+    assert!(matches!(answer.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert!(state.resolve_prompt_waiter(
+        "chat",
+        Some("turn"),
+        GrokPromptOutcome::Success {
+            stop_reason: "cancelled".into(),
+            usage: None,
+        }
+    ));
+    assert!(answer.try_recv().is_ok());
+
+    let normal = state.register_prompt_waiter("chat".into(), "second".into());
+    state.finish_cancel_request(false);
+    assert!(normal.try_recv().is_ok());
 }

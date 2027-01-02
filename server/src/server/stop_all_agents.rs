@@ -246,8 +246,8 @@ async fn current(state: &AppState, target: &Target, wait: bool) -> Option<Value>
     .await
 }
 
-pub(super) fn can_sleep(working: bool, interrupted: bool, force: bool) -> bool {
-    !working || (interrupted && force)
+pub(super) fn can_sleep(working: bool, attempted: bool, force: bool) -> bool {
+    !working || (attempted && force)
 }
 
 // Leave a failed stop usable. In particular, Attach and the normal queue must still work
@@ -270,25 +270,20 @@ pub(super) async fn release_running(state: &AppState, project: String, session: 
     .await;
 }
 
-async fn interrupt(state: &AppState, target: &Target, row: &Value, force: bool) -> bool {
+async fn interrupt(state: &AppState, target: &Target, row: &Value) -> bool {
     let (project, session) = (&target.project, &target.session);
     if let Some(host) = crate::acp::channel::live(project, session, "state") {
-        // Regular Native abort can kill and restart the process or report idle
-        // on a timeout. Older hosts only offer it, so leave them alone unless
-        // the user has explicitly allowed force.
-        let kind = if host.supports("interrupt_only") {
-            "interrupt_only"
-        } else if force && host.supports("abort") {
-            "abort"
-        } else {
+        // Older hosts only offer abort, which can restart a hung process. Leave
+        // them listed unless the user has explicitly requested forced sleep.
+        if !host.supports("interrupt_only") {
             return false;
-        };
+        }
         crate::autopilot::note_user_interrupt(project, session);
         crate::session_chat_send::cancel_session_chat_sends(project, session);
         return crate::acp::channel::request(
             project,
             session,
-            kind,
+            "interrupt_only",
             json!({}),
             Duration::from_secs(7),
         )
@@ -320,10 +315,12 @@ async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
         return false;
     }
     let busy = working(&initial).await;
-    if busy {
-        if !interrupt(state, target, &initial, force).await {
-            return false;
-        }
+    let sent = busy && interrupt(state, target, &initial).await;
+    // A timed out or refused interrupt is precisely when the CLI may need force.
+    if busy && !sent && !force {
+        return false;
+    }
+    if sent {
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while tokio::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(250)).await;

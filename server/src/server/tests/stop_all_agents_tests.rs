@@ -236,3 +236,41 @@ async fn stop_all_agents_never_uses_restarting_abort_on_an_unresponsive_native_t
     assert_eq!(chat.stored()["lifecycleState"], "running");
     assert!(!crate::server::stop_all_agents::held(&chat.stored()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_all_agents_forces_a_native_host_that_refuses_the_interrupt_only_on_request() {
+    let chat = Chat::new("claude", json!({}));
+    crate::zmx::provider::close_test_zmx::install(&chat.state.paths.home_dir);
+    let host = super::limit_carry_on::Host::refusing_interrupt(&chat);
+    chat.until("Native host", |c| {
+        crate::acp::channel::live(&c.project, &c.session, "interrupt_only").is_some()
+    })
+    .await;
+    for force in [false, true] {
+        let reply = request(
+            &chat,
+            Principal::LocalAgent,
+            json!({"terminalConfirmation":"quit all agents","force":force}),
+        )
+        .await;
+        let body = response_json(reply.response).await;
+        let result = &body["result"];
+        if force {
+            assert_eq!(result["stopped"], 1, "{body}");
+            assert_eq!(result["stillRunning"], json!([]));
+            assert_eq!(chat.stored()["lifecycleState"], "sleeping");
+        } else {
+            assert_eq!(result["stopped"], 0, "{body}");
+            assert_eq!(
+                result["stillRunning"],
+                json!([format!("{}:{}", chat.project, chat.session)])
+            );
+            assert_eq!(chat.stored()["lifecycleState"], "running");
+        }
+        assert_eq!(crate::server::stop_all_agents::held(&chat.stored()), force);
+    }
+    assert_eq!(
+        host.interrupts.lock().unwrap().as_slice(),
+        ["interrupt_only", "interrupt_only"]
+    );
+}
