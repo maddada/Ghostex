@@ -110,6 +110,39 @@ SIGNER_SHA256="$(shasum -a 256 "$RUNNER_TEMP/ghostex-archive-signer-0" | cut -d'
 }
 echo "Ghostex.app is signed with the reused signing certificate."
 
+# CDXC:Release 2026-12-30 WHY: Apple refuses an upload whose extensions carry another version than the app, and an
+# uploaded build number cannot be used again. Without the app's keychain group the notification extension cannot read
+# the pairing keys, so every notification would keep its fixed words. Checked before the upload, and in an archive-only run.
+APP="$ARCHIVE_PATH/Products/Applications/Ghostex.app"
+NOTIFICATION_EXTENSION="$APP/PlugIns/GhostexNotificationService.appex"
+[[ -d "$NOTIFICATION_EXTENSION" ]] || {
+	echo "The archived app has no notification extension (PlugIns/GhostexNotificationService.appex)" >&2
+	exit 1
+}
+for extension in "$APP"/PlugIns/*.appex; do
+	name="$(basename "$extension")"
+	[[ "$(plutil -extract CFBundleIdentifier raw "$extension/Info.plist")" == "$BUNDLE_ID".* &&
+		"$(plutil -extract CFBundleShortVersionString raw "$extension/Info.plist")" == "$VERSION" &&
+		"$(plutil -extract CFBundleVersion raw "$extension/Info.plist")" == "$BUILD_NUMBER" ]] || {
+		echo "$name does not carry the app's identifier prefix, version $VERSION and build number $BUILD_NUMBER" >&2
+		exit 1
+	}
+	codesign --verify --strict "$extension" || {
+		echo "$name has no valid signature" >&2
+		exit 1
+	}
+	echo "$name: identifier, version, build number and signature are right."
+done
+keychain_groups() {
+	codesign -d --entitlements - --xml "$1" 2>/dev/null | plutil -extract keychain-access-groups json -o - - || true
+}
+APP_KEYCHAIN_GROUPS="$(keychain_groups "$APP")"
+[[ "$APP_KEYCHAIN_GROUPS" == \[* && "$(keychain_groups "$NOTIFICATION_EXTENSION")" == "$APP_KEYCHAIN_GROUPS" ]] || {
+	echo "The notification extension does not have the app's keychain group" >&2
+	exit 1
+}
+echo "The notification extension has the app's keychain group."
+
 if [[ "$ARCHIVE_ONLY" == true ]]; then
 	echo "Archived Ghostex $VERSION ($BUILD_NUMBER); archive-only run, nothing was uploaded."
 	exit 0
