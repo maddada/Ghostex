@@ -515,6 +515,8 @@ pub(crate) struct NativeChatView {
     pub(super) quote_drag: Option<super::quote_pill_drag::QuoteDrag>,
     /// A queued message being dragged to another place (queue_drag.rs).
     pub(super) queue_drag: super::queue_drag::QueueDrag,
+    /// The waiting message whose countdown the pointer holds (unsend_hold.rs).
+    pub(super) unsend_hold: super::unsend_hold::UnsendHold,
     /// Path of the image pill under the pointer.
     pub(super) composer_image_hover: Option<String>,
     /// Image the caret last sat against, so a caret move repaints the thumbnails only when it matters.
@@ -1214,6 +1216,7 @@ impl NativeChatView {
             composer_reference_task: None,
             quote_drag: None,
             queue_drag: Default::default(),
+            unsend_hold: Default::default(),
             composer_image_hover: None,
             composer_caret_image: None,
             async_answer_input: None,

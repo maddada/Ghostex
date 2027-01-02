@@ -258,6 +258,28 @@ fn took_back(
     crate::session_chat_send_requests::take_back(&state.paths, send).ok()
 }
 
+/// Do not turn an unfinished attempt into a safe cancellation after a restart.
+fn check_delivery(
+    paths: &crate::paths::GxserverPaths,
+    send: &crate::session_chat_send_requests::SendRequestKey,
+    waiting: bool,
+    handles_unknown: bool,
+) -> Value {
+    let known = if waiting {
+        Ok(None)
+    } else {
+        crate::session_chat_send_requests::on_disk(paths, send)
+    };
+    let mut answer = check_answer(waiting, &known);
+    // An older client understands only waiting and sent. It would hand back a
+    // possibly delivered draft if both were false. A client that knows about
+    // unknown outcomes can distinguish them from a message that is still in flight.
+    if !handles_unknown && answer["unknown"] == true {
+        answer["waiting"] = json!(true);
+    }
+    answer
+}
+
 /// What a `check` says, from what the disk knows of the message (`on_disk`).
 fn check_answer<E>(waiting: bool, known: &Result<Option<Option<Value>>, E>) -> Value {
     let sent = !waiting && matches!(known, Ok(Some(Some(_))));
@@ -329,12 +351,12 @@ pub(super) fn handle(
         let waiting = held
             || took == Some(TakeBack::InFlight)
             || crate::session_chat_send_requests::in_flight(&send);
-        let known = if waiting {
-            Ok(None)
-        } else {
-            crate::session_chat_send_requests::on_disk(&state.paths, &send)
-        };
-        let mut answer = check_answer(waiting, &known);
+        let mut answer = check_delivery(
+            &state.paths,
+            &send,
+            waiting,
+            params["handlesUnknown"] == true || params["takeBack"] == true,
+        );
         if took == Some(TakeBack::Done) {
             answer = json!({ "waiting": false, "sent": false, "takenBack": true });
         }
@@ -503,6 +525,28 @@ pub(super) async fn claim(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_chat_send_requests as ledger;
+
+    #[test]
+    fn interrupted_hold_is_unknown_until_delivery_is_proven() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(home.path().to_path_buf()));
+        crate::storage::initialize_gxserver_storage(&paths).unwrap();
+        let send = ledger::SendRequestKey::new("held-test", "chat", "interrupted-hold");
+        let check = || check_delivery(&paths, &send, ledger::in_flight(&send), true);
+        let attempt = ledger::begin(&paths, &send, "/api/sendSessionChatMessage", &[]).unwrap();
+        assert_eq!(check(), json!({"waiting":true,"sent":false}));
+        // Simulate a crash after typing. Leave a durable sending row but no live attempt.
+        drop(attempt);
+        assert!(!ledger::in_flight(&send));
+        assert_eq!(check_delivery(&paths, &send, false, false)["waiting"], true);
+        assert_eq!(
+            check(),
+            json!({"waiting":false,"sent":false,"unknown":true})
+        );
+        ledger::mark_sent(&paths, &send, &json!({"recoveredAfterRestart":true}));
+        assert_eq!(check(), json!({"waiting":false,"sent":true}));
+    }
 
     /// A message a restart cut off read as "did not arrive", and so did every message while the
     /// database was locked: its Edit then sent a second copy without a word.

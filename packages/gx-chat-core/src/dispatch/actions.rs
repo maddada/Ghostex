@@ -165,6 +165,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::Unsend
         | ActionKind::SendWaitingNow
         | ActionKind::QueueWaiting
+        | ActionKind::HoldWaiting
         | ActionKind::FirstMessageStart
         | ActionKind::FirstMessageEdit
         | ActionKind::FirstMessageToggle

@@ -461,6 +461,7 @@ impl NativeChatView {
             let open = self.is_expanded(&card.key, card.open);
             let frame = self.disclosure_frame(&card.key, open, cx);
             let line = self.quiet_answers_line(&card, open, p, cx);
+            let message_id = text(message, "id");
             let unsend = self.answers_unsend_line(message, p, cx);
             if !open && frame.is_none() && unsend.is_none() {
                 return line;
@@ -469,7 +470,7 @@ impl NativeChatView {
             // Opens and shuts with the chat's fold motion (disclosure_motion.rs).
             let card_row = shown.then(|| self.message_row_drawn(message, p, window, cx));
             let gap = 4.0 * p.scale;
-            return div()
+            let whole = div()
                 .flex()
                 .flex_col()
                 .w_full()
@@ -479,8 +480,8 @@ impl NativeChatView {
                 .children(
                     card_row.map(|row| self.disclosure_body_motion(&card.key, frame, gap, row)),
                 )
-                .children(unsend)
-                .into_any_element();
+                .children(unsend);
+            return self.holds_unsend(&message_id, "message", whole, cx);
         }
         if !self.in_subagent
             && message["role"] == "user"
@@ -635,7 +636,11 @@ impl NativeChatView {
                 let unsend = (!under_quiet_answers)
                     .then(|| self.answers_unsend_line(message, p, cx))
                     .flatten();
-                return row.children(unsend).into_any_element();
+                if unsend.is_none() {
+                    return row.into_any_element();
+                }
+                let whole = div().w_full().min_w_0().child(row.children(unsend));
+                return self.holds_unsend(&id, "message", whole, cx);
             }
         }
         if message["shellCommand"] == true {
@@ -720,6 +725,7 @@ impl NativeChatView {
                 ))
                 .children(secrets)
                 .children(indicator);
+            let bubble = self.holds_unsend(&id, "message", bubble, cx);
             let failed_delivery = self.render_startup_delivery(message, false, p, cx);
             // The prompt's own pictures sit above the bubble, where their author put them.
             let thumbnails = self.user_image_thumbnails(message, p, cx);

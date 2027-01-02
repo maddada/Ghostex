@@ -29,7 +29,14 @@
 //! [...] It just waits for the coordinator to settle, and then it sends it." Picked on the Live page
 //! (Q4063): "Only an icon", a clock between Unsend and the countdown, on the computer and the phone.
 //! It is there only while the agent works, and the message goes to the queue that already exists
-//! ([`queue`]).
+//! ([`queue`]). Since 2027-01-02 it is the first row of the three dots' menu, no icon of its own.
+//!
+//! CDXC:SessionChat 2027-01-02 DECISION:
+//! User: "if i hover over the message that has unsend next to it or i'm in the 3 dots menu or any of
+//! the icons next to it then let's please pause the timer on it" ([`hold`]), and "move the queue
+//! button to be inside the 3 dots instead of outside of it so less icons shown (queue button top of
+//! the menu with separator below it / also i want queue & pause there under queue"
+//! ([`queue_paused`]).
 //!
 //! How it works:
 //! - The Send action carries `unsendMs` from a host that draws the countdown. A host that does not
@@ -56,12 +63,14 @@
 //! was already spent and the chat even showed it as sent. Every message on its way is on the
 //! record now, and so is every row that was not sent (`delivery::KeptUnsent`).
 
+mod recall;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::composer::attaching::{AttachingHold, AttachmentSlot};
-use crate::composer::delivery::KeptUnsent;
+use crate::composer::delivery::{KeptUnsent, Uncertain};
 use crate::composer::queue::DraftVersion;
 use crate::composer::queue_take_back::{QueueTakeBack, QueueTakeBackStage};
 use crate::composer::send::SendPhase;
@@ -113,6 +122,9 @@ pub const MIN_WAIT_MS: f64 = 1_000.0;
 pub const MAX_WAIT_MS: f64 = 60_000.0;
 /// How much longer gxserver keeps its copy, for a slow link.
 const COPY_GRACE_MS: i64 = 4_000;
+/// A held message goes this much after its time unless the host says again that it is held, so one
+/// whose window is gone never waits for good. Hosts say it every second.
+const HOLD_LEASE_MS: i64 = 3_000;
 const TIMER: &str = "composer.unsend";
 /// A copy gxserver did not say it dropped is dropped again this often, while it could still go out.
 const CANCEL_TIMER: &str = "composer.unsendCancel";
@@ -135,7 +147,12 @@ pub struct WaitingMessage {
     pub attaching: Option<AttachingHold>,
     pub wait_ms: i64,
     pub due_ms: i64,
+    /// What was left of its wait when it was held ([`hold`]); `due_ms` moves along meanwhile.
+    left_ms: Option<i64>,
     copy: Copy,
+    recall: Option<recall::Recall>,
+    /// How many copies a hold dropped. gxserver refuses a dropped one's name from then on.
+    copies_dropped: u32,
     /// The agent worked at some moment of the wait, so Queue stands beside it. It stays once it is
     /// there: buttons that move in these few seconds make a press land on the wrong one.
     can_queue: bool,
@@ -151,7 +168,8 @@ pub struct WaitingMessage {
 enum Copy {
     #[default]
     None,
-    /// To be asked for once the uploads of the messages ahead are in ([`keep_owed_copies`]).
+    /// To be asked for once the uploads of the messages ahead are in, or the message is let go
+    /// ([`keep_owed_copies`]).
     Owed,
     /// Asked for, or kept (`confirmed`): when it goes out unless it was dropped.
     Kept {
@@ -172,6 +190,8 @@ pub struct Leaving {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ticket {
     pub id: String,
+    /// What gxserver calls the copy.
+    copy_name: String,
     /// When gxserver's copy goes out, while there may be one.
     copy_until_ms: Option<i64>,
     /// The delivery call that takes the copy's place has left ([`name_copy`]).
@@ -183,7 +203,8 @@ pub struct Ticket {
 /// A copy being dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Cancel {
-    id: String,
+    /// What gxserver calls it.
+    name: String,
     request: Option<u64>,
     until_ms: i64,
     /// The reader's Unsend, who hears about it when it came too late.
@@ -196,6 +217,9 @@ struct Cancel {
 struct Kept {
     id: String,
     text: String,
+    /// A reader can type the literal placeholder too. Only older records lack this flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_masked: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     version: Option<DraftVersion>,
     /// Its bubble in `state.pending.sends`. One that was leaving when the app closed is kept with
@@ -203,6 +227,11 @@ struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     echo: Option<String>,
     until_ms: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paused: bool,
+    /// What gxserver calls its active copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy: Option<String>,
     /// It failed for good: it comes back as its row, not into the chat box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unsent: Option<KeptUnsent>,
@@ -211,6 +240,9 @@ struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     moved: Option<KeptSend>,
 }
+
+/// A message's id, its words, whether it failed, and its copy's name and deadline ([`marks`]).
+type Mark = (String, String, bool, Option<String>, i64, bool);
 
 #[derive(Clone, Debug, PartialEq)]
 struct LeftOver {
@@ -227,8 +259,10 @@ pub struct UnsendState {
     /// What an earlier run left waiting.
     left_over: Vec<LeftOver>,
     record_read: bool,
-    /// The ids on the record as it was last written, their words, and whether each failed.
-    recorded: Vec<(String, String, bool)>,
+    /// A phone in the background cannot renew its open menu.
+    sleeping: bool,
+    /// What tells the record as it was last written from the next.
+    recorded: Vec<Mark>,
 }
 
 impl UnsendState {
@@ -251,9 +285,15 @@ pub struct UnsendingMessage {
     pub wait_ms: i64,
     /// Its time is up and it still waits for a picture or file on its way.
     pub attaching: bool,
-    /// Whether Queue is offered beside it.
+    /// Whether its menu offers Queue.
     #[serde(default)]
     pub can_queue: bool,
+    /// Whether its menu offers Queue & Pause.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_queue_paused: bool,
+    /// Its countdown stands still with this much left; `due_ms` says nothing meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_ms: Option<i64>,
 }
 
 fn text_of(action: &UserAction) -> &str {
@@ -456,14 +496,20 @@ pub fn intercept(
             "version": action.param("draftVersion"),
         })),
     });
+    // It can't leave before the one ahead of it, so it is held along with that one.
+    let held = wait.is_some()
+        && (state.composer.unsend.waiting.last()).is_some_and(|ahead| ahead.left_ms.is_some());
     state.composer.unsend.waiting.push(WaitingMessage {
         id,
         action,
         pending_id,
         attaching,
         wait_ms,
-        due_ms: now + wait_ms,
+        due_ms: now + wait_ms + if held { HOLD_LEASE_MS } else { 0 },
+        left_ms: held.then_some(wait_ms),
         copy: Copy::None,
+        recall: None,
+        copies_dropped: 0,
         can_queue: false,
         copy_sends: false,
         push: None,
@@ -472,6 +518,7 @@ pub fn intercept(
     if wait.is_none() {
         for waiting in &mut state.composer.unsend.waiting {
             waiting.due_ms = waiting.due_ms.min(now);
+            waiting.left_ms = None;
         }
     } else {
         let at = state.composer.unsend.waiting.len() - 1;
@@ -490,7 +537,8 @@ fn masked(text: &str) -> String {
 /// The copy is the call the message will make. What takes more than that one call (a compact, the
 /// `/clear` ahead of it, a move into a worktree) has none; the record alone stands behind it.
 fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Effect> {
-    if uploads_ahead(state, at) {
+    // Nor of a held one, whose time nobody knows yet.
+    if uploads_ahead(state, at) || state.composer.unsend.waiting[at].left_ms.is_some() {
         state.composer.unsend.waiting[at].copy = Copy::Owed;
         return Vec::new();
     }
@@ -523,6 +571,9 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     }
     let queues = waiting.pending_id.is_none();
     let (id, due_ms) = (waiting.id.clone(), waiting.due_ms);
+    let name = copy_name(waiting);
+    // A second copy goes under the revision of the first.
+    let pushes = !waiting.pushed && waiting.push.is_none();
     // A question card's pill and the skill pills as `send::begin_named` writes them, each as the
     // draft's next revision there too.
     let cards = crate::questions::answer_pills::expand_cards(&typed);
@@ -545,7 +596,7 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     let mut effects = Vec::new();
     // gxserver takes a send under a draft revision only when it has that revision's text.
     let version = version.filter(|_| can_push);
-    if let Some(version) = &version {
+    if let Some(version) = version.as_ref().filter(|_| pushes) {
         let request_id = state.core.allocate_request_id();
         state.composer.unsend.waiting[at].push = Some(request_id);
         effects.push(Effect::SendRpc {
@@ -589,7 +640,7 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
         method: ChatRpcMethod::HoldSessionChatAnswer,
         params: Box::new(json!({
             "op": "hold",
-            "holdId": hold_id(&id),
+            "holdId": name,
             "forMs": for_ms,
             "method": method.as_str(),
             "body": body,
@@ -618,7 +669,7 @@ fn keep_owed_copies(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     let mut effects = Vec::new();
     for at in 0..state.composer.unsend.waiting.len() {
         let waiting = &state.composer.unsend.waiting[at];
-        if waiting.copy == Copy::Owed && waiting.due_ms > now {
+        if waiting.copy == Copy::Owed && waiting.left_ms.is_none() && waiting.due_ms > now {
             effects.extend(keep_copy(state, context, at));
         }
     }
@@ -627,6 +678,67 @@ fn keep_owed_copies(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
 
 pub(super) fn hold_id(id: &str) -> String {
     format!("unsend-{id}")
+}
+
+/// What gxserver calls the copy of `waiting`.
+fn copy_name(waiting: &WaitingMessage) -> String {
+    match waiting.copies_dropped {
+        0 => hold_id(&waiting.id),
+        dropped => format!("{}-{}", hold_id(&waiting.id), dropped + 1),
+    }
+}
+
+/// The pointer is on a waiting message, or its menu is open (`held`): its countdown stands still, and
+/// so do those of the messages typed after it, which would only wait behind it. Said again every
+/// second while it lasts; `held` false lets every message go on with the time it had left.
+///
+/// gxserver's copy counts on by itself, so it is dropped when a hold gets long and asked for again
+/// ([`keep_owed_copies`]) once the message is let go. An app that closes meanwhile finds the message
+/// on its record and puts it back into the chat box: what is held never goes out unseen.
+pub fn hold(
+    state: &mut ChatState,
+    context: &ChatContext,
+    message: Option<&str>,
+    held: bool,
+) -> Vec<Effect> {
+    let now = context.now_millis();
+    let from = (message.filter(|_| held))
+        .and_then(|message| position(state, message))
+        .unwrap_or(usize::MAX);
+    let mut changed = false;
+    let mut recalls = Vec::new();
+    for (at, waiting) in state.composer.unsend.waiting.iter_mut().enumerate() {
+        if at < from {
+            if let Some(left) = waiting.left_ms.take() {
+                waiting.due_ms = now + left;
+                changed = true;
+            }
+            continue;
+        }
+        let left = match waiting.left_ms {
+            Some(left) => left,
+            // Its time is over: it only waits for a picture, or for the one ahead.
+            None if waiting.due_ms <= now => continue,
+            None => {
+                changed = true;
+                waiting.due_ms - now
+            }
+        };
+        waiting.left_ms = Some(left);
+        waiting.due_ms = now + HOLD_LEASE_MS + left;
+        if let Copy::Kept { until_ms, .. } = waiting.copy {
+            if until_ms <= now + left + COPY_GRACE_MS / 2 && waiting.recall.is_none() {
+                recalls.push(at);
+            }
+        }
+    }
+    if changed {
+        state.core.request_publish();
+    }
+    recalls
+        .into_iter()
+        .flat_map(|at| recall::begin(state, context, at, recall::After::Countdown))
+        .collect()
 }
 
 /// `unsend`: the named message, or the newest one waiting, comes back into the chat box.
@@ -643,6 +755,12 @@ pub fn unsend(state: &mut ChatState, context: &ChatContext, message: Option<&str
         }
         return Vec::new();
     };
+    let waiting = &state.composer.unsend.waiting[at];
+    if waiting.recall.is_some()
+        || (waiting.left_ms.is_some() && matches!(waiting.copy, Copy::Kept { .. }))
+    {
+        return recall::begin(state, context, at, recall::After::TakeBack);
+    }
     let mut effects = take_back(state, vec![at]);
     effects.extend(release(state, context));
     effects
@@ -715,7 +833,9 @@ fn drop_waiting(state: &mut ChatState, waiting: &WaitingMessage, unsend: bool) -
     }
     crate::composer::attaching::release(state, waiting.attaching.as_ref());
     match waiting.copy {
-        Copy::Kept { until_ms, .. } => vec![cancel(state, &waiting.id, until_ms, unsend)],
+        Copy::Kept { until_ms, .. } => {
+            vec![cancel(state, &copy_name(waiting), until_ms, unsend)]
+        }
         Copy::None | Copy::Owed => Vec::new(),
     }
 }
@@ -801,6 +921,7 @@ fn end_wait(state: &mut ChatState, context: &ChatContext, message: Option<&str>)
     }
     for waiting in &mut state.composer.unsend.waiting[..=at] {
         waiting.due_ms = waiting.due_ms.min(now);
+        waiting.left_ms = None;
     }
     state.core.request_render();
     release(state, context)
@@ -871,6 +992,7 @@ pub fn queue(state: &mut ChatState, context: &ChatContext, message: Option<&str>
             waiting.copy_sends = matches!(waiting.copy, Copy::Kept { .. });
             waiting.action.params.remove("interrupt");
             waiting.due_ms = waiting.due_ms.min(ahead_ms);
+            waiting.left_ms = None;
             bubbles.extend(waiting.pending_id.take());
         }
         ahead_ms = ahead_ms.max(waiting.due_ms);
@@ -880,6 +1002,28 @@ pub fn queue(state: &mut ChatState, context: &ChatContext, message: Option<&str>
     }
     state.core.request_render();
     release(state, context)
+}
+
+/// Queue & Pause on a waiting message: it goes to the queue now, paused, as the same row of Send's
+/// popup puts what is in the box there. The others keep their wait: a paused one stands below them
+/// all, so nothing has to follow it.
+pub fn queue_paused(state: &mut ChatState, context: &ChatContext, message: &str) -> Vec<Effect> {
+    let Some(at) =
+        position(state, message).filter(|at| queues_instead(&state.composer.unsend.waiting[*at]))
+    else {
+        // It says that this came too late.
+        return queue(state, context, Some(message));
+    };
+    let waiting = &mut state.composer.unsend.waiting[at];
+    waiting.action.kind = ActionKind::Queue;
+    waiting.action.params.remove("interrupt");
+    waiting.left_ms = None;
+    let bubble = waiting.pending_id.take();
+    let row = shown_id(waiting);
+    if let Some(bubble) = bubble {
+        sends::drop_send(state, &bubble);
+    }
+    pause(state, context, &row, true)
 }
 
 /// Pause on a waiting row of the queue strip: it goes to the queue now, paused. The messages typed
@@ -918,12 +1062,13 @@ pub fn pause(
         return Vec::new();
     }
     crate::composer::queue_early::pause_waiting(state, &id);
-    let mut effects = Vec::new();
-    // gxserver's copy does not know that it is paused.
-    let copy = std::mem::take(&mut state.composer.unsend.waiting[at].copy);
-    if let Copy::Kept { until_ms, .. } = copy {
-        effects.push(cancel(state, &id, until_ms, false));
+    // A paused queue call may sit behind an upload or another message, or fail offline.
+    // Do not hand it to that path while the independent send can still win.
+    if matches!(state.composer.unsend.waiting[at].copy, Copy::Kept { .. }) {
+        return recall::begin(state, context, at, recall::After::Pause);
     }
+    state.composer.unsend.waiting[at].copy = Copy::None;
+    let mut effects = Vec::new();
     state.core.request_render();
     if state.composer.unsend.waiting[at].attaching.is_some() {
         // It leaves when its picture is in.
@@ -951,22 +1096,42 @@ pub fn send_before_change(state: &mut ChatState) -> bool {
 /// The phone is about to stop running this chat (the app went to the background, where the clock
 /// stands still): what gxserver has no confirmed copy of leaves now, so no message sits on a
 /// locked phone. A copy it has goes out by itself, unless the message was queued since: that copy
-/// would go into the running turn, or stop it.
+/// would go into the running turn, or stop it. An open menu and the messages behind it
+/// keep their pause through backgrounding. The next visible frame renews the timer.
 pub fn send_uncopied(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
-    let last = state.composer.unsend.waiting.iter().rposition(|waiting| {
-        waiting.copy_sends
-            || !matches!(
-                waiting.copy,
-                Copy::Kept {
-                    confirmed: true,
-                    ..
-                }
-            )
-    });
-    match last.map(|at| shown_id(&state.composer.unsend.waiting[at])) {
-        Some(message) => end_wait(state, context, Some(&message)),
-        None => Vec::new(),
+    let mut effects = Vec::new();
+    let first_held = state
+        .composer
+        .unsend
+        .waiting
+        .iter()
+        .position(|waiting| waiting.left_ms.is_some());
+    if let Some(first) = first_held {
+        state.composer.unsend.sleeping = true;
+        for at in first..state.composer.unsend.waiting.len() {
+            if matches!(state.composer.unsend.waiting[at].copy, Copy::Kept { .. }) {
+                effects.extend(recall::begin(state, context, at, recall::After::Countdown));
+            }
+        }
     }
+    let before = first_held.unwrap_or(state.composer.unsend.waiting.len());
+    let last = state.composer.unsend.waiting[..before]
+        .iter()
+        .rposition(|waiting| {
+            waiting.copy_sends
+                || !matches!(
+                    waiting.copy,
+                    Copy::Kept {
+                        confirmed: true,
+                        ..
+                    }
+                )
+        });
+    if let Some(at) = last {
+        let message = shown_id(&state.composer.unsend.waiting[at]);
+        effects.extend(end_wait(state, context, Some(&message)));
+    }
+    effects
 }
 
 /// Remove on a waiting row of the queue strip.
@@ -1051,7 +1216,8 @@ fn release(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         .unsend
         .waiting
         .first()
-        .is_some_and(|head| head.due_ms <= now && head.attaching.is_none())
+        .is_some_and(|head| head.due_ms <= now && head.attaching.is_none()
+            && head.recall.is_none() && !(state.composer.unsend.sleeping && head.left_ms.is_some()))
         && !crate::menus::draft_worktree_ask::waits(state)
         // Until gxserver has the start, it would hand a later message to this draft's own agent.
         && state.menus.draft_worktree.start_request.is_none()
@@ -1083,6 +1249,7 @@ fn leave(state: &mut ChatState, context: &ChatContext, waiting: WaitingMessage) 
     // A waiting `/clear` goes first and the message only once it is taken (`clear_arm.rs`), so
     // the bubble gives way until then, as it always did.
     let clears = state.composer.clear_armed;
+    let name = copy_name(&waiting);
     state.composer.unsend.leaving = Some(if clears {
         Leaving::default()
     } else {
@@ -1090,6 +1257,7 @@ fn leave(state: &mut ChatState, context: &ChatContext, waiting: WaitingMessage) 
             pending_id: waiting.pending_id.clone(),
             ticket: Some(Ticket {
                 id: waiting.id.clone(),
+                copy_name: name.clone(),
                 copy_until_ms,
                 named: false,
                 pushed: waiting.pushed,
@@ -1114,7 +1282,7 @@ fn leave(state: &mut ChatState, context: &ChatContext, waiting: WaitingMessage) 
     // Refused on the spot, or it went another way (a worktree's own start): its copy must not go.
     if left.ticket.is_some() || clears {
         if let Some(until_ms) = copy_until_ms {
-            effects.push(cancel(state, &waiting.id, until_ms, false));
+            effects.push(cancel(state, &name, until_ms, false));
         }
     }
     effects
@@ -1155,7 +1323,7 @@ pub fn name_copy(state: &mut ChatState, context: &ChatContext, params: &mut Valu
         .copy_until_ms
         .is_some_and(|until_ms| context.now_millis() < until_ms)
     {
-        params["heldAs"] = json!(hold_id(&ticket.id));
+        params["heldAs"] = json!(ticket.copy_name);
     }
 }
 
@@ -1165,7 +1333,7 @@ pub(super) fn drop_copy(state: &mut ChatState, ticket: Option<Ticket>) -> Option
     let until_ms = ticket.copy_until_ms?;
     // The bubble goes at once, not when gxserver has answered this call.
     state.core.request_publish();
-    Some(cancel(state, &ticket.id, until_ms, false))
+    Some(cancel(state, &ticket.copy_name, until_ms, false))
 }
 
 /// Stop: the copies of the messages that left their wait and have not reached the agent go now,
@@ -1191,31 +1359,31 @@ pub(super) fn drop_leaving_copies(state: &mut ChatState) -> Vec<Effect> {
             continue;
         }
         if let Some(until_ms) = ticket.copy_until_ms.take() {
-            dropped.push((ticket.id.clone(), until_ms));
+            dropped.push((ticket.copy_name.clone(), until_ms));
         }
     }
     dropped
         .into_iter()
-        .map(|(id, until_ms)| cancel(state, &id, until_ms, true))
+        .map(|(name, until_ms)| cancel(state, &name, until_ms, true))
         .collect()
 }
 
-fn cancel(state: &mut ChatState, id: &str, until_ms: i64, unsend: bool) -> Effect {
+fn cancel(state: &mut ChatState, name: &str, until_ms: i64, unsend: bool) -> Effect {
     let request_id = state.core.allocate_request_id();
     state.composer.unsend.cancels.push(Cancel {
-        id: id.to_string(),
+        name: name.to_string(),
         request: Some(request_id),
         until_ms,
         unsend,
     });
-    cancel_call(request_id, id)
+    cancel_call(request_id, name)
 }
 
-fn cancel_call(request_id: u64, id: &str) -> Effect {
+fn cancel_call(request_id: u64, name: &str) -> Effect {
     Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::HoldSessionChatAnswer,
-        params: Box::new(json!({ "op": "cancel", "holdId": hold_id(id) })),
+        params: Box::new(json!({ "op": "cancel", "holdId": name })),
     }
 }
 
@@ -1233,6 +1401,9 @@ fn settle_rpc(
     request_id: u64,
     outcome: &RpcOutcome,
 ) -> Vec<Effect> {
+    if let Some(effects) = recall::settle(state, context, request_id, outcome) {
+        return effects;
+    }
     let unsend = &mut state.composer.unsend;
     for waiting in &mut unsend.waiting {
         if waiting.push == Some(request_id) {
@@ -1296,6 +1467,33 @@ fn settle_rpc(
         .position(|left| left.request == Some(request_id))
     {
         state.core.claim_refusal();
+        // A live Unsend copy can have fired while the app was away. Never turn an
+        // interrupted hold into a fresh draft. Ordinary sends keep their original id below.
+        let kept = &unsend.left_over[at].kept;
+        if (kept.until_ms != 0 || kept.paused)
+            && matches!(outcome, RpcOutcome::Ok { result } if result["unknown"] == true)
+        {
+            let left = unsend.left_over.remove(at).kept;
+            if let Some(echo) = &left.echo {
+                sends::drop_send(state, echo);
+            }
+            crate::composer::delivery::keep_uncertain(
+                state,
+                context,
+                &left.text,
+                left.echo.is_none(),
+                left.paused,
+                if left
+                    .text_masked
+                    .unwrap_or_else(|| left.text.contains(crate::composer::secret_like::MASK))
+                {
+                    Uncertain::Masked
+                } else {
+                    Uncertain::Whole
+                },
+            );
+            return Vec::new();
+        }
         let again = match outcome {
             RpcOutcome::Err { code, .. } => unanswered(code.as_deref()),
             RpcOutcome::Ok { result } => result["waiting"] == true,
@@ -1354,6 +1552,14 @@ fn settle_rpc(
 pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Effect> {
     let mut effects = Vec::new();
     match event {
+        Event::Visibility { shown: true } if state.composer.unsend.sleeping => {
+            state.composer.unsend.sleeping = false;
+            for waiting in &mut state.composer.unsend.waiting {
+                if let Some(left) = waiting.left_ms {
+                    waiting.due_ms = context.now_millis() + HOLD_LEASE_MS + left;
+                }
+            }
+        }
         Event::ComposerBootRead(_) if !state.composer.unsend.record_read => {
             state.composer.unsend.record_read = true;
             effects.push(Effect::ReadStorage {
@@ -1369,13 +1575,14 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         } => effects.extend(settle_rpc(state, context, *request_id, outcome)),
         _ => {}
     }
+    effects.extend(recall::retry(state, context));
     if state.core.timer_fired(CANCEL_TIMER) {
         for at in 0..state.composer.unsend.cancels.len() {
             if state.composer.unsend.cancels[at].request.is_none() {
                 let request_id = state.core.allocate_request_id();
                 let cancel = &mut state.composer.unsend.cancels[at];
                 cancel.request = Some(request_id);
-                effects.push(cancel_call(request_id, &cancel.id));
+                effects.push(cancel_call(request_id, &cancel.name));
             }
         }
     }
@@ -1419,17 +1626,21 @@ fn drop_parked_copies(state: &mut ChatState) -> Vec<Effect> {
         .filter_map(|submission| submission.unsend.as_mut())
     {
         if let Some(until_ms) = ticket.copy_until_ms.take() {
-            dropped.push((ticket.id.clone(), until_ms));
+            dropped.push((ticket.copy_name.clone(), until_ms));
         }
     }
     for waiting in &mut composer.unsend.waiting {
+        if waiting.recall.is_some() {
+            continue;
+        }
+        let name = copy_name(waiting);
         if let Copy::Kept { until_ms, .. } = std::mem::take(&mut waiting.copy) {
-            dropped.push((waiting.id.clone(), until_ms));
+            dropped.push((name, until_ms));
         }
     }
     dropped
         .into_iter()
-        .map(|(id, until_ms)| cancel(state, &id, until_ms, false))
+        .map(|(name, until_ms)| cancel(state, &name, until_ms, false))
         .collect()
 }
 
@@ -1455,12 +1666,22 @@ fn kept(state: &ChatState) -> Vec<Kept> {
                 Some(ticket) => &ticket.id,
                 None => submission.send_request_id.as_ref().filter(|_| sends)?,
             };
+            // Losing the delivery request does not mean the server dropped its timed copy.
+            let active = submission.unsend.as_ref().and_then(|ticket| {
+                ticket
+                    .copy_until_ms
+                    .map(|until| (ticket.copy_name.clone(), until))
+            });
+            let text = masked(submission.typed_text());
             Some(Kept {
                 id: id.clone(),
-                text: masked(submission.typed_text()),
+                text_masked: Some(text != submission.typed_text()),
+                text,
                 version: submission.version.clone(),
                 echo: submission.pending_id.clone(),
-                until_ms: 0,
+                paused: crate::composer::queue_early::is_paused(state, submission),
+                until_ms: active.as_ref().map_or(0, |(_, until)| *until),
+                copy: active.map(|(name, _)| name),
                 unsent: None,
                 moved: None,
             })
@@ -1471,28 +1692,47 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         let text = masked(&unsent.typed);
         // A Retry must send what was typed, so words that are kept masked come back into the
         // chat box instead, for the reader to put right.
-        let whole = text == unsent.typed && masked(&unsent.text) == unsent.text;
+        let whole = text == unsent.typed
+            && masked(&unsent.text) == unsent.text
+            && masked(&unsent.echo.text) == unsent.echo.text;
+        let row = (whole || unsent.interrupted.is_some())
+            .then(|| KeptUnsent::of(unsent, (!whole).then_some(text.as_str())));
         Kept {
             id: unsent
                 .send_request_id
                 .clone()
                 .unwrap_or_else(|| unsent.echo.id.clone()),
+            text_masked: Some(!whole || unsent.interrupted == Some(Uncertain::Masked)),
             text,
             version: None,
             echo: None,
             until_ms: 0,
-            unsent: whole.then(|| KeptUnsent::of(unsent)),
+            copy: None,
+            paused: unsent.paused,
+            unsent: row,
             moved: None,
         }
     });
-    let waiting = composer.unsend.waiting.iter().map(|waiting| Kept {
-        id: waiting.id.clone(),
-        text: masked(text_of(&waiting.action)),
-        version: version_of(&waiting.action),
-        echo: waiting.pending_id.clone(),
-        until_ms: waiting.due_ms + COPY_GRACE_MS,
-        unsent: None,
-        moved: None,
+    let waiting = composer.unsend.waiting.iter().map(|waiting| {
+        let typed = text_of(&waiting.action);
+        let text = masked(typed);
+        Kept {
+            id: waiting.id.clone(),
+            text_masked: Some(text != typed),
+            text,
+            version: version_of(&waiting.action),
+            echo: waiting.pending_id.clone(),
+            // Only a real server deadline matters here. A moving hover deadline would write
+            // storage every second. A nonzero value also marks an unsent wait on an older server.
+            paused: crate::composer::queue_early::paused(state, Some(&waiting.id)),
+            until_ms: match waiting.copy {
+                Copy::Kept { until_ms, .. } => until_ms,
+                Copy::Owed | Copy::None => 1,
+            },
+            copy: matches!(waiting.copy, Copy::Kept { .. }).then(|| copy_name(waiting)),
+            unsent: None,
+            moved: None,
+        }
     });
     composer
         .unsend
@@ -1506,9 +1746,19 @@ fn kept(state: &ChatState) -> Vec<Kept> {
 }
 
 /// What tells one state of the record from the next.
-fn marks(kept: &[Kept]) -> Vec<(String, String, bool)> {
+fn marks(kept: &[Kept]) -> Vec<Mark> {
     kept.iter()
-        .map(|kept| (kept.id.clone(), kept.text.clone(), kept.unsent.is_some()))
+        .map(|kept| {
+            let (id, text) = (kept.id.clone(), kept.text.clone());
+            (
+                id,
+                text,
+                kept.unsent.is_some(),
+                kept.copy.clone(),
+                kept.until_ms,
+                kept.paused,
+            )
+        })
         .collect()
 }
 
@@ -1567,10 +1817,13 @@ pub fn hand_over(
             Some(Kept {
                 id: echo.id.clone(),
                 text: echo.text.clone(),
+                text_masked: Some(false),
                 version: None,
                 echo: None,
                 until_ms: 0,
+                copy: None,
                 unsent: None,
+                paused: false,
                 moved: Some(KeptSend {
                     queued_prompt_id: prompt_id.clone(),
                     ..KeptSend::of(echo)
@@ -1641,7 +1894,7 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
                 .composer
                 .unsend
                 .recorded
-                .push((kept.id, kept.text, false));
+                .push((kept.id, kept.text, false, None, 0, false));
             // A chat first opened here much later has its message in the transcript.
             if ((now - moved.sent_at_ms) as f64) < KEPT_SEND_MAX_AGE_MS {
                 // In the order they were sent.
@@ -1689,8 +1942,8 @@ fn check_left_over(state: &mut ChatState, _context: &ChatContext) -> Vec<Effect>
             request_id,
             method: ChatRpcMethod::HoldSessionChatAnswer,
             params: Box::new(json!({
-                "op": "check",
-                "holdId": hold_id(&left.kept.id),
+                "op": "check", "handlesUnknown": true,
+                "holdId": left.kept.copy.clone().unwrap_or_else(|| hold_id(&left.kept.id)),
                 "sendRequestId": left.kept.id,
             })),
         });
@@ -1701,10 +1954,14 @@ fn check_left_over(state: &mut ChatState, _context: &ChatContext) -> Vec<Effect>
 /// The waiting messages, oldest first.
 pub fn document(state: &ChatState, context: &ChatContext) -> Vec<UnsendingMessage> {
     let now = context.now_millis();
-    state
-        .composer
-        .unsend
-        .waiting
+    let waiting = &state.composer.unsend.waiting;
+    let can_pause = waiting.iter().any(queues_instead)
+        && !state.composer.clear_armed
+        && !crate::questions::model_switch::is_open(state)
+        && crate::composer::document::queue(state)
+            .capabilities
+            .can_stash;
+    waiting
         .iter()
         .map(|waiting| UnsendingMessage {
             id: shown_id(waiting),
@@ -1712,6 +1969,8 @@ pub fn document(state: &ChatState, context: &ChatContext) -> Vec<UnsendingMessag
             wait_ms: waiting.wait_ms,
             attaching: waiting.attaching.is_some() && waiting.due_ms <= now,
             can_queue: waiting.can_queue && waiting.pending_id.is_some(),
+            can_queue_paused: can_pause && queues_instead(waiting),
+            held_ms: waiting.left_ms,
         })
         .collect()
 }

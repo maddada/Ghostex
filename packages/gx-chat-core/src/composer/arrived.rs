@@ -179,7 +179,7 @@ fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             continue;
         }
         let request_id = state.core.allocate_request_id();
-        let mut params = json!({ "op": "check", "holdId": hold_id(&id), "sendRequestId": id });
+        let mut params = json!({ "op": "check", "handlesUnknown": true, "holdId": hold_id(&id), "sendRequestId": id });
         let ask = &mut state.composer.arrivals.asks[at];
         ask.request = Some(request_id);
         ask.takes_back = ask.gone || ask.wish.is_some();

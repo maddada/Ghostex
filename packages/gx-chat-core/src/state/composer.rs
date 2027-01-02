@@ -212,6 +212,8 @@ pub struct UnsentSend {
     pub away: bool,
     /// A call with it left and never answered, so the agent may have it (`composer/arrived.rs`).
     pub uncertain: bool,
+    /// The server confirmed an interrupted attempt. It has no retryable delivery id.
+    pub interrupted: Option<crate::composer::delivery::Uncertain>,
     /// Stashed or paused: a Retry queues it paused.
     pub paused: bool,
 }

@@ -317,6 +317,9 @@ impl NativeChatView {
                         .open_main_window(cx)
                         .is_none_or(|main| main == window.window_handle());
                     chat.message_menu = Some(menu_id.clone());
+                    if chat.unsending(&menu_id).is_some() {
+                        chat.hold_unsend(&menu_id, cx);
+                    }
                     if in_main {
                         chat.show_chat_menu_at(rows, at, 240.0, window, cx);
                     } else {
@@ -384,7 +387,7 @@ impl NativeChatView {
         } else {
             line.child(more).children(keys).children(time)
         };
-        Some(line.into_any_element())
+        Some(self.holds_unsend(&id, "line", line, cx))
     }
 
     /// What a prompt's ⋯ menu offers: Copy, Copy reference / Reference in chat, Save as Boost

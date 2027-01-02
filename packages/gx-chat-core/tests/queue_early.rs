@@ -84,7 +84,15 @@ impl Host {
                         if answers {
                             events.push(Event::RpcSettled {
                                 request_id,
-                                outcome: Box::new(RpcOutcome::Ok { result: json!({}) }),
+                                outcome: Box::new(RpcOutcome::Ok {
+                                    result: if method == ChatRpcMethod::HoldSessionChatAnswer
+                                        && params["op"] == "cancel"
+                                    {
+                                        json!({"cancelled":true,"sent":false})
+                                    } else {
+                                        json!({})
+                                    },
+                                }),
                             });
                         } else {
                             self.out.push((request_id, method, *params));
