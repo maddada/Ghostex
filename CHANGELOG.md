@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **See every limit reset you have.** In **Settings > Accounts**, an account's "2 resets left" opens to one line for each: what it clears, when it expires, and its own **Use…**. Under them stands when one was last used and by whom, when that was in Ghostex.
+- **An account's sign-ins are one line.** It says until when nothing needs you; when a sign-in ended or is about to, the same line says so and has the button. **Manage** shows each computer with its end date, and **Sign in there** starts a sign-in on another computer. The account's number and Remove moved there too.
+- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
 - **Choose which computers the sidebar shows.** The computer icons are gone from every project. **Sort & Filter > Computers** lists all your computers with a search: untick one and its chats leave the sidebar, or press **Only** to see just that one. While some are hidden, a line above the projects says how many you see, and its X brings them all back. A project's own menu has the same list for that project only. Also on the phone.
 
 ## 15.2.0 - 2027-01-01
