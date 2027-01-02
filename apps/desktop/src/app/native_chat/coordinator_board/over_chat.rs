@@ -72,7 +72,13 @@ impl NativeChatView {
         }
     }
 
-    /// Escape closes the card, unless a card's menu is open in it, which closes first.
+    /// A menu or an ask's own panel opened from a row lies over the card: a press in it is not one
+    /// beside the card, and it closes before the card does.
+    fn work_card_covered(&self) -> bool {
+        self.board.menu.is_some() || self.option_menu.is_some() || self.board.dock_modal.is_some()
+    }
+
+    /// Escape closes the card, unless something opened from it lies over it, which closes first.
     pub(in crate::app::native_chat) fn work_card_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -86,6 +92,8 @@ impl NativeChatView {
         }
         if self.board.menu.is_some() {
             self.close_board_card_menu(cx);
+        } else if self.work_card_covered() {
+            return false;
         } else {
             self.close_work_card(cx);
         }
@@ -93,8 +101,7 @@ impl NativeChatView {
     }
 
     fn press_outside_work_card(&mut self, event: &gpui::MouseDownEvent, cx: &mut Context<Self>) {
-        // The menu of a card in it draws in this window and may reach past it.
-        if self.board.menu.is_some() {
+        if self.work_card_covered() {
             return;
         }
         // The chat's Inbox bar closes it by its own click, and opens the Inbox there.
