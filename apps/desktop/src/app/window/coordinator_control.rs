@@ -17,6 +17,7 @@ use gpui::{
     Window, px,
 };
 use gpui_component::input::{InputEvent, Position, TextareaState};
+use row_changes::{Overtaken, Place, RowChange, after_save, note, sending, without_overtaken};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
@@ -25,6 +26,10 @@ use std::{
 
 #[path = "coordinator_control/pages.rs"]
 mod pages;
+#[path = "coordinator_control/row_changes.rs"]
+mod row_changes;
+#[path = "coordinator_control/suggestion.rs"]
+mod suggestion;
 
 /// A text box grows up to this many lines, then it scrolls.
 const BOX_LINES: usize = 9;
@@ -98,12 +103,19 @@ enum Ask {
     HandOver,
 }
 
+const DECIDE_FIRST: &str = "Keep or discard what you typed in Memory first.";
+const CHANGED: &str = "This changed meanwhile. Look at it again.";
+
 /// The rule or note being written.
 struct RowEdit {
     /// The list of the draft it is in.
     list: &'static str,
     /// What it was; `None` for a new one.
     was: Option<Value>,
+    /// The coordinator or another device changed or removed it meanwhile. Then only the user says
+    /// which words count (`keep_mine`, `drop_typed`); until they do it stays, whatever page they go
+    /// to.
+    changed: bool,
     input: Entity<TextareaState>,
     _events: Subscription,
 }
@@ -164,7 +176,14 @@ fn rebase(old: &Value, draft: &Value, new: &Value) -> Value {
             })
             .map(
                 |item| match (same_rule(was, item), same_rule(latest, item)) {
-                    (Some(was), Some(latest)) => rebase(was, item, latest),
+                    (Some(was), Some(latest)) => {
+                        let mut merged = rebase(was, item, latest);
+                        // The user's yes to a rule it heard is for the words they saw.
+                        if latest["confirmed"].is_boolean() && merged["text"] != item["text"] {
+                            merged["confirmed"] = latest["confirmed"].clone();
+                        }
+                        merged
+                    }
                     _ => item.clone(),
                 },
             );
@@ -259,6 +278,13 @@ pub(crate) struct ControlPanel {
     /// The Thread models rows (work_kinds.rs).
     kinds: Entity<WorkKinds>,
     asks: VecDeque<Ask>,
+    /// What the user did to rules and notes and isn't saved yet.
+    changes: Vec<RowChange>,
+    /// Rows that were changed meanwhile, with what was typed in them. Each is shown once no other is
+    /// being written.
+    changed_rows: VecDeque<Overtaken>,
+    /// What was sent to be handed over to the chat.
+    handing: Value,
     /// An answer is on its way.
     busy: bool,
     refresh_due: bool,
@@ -334,6 +360,9 @@ impl ControlPanel {
             draft: Value::Null,
             kinds,
             asks: VecDeque::new(),
+            changes: Vec::new(),
+            changed_rows: VecDeque::new(),
+            handing: Value::Null,
             busy: false,
             refresh_due: false,
             closing: None,
@@ -350,7 +379,7 @@ impl ControlPanel {
         };
         match cached.filter(Value::is_object) {
             // What is known shows from the first frame on; the answer comes in under it.
-            Some(known) => this.take_latest(known),
+            Some(known) => this.take_latest(known, cx),
             None => this.schedule_loading_indicator(cx),
         }
         this.refresh(cx);
@@ -460,7 +489,7 @@ impl ControlPanel {
                 match answer {
                     Ok(latest) => {
                         this.cache(latest.clone(), false, started_details_gen, cx);
-                        this.take_latest(latest);
+                        this.take_latest(latest, cx);
                     }
                     // What is shown is still the last that was known; a change says so itself when
                     // it can't be saved.
@@ -472,7 +501,7 @@ impl ControlPanel {
         })
         .detach();
     }
-    fn take_latest(&mut self, latest: Value) {
+    fn take_latest(&mut self, latest: Value, cx: &App) {
         let mut latest = with_all_own_rows(latest);
         if self.fresh() {
             self.plain = latest["draft"].clone();
@@ -481,18 +510,69 @@ impl ControlPanel {
                 with_own_rows(&mut latest["draft"]["config"]);
             }
         }
-        let before = std::mem::take(&mut self.draft);
-        self.draft = if before.is_object() {
-            rebase(&self.data["draft"], &before, &latest["draft"])
+        let before = self.draft.clone();
+        if before.is_object() {
+            let base = self.data["draft"].clone();
+            self.put_on_top(&base, &latest["draft"]);
         } else {
-            latest["draft"].clone()
-        };
+            self.draft = latest["draft"].clone();
+        }
         if self.over == Over::Suggestion && latest["pending"]["id"] != self.data["pending"]["id"] {
             // It was used, dismissed or no longer needed.
             self.over = Over::Nothing;
         }
         self.keep_boxes_since(&before);
         self.data = latest;
+        self.keep_typed(cx);
+    }
+    /// Puts the draft on top of `latest`, without what was done to a rule or note that was changed
+    /// meanwhile: that is the user's to decide, or to repeat.
+    fn put_on_top(&mut self, base: &Value, latest: &Value) {
+        let mine = without_overtaken(&mut self.changes, base, &self.draft, latest);
+        self.draft = rebase(&mine.base, &mine.draft, latest);
+        if mine.withheld {
+            self.error = CHANGED.into();
+        }
+        for row in mine.overtaken {
+            self.changed_rows.push_back(row);
+            self.decide_first();
+        }
+    }
+    /// Gives the user the next row that was changed meanwhile to decide about, once no other is
+    /// being written.
+    fn show_changed_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while self.edit.is_none()
+            && let Some(Overtaken { list, was, text }) = self.changed_rows.pop_front()
+        {
+            self.open_row(list, Some(was), text, window, cx);
+            self.keep_typed(cx);
+        }
+    }
+    /// The row being written once another draft came in under it: what was typed stays, also when
+    /// that row isn't there any more.
+    fn keep_typed(&mut self, cx: &App) {
+        let Some(mut edit) = self.edit.take() else {
+            return;
+        };
+        if let Some(was) = edit.was.take() {
+            let all = rows(&self.draft[edit.list]);
+            let said = words_of(&was);
+            let now = found_in(all, &was).map(|at| all[at].clone());
+            if now.as_ref().is_none_or(|now| words_of(now) != said) {
+                if edit.input.read(cx).value().trim() == said.trim() {
+                    return;
+                }
+                edit.changed = true;
+                if now.is_none() && is_rules(edit.list) {
+                    self.new_when = pages::TIMES
+                        .iter()
+                        .find(|(time, _)| was["when"] == *time)
+                        .map_or("always", |(time, _)| *time);
+                }
+            }
+            edit.was = now;
+        }
+        self.edit = Some(edit);
     }
     /// A text box keeps its own copy: drops the ones whose text changed under them.
     fn keep_boxes_since(&mut self, before: &Value) {
@@ -535,24 +615,49 @@ impl ControlPanel {
         if !self.unsaved() {
             return;
         }
-        if self.older() && self.suggestion() {
+        if self.suggestion_waits() {
             return self.suggestion_first();
         }
         self.ask(Ask::Save, cx);
     }
     /// An older gxserver saves nothing else while a suggestion waits.
+    fn suggestion_waits(&self) -> bool {
+        self.older() && self.suggestion()
+    }
+    /// What the user changed stays, and is saved once they used or dismissed it (`settle`).
     fn suggestion_first(&mut self) {
-        self.put_back();
         self.error = "Use or dismiss your coordinator's suggestion first.".into();
     }
     /// Drops what isn't saved.
-    fn put_back(&mut self) {
+    fn put_back(&mut self, cx: &App) {
         let before = std::mem::replace(&mut self.draft, self.data["draft"].clone());
         self.keep_boxes_since(&before);
-        self.edit = None;
         self.error.clear();
+        self.changes.clear();
+        if self.edit.as_ref().is_some_and(|edit| edit.changed) {
+            self.keep_typed(cx);
+        } else {
+            self.drop_typed();
+        }
+    }
+    /// Whether a row that was being written was changed meanwhile and the user hasn't said yet which
+    /// words count.
+    fn undecided(&self) -> bool {
+        !self.changed_rows.is_empty() || self.edit.as_ref().is_some_and(|edit| edit.changed)
+    }
+    fn decide_first(&mut self) {
+        self.error = DECIDE_FIRST.into();
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
     }
 
+    /// Uses or dismisses the suggestion, then saves what had to wait for that.
+    fn settle(&mut self, ask: Ask, cx: &mut Context<Self>) {
+        let next = self.suggestion_waits() && self.unsaved();
+        self.ask(ask, cx);
+        if next {
+            self.ask(Ask::Save, cx);
+        }
+    }
     fn ask(&mut self, ask: Ask, cx: &mut Context<Self>) {
         self.error.clear();
         if !self.asks.contains(&ask) {
@@ -569,14 +674,33 @@ impl ControlPanel {
             Some(Ask::Save) => self.save(None, cx),
             // What the user changed goes first, so the suggestion comes on top of their words. When
             // that is refused, they stay and nothing is taken (`refused`).
-            Some(Ask::Take(what)) if self.unsaved() => {
+            Some(Ask::Take(what)) if self.unsaved() && !self.suggestion_waits() => {
                 self.asks.push_front(Ask::Take(what));
                 self.save(None, cx)
             }
             Some(Ask::Take(what)) => self.save(Some(what), cx),
             Some(ask) => self.send(ask, cx),
             None => {
+                if self.closing.is_some() && !self.fresh() && self.error != CHANGED {
+                    // What was typed since counts too.
+                    self.finish_row(true, cx);
+                    if !self.busy && self.unsaved() && !self.undecided() {
+                        self.ask(Ask::Save, cx);
+                    }
+                    if self.busy {
+                        return;
+                    }
+                }
                 if let Some(action) = self.closing.take() {
+                    // The save before it may have found a row that was changed meanwhile.
+                    if self.undecided() {
+                        self.go(PanelPage::Memory, cx);
+                        return self.decide_first();
+                    }
+                    if self.error == CHANGED {
+                        self.page = PanelPage::Memory;
+                        return cx.notify();
+                    }
                     (self.host)(action, cx);
                 } else if std::mem::take(&mut self.refresh_due) {
                     self.refresh(cx);
@@ -626,11 +750,14 @@ impl ControlPanel {
         }
     }
     /// The save, with the draft it sends. `None` while there is nothing to save against yet.
-    fn save_request(&self, what: Option<&Take>) -> Option<(Value, Value)> {
+    fn save_request(&mut self, what: Option<&Take>) -> Option<(Value, Value)> {
         if self.missing_revision() {
             return None;
         }
         let sent = self.draft_to_save(what)?;
+        if what.is_none() {
+            sending(&mut self.changes);
+        }
         let mut q = self.ids.clone();
         q["op"] = json!("save");
         q["revision"] = self.data["revision"].clone();
@@ -684,14 +811,21 @@ impl ControlPanel {
                         break;
                     }
                 };
-                let goes_on = view.update(cx, |this, _| {
-                    this.take_latest(latest);
-                    this.draft_to_save(what.as_ref()).is_some()
+                let goes_on = view.update(cx, |this, cx| {
+                    this.take_latest(latest, cx);
+                    if what.is_none() && !this.unsaved() {
+                        // What is left is the user's to decide, or was saved after all.
+                        this.busy = false;
+                        this.next(cx);
+                        cx.notify();
+                        return None;
+                    }
+                    Some(this.draft_to_save(what.as_ref()).is_some())
                 });
                 match goes_on {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    Err(_) => return,
+                    Ok(Some(true)) => {}
+                    Ok(Some(false)) => break,
+                    Ok(None) | Err(_) => return,
                 }
             }
             let _ = view.update(cx, |this, cx| this.refused(refusal, cx));
@@ -700,14 +834,21 @@ impl ControlPanel {
     }
     fn saved(&mut self, sent: &Value, what: Option<&Take>, answer: Value, cx: &mut Context<Self>) {
         self.busy = false;
-        self.error.clear();
+        if self.undecided() {
+            self.decide_first();
+        } else if self.error != CHANGED {
+            self.error.clear();
+        }
         // What the user changed since goes on top of what was saved. What is taken was never in
         // their own draft, so there that is everything that isn't saved.
         let base = match what {
             Some(_) => self.data["draft"].clone(),
             None => sent.clone(),
         };
-        let mine = std::mem::take(&mut self.draft);
+        if what.is_none() {
+            after_save(&mut self.changes);
+        }
+        let mine = self.draft.clone();
         if answer["draft"].is_object() && answer["revision"].is_string() {
             let older = self.older();
             let mut latest = self.data.clone();
@@ -722,7 +863,7 @@ impl ControlPanel {
                 latest["history"] = answer["history"].clone();
             }
             let latest = with_all_own_rows(latest);
-            self.draft = rebase(&base, &mine, &latest["draft"]);
+            self.put_on_top(&base, &latest["draft"]);
             self.data = latest;
             self.cache(self.data.clone(), true, None, cx);
             // It tells what changed only when asked.
@@ -730,12 +871,13 @@ impl ControlPanel {
         } else {
             // Without the rules' ids, which only its next answer brings.
             self.cache(Value::Null, true, None, cx);
-            self.draft = rebase(&base, &mine, sent);
+            self.put_on_top(&base, sent);
             self.data["draft"] = sent.clone();
             self.data["revision"] = Value::Null;
             self.refresh_due = true;
         }
         self.keep_boxes_since(&mine);
+        self.keep_typed(cx);
         let used = matches!(what, Some(Take::Suggestion(_)));
         if self.over == Over::Suggestion && (used || !self.suggestion()) {
             self.over = Over::Nothing;
@@ -748,11 +890,7 @@ impl ControlPanel {
         self.closing = None;
         // What was typed stays to be changed; a suggestion or a profile is simply not taken.
         self.asks.clear();
-        self.error = if why.is_empty() {
-            "This changed meanwhile. Look at it again.".into()
-        } else {
-            why
-        };
+        self.error = if why.is_empty() { CHANGED.into() } else { why };
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.next(cx);
         cx.notify();
@@ -774,6 +912,7 @@ impl ControlPanel {
         match &ask {
             Ask::Undo(number) => q["number"] = json!(number),
             Ask::SaveProfile(name) => q["name"] = json!(name),
+            Ask::HandOver => self.handing = self.draft.clone(),
             _ => {}
         }
         let remote = self.remote.clone();
@@ -822,6 +961,11 @@ impl ControlPanel {
                 self.preview = Some((text(&answer["guide"]), text(&answer["worker"])));
             }
             Ask::HandOver => {
+                // What was typed since counts too.
+                self.finish_row(true, cx);
+                if self.draft != self.handing {
+                    return self.ask(Ask::HandOver, cx);
+                }
                 let mut draft = answer["draft"].clone();
                 with_own_rows(&mut draft["config"]);
                 let given = (draft != self.plain).then(|| answer["draft"].clone());
@@ -832,6 +976,18 @@ impl ControlPanel {
 
     /// Leaves the panel with `action` once everything is saved.
     fn leave(&mut self, action: PanelAction, cx: &mut Context<Self>) {
+        if self.kinds.read(cx).is_editing() {
+            // What is typed in a kind of work comes as an event of its rows, before this goes on.
+            self.kinds.update(cx, |kinds, cx| kinds.close(cx));
+            let view = cx.weak_entity();
+            return cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.leave(action, cx));
+            });
+        }
+        if self.error == CHANGED {
+            // It was said, and the user leaves now.
+            self.error.clear();
+        }
         self.finish_row(true, cx);
         if !self.data.is_object() {
             return (self.host)(action, cx);
@@ -843,6 +999,17 @@ impl ControlPanel {
                 (self.host)(action, cx);
             }
             return;
+        }
+        if self.suggestion_waits() && self.unsaved() {
+            self.suggestion_first();
+            return cx.notify();
+        }
+        if self.undecided() {
+            if self.unsaved() {
+                self.ask(Ask::Save, cx);
+            }
+            self.go(PanelPage::Memory, cx);
+            return self.decide_first();
         }
         self.closing = Some(action);
         if self.unsaved() {
@@ -975,8 +1142,27 @@ impl ControlPanel {
         cx: &mut Context<Self>,
     ) {
         self.finish_row(true, cx);
+        if self.undecided() {
+            self.decide_first();
+            return cx.notify();
+        }
         let value = was.as_ref().map(words_of).unwrap_or_default();
         let last_line = value.split('\n').count().saturating_sub(1) as u32;
+        let input = self.open_row(list, was, value, window, cx);
+        // With the keyboard, to go on writing behind what is there.
+        input.update(cx, |input, cx| {
+            input.set_cursor_position(Position::new(last_line, u32::MAX), window, cx)
+        });
+        cx.notify();
+    }
+    fn open_row(
+        &mut self,
+        list: &'static str,
+        was: Option<Value>,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
         let hint = match (is_rules(list), self.fresh()) {
             (true, _) => "What must it do?",
             (false, true) => "Add a note, or just tell it in the chat",
@@ -1002,22 +1188,20 @@ impl ControlPanel {
                     _ => {}
                 },
             );
-        // With the keyboard, to go on writing behind what is there.
-        input.update(cx, |input, cx| {
-            input.set_cursor_position(Position::new(last_line, u32::MAX), window, cx)
-        });
         self.edit = Some(RowEdit {
             list,
             was,
-            input,
+            changed: false,
+            input: input.clone(),
             _events: events,
         });
-        cx.notify();
+        input
     }
     /// Takes what was typed in a rule or a note. An emptied one is removed. A new one without a
-    /// word stays open unless the user goes `away`: its time may be picked first.
+    /// word stays open unless the user goes `away`: its time may be picked first. One that was
+    /// changed meanwhile isn't decided here.
     fn finish_row(&mut self, away: bool, cx: &mut Context<Self>) {
-        let Some(edit) = self.edit.take() else {
+        let Some(edit) = self.edit.take_if(|edit| !edit.changed) else {
             return;
         };
         let typed = edit.input.read(cx).value().trim().to_string();
@@ -1054,6 +1238,20 @@ impl ControlPanel {
             }
         }
     }
+    /// The user's words count, for a row that was changed meanwhile. One that was removed is added
+    /// again.
+    fn keep_mine(&mut self, cx: &mut Context<Self>) {
+        if let Some(edit) = &mut self.edit {
+            edit.changed = false;
+        }
+        self.error.clear();
+        self.finish_row(true, cx);
+    }
+    /// Drops what was typed in a rule or a note. Whether one was being written.
+    fn drop_typed(&mut self) -> bool {
+        self.new_when = "always";
+        self.edit.take().is_some()
+    }
     fn add_row(&mut self, list: &str, row: Value) {
         if !self.draft[list].is_array() {
             self.draft[list] = json!([]);
@@ -1063,30 +1261,70 @@ impl ControlPanel {
         }
     }
     /// Puts `next` where `was` stands in `list`, or takes it out.
-    fn put_row(&mut self, list: &str, was: &Value, next: Option<Value>, cx: &mut Context<Self>) {
-        if let Some(all) = self.draft[list].as_array_mut()
-            && let Some(at) = place_of(all, was)
-        {
-            match next {
-                Some(next) => all[at] = next,
-                None => {
-                    all.remove(at);
-                }
-            }
-        }
-        self.fields.close_select();
-        self.changed(cx);
+    fn put_row(
+        &mut self,
+        list: &'static str,
+        was: &Value,
+        next: Option<Value>,
+        cx: &mut Context<Self>,
+    ) {
+        self.put_at(list, was, next.map(|row| Place { list, row }), cx);
     }
     /// Moves a rule or a note between this coordinator and all of the project's.
     fn move_row(&mut self, list: &'static str, was: &Value, cx: &mut Context<Self>) {
-        let mut moved = was.clone();
-        if moved.is_object() {
-            moved = json!({
-                "id": "", "when": was["when"], "text": was["text"], "confirmed": true,
-            });
+        // What was just typed moves with it.
+        let typed = self
+            .edit
+            .as_ref()
+            .filter(|edit| edit.list == list && edit.was.as_ref() == Some(was))
+            .map(|edit| edit.input.read(cx).value().trim().to_string());
+        let words = typed
+            .filter(|typed| !typed.is_empty())
+            .unwrap_or_else(|| words_of(was));
+        let row = if was.is_object() {
+            json!({ "id": "", "when": was["when"], "text": words, "confirmed": true })
+        } else {
+            json!(words)
+        };
+        let list_there = other_list(list);
+        let to = Place {
+            list: list_there,
+            row,
+        };
+        self.put_at(list, was, Some(to), cx);
+    }
+    /// Takes the row that stands at `was` in `list` of the draft to `to`, or out of it.
+    fn put_at(
+        &mut self,
+        list: &'static str,
+        was: &Value,
+        to: Option<Place>,
+        cx: &mut Context<Self>,
+    ) {
+        let at = place_of(rows(&self.draft[list]), was);
+        if let Some(all) = self.draft[list].as_array_mut()
+            && let Some(at) = at
+        {
+            let row = match &to {
+                Some(to) if to.list == list => std::mem::replace(&mut all[at], to.row.clone()),
+                _ => all.remove(at),
+            };
+            if let Some(to) = to.as_ref().filter(|to| to.list != list) {
+                self.add_row(to.list, to.row.clone());
+            }
+            note(&mut self.changes, Place { list, row }, to.clone());
         }
-        self.add_row(other_list(list), moved);
-        self.put_row(list, was, None, cx);
+        // Its time was changed while it is being written, or it goes with what was typed.
+        if let Some(mut edit) = self
+            .edit
+            .take_if(|edit| edit.list == list && edit.was.as_ref() == Some(was))
+            && let Some(to) = to.filter(|to| to.list == list)
+        {
+            edit.was = Some(to.row);
+            self.edit = Some(edit);
+        }
+        self.fields.close_select();
+        self.changed(cx);
     }
 
     /// Takes the coordinator's suggestion.
@@ -1115,11 +1353,11 @@ impl ControlPanel {
             }
             return self.changed(cx);
         }
-        let only_it = matches!(what, Take::Suggestion(_)) && !self.unsaved();
-        if self.older() && self.suggestion() && !only_it {
-            return self.suggestion_first();
+        match what {
+            Take::Suggestion(_) => self.settle(Ask::Take(what), cx),
+            _ if self.suggestion_waits() => self.suggestion_first(),
+            _ => self.ask(Ask::Take(what), cx),
         }
-        self.ask(Ask::Take(what), cx);
     }
 
     /// Whether that computer's Ghostex has the rows of Settings here.
@@ -1172,6 +1410,13 @@ fn other_list(list: &str) -> &'static str {
         "memory" => "sharedMemory",
         _ => "memory",
     }
+}
+/// Where the same one stands in another answer, where one that was just added has an id.
+fn found_in(all: &[Value], row: &Value) -> Option<usize> {
+    let new = row.is_object() && rule_key(row).is_none();
+    let said = words_of(row);
+    let added = || all.iter().position(|other| words_of(other) == said);
+    place_of(all, row).or_else(|| new.then(added).flatten())
 }
 /// What a rule or a note says.
 fn words_of(row: &Value) -> String {
@@ -1384,6 +1629,273 @@ mod tests {
             assert!(panel.over == Over::Nothing && !panel.suggestion());
         };
         window.update(cx, test).expect("the panel");
+    }
+
+    #[gpui::test]
+    fn an_older_ghostex_gets_its_answer_to_the_suggestion_first(cx: &mut TestAppContext) {
+        let mut data = with_a_suggestion();
+        data["history"] = Value::Null;
+        let window = open(data, cx);
+        let test = |panel: &mut ControlPanel, _: &mut Window, cx: &mut Context<ControlPanel>| {
+            panel.put_text("/goal", "Typed");
+            panel.changed(cx);
+            // Nothing is sent and nothing is lost, also when the user wants to leave.
+            panel.leave(PanelAction::Close, cx);
+            assert!(!panel.busy && panel.asks.is_empty() && panel.closing.is_none());
+            assert!(panel.error.contains("suggestion first"));
+            assert_eq!(panel.draft["goal"], "Typed");
+            panel.use_suggestion(cx);
+            assert!(panel.busy && panel.asks == [Ask::Save]);
+            let what = Take::Suggestion(json!("p1"));
+            let (first, sent) = panel.save_request(Some(&what)).expect("the suggestion");
+            assert_eq!(first["draft"]["goal"], "Saved");
+            let answer = json!({ "draft": sent, "revision": "r2", "stamp": "s2", "pending": {} });
+            panel.saved(&sent, Some(&what), answer, cx);
+            // Now the words, on top of what was suggested.
+            assert!(panel.busy && panel.asks.is_empty());
+            let (second, _) = panel.save_request(None).expect("the words");
+            assert_eq!(second["draft"]["goal"], "Typed");
+            assert_eq!(second["draft"]["instructions"], "Suggested");
+        };
+        window.update(cx, test).expect("the panel");
+    }
+
+    #[gpui::test]
+    fn what_is_typed_in_a_rule_or_a_note_outlives_it(cx: &mut TestAppContext) {
+        let rule = json!({ "id": "r1", "when": "before-done", "text": "Ask", "confirmed": true });
+        let mut data = with_a_suggestion();
+        data["pending"] = json!({});
+        data["draft"]["memory"] = json!(["Mondays"]);
+        data["draft"]["standingRules"] = json!([rule]);
+        let window = open(data, cx);
+        let test =
+            |panel: &mut ControlPanel, window: &mut Window, cx: &mut Context<ControlPanel>| {
+                let write = |panel: &mut ControlPanel,
+                             list,
+                             row: &Value,
+                             words: &'static str,
+                             window: &mut Window,
+                             cx: &mut Context<ControlPanel>| {
+                    panel.write_row(list, Some(row.clone()), window, cx);
+                    let input = panel.edit.as_ref().expect("the box").input.clone();
+                    input.update(cx, |input, cx| input.set_value(words, window, cx));
+                };
+                let comes = |panel: &mut ControlPanel, list: &str, all: Value, cx: &App| {
+                    let mut latest = panel.data.clone();
+                    latest["draft"][list] = all;
+                    panel.take_latest(latest, cx);
+                };
+                // Gone elsewhere: the words stay as a new note once the user says so.
+                write(panel, "memory", &json!("Mondays"), "Tuesdays", window, cx);
+                comes(panel, "memory", json!(["Fridays"]), cx);
+                let edit = panel.edit.as_ref().expect("still there");
+                assert!(edit.changed && edit.was.is_none());
+                // Leaving the box, the page or the panel decides nothing, and neither does another
+                // row.
+                panel.finish_row(false, cx);
+                panel.go(PanelPage::Models, cx);
+                panel.write_row("memory", None, window, cx);
+                panel.leave(PanelAction::Close, cx);
+                assert!(panel.page == PanelPage::Memory && panel.error.contains("Memory first"));
+                panel.put_back(cx);
+                assert!(panel.undecided() && !panel.unsaved() && panel.closing.is_none());
+                panel.keep_mine(cx);
+                assert_eq!(panel.draft["memory"], json!(["Fridays", "Tuesdays"]));
+                assert!(panel.busy && panel.edit.is_none());
+
+                // A rule that says something else now, and then is gone: it keeps its time.
+                write(panel, "standingRules", &rule, "Ask twice", window, cx);
+                let mut other = rule.clone();
+                other["text"] = json!("Never ask");
+                comes(panel, "standingRules", json!([other]), cx);
+                let edit = panel.edit.as_ref().expect("still there");
+                assert!(edit.changed && edit.was == Some(other));
+                comes(panel, "standingRules", json!([]), cx);
+                panel.go(PanelPage::Models, cx);
+                assert_eq!(panel.draft["standingRules"], json!([]));
+                panel.keep_mine(cx);
+                let now = &panel.draft["standingRules"][0];
+                assert_eq!(
+                    (&now["text"], &now["when"]),
+                    (&json!("Ask twice"), &rule["when"])
+                );
+
+                // Another rule with the same words is another rule.
+                let mut same = rule.clone();
+                same["id"] = json!("r7");
+                comes(panel, "standingRules", json!([rule]), cx);
+                write(panel, "standingRules", &rule, "Ask twice", window, cx);
+                comes(panel, "standingRules", json!([same]), cx);
+                assert!(panel.undecided());
+                assert!(panel.edit.as_ref().is_some_and(|edit| edit.was.is_none()));
+                panel.drop_typed();
+
+                // Only open, or removed by the user: nothing to ask about.
+                panel.write_row("memory", Some(json!("Fridays")), window, cx);
+                comes(panel, "memory", json!([]), cx);
+                assert!(panel.edit.is_none());
+                write(panel, "memory", &json!("Tuesdays"), "Sundays", window, cx);
+                panel.put_row("memory", &json!("Tuesdays"), None, cx);
+                assert!(panel.edit.is_none() && panel.draft["memory"] == json!([]));
+            };
+        window.update(cx, test).expect("the panel");
+    }
+
+    #[gpui::test]
+    fn a_rule_changed_elsewhere_just_before_it_is_saved_is_the_users_to_decide(
+        cx: &mut TestAppContext,
+    ) {
+        let rule = json!({ "id": "r1", "when": "always", "text": "Ask", "confirmed": true });
+        let mut data = with_a_suggestion();
+        data["pending"] = json!({});
+        data["draft"]["memory"] = json!(["Mondays"]);
+        data["draft"]["standingRules"] = json!([rule]);
+        let window = open(data, cx);
+        let test =
+            |panel: &mut ControlPanel, window: &mut Window, cx: &mut Context<ControlPanel>| {
+                panel.put_text("/goal", "Typed");
+                for (list, was, words) in [
+                    ("standingRules", rule.clone(), "Ask twice"),
+                    ("memory", json!("Mondays"), "Tuesdays"),
+                ] {
+                    panel.write_row(list, Some(was), window, cx);
+                    let input = panel.edit.as_ref().expect("the box").input.clone();
+                    input.update(cx, |input, cx| input.set_value(words, window, cx));
+                }
+                panel.leave(PanelAction::Close, cx);
+                assert!(panel.busy && panel.closing.is_some());
+                let (first, _) = panel.save_request(None).expect("all of it");
+                assert_eq!(first["draft"]["standingRules"][0]["text"], "Ask twice");
+                // It was refused: another device had changed both a moment before.
+                let mut latest = panel.data.clone();
+                latest["revision"] = json!("r2");
+                latest["draft"]["standingRules"][0]["text"] = json!("Never ask");
+                latest["draft"]["memory"] = json!([]);
+                let there = latest["draft"].clone();
+                panel.take_latest(latest, cx);
+                assert!(panel.undecided() && panel.error.contains("Memory first"));
+                // The rest goes on, without them.
+                let (second, sent) = panel.save_request(None).expect("the goal");
+                assert_eq!(second["draft"]["goal"], "Typed");
+                for list in ["standingRules", "memory"] {
+                    assert_eq!(second["draft"][list], there[list]);
+                }
+                let answer = json!({ "draft": sent, "revision": "r3", "stamp": "s3" });
+                panel.asks.clear();
+                panel.saved(&sent, None, answer, cx);
+                assert!(panel.closing.is_none() && panel.page == PanelPage::Memory);
+                assert!(panel.error.contains("Memory first") && !panel.unsaved());
+
+                // One after the other.
+                panel.show_changed_row(window, cx);
+                let edit = panel.edit.as_ref().expect("the rule");
+                assert!(edit.changed && edit.was == Some(there["standingRules"][0].clone()));
+                assert_eq!(edit.input.read(cx).value().as_ref(), "Ask twice");
+                panel.keep_mine(cx);
+                assert_eq!(panel.draft["standingRules"][0]["text"], "Ask twice");
+                assert!(panel.undecided());
+                panel.show_changed_row(window, cx);
+                let edit = panel.edit.as_ref().expect("the note");
+                assert!(edit.changed && edit.was.is_none());
+                panel.drop_typed();
+                assert!(!panel.undecided() && panel.draft["memory"] == json!([]));
+            };
+        window.update(cx, test).expect("the panel");
+    }
+
+    #[gpui::test]
+    fn removing_or_moving_a_rule_changed_elsewhere_just_before_leaves_the_newer_one(
+        cx: &mut TestAppContext,
+    ) {
+        let rule = json!({ "id": "r1", "when": "always", "text": "Ask first", "confirmed": true });
+        for act in ["remove", "move", "type, then move"] {
+            let mut data = with_a_suggestion();
+            data["pending"] = json!({});
+            data["draft"]["standingRules"] = json!([rule]);
+            data["draft"]["sharedStandingRules"] = json!([]);
+            let window = open(data, cx);
+            let rule = rule.clone();
+            let test = move |panel: &mut ControlPanel,
+                             window: &mut Window,
+                             cx: &mut Context<ControlPanel>| {
+                panel.put_text("/goal", "Typed");
+                match act {
+                    "remove" => panel.put_row("standingRules", &rule, None, cx),
+                    "move" => panel.move_row("standingRules", &rule, cx),
+                    _ => {
+                        panel.write_row("standingRules", Some(rule.clone()), window, cx);
+                        let input = panel.edit.as_ref().expect("the box").input.clone();
+                        input.update(cx, |input, cx| input.set_value("Ask twice", window, cx));
+                        panel.move_row("standingRules", &rule, cx);
+                    }
+                }
+                panel.leave(PanelAction::Close, cx);
+                let (first, _) = panel.save_request(None).expect("all of it");
+                assert_eq!(first["draft"]["standingRules"], json!([]), "{act}");
+                let mut latest = panel.data.clone();
+                latest["revision"] = json!("r2");
+                latest["draft"]["standingRules"][0]["text"] = json!("Never ask");
+                let there = latest["draft"].clone();
+                panel.take_latest(latest, cx);
+                let (second, sent) = panel.save_request(None).expect("the goal");
+                assert_eq!(second["draft"]["goal"], "Typed", "{act}");
+                for list in ["standingRules", "sharedStandingRules"] {
+                    assert_eq!(second["draft"][list], there[list], "{act}");
+                }
+                panel.asks.clear();
+                let answer = json!({ "draft": sent, "revision": "r3", "stamp": "s3" });
+                panel.saved(&sent, None, answer, cx);
+                // It stays open and says so.
+                assert!(
+                    panel.closing.is_none() && panel.page == PanelPage::Memory,
+                    "{act}"
+                );
+                assert!(!panel.unsaved(), "{act}");
+                if act == "type, then move" {
+                    panel.show_changed_row(window, cx);
+                    let edit = panel.edit.as_ref().expect("what was typed");
+                    assert!(edit.changed && edit.list == "standingRules");
+                    assert_eq!(edit.input.read(cx).value().as_ref(), "Ask twice");
+                } else {
+                    assert!(panel.error == CHANGED && !panel.undecided(), "{act}");
+                    // Once more, and it is done.
+                    let now = there["standingRules"][0].clone();
+                    panel.put_row("standingRules", &now, None, cx);
+                    assert!(panel.error.is_empty() && panel.draft["standingRules"] == json!([]));
+                }
+            };
+            window.update(cx, test).expect("the panel");
+        }
+    }
+
+    #[gpui::test]
+    fn what_is_typed_while_it_closes_is_saved_too(cx: &mut TestAppContext) {
+        let mut data = with_a_suggestion();
+        data["pending"] = json!({});
+        let window = open(data, cx);
+        let test = |panel: &mut ControlPanel, _: &mut Window, cx: &mut Context<ControlPanel>| {
+            panel.put_text("/goal", "Typed");
+            panel.leave(PanelAction::Close, cx);
+            let (_, sent) = panel.save_request(None).expect("the goal");
+            panel.put_text("/goal", "Typed more");
+            panel.asks.clear();
+            let answer = json!({ "draft": sent, "revision": "r2", "stamp": "s2" });
+            panel.saved(&sent, None, answer, cx);
+            assert!(panel.busy && panel.closing.is_some() && panel.unsaved());
+            let (_, sent) = panel.save_request(None).expect("the rest");
+            assert_eq!(sent["goal"], "Typed more");
+        };
+        window.update(cx, test).expect("the panel");
+    }
+
+    #[test]
+    fn a_yes_is_for_the_words_it_was_given_to() {
+        let rule = |text: &str, confirmed: bool| json!([{ "id": "r1", "when": "always", "text": text, "confirmed": confirmed }]);
+        let was = rule("Ask", false);
+        let yes = rule("Ask", true);
+        assert_eq!(rebase(&was, &yes, &was), yes);
+        let other = rule("Never ask", false);
+        assert_eq!(rebase(&was, &yes, &other), other);
     }
 
     #[gpui::test]

@@ -13845,5 +13845,8 @@
   "{sentence} is not used here": "Здесь не используется: {sentence}",
   "{sentence} now starts with {model}": "{sentence}: теперь начинается с {model}",
   "{sentence} turned off": "Выключено: {sentence}",
-  "{sentence} turned on": "Включено: {sentence}"
+  "{sentence} turned on": "Включено: {sentence}",
+  "Keep mine": "Оставить моё",
+  "This was changed or removed meanwhile.": "Тем временем это изменили или удалили.",
+  "Keep or discard what you typed in Memory first.": "Сначала оставьте или отбросьте то, что вы ввели в разделе «Память»."
 }

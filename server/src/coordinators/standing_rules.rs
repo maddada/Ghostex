@@ -1085,14 +1085,23 @@ pub fn handle_confirm_answer(
     }
     let confirmed = wants_confirm && owner_caller;
     let rule_id = store.rules[idx].id.clone();
-    if confirmed {
-        store.rules[idx].confirmed = true;
-        store.rules[idx].confirm_tag.clear();
-        store.rules[idx].confirmed_at = now_iso();
-    } else {
+    let kept = confirmed.then(|| {
+        let rule = &mut store.rules[idx];
+        rule.confirmed = true;
+        rule.confirm_tag.clear();
+        rule.confirmed_at = now_iso();
+        rule.clone()
+    });
+    if kept.is_none() {
         store.rules.remove(idx);
     }
-    let _ = write_store(db, coord, &store);
+    let _ = super::playbook::in_write_transaction(db, |db| {
+        write_store(db, coord, &store)?;
+        match &kept {
+            Some(rule) => super::control::note_kept_rule(db, coord, rule, false),
+            None => Ok(()),
+        }
+    });
     Some((rule_id, confirmed))
 }
 

@@ -13843,5 +13843,8 @@
   "{sentence} is not used here": "Burada kullanılmıyor: {sentence}",
   "{sentence} now starts with {model}": "{sentence} artık {model} ile başlıyor",
   "{sentence} turned off": "Kapatıldı: {sentence}",
-  "{sentence} turned on": "Açıldı: {sentence}"
+  "{sentence} turned on": "Açıldı: {sentence}",
+  "Keep mine": "Benimkini koru",
+  "This was changed or removed meanwhile.": "Bu sırada değiştirildi ya da kaldırıldı.",
+  "Keep or discard what you typed in Memory first.": "Önce Bellek'te yazdıklarınızı koruyun ya da atın."
 }

@@ -13841,5 +13841,8 @@
   "{sentence} is not used here": "Tidak dipakai di sini: {sentence}",
   "{sentence} now starts with {model}": "{sentence} sekarang dimulai dengan {model}",
   "{sentence} turned off": "Dimatikan: {sentence}",
-  "{sentence} turned on": "Dinyalakan: {sentence}"
+  "{sentence} turned on": "Dinyalakan: {sentence}",
+  "Keep mine": "Simpan milik saya",
+  "This was changed or removed meanwhile.": "Ini diubah atau dihapus sementara itu.",
+  "Keep or discard what you typed in Memory first.": "Simpan atau buang dulu yang Anda ketik di Memori."
 }

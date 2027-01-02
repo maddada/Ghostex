@@ -145,6 +145,7 @@ pub use close::*;
 pub use coming_pages::*;
 pub use compaction_policy::*;
 pub(crate) use completion_gate::*;
+pub(crate) use control_history::drop_shared_changes;
 pub use copy_from::{
     handle_copy_coordinator_settings, CopyOutcome, COPY_COORDINATOR_SETTINGS_ENDPOINT,
 };

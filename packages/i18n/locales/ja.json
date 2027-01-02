@@ -13846,5 +13846,8 @@
   "{sentence} is not used here": "ここでは使いません: {sentence}",
   "{sentence} now starts with {model}": "{sentence}は {model} で始まるようになりました",
   "{sentence} turned off": "オフにしました: {sentence}",
-  "{sentence} turned on": "オンにしました: {sentence}"
+  "{sentence} turned on": "オンにしました: {sentence}",
+  "Keep mine": "自分の内容を残す",
+  "This was changed or removed meanwhile.": "その間に変更または削除されました。",
+  "Keep or discard what you typed in Memory first.": "先に、「メモリ」で入力した内容を残すか破棄してください。"
 }

@@ -193,12 +193,14 @@ impl Config {
         }
     }
 
-    pub(super) fn has_own_rows(&self) -> bool {
+    /// Whether anything about the models differs from Settings.
+    pub(super) fn has_own_models(&self) -> bool {
         !self.work.is_empty()
             || self.low_usage != LowUsage::default()
             || !self.computer_rules.is_empty()
-            || self.continue_workers.is_some()
-            || self.close_finished.is_some()
+    }
+    pub(super) fn has_own_rows(&self) -> bool {
+        self.has_own_models() || self.continue_workers.is_some() || self.close_finished.is_some()
     }
 
     /// Gives the models the names this computer's agents have for them.
@@ -550,6 +552,9 @@ pub(crate) fn continues_workers(db: &Connection, k: &SessionKey) -> Option<bool>
 /// Only a successful lookup with no override lets the card change shared Settings.
 /// Update just this switch so a concurrent edit to the panel survives.
 pub(crate) fn set_continues_workers(db: &Connection, k: &SessionKey, on: bool) -> Result<bool> {
+    in_write_transaction(db, |db| write_continues_workers(db, k, on))
+}
+fn write_continues_workers(db: &Connection, k: &SessionKey, on: bool) -> Result<bool> {
     // The panel's settings alone: this changes nothing else, so nothing else can stand in its way.
     let settings = || -> Result<Draft> {
         Ok(Draft {
@@ -592,6 +597,26 @@ fn note_change(
         suggested: false,
     };
     history::note(db, k, before, after, &json!({}), author, None)
+}
+
+/// A rule the coordinator heard and the user kept on its card counts from now on, so it is on the
+/// panel's list of changes too.
+pub(super) fn note_kept_rule(
+    db: &Connection,
+    k: &SessionKey,
+    rule: &super::standing_rules::StandingRule,
+    shared: bool,
+) -> Result<()> {
+    let of = |rules: Vec<super::standing_rules::StandingRule>| {
+        let mut draft = Draft::default();
+        if shared {
+            draft.shared_standing_rules = Some(rules);
+        } else {
+            draft.standing_rules = Some(rules);
+        }
+        draft
+    };
+    note_change(db, k, &of(Vec::new()), &of(vec![rule.clone()]), true)
 }
 
 /// Where a saved panel keeps its rows of Settings > Coordinators ([`OwnRows`]).

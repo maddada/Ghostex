@@ -279,7 +279,7 @@ pub(super) fn settings_view(config: &Config, defaults: &Value) -> Value {
             "Worker prompt",
             config.worker_rules.is_some(),
         ),
-        ("thread-models", "Thread models", config.has_own_rows()),
+        ("thread-models", "Thread models", config.has_own_models()),
     ] {
         rows.push(json!({
             "name": name,

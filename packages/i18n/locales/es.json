@@ -13843,5 +13843,8 @@
   "{sentence} is not used here": "No se usa aquí: {sentence}",
   "{sentence} now starts with {model}": "{sentence} ahora empieza con {model}",
   "{sentence} turned off": "Desactivado: {sentence}",
-  "{sentence} turned on": "Activado: {sentence}"
+  "{sentence} turned on": "Activado: {sentence}",
+  "Keep mine": "Conservar lo mío",
+  "This was changed or removed meanwhile.": "Esto se cambió o se quitó entretanto.",
+  "Keep or discard what you typed in Memory first.": "Primero conserva o descarta lo que escribiste en Memoria."
 }

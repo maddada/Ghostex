@@ -312,6 +312,71 @@ async fn a_suggestion_stays_usable_after_a_switch_and_a_note() {
     assert_eq!(used["draft"]["config"]["workItems"], false);
 }
 
+/// The user changes another part of the very row the suggestion changes: both stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suggestion_leaves_the_rest_of_its_row_as_the_user_has_it() {
+    let panel = Panel::new();
+    let kind = json!({"id": "release", "name": "Releases", "when": "A release", "only": true, "models": []});
+    let saved = panel
+        .save(|draft| draft["config"]["work"] = json!([kind]), json!({}))
+        .await
+        .expect("the kind of work");
+    let mut work = saved["draft"]["config"]["work"].clone();
+    work[0]["name"] = json!("Releases and notes");
+    panel.propose(json!({"config": {"work": work}})).await;
+    let saved = panel
+        .save(
+            |draft| draft["config"]["work"][0]["when"] = json!("A release or a hotfix"),
+            json!({}),
+        )
+        .await
+        .expect("another part of it");
+    let row = &saved["pending"]["draft"]["config"]["work"][0];
+    assert_eq!(row["name"], "Releases and notes");
+    assert_eq!(row["when"], "A release or a hotfix");
+}
+
+/// A rule the coordinator heard is none until the user keeps it, here or on its card.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_the_user_keeps_on_its_card_is_listed_and_undone() {
+    let panel = Panel::new();
+    let coordinator = (panel.project().to_string(), panel.coordinator.clone());
+    for shared in [false, true] {
+        let me = panel.agent(&panel.coordinator);
+        let params = json!({"when": "always", "text": "Run the tests first", "shared": shared});
+        let added = panel.call(&me, "ruleAdd", params).await.expect("the rule");
+        assert_eq!(added["needsConfirm"], true);
+        let heard = panel.read().await;
+        let before = texts(&heard).len();
+        let tag = added["confirmTag"].as_str().expect("its card").to_string();
+        let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
+        let kept = crate::coordinators::standing_rules::handle_confirm_answer(
+            &db,
+            &coordinator,
+            &tag,
+            "answered",
+            "Confirm rule",
+            "",
+            true,
+        );
+        drop(db);
+        assert!(kept.is_some_and(|(_, active)| active));
+        let view = panel.read().await;
+        assert_eq!(texts(&view).len(), before + 1);
+        assert_eq!(texts(&view)[0], "Rule added: Run the tests first");
+        panel
+            .undo(&view["history"][0]["number"])
+            .await
+            .expect("undo");
+        let list = if shared {
+            "sharedStandingRules"
+        } else {
+            "standingRules"
+        };
+        assert_eq!(panel.read().await["draft"][list], json!([]));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_suggestion_the_user_did_themselves_is_gone() {
     let panel = Panel::new();

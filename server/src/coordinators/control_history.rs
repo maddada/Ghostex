@@ -334,6 +334,7 @@ fn swap(draft: &mut Value, piece: &Piece, have: &Value, want: &Value, always: bo
             }
             match (now, want.is_null()) {
                 (Some((at, _)), true) => drop(list.remove(at)),
+                (Some((at, _)), false) if always => take_over(&mut list[at], have, want),
                 (Some((at, _)), false) => list[at] = want.clone(),
                 (None, true) => {}
                 (None, false) => list.insert(piece.at.min(list.len()), want.clone()),
@@ -355,6 +356,28 @@ fn swap(draft: &mut Value, piece: &Piece, have: &Value, want: &Value, always: bo
         }
     }
     true
+}
+
+/// What differs between `have` and `want`, put into `row`. The rest of it stays as it is: the user
+/// may have changed that since the coordinator suggested this.
+fn take_over(row: &mut Value, have: &Value, want: &Value) {
+    let (Some(row), Some(want)) = (row.as_object_mut(), want.as_object()) else {
+        *row = want.clone();
+        return;
+    };
+    let none = Map::new();
+    let have = have.as_object().unwrap_or(&none);
+    for key in have.keys().chain(want.keys()) {
+        match (have.get(key), want.get(key)) {
+            (from, Some(to)) if from != Some(to) => {
+                row.insert(key.clone(), to.clone());
+            }
+            (Some(_), None) => {
+                row.remove(key);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The coordinator's suggestion on top of what is saved now. Every change in the panel counts at
@@ -595,9 +618,14 @@ fn write_edits(db: &Connection, k: &SessionKey, mut edits: Vec<Edit>) -> Result<
 /// The record of changes for a coordinator that goes from one project to another. What it changed
 /// for all of the old project's coordinators stays there: Undo would write it into the new one's.
 pub(super) fn for_project(mut row: Value, from: &SessionKey, to: &SessionKey) -> Value {
-    if from.0 == to.0 {
-        return row;
+    if from.0 != to.0 {
+        drop_shared_changes(&mut row);
     }
+    row
+}
+
+/// Takes out of a record of changes what was changed for all of a project's coordinators.
+pub(crate) fn drop_shared_changes(row: &mut Value) {
     if let Some(edits) = row.get_mut("edits").and_then(Value::as_array_mut) {
         edits.retain_mut(|edit| {
             edit["pieces"].as_array_mut().is_some_and(|pieces| {
@@ -610,7 +638,6 @@ pub(super) fn for_project(mut row: Value, from: &SessionKey, to: &SessionKey) ->
             })
         });
     }
-    row
 }
 
 /// Writes down what is different between `before` and `after`, both as they are saved.

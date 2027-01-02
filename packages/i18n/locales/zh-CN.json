@@ -13848,5 +13848,8 @@
   "{sentence} is not used here": "此处不使用：{sentence}",
   "{sentence} now starts with {model}": "{sentence}现在从 {model} 开始",
   "{sentence} turned off": "已关闭：{sentence}",
-  "{sentence} turned on": "已开启：{sentence}"
+  "{sentence} turned on": "已开启：{sentence}",
+  "Keep mine": "保留我的内容",
+  "This was changed or removed meanwhile.": "此内容在此期间已被更改或移除。",
+  "Keep or discard what you typed in Memory first.": "请先保留或放弃您在“记忆”中输入的内容。"
 }

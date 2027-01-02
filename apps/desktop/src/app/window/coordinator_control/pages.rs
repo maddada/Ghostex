@@ -15,6 +15,7 @@ use super::super::work_kinds::{
     WorkKindsLook, agent_name, computer_options, kinds_of, low_usage_words, models_in_short,
     names_several, pick_label, same_kind, same_models,
 };
+use super::suggestion::{Suggested, suggested};
 use super::{
     Ask, BOX_LINES, ControlPanel, Over, PanelAction, PanelPage, is_rules, other_list, pick, rows,
     text, words_of,
@@ -46,7 +47,7 @@ const WHEN_WIDTH: f32 = 176.;
 const SECTION_GAP: f32 = 28.;
 
 /// When a rule counts (server/src/coordinators/standing_rules.rs).
-const TIMES: [(&str, &str); 6] = [
+pub(super) const TIMES: [(&str, &str); 6] = [
     ("always", "Always"),
     ("after-merge", "After merge to main"),
     ("after-done", "After any task finishes"),
@@ -57,7 +58,7 @@ const TIMES: [(&str, &str); 6] = [
 
 /// The Playbook page's switches by their name in a draft's `config`. The last two are in
 /// work_kinds.rs, as Settings has them too.
-const SWITCHES: [(&str, &str, &str); 7] = [
+pub(super) const SWITCHES: [(&str, &str, &str); 7] = [
     (
         "inboxAndPages",
         "Inbox and Live pages",
@@ -149,12 +150,12 @@ fn change_time(at: &Value) -> String {
     crate::app::helpers::clock::moment(&at, if today { "{time}" } else { "%-d %b, {time}" })
 }
 
-fn on_off(on: bool) -> String {
+pub(super) fn on_off(on: bool) -> String {
     ghostex_i18n::tr(if on { "On" } else { "Off" }).to_string()
 }
 
 /// One of `said` by its value, in the app's language.
-fn label_of(said: &[(&str, &str)], value: &str) -> String {
+pub(super) fn label_of(said: &[(&str, &str)], value: &str) -> String {
     said.iter()
         .find(|(known, _)| *known == value)
         .map(|(_, label)| ghostex_i18n::tr(label).to_string())
@@ -621,7 +622,7 @@ impl ControlPanel {
                     "Put it back",
                     ButtonVariant::Ghost,
                     |this, _, cx| {
-                        this.put_back();
+                        this.put_back(cx);
                         cx.notify()
                     },
                     cx,
@@ -738,15 +739,15 @@ impl ControlPanel {
         let pending = &self.data["pending"];
         // A Ghostex from before gives no suggestion on top of what changed since.
         let stale = self.older() && pending["revision"] != self.data["revision"];
-        let said = self.suggested();
+        let said = suggested(&self.data);
         let detail = match said.as_slice() {
             _ if stale => ghostex_i18n::tr("It is from before the latest changes.").to_string(),
             [] => String::new(),
-            [only] => masked_string(only.0.clone()),
+            [only] => masked_string(only.text.clone()),
             [first, rest @ ..] => ghostex_i18n::tr_args(
                 "{change}, and {count} more",
                 &[
-                    ("change", &masked_string(first.0.clone())),
+                    ("change", &masked_string(first.text.clone())),
                     ("count", &rest.len().to_string()),
                 ],
             ),
@@ -757,7 +758,7 @@ impl ControlPanel {
                 "control-dismiss",
                 "Dismiss",
                 ButtonVariant::Ghost,
-                |this, _, cx| this.ask(Ask::Dismiss, cx),
+                |this, _, cx| this.settle(Ask::Dismiss, cx),
                 cx,
             ))
             .when(!stale, |line| {
@@ -777,45 +778,6 @@ impl ControlPanel {
         );
         self.section("", None, vec![row])
             .map(IntoElement::into_any_element)
-    }
-    /// What the suggestion changes: how the list of changes says it, its page, and a new text.
-    fn suggested(&self) -> Vec<(String, String, String)> {
-        let pending = &self.data["pending"];
-        if let Some(changes) = pending["changes"].as_array() {
-            return changes
-                .iter()
-                .map(|change| {
-                    (
-                        ghostex_i18n::tr_sent(change["text"].as_str().unwrap_or_default()),
-                        text(&change["page"]),
-                        text(&change["words"]),
-                    )
-                })
-                .collect();
-        }
-        // An older Ghostex only has the whole draft.
-        let parts = [
-            ("/goal", "Goal changed", PanelPage::Overview),
-            ("/instructions", "Instructions changed", PanelPage::Overview),
-            ("/config", "How it works changed", PanelPage::Playbook),
-            ("/memory", "Notes changed", PanelPage::Memory),
-            ("/standingRules", "Rules changed", PanelPage::Memory),
-            ("/sharedMemory", "Notes changed", PanelPage::Memory),
-            ("/sharedStandingRules", "Rules changed", PanelPage::Memory),
-        ];
-        parts
-            .into_iter()
-            .filter(|(path, _, _)| {
-                pending["draft"].pointer(path) != self.data["draft"].pointer(path)
-            })
-            .map(|(path, said, page)| {
-                let words = match &pending["draft"].pointer(path) {
-                    Some(Value::String(words)) => words.clone(),
-                    _ => String::new(),
-                };
-                (ghostex_i18n::tr(said).to_string(), page.id().into(), words)
-            })
-            .collect()
     }
     fn latest_changes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = &self.p;
@@ -1277,14 +1239,16 @@ impl ControlPanel {
                 all.into_iter()
                     .map(|(list, at, row)| self.memory_row(list, at, Some(row), w, cx)),
             );
+            // One that was removed meanwhile stays in its own list.
             let writing = self
                 .edit
                 .as_ref()
-                .is_some_and(|edit| edit.list == own && edit.was.is_none());
-            list.push(if writing {
-                self.memory_row(own, rows(&self.draft[own]).len(), None, w, cx)
-            } else {
-                self.add_to_memory(own, add, cx)
+                .filter(|edit| edit.was.is_none())
+                .map(|edit| edit.list)
+                .filter(|list| [own, other_list(own)].contains(list));
+            list.push(match writing {
+                Some(to) => self.memory_row(to, rows(&self.draft[to]).len(), None, w, cx),
+                None => self.add_to_memory(own, add, cx),
             });
             page.extend(
                 self.section(title, Some(about), list)
@@ -1396,11 +1360,24 @@ impl ControlPanel {
             .edit
             .as_ref()
             .filter(|edit| edit.list == list && edit.was == row)
-            .map(|edit| edit.input.clone());
+            .map(|edit| (edit.input.clone(), edit.changed));
         let mut said = v_flex().flex_1().min_w_0().gap(px(4.));
         let is_writing = writing.is_some();
+        let changed = writing.as_ref().is_some_and(|(_, changed)| *changed);
         match (writing, &row) {
-            (Some(input), _) => said = said.child(self.bare_box(&input, BOX_LINES, cx)),
+            (Some((input, _)), now) => {
+                let now = now.as_ref().filter(|_| changed).map(words_of);
+                said = said
+                    .children(now.map(|now| {
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(14.))
+                            .line_height(px(20.))
+                            .child(masked_string(now))
+                    }))
+                    .child(self.bare_box(&input, BOX_LINES, cx))
+            }
             (None, Some(row)) => {
                 let edit = row.clone();
                 said = said.child(
@@ -1424,11 +1401,14 @@ impl ControlPanel {
                 .line_height(px(16.))
                 .text_color(hsla(p.muted))
         };
-        if heard {
+        if heard && !changed {
             said = said.child(small(div()).child(tr_text("It heard this in the chat. Keep it?")));
         }
         if for_all {
             said = said.child(self.for_all_line());
+        }
+        if changed {
+            said = said.child(self.changed_meanwhile(&id, cx));
         }
         let mut line = h_flex()
             .group(group.clone())
@@ -1443,7 +1423,7 @@ impl ControlPanel {
         } else {
             line = line.children(when).child(said);
         }
-        let Some(row) = row else {
+        let Some(row) = row.filter(|_| !changed) else {
             return line.into_any_element();
         };
         if heard {
@@ -1539,6 +1519,41 @@ impl ControlPanel {
                 cx,
             ));
         line.child(tools).into_any_element()
+    }
+    /// Under what was typed in a rule or note that the coordinator or another device changed or
+    /// removed.
+    fn changed_meanwhile(&self, id: &str, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(160.))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .child(tr_text("This was changed or removed meanwhile.")),
+            )
+            .child(self.button(
+                format!("{id}-discard"),
+                "Discard",
+                ButtonVariant::Ghost,
+                |this, _, cx| {
+                    this.drop_typed();
+                    this.error.clear();
+                    cx.notify()
+                },
+                cx,
+            ))
+            .child(self.button(
+                format!("{id}-keep-mine"),
+                "Keep mine",
+                ButtonVariant::Outline,
+                |this, _, cx| this.keep_mine(cx),
+                cx,
+            ))
     }
     fn all_coordinators(&self) -> SharedString {
         if self.project.trim().is_empty() {
@@ -1955,23 +1970,22 @@ impl ControlPanel {
             Vec::new(),
             cx,
         );
-        let list = self
-            .suggested()
+        let list = suggested(&self.data)
             .into_iter()
             .enumerate()
-            .map(|(at, (said, page, words))| {
+            .map(|(at, Suggested { page, text, words })| {
                 v_flex()
                     .w_full()
                     .px(px(fields::ROW_PADDING_X))
                     .py(px(12.))
                     .gap(px(4.))
-                    .child(div().text_size(px(14.)).child(masked_string(said)))
+                    .child(div().text_size(px(14.)).child(masked_string(text)))
                     .child(
                         div()
                             .text_size(px(12.))
                             .line_height(px(16.))
                             .text_color(hsla(p.muted))
-                            .child(tr_text(PanelPage::named(&page).title())),
+                            .child(tr_text(page.title())),
                     )
                     .when(!words.trim().is_empty(), |row| {
                         row.child(
@@ -1995,7 +2009,7 @@ impl ControlPanel {
                 "control-suggestion-dismiss",
                 "Dismiss",
                 ButtonVariant::Ghost,
-                |this, _, cx| this.ask(Ask::Dismiss, cx),
+                |this, _, cx| this.settle(Ask::Dismiss, cx),
                 cx,
             ))
             .child(self.button(
@@ -2078,9 +2092,8 @@ impl ControlPanel {
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.fields.open_select.is_some() {
             self.fields.close_select();
-        } else if self.edit.take().is_some() {
-            // What was typed is dropped.
-            self.new_when = "always";
+        } else if self.edit.as_ref().is_some_and(|edit| !edit.changed) {
+            self.drop_typed();
             window.focus(&self.focus, cx);
         } else if self.over != Over::Nothing {
             self.show(Over::Nothing, cx);
@@ -2093,6 +2106,7 @@ impl ControlPanel {
 
 impl Render for ControlPanel {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.show_changed_row(w, cx);
         let p = self.p;
         let width = f32::from(w.viewport_size().width);
         let compact = width < ROOMY;

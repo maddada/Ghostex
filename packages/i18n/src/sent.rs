@@ -1406,6 +1406,16 @@ const ADDED: [&str; 4] = [
     "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.",
 ];
 
+/// What a row of a coordinator's Control panel became. A rule or a note may end in the same words
+/// ("Rule added: Tests turned off"), so any other sentence that fits goes first.
+const ROW_BECAME: [&str; 5] = [
+    "{sentence} now starts with {model}",
+    "{sentence} is not used here",
+    "{sentence} as in Settings again",
+    "{sentence} turned on",
+    "{sentence} turned off",
+];
+
 /// `message` in the current language when it is one of [`SENT`], else as it came. What stands at a
 /// place named `{sentence}` is a sentence of its own and is translated too.
 pub fn tr_sent(message: &str) -> String {
@@ -1435,11 +1445,10 @@ fn one_sent(message: &str, place: &impl Fn(&str, &str) -> String) -> String {
     if SENT.contains(&message) {
         return tr(message).to_owned();
     }
-    // The longest: "A safety check stopped {model}" also fits what a longer sentence says. One that starts with its
-    // own words goes first: "{sentence} turned off" also fits a rule someone wrote that ends so.
+    // The longest: "A safety check stopped {model}" also fits what a longer sentence says.
     SENT.iter()
         .filter_map(|sentence| Some((sentence, filled_in(sentence, message)?)))
-        .max_by_key(|(sentence, _)| (!sentence.starts_with('{'), sentence.len()))
+        .max_by_key(|(sentence, _)| (!ROW_BECAME.contains(sentence), sentence.len()))
         .map(|(sentence, filled)| {
             let filled: Vec<(&str, String)> = filled
                 .into_iter()

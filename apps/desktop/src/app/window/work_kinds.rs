@@ -256,13 +256,36 @@ pub(crate) fn agent_name(name: &str) -> &str {
     name.strip_suffix(" CLI").unwrap_or(name)
 }
 
+fn name_or_id<'a>(pick: &'a Value, name: &str, id: &str) -> &'a str {
+    Some(text(pick, name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| text(pick, id))
+}
+
+/// A pick with its agent, and by its ids where the agent that suggests it gave no names.
+pub(crate) fn pick_in_full(pick: &Value) -> String {
+    [
+        agent_name(name_or_id(pick, "agentLabel", "agent")),
+        name_or_id(pick, "modelLabel", "model"),
+        name_or_id(pick, "effortLabel", "effort"),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 /// How a saved pick reads on its button: the model and effort ("Opus 5.5 · High") beside the
 /// agent's logo, or the agent's name when it starts on its own model.
 pub(crate) fn pick_label(pick: &Value) -> String {
-    let model = text(pick, "modelLabel");
-    let effort = text(pick, "effortLabel");
+    let (mut model, mut effort) = (text(pick, "modelLabel"), text(pick, "effortLabel"));
+    if model.is_empty() {
+        // What an agent wrote down may have no names.
+        model = text(pick, "model");
+        effort = name_or_id(pick, "effortLabel", "effort");
+    }
     match (model.is_empty(), effort.is_empty()) {
-        (true, _) => agent_name(text(pick, "agentLabel")).to_string(),
+        (true, _) => agent_name(name_or_id(pick, "agentLabel", "agent")).to_string(),
         (false, true) => model.to_string(),
         (false, false) => format!("{model} · {effort}"),
     }
@@ -328,6 +351,36 @@ pub(crate) fn computer_options(computers: &Value) -> Vec<ComputerOption> {
                 .then(|| ghostex_i18n::tr("Not connected").to_string()),
         })
         .collect()
+}
+
+/// The short lines below a kind's title.
+pub(crate) fn kind_notes(kind: &Value, computers: &[ComputerOption]) -> Vec<SharedString> {
+    let said = |words: &str| SharedString::from(ghostex_i18n::tr(words).to_string());
+    let mut notes = Vec::new();
+    if kind["unused"] == true {
+        notes.push(said("Not used here"));
+        return notes;
+    }
+    let when = text(kind, "when").trim();
+    if !when.is_empty() {
+        notes.push(when.to_string().into());
+    }
+    if kind["otherProvider"] == true {
+        notes.push(said("Another provider than the work"));
+    }
+    if kind["mostLeft"] == true && models(kind).len() > 1 {
+        notes.push(said("Most left to use first"));
+    }
+    let computer = text(kind, "computer");
+    if !computer.is_empty() {
+        notes.extend(
+            computer_choices(computers, computer)
+                .into_iter()
+                .find(|option| option.id == computer)
+                .map(|option| option.name.into()),
+        );
+    }
+    notes
 }
 
 /// The choices of a kind's computer: what is no single computer, then the computers. One that is
@@ -746,36 +799,9 @@ impl WorkKinds {
         field.into_any_element()
     }
 
-    /// The short lines below a row's title.
     fn notes(&self, kind: &Value) -> Vec<SharedString> {
-        let said = |words: &str| SharedString::from(ghostex_i18n::tr(words).to_string());
-        let mut notes = Vec::new();
-        if kind["unused"] == true {
-            notes.push(said("Not used here"));
-            return notes;
-        }
-        let when = text(kind, "when").trim();
-        if !when.is_empty() {
-            notes.push(when.to_string().into());
-        }
-        if kind["otherProvider"] == true {
-            notes.push(said("Another provider than the work"));
-        }
-        if kind["mostLeft"] == true && models(kind).len() > 1 {
-            notes.push(said("Most left to use first"));
-        }
-        let computer = text(kind, "computer");
-        if !computer.is_empty() {
-            let computers = self.look.iter().flat_map(|look| &look.computers);
-            let computers: Vec<_> = computers.cloned().collect();
-            notes.extend(
-                computer_choices(&computers, computer)
-                    .into_iter()
-                    .find(|option| option.id == computer)
-                    .map(|option| option.name.into()),
-            );
-        }
-        notes
+        let computers = self.look.as_ref().map(|look| look.computers.as_slice());
+        kind_notes(kind, computers.unwrap_or_default())
     }
 
     fn here(&self, row: &KindRow, cx: &mut Context<Self>) -> Option<Here> {
