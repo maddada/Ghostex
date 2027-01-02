@@ -210,3 +210,29 @@ async fn stop_all_agents_checks_the_native_host_after_escape_settles_the_row_idl
     assert!(!can_sleep(busy, true, false));
     assert!(can_sleep(busy, true, true));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_all_agents_never_uses_restarting_abort_on_an_unresponsive_native_turn() {
+    let chat = Chat::new("claude", json!({}));
+    let host = super::limit_carry_on::Host::open_mid_turn(&chat);
+    chat.until("Native host", |c| {
+        crate::acp::channel::live(&c.project, &c.session, "interrupt_only").is_some()
+    })
+    .await;
+    let owner = Principal::Owner {
+        device_id: "test".into(),
+    };
+    let reply = request(&chat, owner, json!({})).await;
+    let body = response_json(reply.response).await;
+    assert_eq!(body["result"]["stopped"], 0, "{body}");
+    assert_eq!(
+        body["result"]["stillRunning"],
+        json!([format!("{}:{}", chat.project, chat.session)])
+    );
+    assert_eq!(
+        host.interrupts.lock().unwrap().as_slice(),
+        ["interrupt_only"]
+    );
+    assert_eq!(chat.stored()["lifecycleState"], "running");
+    assert!(!crate::server::stop_all_agents::held(&chat.stored()));
+}

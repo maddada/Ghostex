@@ -192,6 +192,7 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "mid_turn_send",
         "steer",
         "abort",
+        "interrupt_only",
         "approve",
         "answer_question",
         "model",

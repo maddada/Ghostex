@@ -158,11 +158,10 @@ pub(super) async fn working(row: &Value) -> bool {
         let project = row["projectId"].as_str().unwrap_or_default();
         let session = row["sessionId"].as_str().unwrap_or_default();
         if crate::acp::channel::live(project, session, "state").is_some() {
-            if let Some(busy) = crate::acp::channel::channel_state_fresh(project, session)
+            // An unresponsive host is not proof that its turn has ended.
+            return crate::acp::channel::channel_state_fresh(project, session)
                 .and_then(|state| state["working"].as_bool())
-            {
-                return busy;
-            }
+                .unwrap_or(true);
         }
         crate::agents::stored_activity_is_working(&row)
             || crate::presentation::presentation_activity(&row, &chrono::Utc::now().to_rfc3339())
@@ -271,6 +270,47 @@ pub(super) async fn release_running(state: &AppState, project: String, session: 
     .await;
 }
 
+async fn interrupt(state: &AppState, target: &Target, row: &Value, force: bool) -> bool {
+    let (project, session) = (&target.project, &target.session);
+    if let Some(host) = crate::acp::channel::live(project, session, "state") {
+        // Regular Native abort can kill and restart the process or report idle
+        // on a timeout. Older hosts only offer it, so leave them alone unless
+        // the user has explicitly allowed force.
+        let kind = if host.supports("interrupt_only") {
+            "interrupt_only"
+        } else if force && host.supports("abort") {
+            "abort"
+        } else {
+            return false;
+        };
+        crate::autopilot::note_user_interrupt(project, session);
+        crate::session_chat_send::cancel_session_chat_sends(project, session);
+        return crate::acp::channel::request(
+            project,
+            session,
+            kind,
+            json!({}),
+            Duration::from_secs(7),
+        )
+        .await
+        .is_ok();
+    }
+    if crate::acp::session_is_acp(row) {
+        return false;
+    }
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::session_chat_send::handle_interrupt_session_chat_http(
+            state,
+            "/api/interruptSessionChat".into(),
+            uuid::Uuid::new_v4().to_string(),
+            &target.body(),
+        ),
+    )
+    .await
+    .is_ok_and(|result| result.response.status().is_success())
+}
+
 async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
     let body = target.body();
     let Some(initial) = current(state, target, false).await else {
@@ -281,17 +321,7 @@ async fn quit(state: &AppState, target: &Target, force: bool) -> bool {
     }
     let busy = working(&initial).await;
     if busy {
-        let interrupted = tokio::time::timeout(
-            Duration::from_secs(5),
-            crate::session_chat_send::handle_interrupt_session_chat_http(
-                state,
-                "/api/interruptSessionChat".into(),
-                uuid::Uuid::new_v4().to_string(),
-                &body,
-            ),
-        )
-        .await;
-        if !force && !interrupted.is_ok_and(|result| result.response.status().is_success()) {
+        if !interrupt(state, target, &initial, force).await {
             return false;
         }
         let until = tokio::time::Instant::now() + Duration::from_secs(10);

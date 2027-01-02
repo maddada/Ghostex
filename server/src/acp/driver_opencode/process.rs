@@ -789,6 +789,15 @@ pub(super) fn interrupt_active_turn(
     state: &Arc<Mutex<OpenCodeState>>,
     cwd: &str,
 ) {
+    let deadline = request_interrupt(http, state, cwd);
+    finish_interrupt(state, deadline);
+}
+
+pub(super) fn request_interrupt(
+    http: &OpenCodeHttp,
+    state: &Arc<Mutex<OpenCodeState>>,
+    cwd: &str,
+) -> Instant {
     cancel_all_pending(http, state);
     let (sid_opt, child_ids) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -830,6 +839,10 @@ pub(super) fn interrupt_active_turn(
         }
         stop_session_shells(http, sid, cwd, Some(deadline));
     }
+    deadline
+}
+
+fn finish_interrupt(state: &Arc<Mutex<OpenCodeState>>, deadline: Instant) {
     while Instant::now() < deadline {
         if !state.lock().unwrap_or_else(|p| p.into_inner()).working {
             break;

@@ -283,6 +283,7 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         "send",
         "steer",
         "abort",
+        "interrupt_only",
         "approve",
         "answer_question",
         "model",
@@ -379,6 +380,18 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .unwrap_or_else(|p| p.into_inner())
                         .snapshot_json();
                     ep.ack(id, true, snap, None);
+                }
+                "interrupt_only" => {
+                    cancel_all_pending_requests(&transport, &state);
+                    let sent = transport
+                        .call("abort", json!({}), Duration::from_secs(3))
+                        .is_ok();
+                    ep.ack(
+                        id,
+                        sent,
+                        json!({ "requested": sent }),
+                        (!sent).then_some("Could not interrupt Pi."),
+                    );
                 }
                 "abort" => {
                     {

@@ -198,6 +198,7 @@ impl Chat {
 /// A stand-in for the agent's Native host. It never runs an agent and never reaches a network.
 pub(super) struct Host {
     pub(super) taken: Arc<Mutex<Vec<String>>>,
+    pub(super) interrupts: Arc<Mutex<Vec<String>>>,
     /// The approval it waits on, as the real host reports it.
     pub(super) asks: Arc<Mutex<Value>>,
     /// What it says the agent does right now, such as a compaction.
@@ -220,6 +221,8 @@ impl Host {
 
     fn open_as(chat: &Chat, pause: Option<Duration>, mid_turn: bool) -> Self {
         let taken = Arc::new(Mutex::new(Vec::new()));
+        let interrupts = Arc::new(Mutex::new(Vec::new()));
+        let received = interrupts.clone();
         let asks = Arc::new(Mutex::new(Value::Null));
         let activity = Arc::new(Mutex::new(Value::Null));
         let does = activity.clone();
@@ -231,7 +234,7 @@ impl Host {
         ));
         let mut pause = pause;
         let capabilities = if mid_turn {
-            json!(["state", "send", "mid_turn_send"])
+            json!(["state", "send", "mid_turn_send", "abort", "interrupt_only"])
         } else {
             json!(["state", "send"])
         };
@@ -254,6 +257,10 @@ impl Host {
                             "liveActivity": does.lock().unwrap().clone(),
                             "pendingPermission": waits_on.lock().unwrap().clone() })
                     } else {
+                        if let Some(kind @ ("interrupt_only" | "abort")) = command["kind"].as_str()
+                        {
+                            received.lock().unwrap().push(kind.to_string());
+                        }
                         if command["kind"] == "send" {
                             let text = command["params"]["text"].as_str().unwrap_or_default();
                             log.lock().unwrap().push(text.to_string());
@@ -274,6 +281,7 @@ impl Host {
         });
         Self {
             taken,
+            interrupts,
             asks,
             activity,
             task,

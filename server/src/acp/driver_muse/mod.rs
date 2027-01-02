@@ -409,6 +409,7 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         "send",
         "steer",
         "abort",
+        "interrupt_only",
         "approve",
         "answer_question",
         "model",
@@ -510,8 +511,12 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
                     let snap = lock(&state).snapshot_json();
                     ep.ack(id, true, snap, None);
                 }
-                "abort" => {
+                "abort" | "interrupt_only" => {
                     interrupt(&wire, &state);
+                    if kind == "interrupt_only" {
+                        ep.ack(id, true, json!({ "requested": true }), None);
+                        continue;
+                    }
                     wait_idle(&state, Duration::from_secs(3));
                     {
                         let mut s = lock(&state);

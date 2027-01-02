@@ -55,6 +55,12 @@ pub(super) fn dispatch_command(
                 .snapshot_json();
             ep.ack(id, true, snap, None);
         }
+        "interrupt_only" => {
+            if let Some(proc) = proc_opt.as_ref() {
+                super::process::request_interrupt(&proc.http, state, cwd);
+            }
+            ep.ack(id, true, json!({ "requested": true }), None);
+        }
         "abort" => {
             if let Some(proc) = proc_opt.as_ref() {
                 interrupt_active_turn(&proc.http, &state, &cwd);
