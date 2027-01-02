@@ -40,44 +40,49 @@ const CLAUDE_AUTO_COMPACT_BUFFER: u64 = 33_000;
 /// The size Claude coordinators and their threads compact at; `None` is Never.
 pub(crate) fn coordinator_compact_tokens(settings: Option<&Value>) -> Option<u64> {
     let key = COORDINATOR_COMPACT_ABOVE_SETTING;
-    if settings
+    let saved = settings
         .and_then(|settings| settings.get(key))
-        .and_then(Value::as_str)
-        == Some(NEVER)
-    {
+        .and_then(Value::as_str);
+    if saved == Some(NEVER) {
         return None;
     }
-    super::idle_compaction::own_min_tokens(settings, key)
+    // Match the desktop select exactly. Only a catalog entry reaches the window calculation.
+    let tokens = saved
+        .filter(|value| {
+            ghostex_settings_catalog::CLAUDE_COORDINATOR_COMPACT_ABOVE_OPTIONS
+                .iter()
+                .any(|option| option.value == *value)
+        })
         .or_else(|| match ghostex_settings_catalog::default_value(key) {
-            Some(J::Str(text)) => text.parse().ok(),
+            Some(J::Str(text)) => Some(*text),
             _ => None,
         })
-        .map(|tokens| tokens.max(CLAUDE_MIN_TOKENS_FLOOR))
+        .and_then(|value| value.parse().ok())
+        .expect("the coordinator size catalog has a numeric default");
+    Some(tokens)
 }
 
-/// Whether [`coordinator_compact_tokens`] is this chat's size: a Claude coordinator or its thread,
-/// or a lead or standing role, which are compacted in the coordinators' own pass.
+/// Match the Claude Code launch roles. Standalone leads and standing roles share the
+/// coordinator's report queue, but launch with ordinary chat settings.
 pub(crate) fn follows_coordinator_size(db: &rusqlite::Connection, session: &Value) -> bool {
     let (Some(project_id), Some(session_id)) =
         (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
         return false;
     };
-    is_claude_chat(session)
-        && (crate::coordinators::is_worker_session(db, session)
-            || crate::coordinators::remote_coordinator_of_session(session).is_some()
+    is_claude_code(session)
+        && (crate::coordinators::remote_coordinator_of_session(session).is_some()
             || crate::coordinators::read_coordinator(db, project_id, session_id)
                 .is_ok_and(|coordinator| coordinator.is_some())
-            || super::lead_links::is_lead(db, project_id, session_id)
-            || super::lead_links::has_remote_links_of_lead(db, project_id, session_id)
-            || super::standing_role::read_standing_role(db, project_id, session_id).is_some())
+            || crate::coordinators::is_worker_session(db, session))
 }
 
-pub(crate) fn is_claude_chat(session: &Value) -> bool {
-    let agent = crate::session_chat_composer::session_chat_composer_agent_id(session)
-        .or_else(|| crate::session_chat_follower::session_chat_display_agent_for_session(session));
-    crate::session_chat_options::session_chat_option_agent(agent.as_deref())
-        == Some(crate::session_chat_options::SessionChatOptionAgent::Claude)
+/// OpenClaude shares the statusline parser but does not get Claude Code's launch settings.
+pub(crate) fn is_claude_code(session: &Value) -> bool {
+    crate::session_chat_composer::session_chat_composer_agent_id(session)
+        .or_else(|| crate::session_chat_follower::session_chat_display_agent_for_session(session))
+        .as_deref()
+        == Some("claude")
 }
 
 /// Hands a coordinator's or thread's Claude its one size, over what [`ClaudeCompaction`] wrote for
@@ -339,7 +344,11 @@ pub(crate) fn session_waiting_for_idle_compaction(
     session: &Value,
     now_ms: i64,
 ) -> bool {
-    if !is_claude_chat(session) {
+    let agent = crate::session_chat_composer::session_chat_composer_agent_id(session)
+        .or_else(|| crate::session_chat_follower::session_chat_display_agent_for_session(session));
+    if crate::session_chat_options::session_chat_option_agent(agent.as_deref())
+        != Some(crate::session_chat_options::SessionChatOptionAgent::Claude)
+    {
         return false;
     }
     let saved = crate::shared_settings_file::read_shared_settings(paths);

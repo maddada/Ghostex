@@ -449,9 +449,6 @@ impl CoordinatorCompactionTracker {
             crate::agents::idle_compaction::IdleCompactionSettings::from_settings(
                 shared_settings.as_ref(),
             );
-        let coordinator_size = crate::agents::claude_idle_compaction::coordinator_compact_tokens(
-            shared_settings.as_ref(),
-        );
         let mut starts = Vec::new();
 
         for record in &tracked {
@@ -469,21 +466,24 @@ impl CoordinatorCompactionTracker {
                 continue;
             }
 
-            let (session_idle_enabled, session_min_tokens) =
-                if crate::agents::claude_idle_compaction::is_claude_chat(&session) {
+            // Terminal Claude handles ordinary idle chats itself, but this pass also
+            // compacts between reports, using the same size as the chat's launch.
+            use crate::agents::idle_compaction::IdleCompactAgent;
+            let agent = if crate::agents::claude_idle_compaction::is_claude_code(&session) {
+                Some(IdleCompactAgent::Claude)
+            } else {
+                IdleCompactAgent::of_session(&session)
+            };
+            let (session_idle_enabled, session_min_tokens) = match agent {
+                Some(agent) => {
+                    let size = agent_idle_settings.min_tokens_of(db, &session, agent);
                     (
-                        settings.idle_compaction && coordinator_size.is_some(),
-                        coordinator_size.unwrap_or(u64::MAX),
+                        agent_idle_settings.enabled(agent) && size.is_some(),
+                        size.unwrap_or(u64::MAX),
                     )
-                } else {
-                    match crate::agents::idle_compaction::IdleCompactAgent::of_session(&session) {
-                        Some(agent) => (
-                            agent_idle_settings.enabled(agent),
-                            agent_idle_settings.min_tokens(agent),
-                        ),
-                        None => (settings.idle_compaction, settings.min_tokens),
-                    }
-                };
+                }
+                None => (settings.idle_compaction, settings.min_tokens),
+            };
 
             // Fast path when idle compaction is off: skip disk/statusline/transcript reads unless
             // an outside compaction is active or this coordinator is already tracked as compacting.
