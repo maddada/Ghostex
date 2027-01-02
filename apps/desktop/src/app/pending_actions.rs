@@ -1020,7 +1020,7 @@ fn drop_unfinished(mut left: Vec<PendingAction>, cx: &mut App) {
         app.dispatch_gpui_app_modal_toast(
             "warning",
             "A share link may be missing",
-            "Ghostex closed while it was being created. Open Share link on that page to check.",
+            "Ghostex closed while it was being created. Open Share on that page to check.",
             cx,
         )
     });

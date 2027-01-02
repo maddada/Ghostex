@@ -66,7 +66,7 @@ pub(crate) struct SendBar {
     page_has_bar: bool,
     /// The page began to load again: this is what it said before.
     last_page: bool,
-    /// Which of the window's round buttons the Tab key is on ("more", "pin", "hide", "fit", "close").
+    /// Which of the window's round buttons the Tab key is on ("more", "share", "pin", "hide", "fit", "close").
     pub(super) focused_button: String,
     /// How far the row last gave way, and what the page was last told of it.
     fold: u8,

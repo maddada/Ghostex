@@ -189,19 +189,6 @@ impl GhostexGpuiApp {
         // CDXC:Settings 2026-09-06 WHY: The chat bridge previously dropped Settings opens as unknown chat actions, so the account settings shortcut did nothing. Route this modal through the existing native modal owner.
         // CDXC:SessionChat 2026-09-06 WHY:
         // Transcript diagrams use the shared modal launcher; their expand requests must reach the native diagram window instead of being discarded as unknown chat actions.
-        // A page card's Export or Send to Claude: this computer's gxserver builds the file and it is saved here
-        // (visual_page_modal_lifecycle.rs `export_session_chat_visual_page`).
-        let to_claude = match message.get("type").and_then(serde_json::Value::as_str) {
-            Some("exportVisualPage") => Some(false),
-            Some("sendVisualPageToClaude") => Some(true),
-            _ => None,
-        };
-        if let Some(to_claude) = to_claude {
-            if let Some(url) = message.get("url").and_then(serde_json::Value::as_str) {
-                self.export_session_chat_visual_page(session_id, url, to_claude, cx);
-            }
-            return;
-        }
         // A page card's one-time Open in External / Internal Browser (native_chat/page_card.rs
         // `other_browser_row`): this open only, the settings stay as they are.
         if message.get("type").and_then(serde_json::Value::as_str)
@@ -214,18 +201,6 @@ impl GhostexGpuiApp {
                     session_id, url, external, window, cx,
                 );
             }
-            return;
-        }
-        // Import answers in the menu of a page's row (native_chat/work_cards/row_parts.rs).
-        if message.get("type").and_then(serde_json::Value::as_str) == Some("importPageAnswers") {
-            let remote = self
-                .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(
-                    session_id,
-                ))
-                .and_then(|project| {
-                    self.gpui_remote_gxserver_request_target(&project.remote_machine_id)
-                });
-            self.import_answers_to_page(remote, cx);
             return;
         }
         if message.get("type").and_then(serde_json::Value::as_str) == Some("shareVisualPage") {
@@ -249,11 +224,22 @@ impl GhostexGpuiApp {
                     .and_then(|proj| {
                         self.gpui_remote_gxserver_request_target(&proj.remote_machine_id)
                     });
+                let url = message.get("url").and_then(serde_json::Value::as_str);
+                let resolved =
+                    self.resolve_session_visual_page_url(session_id, url.unwrap_or_default());
+                let Some(url) = self.reachable_page_url(resolved, cx) else {
+                    return;
+                };
                 crate::app::window::share_link_popover::open_share_link_popover(
-                    crate::app::window::share_link_popover::ShareLinkTarget::Page {
-                        page_id: page_id.to_string(),
-                        title,
-                    },
+                    crate::app::window::share_link_popover::ShareLinkTarget::Page(
+                        crate::app::window::share_link_popover::SharedPage {
+                            page_id: page_id.to_string(),
+                            title,
+                            url,
+                            print: None,
+                            import: None,
+                        },
+                    ),
                     remote,
                     Some(gpui::Window::window_handle(window)),
                     cx,
