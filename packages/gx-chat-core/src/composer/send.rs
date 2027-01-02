@@ -681,6 +681,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         effects.extend(start_next(state, context));
         return effects;
     };
+    let sent_at_ms = submission.sent_at_ms;
     // CDXC:SessionChat 2026-09-17 WHY:
     // Escape can arrive while a draft save is pending, before the daemon has a send to cancel.
     // Both renderers must cancel here as well so the recovered draft is not delivered after the
@@ -696,10 +697,13 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     {
         return stop_head(state, context);
     }
+    if earlier_goes_first(state, phase) {
+        return run_head(state, context);
+    }
     // Behind the messages still held for the computer, also once it is back: they go first. So do
     // the ones this device keeps, and one that failed again just now and is about to be kept.
     let waits_its_turn = crate::session::computer::keeps_earlier(state)
-        || crate::session::computer::hands_over_earlier(state, submission.sent_at_ms)
+        || crate::session::computer::hands_over_earlier(state, sent_at_ms)
         || crate::session::computer::held_ahead(state, context)
             && state
                 .composer
@@ -927,6 +931,35 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             }]
         }
     }
+}
+
+/// The head is about to leave, and one this device kept, sent before it, got back in line behind it:
+/// they change places. The head stepped forward in the moment in which nobody had that one.
+fn earlier_goes_first(state: &mut ChatState, phase: SendPhase) -> bool {
+    let composer = &mut state.composer;
+    let Some(head) = composer.submitting.as_ref().filter(|head| !head.handoff) else {
+        return false;
+    };
+    let leaves = match phase {
+        SendPhase::PushDraft | SendPhase::SendCompact | SendPhase::SendText => true,
+        // Nothing goes between a compact and its message.
+        SendPhase::QueueText => head.mode != SubmissionMode::Compact,
+        _ => false,
+    };
+    let waiting = composer.waiting.iter().enumerate();
+    let earlier = waiting
+        .filter(|(_, next)| next.past_held && !next.cancelled && next.sent_at_ms < head.sent_at_ms)
+        .min_by_key(|(_, next)| next.sent_at_ms);
+    let Some((at, _)) = earlier.filter(|_| leaves) else {
+        return false;
+    };
+    let earlier = composer.waiting.remove(at);
+    if let Some(mut head) = composer.submitting.replace(earlier) {
+        head.request = None;
+        head.storage = None;
+        composer.waiting.insert(0, head);
+    }
+    true
 }
 
 /// Whether the head phase is one a held message can stand for: a plain send or queue of text the

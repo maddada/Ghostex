@@ -30,6 +30,8 @@ const TIMER_KEPT: &str = "a:computer-kept";
 /// When a kept message is tried again although nothing said that the computer is back: the host may
 /// count one as there that no call reaches.
 const KEPT_TRY_MS: f64 = 30_000.0;
+/// How long gxserver knows an id. After that its "I don't have it" says nothing.
+const KNOWN_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long this device keeps a message: a day, as another computer does, less the time its last
 /// try may take. gxserver forgets an id a day after its last use
 /// (server/src/session_chat_send_requests.rs), and one it forgot would be typed twice.
@@ -675,17 +677,29 @@ fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let mut effects = Vec::new();
     let now = context.now_millis();
     let kept = state.composer.unsent.iter().filter(|unsent| unsent.waits);
-    let over: Vec<String> = kept
+    let over: Vec<(String, i64)> = kept
         .filter(|unsent| !still_keeps(unsent.echo.sent_at_ms, now))
-        .map(|unsent| format!("{KEPT_PREFIX}{}", unsent.echo.id))
+        .map(|unsent| {
+            (
+                format!("{KEPT_PREFIX}{}", unsent.echo.id),
+                now - unsent.echo.sent_at_ms,
+            )
+        })
         .collect();
     if !over.is_empty() {
         let words = format!("Not sent: {} was offline for a day.", name(state));
         state.core.fail(words, Some("heldReturned".to_string()));
     }
     // The host puts one that comes back right after another behind it.
-    for id in &over {
+    for (id, _) in &over {
         effects.extend(cancel_kept(state, context, id).unwrap_or_default());
+    }
+    // The computer may have got one all the same, by a call without an answer or as its own copy
+    // from the time of the Unsend, and once it can be asked it has forgotten that.
+    let in_doubt = (over.iter()).any(|(_, age_ms)| *age_ms >= KNOWN_FOR_MS) || !reachable(state);
+    let said = (effects.iter()).any(|effect| matches!(effect, Effect::Toast { .. }));
+    if !over.is_empty() && in_doubt && !said {
+        effects.push(crate::composer::arrived::may_have_it(state));
     }
     let behind = held_go_first(state, context);
     if there && behind.is_none() && context.now_ms >= state.session.computer.try_kept_at_ms {
@@ -1051,6 +1065,18 @@ fn cancel_call(
     }
 }
 
+/// Another computer could not deliver a message for a day, or not at all. Its own computer may have
+/// it all the same, from a call without an answer or as its own copy: it is asked, and refuses it
+/// from then on.
+fn came_back(state: &mut ChatState, text: String, send_request_id: Option<String>) -> Effect {
+    let id = send_request_id.clone();
+    let effect = restore(state, text, send_request_id);
+    if let Some(id) = id.filter(|id| !goes_under(state, id)) {
+        crate::composer::arrived::refuse_later(state, &id);
+    }
+    effect
+}
+
 /// The text goes back to the chat box, the way a refused send's does. A first copy may have reached
 /// the computer: sent again unchanged, it is the same message.
 fn restore(state: &mut ChatState, text: String, send_request_id: Option<String>) -> Effect {
@@ -1321,7 +1347,7 @@ fn settle_call(
                 crate::composer::unsend::not_handed(state, id);
                 if let Some(text) = result["text"].as_str() {
                     let text = text.to_string();
-                    return vec![restore(state, text, cancel.send_request_id)];
+                    return vec![came_back(state, text, cancel.send_request_id)];
                 }
             }
             // It is not on hold any more, so it went, or goes now.
@@ -1340,7 +1366,7 @@ fn settle_call(
                 doubt_hold(state, context, id, !wanted);
                 // If it did come off there, these are the only words left of it.
                 if let Some(text) = cancel.returned {
-                    return vec![restore(state, text, cancel.send_request_id)];
+                    return vec![came_back(state, text, cancel.send_request_id)];
                 }
                 if cancel.pressed {
                     return took_back(state, cancel.send_request_id.as_deref());

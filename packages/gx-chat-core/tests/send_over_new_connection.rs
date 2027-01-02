@@ -37,6 +37,9 @@ struct Phone {
     /// The questions for its list get no answer: these are out.
     list_hangs: bool,
     lists: Vec<u64>,
+    /// The device takes its time to write: what is written is said later ([`Phone::has_written`]).
+    slow_disk: bool,
+    writes: Vec<Event>,
     /// The device's record of messages that are not delivered yet.
     record: Option<(StorageKey, String)>,
 }
@@ -73,6 +76,8 @@ impl Phone {
             holder_away: false,
             list_hangs: false,
             lists: Vec::new(),
+            slow_disk: false,
+            writes: Vec::new(),
             record: None,
         }
     }
@@ -170,9 +175,21 @@ impl Phone {
                     }
                 }
             }
+            if self.slow_disk {
+                let written = |event: &mut Event| matches!(event, Event::StorageWritten { .. });
+                self.writes.extend(next.extract_if(.., written));
+            }
             events = next;
         }
         panic!("the core never settled");
+    }
+
+    /// What the device was asked to write is written.
+    fn has_written(&mut self) {
+        self.slow_disk = false;
+        for event in std::mem::take(&mut self.writes) {
+            self.drive(event);
+        }
     }
 
     fn tell(&mut self) {
@@ -3324,4 +3341,79 @@ fn a_dropped_first_list_is_asked_for_again() {
     phone.held = vec![earlier];
     phone.wait(6_000.0);
     assert_eq!(phone.kept(), ["second"]);
+}
+
+/// The first message lost its answer, and while another computer was asked to hold it the second one
+/// stepped forward. The first one goes again before the second leaves.
+#[test]
+fn a_message_that_goes_again_gets_back_in_front_of_a_later_one() {
+    let mut phone = Phone::keeping();
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.wait(10.0);
+    phone.send("second", "id-2");
+    phone.slow_disk = true;
+    phone.lost(Send);
+    phone.refused(Hold, "noHoldComputer");
+    // Its connection is there, so what is kept goes at once.
+    phone.answers();
+    phone.has_written();
+    for _ in 0..8 {
+        let Some((_, method, _)) = phone.out.first().cloned() else {
+            break;
+        };
+        phone.ok(method);
+    }
+    assert_eq!(phone.ids(Send), ["id-1", "id-1", "id-2"]);
+}
+
+/// Another computer gives a message back after a day, and its own computer had it all the time.
+#[test]
+fn a_message_another_computer_gives_back_is_asked_about() {
+    let mut phone = Phone::keeping();
+    phone.away_for_long();
+    phone.send("hello", "id-1");
+    let held = json!({ "id": "held-1", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    phone.held = vec![json!({ "id": "held-1", "text": "hello", "heldAtMs": 1,
+        "sendRequestId": "id-1", "returned": "Not sent: Windows PC was offline for a day." })];
+    phone.offline(false);
+    phone.wait(6_000.0);
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    assert_eq!(phone.boxed, ["hello"]);
+    phone.held.clear();
+    phone.wait(6_000.0);
+    let (_, method, params) = phone.out[0].clone();
+    assert_eq!((method, &params["takeBack"]), (Ask, &json!(true)));
+    phone.says_of_it(json!({ "waiting": false, "sent": true }));
+    assert_eq!(
+        phone.toasts,
+        ["Too late: Windows PC already has this message."]
+    );
+}
+
+/// After more than a day its computer has forgotten a message, so nobody can say any more whether it
+/// got there.
+#[test]
+fn a_message_from_before_a_day_says_that_it_may_have_arrived() {
+    for offline in [true, false] {
+        let [mut phone, _] = on_the_record();
+        phone.now_ms += 30.0 * 60.0 * 60.0 * 1_000.0;
+        phone.offline(offline);
+        phone.wait(1_000.0);
+        assert_eq!(phone.boxed, ["hello"]);
+        assert_eq!(phone.toasts.len(), 1, "{:?}", phone.toasts);
+        assert!(phone.toasts[0].contains("may already have this message"));
+        assert_eq!(phone.called(Send), 0);
+    }
 }

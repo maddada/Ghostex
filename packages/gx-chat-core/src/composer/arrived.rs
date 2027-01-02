@@ -194,6 +194,15 @@ pub(super) fn taken_back(state: &ChatState) -> impl Iterator<Item = &str> {
     asks.filter(|ask| ask.gone).map(|ask| ask.id.as_str())
 }
 
+/// For a message that goes back to the chat box when its computer can't say any more, or not now,
+/// whether it got it.
+pub(crate) fn may_have_it(state: &ChatState) -> Effect {
+    if computer::reachable(state) {
+        return toast(MAY_HAVE_IT.to_string());
+    }
+    could_not_ask(state)
+}
+
 fn could_not_ask(state: &ChatState) -> Effect {
     toast(format!(
         "Couldn't ask {}. The agent may already have this message.",

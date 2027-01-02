@@ -34,6 +34,10 @@ const LEDGER: f64 = 24.0 * HOUR;
 /// The person hears that the agent has a message they took back, or may have it.
 const TOLD: [&str; 2] = ["may already have this message", "already has this message"];
 
+/// Stories that went wrong once, each for a reason of its own. They go on being told here as long as
+/// the world below rolls its dice the same way.
+const ONCE_WRONG: [u64; 7] = [2818, 4485, 5789, 7341, 8573, 9512, 10820];
+
 struct Rng(u64);
 
 impl Rng {
@@ -1787,10 +1791,13 @@ fn every_message_reaches_the_agent_once_and_in_its_order_whatever_breaks_off() {
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| loop {
-                let seed = next.fetch_add(1, Ordering::Relaxed);
-                if seed >= seeds {
+                let at = next.fetch_add(1, Ordering::Relaxed);
+                let Some(seed) = (at < seeds)
+                    .then_some(at)
+                    .or_else(|| ONCE_WRONG.get((at - seeds) as usize).copied())
+                else {
                     return;
-                }
+                };
                 match tell(seed, None) {
                     Ok(count) => {
                         messages.fetch_add(count as u64, Ordering::Relaxed);
