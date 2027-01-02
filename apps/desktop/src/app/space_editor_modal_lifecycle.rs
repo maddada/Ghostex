@@ -2,6 +2,9 @@
 //! SEE-ALSO: apps/desktop/src/app/window/space_editor_modal.rs (the window entity and its decision record), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path), apps/desktop/src/app/sidebar_dispatch/runtime_settings_and_host_messages.rs (`forward_gpui_sidebar_space_editor_result_to_sidebar`, the bridge arm this calls).
 use crate::app::core::*;
 use crate::app::model::app_modal_kind::*;
+use crate::app::window::space_editor_modal::space_editor_holds::{
+    SPACE_EDITOR_PAGES_HEIGHT, SPACE_EDITOR_PAGES_WIDTH,
+};
 use crate::app::window::space_editor_modal::*;
 use crate::prelude::*;
 
@@ -54,6 +57,14 @@ impl GhostexGpuiApp {
                 .flatten(),
             remote_machine_id: non_empty("remoteMachineId"),
         };
+        #[cfg(not(ghostex_web))]
+        let holds = {
+            // gxserver keeps what a Space holds for this computer's Spaces alone.
+            let here = context.remote_machine_id.is_none();
+            self.flow_space_open_holds(context.space_id.as_deref().filter(|_| here))
+        };
+        #[cfg(ghostex_web)]
+        let holds = None;
         let config = SpaceEditorModalConfig {
             mode,
             initial_name: text("spaceName"),
@@ -61,20 +72,63 @@ impl GhostexGpuiApp {
             initial_color: text("spaceColor"),
             initial_logo: text("spaceLogo"),
             initial_icon_source: text("spaceIconSource"),
+            holds,
             palette: self.gpui_native_dialog_palette(),
+        };
+        self.open_space_editor_window(config, context, cx);
+    }
+
+    /// Accounts and connectors in Home's menu: the pages of Edit Space without General.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_gpui_home_holds(&mut self, cx: &mut gpui::Context<Self>) {
+        let holds = self.flow_space_open_holds(Some(ghostex_gx_core::HOME_SPACE_ID));
+        if holds.is_none() {
+            return;
+        }
+        let config = SpaceEditorModalConfig {
+            mode: SpaceEditorMode::Home,
+            initial_name: None,
+            initial_icon: None,
+            initial_color: None,
+            initial_logo: None,
+            initial_icon_source: None,
+            holds,
+            palette: self.gpui_native_dialog_palette(),
+        };
+        let context = GpuiSpaceEditorContext {
+            mode: SpaceEditorMode::Home,
+            space_id: None,
+            member_collection_id: None,
+            member_project_id: None,
+            remote_machine_id: None,
+        };
+        self.open_space_editor_window(config, context, cx);
+    }
+
+    fn open_space_editor_window(
+        &mut self,
+        config: SpaceEditorModalConfig,
+        context: GpuiSpaceEditorContext,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let (width, height) = match config.holds {
+            Some(_) => (SPACE_EDITOR_PAGES_WIDTH, SPACE_EDITOR_PAGES_HEIGHT),
+            None => (SPACE_EDITOR_MODAL_WIDTH, SPACE_EDITOR_MODAL_INITIAL_HEIGHT),
         };
         let host = self.native_app_modal_host(cx, move |app, command, cx| {
             app.handle_gpui_space_editor_modal_command(&context, command, cx);
         });
         self.open_native_app_modal(
             GpuiAppModalKind::SidebarSpaceEditor,
-            SPACE_EDITOR_MODAL_WIDTH,
-            SPACE_EDITOR_MODAL_INITIAL_HEIGHT,
+            width,
+            height,
             move |window, cx| {
                 cx.new(|cx| GpuiSpaceEditorModalWindow::new(config, host, window, cx))
             },
             cx,
         );
+        #[cfg(not(ghostex_web))]
+        self.flow_space_read_holds(cx);
     }
 
     /// Posts the same `sidebarSpaceEditorResult` the React page did and lets
@@ -86,6 +140,12 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let kind = GpuiAppModalKind::SidebarSpaceEditor;
+        // The dialog stays open, except for the picks that go on in Settings.
+        if let SpaceEditorModalCommand::Holds(_pick) = command {
+            #[cfg(not(ghostex_web))]
+            self.pick_flow_space_holds(_pick, cx);
+            return;
+        }
         let mut message = serde_json::Map::new();
         message.insert(
             "type".to_string(),
@@ -126,7 +186,7 @@ impl GhostexGpuiApp {
                     "mode".to_string(),
                     serde_json::json!(match context.mode {
                         SpaceEditorMode::Create => "create",
-                        SpaceEditorMode::Edit => "edit",
+                        SpaceEditorMode::Edit | SpaceEditorMode::Home => "edit",
                     }),
                 );
                 message.insert("name".to_string(), serde_json::json!(name));
@@ -144,7 +204,7 @@ impl GhostexGpuiApp {
                     self.forward_gpui_sidebar_space_editor_result_to_sidebar(&message, cx);
                 }
             }
-            SpaceEditorModalCommand::Cancel => {}
+            SpaceEditorModalCommand::Cancel | SpaceEditorModalCommand::Holds(_) => {}
         }
         self.release_native_app_modal_window(kind, cx);
     }

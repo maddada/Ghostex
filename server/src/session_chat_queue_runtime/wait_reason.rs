@@ -8,6 +8,7 @@
 //! (`waitReason` on queue rows, held sends and agent message cards).
 
 use chrono::{DateTime, Utc};
+use ghostex_gx_chat_core::composer::queue_press::{SETTLING_WAIT_LABEL, WORKING_WAIT_LABEL};
 
 use crate::accounts::{apart::Stays, limit_hold::RowWaitsFor};
 
@@ -196,10 +197,10 @@ impl WaitReason {
             Self::AgentUpdating => "Hermes updating",
             Self::Starting => "Starting",
             Self::Compacting => "Summarizing chat",
-            Self::Working => "Agent working",
+            Self::Working => WORKING_WAIT_LABEL,
             Self::TerminalDraft => "Unsent text",
             Self::Answer => "Needs your answer",
-            Self::Settling => "Finishing reply",
+            Self::Settling => SETTLING_WAIT_LABEL,
             Self::InputBox(InputBoxStep::Reading) => "Reading screen",
             Self::InputBox(InputBoxStep::Repainting) => "Redrawing screen",
             Self::InputBox(InputBoxStep::SendingAnyway) | Self::Retrying => "Trying to send",

@@ -75,6 +75,7 @@ pub fn unified_list_settings(inputs: &SidebarInputs) -> UnifiedSettings {
             pinned_session_order: settings.pinned_session_order,
             session_order: settings.unified_session_order,
             show_hidden: inputs.ui.show_hidden,
+            show_short_session_ids: settings.show_short_session_ids,
         },
         settings.group_sessions_by_tags,
     )

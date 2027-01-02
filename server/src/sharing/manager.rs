@@ -22,6 +22,7 @@ use crate::{
 use super::{
     answer_box::AnswerBoxes,
     blocklist::check_port_allowed,
+    claude_page::ClaudePages,
     config::{
         load_config, save_config, sharing_dir, validate_relay_url, ShareExpiry, SharingConfig,
         DEFAULT_PROVIDER,
@@ -168,6 +169,7 @@ pub(crate) struct ShareManager {
     pub(super) links: LinkFiles,
     pub(super) online: Arc<OnlineCopies>,
     pub(super) answer_boxes: Arc<AnswerBoxes>,
+    pub(super) claude_pages: Arc<ClaudePages>,
     /// False from the runtime's start until the links from before it are listed again.
     pub(super) restored: watch::Sender<bool>,
 }
@@ -184,6 +186,7 @@ impl ShareManager {
             links: LinkFiles::new(&state_dir),
             online: Arc::new(OnlineCopies::new(&sharing_dir(&state_dir))),
             answer_boxes: Arc::new(AnswerBoxes::new(&sharing_dir(&state_dir))),
+            claude_pages: Arc::new(ClaudePages::new(&state_dir)),
             restored: watch::Sender::new(true),
             state_dir,
             gxserver_port,
@@ -297,6 +300,21 @@ impl ShareManager {
             .unwrap_or_else(|_| json!({ "available": false }))
     }
 
+    /// The Claude account picked last in the Share window.
+    pub(super) async fn claude_account(&self) -> Option<String> {
+        self.inner.lock().await.config.claude_account.clone()
+    }
+
+    pub(super) async fn keep_claude_account(&self, account_id: &str) {
+        let mut guard = self.inner.lock().await;
+        if guard.config.claude_account.as_deref() == Some(account_id) {
+            return;
+        }
+        guard.config.claude_account = Some(account_id.to_string());
+        // Only what the window opens on: nothing is lost when it can't be kept.
+        let _ = save_config(&self.state_dir, &guard.config);
+    }
+
     pub(crate) async fn update_config(
         &self,
         state: &AppState,
@@ -334,6 +352,12 @@ impl ShareManager {
             }
             if let Some(default_passcode) = fields.get("defaultPasscode").and_then(Value::as_bool) {
                 next.default_passcode = default_passcode;
+            }
+            if let Some(place) = fields.get("place").and_then(Value::as_str) {
+                if !matches!(place, "computer" | "github" | "claude") {
+                    return Err("A link lives on computer, github or claude.".to_string());
+                }
+                next.place = Some(place.to_string());
             }
 
             save_config(&self.state_dir, &next)?;
