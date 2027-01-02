@@ -383,8 +383,11 @@ impl GhostexGpuiApp {
         let replace = false;
         if found && !replace {
             set_web_runtime_state(WebRuntimeState::Installed);
+            // An already open Live page (including one beside the chat) waits for CEF
+            // without creating a browser. Signal every window, as a download would.
+            cef::request_runtime();
             self.resume_web_views_after_install(cx);
-            self.refresh_web_runtime_views(cx);
+            self.refresh_web_runtime_views_in_every_window(cx);
         } else {
             set_web_runtime_state(WebRuntimeState::NotInstalled);
             self.install_web_runtime(replace, cx);
