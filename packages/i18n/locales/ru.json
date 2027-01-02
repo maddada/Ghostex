@@ -7959,7 +7959,7 @@
   "Stopping all agents…": "Останавливаем всех агентов…",
   "1 agent stopped": "Остановлен 1 агент",
   "{count} agents stopped": "Остановлено агентов: {count}",
-  "Open a chat to carry on with it.": "Откройте чат, чтобы продолжить его.",
+  "Resume the chats you want.": "Продолжите те чаты, которые нужны.",
   "No agents were running": "Ни один агент не работал",
   "Some agents still run": "Некоторые агенты ещё работают",
   "Stopped: {count}. Still running: {chats}.": "Остановлено: {count}. Ещё работают: {chats}.",

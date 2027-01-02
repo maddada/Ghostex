@@ -7956,7 +7956,7 @@
   "Stopping all agents…": "Menghentikan semua agen…",
   "1 agent stopped": "1 agen dihentikan",
   "{count} agents stopped": "{count} agen dihentikan",
-  "Open a chat to carry on with it.": "Buka chat untuk melanjutkannya.",
+  "Resume the chats you want.": "Lanjutkan chat yang Anda inginkan.",
   "No agents were running": "Tidak ada agen yang berjalan",
   "Some agents still run": "Beberapa agen masih berjalan",
   "Stopped: {count}. Still running: {chats}.": "Dihentikan: {count}. Masih berjalan: {chats}.",

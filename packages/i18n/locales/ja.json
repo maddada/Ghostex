@@ -7960,7 +7960,7 @@
   "Stopping all agents…": "すべてのエージェントを停止中…",
   "1 agent stopped": "1 件のエージェントを停止しました",
   "{count} agents stopped": "{count} 件のエージェントを停止しました",
-  "Open a chat to carry on with it.": "チャットを開くと続きから始められます。",
+  "Resume the chats you want.": "続けたいチャットを再開してください。",
   "No agents were running": "動いているエージェントはありませんでした",
   "Some agents still run": "まだ動いているエージェントがあります",
   "Stopped: {count}. Still running: {chats}.": "停止: {count} 件。まだ動作中: {chats}。",

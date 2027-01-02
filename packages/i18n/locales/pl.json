@@ -7958,7 +7958,7 @@
   "Stopping all agents…": "Zatrzymywanie wszystkich agentów…",
   "1 agent stopped": "Zatrzymano 1 agenta",
   "{count} agents stopped": "Zatrzymani agenci: {count}",
-  "Open a chat to carry on with it.": "Otwórz czat, aby go kontynuować.",
+  "Resume the chats you want.": "Wznów czaty, które chcesz.",
   "No agents were running": "Żaden agent nie działał",
   "Some agents still run": "Niektórzy agenci nadal działają",
   "Stopped: {count}. Still running: {chats}.": "Zatrzymani: {count}. Nadal działają: {chats}.",

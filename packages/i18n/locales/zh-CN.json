@@ -7962,7 +7962,7 @@
   "Stopping all agents…": "正在停止所有智能体…",
   "1 agent stopped": "已停止 1 个智能体",
   "{count} agents stopped": "已停止 {count} 个智能体",
-  "Open a chat to carry on with it.": "打开聊天即可继续。",
+  "Resume the chats you want.": "继续你想要的聊天。",
   "No agents were running": "没有正在运行的智能体",
   "Some agents still run": "部分智能体仍在运行",
   "Stopped: {count}. Still running: {chats}.": "已停止：{count}。仍在运行：{chats}。",

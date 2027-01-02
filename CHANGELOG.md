@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Quit All Agents.** Open the menu at the top of the sidebar, then **Ghostex**, or Quick Access: it stops every agent on this computer and keeps Ghostex, your terminals and your chats. Open the chats you want to carry on with. Every row of that menu now says on hover what it does and what keeps running.
+- **Quit All Agents.** Open the menu at the top of the sidebar, then **Ghostex**, or Quick Access: it stops every agent on this computer and keeps Ghostex, your terminals and your chats. Resume the chats you want. Every row of that menu now says on hover what it does and what keeps running.
 
 ## 15.2.0 - 2027-01-01
 

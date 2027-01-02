@@ -111,7 +111,7 @@ impl GhostexGpuiApp {
             "1" => tr("1 agent stopped").to_string(),
             _ => tr_args("{count} agents stopped", &[("count", &stopped)]),
         };
-        let next = tr("Open a chat to carry on with it.").to_string();
+        let next = tr("Resume the chats you want.").to_string();
         self.quit_all_agents_toast("success", &title, Some(next), false, cx);
     }
 
