@@ -1,21 +1,29 @@
 //! The rows only Claude has on its own page in Settings > Agents (own_page.rs): Compact idle chats, Claude Code's own Compact chats above (Inherit follows the shared size
-//! under For every agent), Compact workers before giving them more work and Use a 1-hour prompt
-//! cache.
+//! under For every agent), the size of coordinators and their threads, Compact workers before giving
+//! them more work and Use a 1-hour prompt cache.
 //! gxserver hands them to each Claude launch and resume (server/src/agents/claude_idle_compaction.rs,
 //! where the user's decision is).
 //!
 //! CDXC:AgentProviders 2026-11-14 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open that page when a search finds one of them (`search_opens_claude`).
 
-use super::super::super::fields::{RowSpec, reset_key, text_field_with_save, toggle_field};
+use super::super::super::catalog::{module, settings_catalog};
+use super::super::super::fields::{
+    RowSpec, SELECT_WIDTH, reset_key, select_field, text_field_with_save, toggle_field,
+};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::AgentsTab;
 use super::groups::{AgentGroups, Group};
 use gpui::{Context, Window};
+use serde_json::json;
 
 const IDLE_COMPACTION: &str = "claudeIdleCompaction";
 /// Claude Code's own Compact chats above (idle_compaction.rs `agent_compact_above_row`).
 const OWN_MIN_TOKENS: &str = "claudeCodeIdleCompactAbove";
+/// The one size of Claude coordinators and their threads. CDXC:AgentProviders 2027-01-02 DECISION in
+/// server/src/agents/claude_idle_compaction.rs: also shown while Compact idle chats is off, since it
+/// counts while they work too.
+const COORDINATOR_ABOVE: &str = "claudeCoordinatorCompactAbove";
 const ONE_HOUR_CACHE: &str = "claudeOneHourPromptCache";
 /// CDXC:Coordinators 2026-11-15 DECISION in server/src/carry_on_compaction.rs: on by default.
 const COMPACT_WORKERS: &str = "compactWorkersBeforeReturn";
@@ -43,6 +51,7 @@ pub(super) fn search_opens_claude(search: &TabSearch) -> bool {
         && [
             IDLE_COMPACTION,
             OWN_MIN_TOKENS,
+            COORDINATOR_ABOVE,
             ONE_HOUR_CACHE,
             COMPACT_WORKERS,
             PROMPT_SUGGESTIONS,
@@ -186,13 +195,32 @@ impl AgentsTab {
             );
             groups.push(Group::LongChats, own_size);
         }
+        let options = settings_catalog()
+            .options(module::SETTINGS, "CLAUDE_COORDINATOR_COMPACT_ABOVE_OPTIONS");
+        let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+        let coordinators = select_field(
+            self,
+            p,
+            COORDINATOR_ABOVE,
+            RowSpec::new("Compact coordinators and workers above")
+                .description("The size at which Claude coordinators and their worker threads are compacted, while they work and, with Compact idle chats on, while they sit idle. Larger chats use up your limit faster.\n\nWith Never, Ghostex sets no size and Claude decides by itself, in a 1M chat at about 367K. 400K and 500K let a chat grow past that. Applies to Claude sessions started or resumed after you change it.")
+                .keyed(&values, COORDINATOR_ABOVE),
+            Some(reset_key::<Self>(COORDINATOR_ABOVE)),
+            &options,
+            &values.choice(COORDINATOR_ABOVE, &allowed),
+            Some(SELECT_WIDTH),
+            |page: &mut Self, value, _window, cx| page.save(COORDINATOR_ABOVE, json!(value), cx),
+            window,
+            cx,
+        );
+        groups.push(Group::LongChats, coordinators);
         if !self.panel_flag_hidden(COMPACT_WORKERS, cx) {
             groups.push(Group::Flags, toggle_field(
             self,
             p,
             COMPACT_WORKERS,
             RowSpec::new("Compact workers before giving them more work")
-                .description("When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under For every agent, are compacted.")
+                .description("When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly big workers are compacted: Claude's from the size in Compact coordinators and workers above, other agents' from Compact chats above under For every agent.")
                 .keyed(&values, COMPACT_WORKERS),
             values.bool(COMPACT_WORKERS),
             cx,

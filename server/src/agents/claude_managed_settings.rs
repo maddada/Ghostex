@@ -2,15 +2,14 @@
 
 use serde_json::{json, Map, Value};
 
-use super::claude_idle_compaction::MANAGED_COMPACT_WINDOW;
+use super::claude_idle_compaction::{coordinator_compact_tokens, write_coordinator_size};
 
 /// CDXC:AgentProviders 2026-12-31 DECISION:
 /// The token usage review asked to keep shell output short and let agents wait for a long command in one step.
 pub(crate) fn write_into(settings: &mut Map<String, Value>) {
-    settings.insert(
-        "autoCompactWindow".to_string(),
-        json!(MANAGED_COMPACT_WINDOW),
-    );
+    let saved =
+        crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None));
+    write_coordinator_size(settings, coordinator_compact_tokens(saved.as_ref()));
     settings.insert("bashOutputMaxChars".to_string(), json!(12_000));
     let env = settings
         .entry("env".to_string())

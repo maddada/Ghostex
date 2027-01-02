@@ -429,6 +429,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 AGENT_IDLE_COMPACT_ABOVE_OPTIONS.to_json(),
             ),
             (
+                "CLAUDE_COORDINATOR_COMPACT_ABOVE_OPTIONS",
+                CLAUDE_COORDINATOR_COMPACT_ABOVE_OPTIONS.to_json(),
+            ),
+            (
                 "PI_MESSAGES_WHILE_WORKING_OPTIONS",
                 PI_MESSAGES_WHILE_WORKING_OPTIONS.to_json(),
             ),

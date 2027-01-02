@@ -178,8 +178,8 @@ fn pause_after_restart(repo: &DomainRepository<'_>, session: &Value, recovery: &
     }
     if crate::carry_on_compaction::compact_command(session).is_some() {
         let tokens = crate::carry_on_compaction::context_tokens(repo, session);
-        let checked =
-            tokens.is_some_and(|tokens| tokens >= crate::carry_on_compaction::threshold());
+        let checked = tokens
+            .is_some_and(|tokens| crate::carry_on_compaction::at_size(repo.db, session, tokens));
         wait["compact"] = json!({
             "tokens": tokens,
             "checked": checked,
