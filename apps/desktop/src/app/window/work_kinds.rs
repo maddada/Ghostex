@@ -34,7 +34,7 @@ use crate::app::helpers::clock;
 use chrono::{DateTime, Local};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Styled as _,
     Window, div, px,
 };
@@ -435,6 +435,12 @@ impl WorkKinds {
 
     pub(crate) fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    /// Whether a kind of work is open, or a model that was picked is still looked up.
+    pub(crate) fn is_busy(&self, cx: &App) -> bool {
+        let mut pickers = self.pickers.values();
+        self.editing.is_some() || pickers.any(|field| field.read(cx).resolving_draft())
     }
 
     fn row_of(&self, id: &str) -> Option<KindRow> {

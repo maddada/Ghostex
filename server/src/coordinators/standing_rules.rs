@@ -1095,14 +1095,15 @@ pub fn handle_confirm_answer(
     if kept.is_none() {
         store.rules.remove(idx);
     }
-    let _ = super::playbook::in_write_transaction(db, |db| {
+    let saved = super::playbook::in_write_transaction(db, |db| {
         write_store(db, coord, &store)?;
-        match &kept {
-            Some(rule) => super::control::note_kept_rule(db, coord, rule, false),
-            None => Ok(()),
+        if let Some(rule) = &kept {
+            // The rule counts also when Latest changes can't list it.
+            let _ = super::control::note_kept_rule(db, coord, rule, false);
         }
+        Ok(())
     });
-    Some((rule_id, confirmed))
+    Some((rule_id, confirmed && saved.is_ok()))
 }
 
 /// Formats the active standing-rule block injected right inside a trigger wakeup message so the

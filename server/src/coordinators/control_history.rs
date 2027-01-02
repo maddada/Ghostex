@@ -303,7 +303,12 @@ fn swap(draft: &mut Value, piece: &Piece, have: &Value, want: &Value, always: bo
             if !always && !same(slot, have) {
                 return false;
             }
-            *slot = want.clone();
+            if always {
+                // When usage runs low is several choices in one.
+                take_over(slot, have, want);
+            } else {
+                *slot = want.clone();
+            }
         }
         Shape::Map => {
             let Some(map) = slot.as_object_mut() else {
@@ -445,6 +450,10 @@ pub(super) fn told(mut pending: Value, current: &Draft, defaults: &Value) -> Val
     let mut told: Vec<Value> = Vec::new();
     for piece in differences(&now, &next) {
         let mut row = json!({ "text": sentence(&piece, defaults), "page": page(&piece) });
+        if matches!(page(&piece), MODELS | MEMORY) {
+            row["from"] = alone(&piece, &piece.from);
+            row["to"] = alone(&piece, &piece.to);
+        }
         if shape(&piece.part) != Shape::Rows && shape(&piece.part) != Shape::Texts {
             if let Some(words) = piece.to.as_str().filter(|_| piece.part != "/config/mode") {
                 row["words"] = json!(words);
@@ -461,6 +470,20 @@ pub(super) fn told(mut pending: Value, current: &Draft, defaults: &Value) -> Val
     }
     pending["changes"] = json!(told);
     pending
+}
+
+/// A draft with nothing but this row of `piece`: the clients say with it what was there and what
+/// comes, in the user's language.
+fn alone(piece: &Piece, value: &Value) -> Value {
+    let held = match (shape(&piece.part), value.is_null()) {
+        (Shape::Rows | Shape::Texts, true) => json!([]),
+        (Shape::Rows | Shape::Texts, false) => json!([value]),
+        (Shape::Map, true) => json!({}),
+        (Shape::Map, false) => Map::from_iter([(piece.id.clone(), value.clone())]).into(),
+        (Shape::One, _) => value.clone(),
+    };
+    let keys = piece.part.trim_start_matches('/').rsplit('/');
+    keys.fold(held, |inner, key| json!({ key: inner }))
 }
 
 fn switched(name: &str, to: &Value) -> String {

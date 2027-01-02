@@ -312,6 +312,31 @@ async fn a_suggestion_stays_usable_after_a_switch_and_a_note() {
     assert_eq!(used["draft"]["config"]["workItems"], false);
 }
 
+/// When usage runs low is several choices in one: a suggestion changes only its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suggestion_for_low_usage_leaves_the_users_other_choices() {
+    let panel = Panel::new();
+    panel
+        .propose(json!({"config": {"lowUsage": {"choice": "ask"}}}))
+        .await;
+    let waiting = panel.read().await["pending"]["changes"].clone();
+    assert_eq!(
+        waiting[0]["from"]["config"]["lowUsage"]["choice"],
+        Value::Null
+    );
+    assert_eq!(waiting[0]["to"]["config"]["lowUsage"]["choice"], "ask");
+    let saved = panel
+        .save(
+            |draft| draft["config"]["lowUsage"]["carryOn"] = json!(false),
+            json!({}),
+        )
+        .await
+        .expect("the user's own choice");
+    let low = &saved["pending"]["draft"]["config"]["lowUsage"];
+    assert_eq!(low["choice"], "ask");
+    assert_eq!(low["carryOn"], false);
+}
+
 /// The user changes another part of the very row the suggestion changes: both stay.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_suggestion_leaves_the_rest_of_its_row_as_the_user_has_it() {

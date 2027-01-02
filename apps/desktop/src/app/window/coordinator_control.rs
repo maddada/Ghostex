@@ -285,7 +285,7 @@ pub(crate) struct ControlPanel {
     draft: Value,
     /// The Thread models rows (work_kinds.rs).
     kinds: Entity<WorkKinds>,
-    /// Goes on with this once the open kind of work has the model that was just picked for it.
+    /// Goes on with this once no kind of work is open and the model that was just picked is there.
     after_kind: Option<PanelAction>,
     asks: VecDeque<Ask>,
     /// What the user did to rules and notes and isn't saved yet.
@@ -993,10 +993,10 @@ impl ControlPanel {
         }
     }
 
-    /// Leaves once no kind of work is open: one whose picked model is still looked up stays until
-    /// it has it, and closes by itself then.
+    /// Leaves once no kind of work is open and no picked model is still looked up. The dialog of
+    /// one that waits for its model closes by itself then.
     fn leave_after_kind(&mut self, cx: &mut Context<Self>) {
-        if self.kinds.read(cx).is_editing() {
+        if self.kinds.read(cx).is_busy(cx) {
             return;
         }
         if let Some(action) = self.after_kind.take() {
@@ -1008,7 +1008,7 @@ impl ControlPanel {
     }
     /// Leaves the panel with `action` once everything is saved.
     fn leave(&mut self, action: PanelAction, cx: &mut Context<Self>) {
-        if self.kinds.read(cx).is_editing() {
+        if self.kinds.read(cx).is_busy(cx) {
             // What is typed in a kind of work comes as an event of its rows, before this goes on.
             self.kinds.update(cx, |kinds, cx| kinds.close(cx));
             self.after_kind = Some(action);

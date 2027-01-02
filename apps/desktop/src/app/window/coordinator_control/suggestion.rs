@@ -22,24 +22,33 @@ pub(super) struct Suggested {
 pub(super) fn suggested(data: &Value) -> Vec<Suggested> {
     let pending = &data["pending"];
     if let Some(changes) = pending["changes"].as_array() {
-        return changes
-            .iter()
-            .map(|change| Suggested {
+        let said = |change: &Value| {
+            // gxserver's sentence says which row it is, not what was there and what comes.
+            let rows = if change["from"].is_object() && change["to"].is_object() {
+                changes_to(data, &change["from"], &change["to"])
+            } else {
+                Vec::new()
+            };
+            if !rows.is_empty() {
+                return rows;
+            }
+            vec![Suggested {
                 page: PanelPage::named(change["page"].as_str().unwrap_or_default()),
                 text: tr_sent(change["text"].as_str().unwrap_or_default()),
                 words: text(&change["words"]),
-            })
-            .collect();
+            }]
+        };
+        return changes.iter().flat_map(said).collect();
     }
     if pending["draft"].is_object() {
-        changes_to(data, &pending["draft"])
+        changes_to(data, &data["draft"], &pending["draft"])
     } else {
         Vec::new()
     }
 }
 
-fn changes_to(data: &Value, next: &Value) -> Vec<Suggested> {
-    let draft = &data["draft"];
+/// What `next` changes of `draft`, each change with what was there and what comes.
+fn changes_to(data: &Value, draft: &Value, next: &Value) -> Vec<Suggested> {
     let (was, now) = (&draft["config"], &next["config"]);
     let mut out = Vec::new();
     let mut add = |page: PanelPage, text: String, words: String| {
@@ -572,6 +581,36 @@ mod tests {
             assert!(found.contains(&wanted), "{wanted:?} in {found:?}");
         }
         assert_eq!(found.len(), 2, "{found:?}");
+
+        // gxserver says which rows a suggestion changes, with the row before and after.
+        let kind = |when: &str| {
+            let kind = json!({ "id": "k", "name": "Photos", "only": true, "when": when, "models": [model("opus")] });
+            json!({ "config": { "work": [kind] } })
+        };
+        let long = "Ask before you publish anything. ".repeat(6);
+        let mut data = older(json!({}), json!({}));
+        data["pending"]["changes"] = json!([
+            { "text": "Goal changed", "page": "overview", "words": "Ship it" },
+            {
+                "text": "Kind of work changed: Photos", "page": "models",
+                "from": kind("Pictures"), "to": kind("Pictures and videos"),
+            },
+            {
+                "text": "Rule added: Ask before…", "page": "memory",
+                "from": { "standingRules": [] },
+                "to": { "standingRules": [rule("1", "always", &long, true)] },
+            },
+        ]);
+        let found = said(&data);
+        assert_eq!(
+            found[0],
+            ("Goal changed".to_string(), "Ship it".to_string())
+        );
+        assert_eq!(found[1].0, "Kind of work changed: Photos");
+        let words = "Photos, claude · opus · high, Pictures → Photos, claude · opus · high, Pictures and videos";
+        assert_eq!(found[1].1, words);
+        assert_eq!(found[2].0, format!("Rule added: {long}"));
+        assert_eq!(found.len(), 3);
 
         // A group that becomes a text says both.
         assert_eq!(

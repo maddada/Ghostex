@@ -737,16 +737,20 @@ pub(crate) fn put_kind_row(
     id: &str,
     row: Option<Kind>,
 ) -> Result<()> {
-    let mut draft = read(db, k)?;
-    let rows = &mut draft.config.work;
-    let at = rows.iter().position(|kind| kind.id == id);
-    match (at, row) {
-        (Some(at), Some(row)) => rows[at] = row,
-        (Some(at), None) => drop(rows.remove(at)),
-        (None, Some(row)) => rows.push(row),
-        (None, None) => {}
-    }
-    save_asked(db, k, &super::settings::agents_here(repo)?, draft)
+    let agents = super::settings::agents_here(repo)?;
+    // One with the read: a save of the panel in between would be taken back.
+    in_write_transaction(db, |db| {
+        let mut draft = read(db, k)?;
+        let rows = &mut draft.config.work;
+        let at = rows.iter().position(|kind| kind.id == id);
+        match (at, row) {
+            (Some(at), Some(row)) => rows[at] = row,
+            (Some(at), None) => drop(rows.remove(at)),
+            (None, Some(row)) => rows.push(row),
+            (None, None) => {}
+        }
+        save_asked(db, k, &agents, draft)
+    })
 }
 
 /// Gives the kind of work with the words `when`, one that is only in `k`'s panel, `models`.
@@ -757,23 +761,26 @@ pub(crate) fn set_case_models(
     when: &str,
     models: &[RuleModel],
 ) -> Result<()> {
-    let mut draft = read(db, k)?;
-    let config = &mut draft.config;
-    let id = only_here_called(config, when)
-        .map(|kind| kind.id.clone())
-        .ok_or_else(|| bad("That kind of work is no longer in the Control panel."))?;
-    for kind in config.work.iter_mut().filter(|kind| kind.id == id) {
-        kind.models = models
-            .iter()
-            .map(|model| Pick {
-                agent: model.agent.clone(),
-                model: model.model.clone(),
-                effort: model.effort.clone(),
-                ..Pick::default()
-            })
-            .collect();
-    }
-    save_asked(db, k, &super::settings::agents_here(repo)?, draft)
+    let agents = super::settings::agents_here(repo)?;
+    in_write_transaction(db, |db| {
+        let mut draft = read(db, k)?;
+        let config = &mut draft.config;
+        let id = only_here_called(config, when)
+            .map(|kind| kind.id.clone())
+            .ok_or_else(|| bad("That kind of work is no longer in the Control panel."))?;
+        for kind in config.work.iter_mut().filter(|kind| kind.id == id) {
+            kind.models = models
+                .iter()
+                .map(|model| Pick {
+                    agent: model.agent.clone(),
+                    model: model.model.clone(),
+                    effort: model.effort.clone(),
+                    ..Pick::default()
+                })
+                .collect();
+        }
+        save_asked(db, k, &agents, draft)
+    })
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {

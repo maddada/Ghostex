@@ -1037,7 +1037,8 @@ pub fn handle_shared_confirm_answer(
             store.rules[idx].confirm_session_id.clear();
             store.rules[idx].confirmed_at = now_iso();
             let asked = (project_id.to_string(), session_id.to_string());
-            super::control::note_kept_rule(db, &asked, &store.rules[idx], true)?;
+            // The rule counts also when Latest changes can't list it.
+            let _ = super::control::note_kept_rule(db, &asked, &store.rules[idx], true);
         } else {
             store.rules.remove(idx);
         }
