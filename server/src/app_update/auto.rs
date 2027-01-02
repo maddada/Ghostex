@@ -336,8 +336,8 @@ async fn run_pass(state: &Arc<AppState>) {
     let _ = start_install(state, "auto").await;
 }
 
-/// Whether `session` holds an automatic Ghostex update on native Windows, where replacing the app
-/// folder ends `wmx.exe` and every open terminal or agent:
+/// Whether `session` holds an automatic Ghostex update where it ends `wmx.exe` and every open
+/// terminal or agent (`app_update_keeps_sessions`):
 /// - any working agent,
 /// - any agent waiting for an answer from the user (approval, prompt, question, connector card;
 ///   not a plain finished-turn badge),
@@ -364,9 +364,9 @@ fn windows_session_holds_auto_update(session: &Value, now: &str) -> bool {
         .is_none_or(|id| id.trim().is_empty() || id == "terminal")
 }
 
-/// A running session whose agent is working (on macOS/Linux/WSL one waiting on the user is not:
-/// its question survives the restart; on native Windows an update ends `wmx.exe`, so waiting
-/// agents and open plain terminals also hold the automatic update).
+/// A running session whose agent is working. One waiting on the user is not: its question survives
+/// the restart, except where an update ends `wmx.exe`, so there waiting agents and open plain
+/// terminals also hold the automatic update.
 fn any_agent_working(state: &AppState) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return true;
@@ -377,17 +377,14 @@ fn any_agent_working(state: &AppState) -> bool {
     };
     let now = now_iso();
     #[cfg(windows)]
-    {
-        sessions
+    if !super::app_update_keeps_sessions() {
+        return sessions
             .iter()
-            .any(|session| windows_session_holds_auto_update(session, &now))
+            .any(|session| windows_session_holds_auto_update(session, &now));
     }
-    #[cfg(not(windows))]
-    {
-        sessions
-            .iter()
-            .any(|session| presentation_activity(session, &now) == "working")
-    }
+    sessions
+        .iter()
+        .any(|session| presentation_activity(session, &now) == "working")
 }
 
 #[cfg(test)]

@@ -520,7 +520,7 @@ fn old_session_interruption_time_ms(session: &Value, min_ms: i64) -> i64 {
 }
 
 /// Settles agent sessions that were stored `"working"` when gxserver stopped and whose terminal
-/// daemon is confirmed dead at startup (e.g. Windows updates where `Update.exe` ends `wmx.exe`,
+/// daemon is confirmed dead at startup (e.g. a Windows update from a version that ends `wmx.exe`,
 /// crashes, reboots, or wire-generation cycles), marking their cut-off turn interrupted so the
 /// chat shows "Agent was interrupted" instead of staying stuck on "Thinking...".
 ///

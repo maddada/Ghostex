@@ -8,6 +8,7 @@ use crate::app::helpers::remote::config::*;
 use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::remote_conn::app_update::{
     UpdateQuestion, remote_app_update, remote_app_update_machine_ids, remote_app_update_view,
+    update_ends_sessions,
 };
 use crate::prelude::*;
 use crate::{GhostexGpuiApp, SourceCodeServerRuntimeLaunchState, TitlebarMode};
@@ -161,7 +162,7 @@ impl GhostexGpuiApp {
                     && status["phase"] == "ready"
                     && status["autoUpdate"] == true
                 {
-                    let ends_sessions = text(status, "platform").as_deref() == Some("windows");
+                    let ends_sessions = update_ends_sessions(status);
                     item.insert(
                         "note".into(),
                         json!(if ends_sessions {
@@ -171,7 +172,7 @@ impl GhostexGpuiApp {
                         }),
                     );
                 } else if available && status["autoUpdate"] == true {
-                    let ends_sessions = text(status, "platform").as_deref() == Some("windows");
+                    let ends_sessions = update_ends_sessions(status);
                     item.insert(
                         "note".into(),
                         json!(if ends_sessions {
@@ -183,13 +184,10 @@ impl GhostexGpuiApp {
                 } else if available {
                     item.insert(
                         "note".into(),
-                        // Its gxserver's own system: in WSL the sessions run inside Linux
-                        // (ends_sessions.rs).
-                        json!(match text(status, "platform").as_deref() {
-                            Some("windows") => {
-                                "Restarts Ghostex there; its running terminals and agents end."
-                            }
-                            _ => "Restarts Ghostex there; its agents keep running.",
+                        json!(if update_ends_sessions(status) {
+                            "Restarts Ghostex there; its running terminals and agents end."
+                        } else {
+                            "Restarts Ghostex there; its agents keep running."
                         }),
                     );
                 }
