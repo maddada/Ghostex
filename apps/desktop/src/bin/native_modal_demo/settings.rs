@@ -289,7 +289,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 for payload in settings_web_runtime::answers(&host_state, &message) {
                     deliver_in_turn(&host_slot, payload, cx);
                 }
-                for payload in settings_machines::answers(&message) {
+                for payload in settings_machines::answers(&host_state, &message) {
                     deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_updates::answers(&host_state, &message) {
@@ -687,7 +687,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     return;
                 }
                 let result = settings_mac_permissions::remote_rpc(&host_state, &path, &params)
-                    .unwrap_or_else(|| settings_machines::remote_rpc(&host_state, &path, &params));
+                    .unwrap_or_else(|| {
+                        settings_machines::remote_rpc(&host_state, &machine_id, &path, &params)
+                    });
                 cx.defer(move |cx| reply(result, cx));
             }
             SettingsModalCommand::DefaultAgent { reply, .. } => {

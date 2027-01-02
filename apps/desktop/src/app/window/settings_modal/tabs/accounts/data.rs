@@ -480,6 +480,59 @@ impl Account {
         )
     }
 
+    /// Until when nothing here asks for a sign-in: its own end, or the one-year sign-in's where that
+    /// one is used or takes over. `None` when that day is not known or a sign-in is needed already.
+    pub(crate) fn signed_in_until(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        if self.needs_sign_in() || self.user_disabled() {
+            return None;
+        }
+        let end = |of: &Value| {
+            chrono::DateTime::parse_from_rfc3339(of.as_str()?)
+                .ok()
+                .map(|at| at.to_utc())
+        };
+        let normal = end(&self.raw["signInEndsAt"]);
+        match self.raw["oneYear"]["use"].as_str() {
+            Some("now") => end(&self.raw["oneYear"]["endsAt"]),
+            // It starts once the normal one ended, so the later of the two days counts.
+            Some("atTheEnd") => end(&self.raw["oneYear"]["endsAt"])
+                .map(|year| normal.map_or(year, |at| at.max(year))),
+            _ if self.raw["longToken"].is_object() => end(&self.raw["longToken"]["endsAt"]),
+            _ => normal,
+        }
+    }
+
+    /// The one-year sign-in it runs on, or that takes over, ends within the month (gxserver's
+    /// `endsSoon`).
+    pub(crate) fn year_ends_soon(&self) -> bool {
+        let year = if self.goes_without_sign_in() {
+            "oneYear"
+        } else {
+            "longToken"
+        };
+        self.raw[year]["endsSoon"] == true
+    }
+
+    /// How its sign-in stands, on a computer's row: "Signed in until 21 Jan", "Ends in 3 days".
+    pub(crate) fn signed_in_words(&self) -> String {
+        if self.on_token_since().is_some() {
+            return tr("On the one-year sign-in").to_string();
+        }
+        if self.sign_in_ends_soon()
+            && let Some(ends) = self.signed_in_until()
+        {
+            return match (ends - chrono::Utc::now()).num_days() {
+                ..=0 => tr("Ends within a day").to_string(),
+                1 => tr("Ends in 1 day").to_string(),
+                days => tr_args("Ends in {count} days", &[("count", &days.to_string())]),
+            };
+        }
+        match self.signed_in_until() {
+            Some(ends) => tr_args("Signed in until {day}", &[("day", &sign_in_day(ends))]),
+            None => tr("Signed in").to_string(),
+        }
+    }
+
     /// What the CLI itself said when a read stopped, shown only under Details.
     pub(crate) fn usage_error_detail(&self) -> Option<String> {
         self.raw
@@ -952,5 +1005,39 @@ impl HelperTool {
             && (self.can("install")
                 || self.unavailable_reason().is_some()
                 || self.running_action().is_some())
+    }
+}
+/// "21 Jan", with its year once it is more than half a year away ("3 Nov 2027").
+pub(crate) fn sign_in_day(at: chrono::DateTime<chrono::Utc>) -> String {
+    let far = (at - chrono::Utc::now()).num_days() > 180;
+    date(
+        at.with_timezone(&chrono::Local),
+        if far { "%-d %b %Y" } else { "%-d %b" },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_one_year_sign_in_that_waits_counts_from_the_later_day() {
+        let until = |how: &str, year: Value| {
+            Account {
+                raw: json!({
+                    "status": "ready",
+                    "signInEndsAt": "2099-03-20T09:00:00Z",
+                    "oneYear": { "use": how, "endsAt": year },
+                }),
+            }
+            .signed_in_until()
+            .map(|at| at.format("%Y-%m-%d").to_string())
+        };
+        let (before, after) = (json!("2099-03-05T09:00:00Z"), json!("2099-12-05T09:00:00Z"));
+        assert_eq!(until("atTheEnd", before.clone()).unwrap(), "2099-03-20");
+        assert_eq!(until("atTheEnd", after).unwrap(), "2099-12-05");
+        assert_eq!(until("now", before).unwrap(), "2099-03-05");
+        assert_eq!(until("atTheEnd", Value::Null), None);
     }
 }

@@ -2,12 +2,14 @@
 
 ## Unreleased
 
-- **Your own kinds of work.** In **Settings > Agents > Coordinators**, **Add kind of work** adds one below the three fixed kinds: give it a name, say when it counts and choose its models, and your coordinators start such threads on them ([#3686](https://github.com/maddada/Ghostex/issues/3686)).
-- **Work checked by another provider.** Turn on **Another provider than the work** for a kind such as Review, and its threads skip the models of the provider that did the work.
-- **Use up what would be lost.** Press a kind's name and choose **Most left to use**: a thread then starts on the model of its list that would waste most when its limit resets. **First with room** stays the start.
-- **Every coordinator can have its own setup.** The crown button in a coordinator's chat opens its **Control panel**, now for everybody. It has the same rows as Settings: a row follows Settings until you change it there, **Changed here** says so, and **Use Settings** takes it back. Add a kind of work for that coordinator only, or leave one out. Your cases from before are kinds of work there.
-- **A tidier Thread models list.** In **Settings > Agents > Coordinators**, every kind of work has its models in one list across the full width, with **Add model** beside its title. Point at a model to drag it or take it out. A model with no room is grey and says until when.
+- **Your own kinds of work.** In **Settings > Agents > Coordinators**, choose **Add kind of work**, give it a name and describe when to use it. Pick the models your coordinators should use for that work ([#3686](https://github.com/maddada/Ghostex/issues/3686)).
+- **Review by another provider.** For a kind such as Review, turn on **Another provider than the work** to prefer a different provider from the one that did the work.
+- **Choose which model starts.** Each kind defaults to **First with room**. Choose **Most left to use** to start with the model that would lose the most unused capacity at its next reset.
+- **Settings for one coordinator.** The crown in a coordinator’s chat now opens the **Control panel** for everyone. A row follows Settings until you change it here. Choose **Use Settings** to follow the shared choices again. You can also add or disable a kind for just this coordinator. Existing cases become kinds of work here.
+- **See every limit reset you have.** In **Settings > Accounts**, an account's "2 resets left" opens to one line for each: what it clears, when it expires, and its own **Use…**. Under them stands when one was last used and by whom, when that was in Ghostex.
+- **An account's sign-ins are one line.** It says until when nothing needs you; when a sign-in ended or is about to, the same line says so and has the button. **Manage** shows each computer with its end date, and **Sign in there** starts a sign-in on another computer. The account's number and Remove moved there too.
 - **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
+- **A tidier Thread models list.** In **Settings > Agents > Coordinators**, each kind of work has a full-width list with **Add model** beside the heading. Hover over a model to reorder or remove it. Models with no room appear in grey, with the reset time when available.
 
 ## 15.2.0 - 2027-01-01
 

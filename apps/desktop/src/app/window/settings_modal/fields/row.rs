@@ -1478,7 +1478,7 @@ pub(crate) fn settings_list_item(
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, status, icon, title, detail, controls, false)
+    list_item(p, status, icon, LOGO_ROOM, title, detail, controls, false)
 }
 
 /// [`settings_list_item`] whose detail wraps onto as many lines as it needs instead of one
@@ -1490,7 +1490,16 @@ pub(crate) fn settings_list_item_wrapped(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, None, None, title, Some(detail), controls, true)
+    list_item(
+        p,
+        None,
+        None,
+        LOGO_ROOM,
+        title,
+        Some(detail),
+        controls,
+        true,
+    )
 }
 
 /// [`settings_list_item_wrapped`] with a status dot (Settings > Connectors' Executor CLI rows,
@@ -1502,7 +1511,16 @@ pub(crate) fn settings_list_item_wrapped_with_status(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, Some(status), None, title, Some(detail), controls, true)
+    list_item(
+        p,
+        Some(status),
+        None,
+        LOGO_ROOM,
+        title,
+        Some(detail),
+        controls,
+        true,
+    )
 }
 
 /// [`settings_list_item_wrapped`] with a leading icon (Settings > Accounts' Claude Swap and
@@ -1514,7 +1532,42 @@ pub(crate) fn settings_list_item_wrapped_with_icon(
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
-    list_item(p, None, Some(icon), title, Some(detail), controls, true)
+    list_item(
+        p,
+        None,
+        Some(icon),
+        LOGO_ROOM,
+        title,
+        Some(detail),
+        controls,
+        true,
+    )
+}
+
+/// The width a row keeps for its icon, and the gap after it: an account's or a program's logo.
+const LOGO_ROOM: (f32, f32) = (LIST_ITEM_ICON, ROW_GAP);
+/// The same for a small line icon.
+pub(super) const SMALL_ICON_ROOM: (f32, f32) = (24.0, 12.0);
+
+/// [`settings_list_item_wrapped_with_icon`] for a small line icon, which stands where
+/// [`super::settings_open_row`] has its own, so both kinds of rows line up in one card.
+pub(crate) fn settings_small_icon_item(
+    p: &SettingsPalette,
+    icon: AnyElement,
+    title: impl IntoElement + 'static,
+    detail: Option<AnyElement>,
+    controls: Option<AnyElement>,
+) -> AnyElement {
+    list_item(
+        p,
+        None,
+        Some(icon),
+        SMALL_ICON_ROOM,
+        title,
+        detail,
+        controls,
+        true,
+    )
 }
 
 /// A title written in the code is Ghostex's own and asks for its translation here. A `String` or a
@@ -1527,10 +1580,12 @@ fn list_item_title(title: impl IntoElement + 'static) -> AnyElement {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
     icon: Option<AnyElement>,
+    (icon_width, icon_gap): (f32, f32),
     title: impl IntoElement + 'static,
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
@@ -1538,7 +1593,7 @@ fn list_item(
 ) -> AnyElement {
     let title = list_item_title(title);
     let leading = status.map_or(0.0, |_| LIST_ITEM_DOT + ROW_GAP)
-        + icon.as_ref().map_or(0.0, |_| LIST_ITEM_ICON + ROW_GAP);
+        + icon.as_ref().map_or(0.0, |_| icon_width + icon_gap);
     h_flex()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
@@ -1555,7 +1610,7 @@ fn list_item(
                 .flex_1()
                 .flex_basis(px(LIST_ITEM_TEXT_ROOM + leading))
                 .min_w_0()
-                .gap(px(ROW_GAP))
+                .gap(px(if icon.is_some() { icon_gap } else { ROW_GAP }))
                 .items_center()
                 .children(status.map(|status| {
                     div()
@@ -1567,7 +1622,7 @@ fn list_item(
                 .children(icon.map(|icon| {
                     div()
                         .flex_shrink_0()
-                        .size(px(LIST_ITEM_ICON))
+                        .size(px(icon_width))
                         .flex()
                         .items_center()
                         .justify_center()

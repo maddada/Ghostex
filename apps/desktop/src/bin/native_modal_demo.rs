@@ -274,6 +274,10 @@ mod work_kinds;
 // The chat header's Share popover (Ghostex Collab), drawn from the app's own view.
 #[path = "native_modal_demo/share_link_popover.rs"]
 mod share_link_popover_demo;
+/// The Share window's own drawing; the preview only gives it made-up states.
+#[allow(dead_code)]
+#[path = "../app/window/share_link_popover/view.rs"]
+mod share_link_view;
 #[path = "native_modal_demo/share_popover.rs"]
 mod share_popover_demo;
 #[path = "../app/window/share_popover_view.rs"]
