@@ -194,8 +194,12 @@ async fn route_http_unboxed(
 
     // `GET /visual/<id>/export` is the page's exported file, as a download (exported.rs).
     if method == Method::GET && crate::visual_pages::is_export_route(&path) {
-        return crate::visual_pages::download_exported_page(state.paths.root_dir.clone(), path)
-            .await;
+        return crate::visual_pages::download_exported_page(
+            state.paths.root_dir.clone(),
+            path,
+            parts.headers,
+        )
+        .await;
     }
 
     if method == Method::GET && path.starts_with(crate::visual_pages::VISUAL_PAGE_ROUTE_PREFIX) {
@@ -205,6 +209,7 @@ async fn route_http_unboxed(
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         let query = parts.uri.query().map(str::to_string);
+        let in_app = crate::visual_pages::saves::opened_in_app(&parts.headers);
         crate::visual_pages::number_opened_page(&state, &path).await;
         return crate::visual_pages::serve(
             state.paths.clone(),
@@ -213,7 +218,8 @@ async fn route_http_unboxed(
             query,
             host,
             linked_port,
-            crate::visual_pages::saves::opened_in_app(&parts.headers),
+            in_app,
+            parts.headers,
         )
         .await;
     }
