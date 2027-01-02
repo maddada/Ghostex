@@ -953,6 +953,30 @@ pub(crate) mod gx_store {
         pub(crate) message: String,
     }
 
+    /// The Control panel's picker can use the same test server as the Settings preview.
+    pub(crate) async fn gx_rpc_with_timeout(
+        remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
+        path: &str,
+        params: serde_json::Value,
+        _timeout: std::time::Duration,
+    ) -> Result<serde_json::Value, GxRpcError> {
+        use crate::settings_demo::settings_coordinators;
+        if path == "/api/coordinatorWorkMenu" && settings_coordinators::forwards(path) {
+            let (send, receive) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = send.send(settings_coordinators::forward(
+                    "/api/coordinatorWorkMenu",
+                    &params,
+                ));
+            });
+            return receive
+                .await
+                .unwrap_or_else(|_| Err("Preview request stopped".into()))
+                .map_err(|message| GxRpcError { message });
+        }
+        gx_rpc(remote, path, params).await
+    }
+
     pub(crate) async fn gx_rpc(
         _remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
         path: &str,

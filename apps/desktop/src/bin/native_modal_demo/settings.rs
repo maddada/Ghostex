@@ -43,7 +43,7 @@ mod settings_cloud_boxes;
 #[path = "settings_connectors.rs"]
 mod settings_connectors;
 #[path = "settings_coordinators.rs"]
-mod settings_coordinators;
+pub(super) mod settings_coordinators;
 #[path = "settings_e.rs"]
 mod settings_e;
 #[path = "settings_f1.rs"]

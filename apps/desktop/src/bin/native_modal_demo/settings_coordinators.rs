@@ -16,7 +16,7 @@ const PATHS: [&str; 8] = [
     "/api/readCoordinatorGuide",
 ];
 
-pub(super) fn forwards(path: &str) -> bool {
+pub(crate) fn forwards(path: &str) -> bool {
     PATHS.contains(&path) && std::env::var(COORDINATORS_ENV).is_ok()
 }
 
@@ -35,7 +35,7 @@ pub(super) fn forward_integrations(params: &Value) -> Result<Value, String> {
 }
 
 /// `path` on the test gxserver; blocks, so call it off the main thread.
-pub(super) fn forward(path: &str, params: &Value) -> Result<Value, String> {
+pub(crate) fn forward(path: &str, params: &Value) -> Result<Value, String> {
     super::settings_themes::forward_with(COORDINATORS_ENV, path, params)
 }
 
