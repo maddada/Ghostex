@@ -87,7 +87,7 @@ mod session_cache;
 mod session_work;
 mod settings;
 mod setup;
-mod setup_lineup;
+pub(crate) mod setup_lineup;
 mod setup_options;
 mod skill_to_thread;
 mod sleep_threads;

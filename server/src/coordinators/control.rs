@@ -1361,11 +1361,11 @@ pub(crate) fn handle(
             }
             _ => return Err(bad("Unknown or unavailable control panel action.")),
         }
-        let own = current.config.over(setup.clone(), &agents, false).rules;
+        let rules = current.config.over(setup.clone(), &agents, false).rules;
         let mut response = json!({
             "draft": current,
             "revision": rev,
-            "computers": computers(state, &own)?,
+            "computers": computers(state, &rules)?,
             "computerRules": super::settings::computers_view(&setup, &repo.server_id),
             "lowUsageChoices": super::settings::LOW_USAGE_CHOICES,
             "kindsOfWork": kinds_view(&current.config, &setup, &agents),
