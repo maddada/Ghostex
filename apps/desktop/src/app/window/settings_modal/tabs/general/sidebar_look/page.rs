@@ -252,17 +252,6 @@ fn rows(
     ) {
         rows.push(("highlightPendingQuestions", row));
     }
-    if let Some(row) = page.toggle(
-        g,
-        s,
-        "showShortSessionIds",
-        "Show short session IDs",
-        "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
-        false,
-        cx,
-    ) {
-        rows.push(("showShortSessionIds", row));
-    }
     // CDXC:Coordinators 2026-11-15 DECISION (issue #618, Q3275): coordinators stand apart without
     // bold; bold is opt-in. The phone has it under Settings > Advanced > Sessions list.
     if let Some(row) = page.toggle(
@@ -366,6 +355,19 @@ fn rows(
         cx,
     ) {
         rows.push(("dimInactiveProjects", row));
+    }
+    // CDXC:Settings 2027-01-02 DECISION: User: "Pls put this on phone and on pc to be last setting
+    // under power user flags on both". So a new row of this page goes above it.
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "showShortSessionIds",
+        "Show short session IDs",
+        "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
+        false,
+        cx,
+    ) {
+        rows.push(("showShortSessionIds", row));
     }
     rows.into_iter()
         .map(|(key, row)| lit_row(key, row, cx))
