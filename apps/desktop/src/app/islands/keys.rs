@@ -79,11 +79,7 @@ fn with_command_and_option(key: &str, shift: bool) -> Option<Action> {
     })
 }
 
-/// The overview's own keys, as a tooltip names them.
-pub(crate) fn overview_chord_label() -> String {
-    let keys = if MAC_KEYS { "cmd+alt+o" } else { "alt+shift+o" };
-    crate::hotkey_label::terminal_overlay_hotkey_chord_label(keys)
-}
+pub(crate) use crate::hotkey_label::flow_overview_label as overview_chord_label;
 
 /// With Alt and Shift held, on Windows and Linux.
 ///

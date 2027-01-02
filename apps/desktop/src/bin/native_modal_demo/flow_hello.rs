@@ -48,6 +48,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             false => FlowHelloKind::Offer,
         },
         spaces: states.contains(&"spaces"),
+        shortcuts: FlowHelloShortcuts::new(|_| None, false),
         motion: !states.contains(&"still") && !cx.reduce_motion(),
         post: Some(post),
     };

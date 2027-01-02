@@ -4,8 +4,10 @@ mod gesture;
 mod picture;
 mod reason;
 mod scene;
+mod shortcuts;
 mod story;
 mod window;
 
 pub(crate) use reason::{ReasonPost, SentReason};
+pub(crate) use shortcuts::FlowHelloShortcuts;
 pub(crate) use window::*;

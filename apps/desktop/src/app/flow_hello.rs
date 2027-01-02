@@ -15,7 +15,7 @@ use crate::app::model::{GpuiAppModalKind, ShellFocusTarget};
 use crate::app::voice_agent::typing;
 use crate::app::window::{
     FLOW_HELLO_MODAL_INITIAL_HEIGHT, FLOW_HELLO_MODAL_WIDTH, FlowHelloCommand, FlowHelloHost,
-    FlowHelloKind, FlowHelloModalConfig, GpuiFlowHelloModalWindow,
+    FlowHelloKind, FlowHelloModalConfig, FlowHelloShortcuts, GpuiFlowHelloModalWindow,
 };
 use crate::shared_settings::flow_hello::{self, ToldTo};
 
@@ -159,11 +159,19 @@ impl GhostexGpuiApp {
     }
 
     fn open_flow_hello(&mut self, kind: FlowHelloKind, preview: bool, cx: &mut Context<Self>) {
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let config = FlowHelloModalConfig {
             palette: self.gpui_native_dialog_palette(),
             kind,
-            spaces: ghostex_settings_catalog::spaces::enabled(
-                crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+            spaces: ghostex_settings_catalog::spaces::enabled(settings.object()),
+            shortcuts: FlowHelloShortcuts::new(
+                |key| Some(settings.object().get(key)?.as_str()?.to_owned()),
+                ["focusLeft", "focusRight", "focusUp", "focusDown"]
+                    .iter()
+                    .any(|id| {
+                        crate::app::hotkeys::gpui_customized_normal_hotkey_key_in(&settings, id)
+                            .is_some()
+                    }),
             ),
             motion: !cx.reduce_motion()
                 && !crate::app::panel_motion::panel_motion_duration().is_zero(),

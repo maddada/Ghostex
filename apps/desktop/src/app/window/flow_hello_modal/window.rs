@@ -14,6 +14,7 @@
 use super::super::native_modal_kit::*;
 use super::picture::{Colors, picture};
 use super::reason::{Reason, ReasonPost, says, title};
+use super::shortcuts::FlowHelloShortcuts;
 use super::story::{Step, Story};
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -27,7 +28,7 @@ use web_time::Instant;
 
 const PAD: f32 = 24.0;
 pub(crate) const FLOW_HELLO_MODAL_WIDTH: f32 = super::picture::WIDTH + 2.0 * PAD;
-pub(crate) const FLOW_HELLO_MODAL_INITIAL_HEIGHT: f32 = 560.0;
+pub(crate) const FLOW_HELLO_MODAL_INITIAL_HEIGHT: f32 = 720.0;
 
 const TITLE: &str = "Say hello to Ghostex Flow";
 
@@ -64,7 +65,7 @@ impl FlowHelloKind {
 }
 
 /// A step's name and its sentence.
-fn words_of(step: Step, kind: FlowHelloKind) -> (SharedString, SharedString) {
+fn words_of(step: Step, config: &FlowHelloModalConfig) -> (SharedString, SharedString) {
     let (name, says) = match step {
         Step::Classic => (
             "Classic",
@@ -72,10 +73,14 @@ fn words_of(step: Step, kind: FlowHelloKind) -> (SharedString, SharedString) {
         ),
         Step::SideBySide => (
             "Flow",
-            match kind {
+            match config.kind {
                 FlowHelloKind::Offer => "The same chats, side by side.",
                 FlowHelloKind::NewUser => "Your chats, side by side.",
             },
+        ),
+        Step::Sideways if config.shortcuts.shift_on_bar => (
+            "Next chat",
+            "Swipe sideways, or hold Shift and scroll on a pane's title bar.",
         ),
         Step::Sideways => (
             "Next chat",
@@ -118,6 +123,7 @@ pub(crate) type FlowHelloHost = Rc<dyn Fn(FlowHelloCommand, &mut App)>;
 pub(crate) struct FlowHelloModalConfig {
     pub(crate) palette: ModalPalette,
     pub(crate) kind: FlowHelloKind,
+    pub(crate) shortcuts: FlowHelloShortcuts,
     /// Spaces is on, so the way between them is told, too.
     pub(crate) spaces: bool,
     pub(crate) motion: bool,
@@ -301,7 +307,7 @@ impl GpuiFlowHelloModalWindow {
         if let Some(after) = next {
             self.draw_again(after, window, cx);
         }
-        let (name, says) = words_of(moment.step, self.config.kind);
+        let (name, says) = words_of(moment.step, &self.config);
         let line = |text: SharedString| {
             div()
                 .w_full()
@@ -332,7 +338,6 @@ impl GpuiFlowHelloModalWindow {
     /// A dot for each step, to look at one again.
     fn render_steps(&self, now: Step, cx: &mut Context<Self>) -> Div {
         let c = self.colors;
-        let kind = self.config.kind;
         div()
             .flex()
             .children(self.story.steps().enumerate().map(|(index, step)| {
@@ -340,7 +345,7 @@ impl GpuiFlowHelloModalWindow {
                 div()
                     .id(("flow-hello-step", index))
                     .role(Role::Button)
-                    .aria_label(words_of(step, kind).0)
+                    .aria_label(words_of(step, &self.config).0)
                     .h(px(20.0))
                     .px(px(4.0))
                     .flex()
@@ -436,8 +441,8 @@ impl GpuiFlowHelloModalWindow {
             )
             .child(
                 title(TITLE)
-                    .pt(px(20.0))
-                    .pb(px(20.0))
+                    .pt(px(12.0))
+                    .pb(px(16.0))
                     .children(kind.says().iter().map(|(text, noticed)| {
                         let line = says(&p, *text);
                         match noticed {
@@ -447,6 +452,13 @@ impl GpuiFlowHelloModalWindow {
                             false => line,
                         }
                     })),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .pb(px(16.0))
+                    .child(self.config.shortcuts.render(&self.colors)),
             );
         // On a very low screen the picture and the words scroll, and the buttons stay.
         let content = match self.fit.scrolls() {

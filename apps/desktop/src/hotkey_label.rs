@@ -14,6 +14,15 @@ pub(crate) fn terminal_overlay_hotkey_chord_label(chord: &str) -> String {
     hotkey_chord_label(chord, cfg!(target_os = "macos"))
 }
 
+/// All panes in the rail and in the Flow welcome window (app/islands/keys.rs).
+pub(crate) fn flow_overview_label() -> String {
+    terminal_overlay_hotkey_chord_label(if cfg!(target_os = "macos") {
+        "cmd+alt+o"
+    } else {
+        "alt+shift+o"
+    })
+}
+
 /// The label for a Mac's keyboard or for a Windows/Linux one.
 /// The browser build's chat passes whether the browser is on a Mac; everything else uses
 /// [`terminal_overlay_hotkey_chord_label`], which follows the compiled platform like the app
