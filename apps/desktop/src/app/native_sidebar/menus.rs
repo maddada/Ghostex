@@ -1009,20 +1009,17 @@ impl GhostexGpuiApp {
                 if !toggle {
                     child.select_first_row();
                 }
-                let playbook_prefetch_sid = children
+                let control_panel_of = children
                     .iter()
                     .find(|row| {
                         row["command"]["type"] == "coordinatorSessionAction"
-                            && matches!(
-                                row["command"]["action"].as_str(),
-                                Some("viewPlaybook" | "playbookOverrides")
-                            )
+                            && row["command"]["action"] == "controlPanel"
                     })
                     .and_then(|row| row["command"]["sessionId"].as_str())
                     .map(str::to_owned);
                 menu.push_panel(child);
-                if let Some(sid) = playbook_prefetch_sid {
-                    self.gx_store_prefetch_coordinator_playbook_for_row(&sid, cx);
+                if let Some(sid) = control_panel_of {
+                    self.gx_store_prefetch_control_panel(&sid, cx);
                 }
             }
         } else if let Some(command) = item.get("command") {

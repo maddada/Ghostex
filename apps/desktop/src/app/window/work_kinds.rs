@@ -111,6 +111,8 @@ pub(crate) struct KindRow {
     pub(crate) kind: Value,
     pub(crate) only: bool,
     pub(crate) changed: bool,
+    /// Settings' models for it, when those are what differs.
+    pub(crate) settings: Option<SharedString>,
 }
 
 /// What the rows show, from the owner each time it draws.
@@ -266,6 +268,23 @@ pub(crate) fn pick_label(pick: &Value) -> String {
     }
 }
 
+/// The models of `kind` in a few words, for a line that is there to compare with: its first two and
+/// how many more.
+pub(crate) fn models_in_short(kind: &Value) -> String {
+    let all: Vec<String> = models(kind).iter().map(pick_label).collect();
+    let mut short = all.iter().take(2).cloned().collect::<Vec<_>>().join(", ");
+    if all.len() > 2 {
+        short.push_str(&format!(" +{}", all.len() - 2));
+    }
+    short
+}
+
+/// Whether both start the same models in the same order.
+pub(crate) fn same_models(one: &Value, two: &Value) -> bool {
+    let (mine, theirs) = (models(one), models(two));
+    mine.len() == theirs.len() && mine.iter().zip(&theirs).all(|(a, b)| same_model(a, b))
+}
+
 /// What a line says of a model that new threads skip now: a row of `noRoom`
 /// (server/src/coordinators/agent_room.rs `models_without_room`), `None` with room.
 fn no_room(rows: &Value, pick: &Value) -> Option<SharedString> {
@@ -371,7 +390,7 @@ impl WorkKinds {
             return Some(KindRow {
                 kind: new.clone(),
                 only: self.panel,
-                changed: false,
+                ..KindRow::default()
             });
         }
         let look = self.look.as_ref()?;
@@ -768,13 +787,14 @@ impl WorkKinds {
         }
         let id = text(&row.kind, "id").to_string();
         row.changed.then(|| {
-            Here::Changed(bind_press(cx, move |this: &mut Self, _, cx| {
+            let back = bind_press(cx, move |this: &mut Self, _, cx| {
                 if let Some(editing) = this.editing.as_mut() {
                     editing.when = None;
                 }
                 cx.emit(WorkKindsEvent::UseSettings(id.clone()));
                 cx.notify();
-            }))
+            });
+            Here::Changed(back, row.settings.clone())
         })
     }
 
@@ -903,10 +923,7 @@ impl WorkKinds {
                     "name" => editing.name = Some(typed),
                     _ => editing.when = Some(typed),
                 }
-                // A Control panel keeps a draft; Settings saves, so only once it is done.
-                if this.panel {
-                    this.keep_typed(cx);
-                }
+                // Both owners save at once, so only what is done typing.
                 cx.notify();
             },
             window,

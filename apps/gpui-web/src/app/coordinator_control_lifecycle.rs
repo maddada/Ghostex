@@ -1,0 +1,1 @@
+../../../desktop/src/app/coordinator_control_lifecycle.rs

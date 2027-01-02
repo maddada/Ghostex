@@ -79,13 +79,13 @@ const DEFINITIONS: &[Definition] = &[
         label: "Export",
         hotkey: Some("exportTranscript"),
     },
-    // CDXC:Coordinators 2026-11-09 WHY: the user: "i still don't know how a user can see the
-    // coordinator playbook". A coordinator's chat offers View playbook in its More actions menu,
-    // opening the same read-only page as the coordinator's sidebar menu row; only coordinators get
-    // it (composer/document.rs).
+    // CDXC:CoordinatorControl 2027-01-02: a coordinator's chat offers its Control panel in the More
+    // actions menu, as its sidebar menu does; only coordinators get it (composer/document.rs). The
+    // playbook it showed here before (2026-11-09) is a page of it. SEE-ALSO: the user's words in
+    // apps/desktop/src/app/window/coordinator_control.rs.
     Definition {
-        id: "viewPlaybook",
-        label: "View Playbook",
+        id: "controlPanel",
+        label: "Control Panel…",
         hotkey: None,
     },
 ];

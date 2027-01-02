@@ -1160,9 +1160,9 @@ impl GhostexGpuiApp {
             self.gx_store_open_linked_project(id("serverId"), id("projectId"), cx);
             return;
         }
-        // A coordinator's View playbook: the page its sidebar menu row opens
+        // A coordinator's Control panel, as its sidebar menu row opens it
         // (gx_store/coordinator_actions.rs).
-        if action == "viewPlaybook" {
+        if action == "controlPanel" {
             let session = match self.workspace_terminal_key_for_shell_session(session_id) {
                 Some(GpuiWorkspaceTerminalSessionKey::Local(key)) => {
                     ghostex_gx_core::SessionKey::local(key.project_id, key.session_id)
@@ -1180,7 +1180,7 @@ impl GhostexGpuiApp {
                 &serde_json::json!({
                     "type": "coordinatorSessionAction",
                     "sessionId": session.to_sidebar_session_id(),
-                    "action": "viewPlaybook",
+                    "action": "controlPanel",
                 }),
                 cx,
             );

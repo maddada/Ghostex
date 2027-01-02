@@ -134,8 +134,9 @@ pub(crate) struct RowSpec {
 pub(crate) enum Here {
     /// Settings doesn't have it.
     Only,
-    /// It differs; the press goes back to what Settings says.
-    Changed(BoundPress),
+    /// It differs; the press goes back to what Settings says, which stands beside it when it fits
+    /// in a few words.
+    Changed(BoundPress, Option<SharedString>),
 }
 
 /// What a row waits for ([`RowSpec::coming`], [`RowSpec::coming_row`], [`RowSpec::coming_name`]).
@@ -855,29 +856,38 @@ fn opening_label(
 pub(crate) fn here_line(p: &SettingsPalette, id: &SharedString, here: Here) -> Div {
     let words = match here {
         Here::Only => "Only in this coordinator",
-        Here::Changed(_) => "Changed here",
+        Here::Changed(..) => "Changed here",
     };
     let (muted, text) = (p.muted, p.foreground);
-    let back = match here {
-        Here::Only => None,
-        Here::Changed(press) => Some(
-            h_flex()
-                .id(ElementId::Name(format!("{id}-use-settings").into()))
-                .role(gpui::Role::Button)
-                .aria_label(tr_text("Use Settings"))
-                .tab_index(0)
-                .items_center()
-                .gap(px(4.0))
-                .rounded(px(MODAL_RADIUS_CONTROL))
-                .cursor_pointer()
-                .text_color(hsla(muted))
-                .hover(move |this| this.text_color(hsla(text)))
-                .focus_visible(move |this| this.text_color(hsla(text)))
-                .on_bound_press(stopping_press(press))
-                .child(settings_icon(icon::ARROW_BACK_UP, 13.0, muted))
-                .child(tr_text("Use Settings")),
-        ),
+    let (back, settings) = match here {
+        Here::Only => (None, None),
+        Here::Changed(press, settings) => (Some(press), settings),
     };
+    let settings = settings.map(|value| {
+        div()
+            .text_color(hsla(muted))
+            .child(SharedString::from(ghostex_i18n::tr_args(
+                "Settings: {value}",
+                &[("value", &value)],
+            )))
+    });
+    let back = back.map(|press| {
+        h_flex()
+            .id(ElementId::Name(format!("{id}-use-settings").into()))
+            .role(gpui::Role::Button)
+            .aria_label(tr_text("Use Settings"))
+            .tab_index(0)
+            .items_center()
+            .gap(px(4.0))
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .cursor_pointer()
+            .text_color(hsla(muted))
+            .hover(move |this| this.text_color(hsla(text)))
+            .focus_visible(move |this| this.text_color(hsla(text)))
+            .on_bound_press(stopping_press(press))
+            .child(settings_icon(icon::ARROW_BACK_UP, 13.0, muted))
+            .child(tr_text("Use Settings"))
+    });
     h_flex()
         .min_w_0()
         .flex_wrap()
@@ -894,6 +904,7 @@ pub(crate) fn here_line(p: &SettingsPalette, id: &SharedString, here: Here) -> D
                 .child(div().size(px(6.0)).rounded_full().bg(hsla(text)))
                 .child(tr_text(words)),
         )
+        .children(settings)
         .children(back)
 }
 

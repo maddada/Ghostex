@@ -1,9 +1,11 @@
 //! One coordinator's overrides. The shared setup remains the fallback for every unset field.
 //! CDXC:CoordinatorControl 2026-12-12 DECISION: Profiles exclude personal memory. Agent
 //! edits are proposals (Q23), reviewed against the exact version the agent read, except the
-//! harmless switches a coordinator sets itself since 2026-12-24 (control_direct.rs).
+//! harmless switches a coordinator sets itself since 2026-12-24 (control_direct.rs). The user's own
+//! edits count at once and can be undone since 2027-01-02 (control_history.rs); what a coordinator
+//! suggests still waits for them.
 use super::{
-    control_direct as direct,
+    control_direct as direct, control_history as history,
     customize::{CoordinatorMode, ResolvedCustomization},
     kinds::{self, Kind},
     playbook::{digest, in_write_transaction, read_metadata, write_metadata},
@@ -323,6 +325,11 @@ impl Config {
             c.has_explicit_block_subagents = true
         }
     }
+    /// Makes an edit of what is saved ready to be saved again (control_history.rs).
+    pub(super) fn settle(&mut self) -> Result<()> {
+        self.mirror_cases();
+        self.validate()
+    }
     fn validate(&self) -> Result<()> {
         if !matches!(self.mode.as_str(), "" | "ghostex" | "custom")
             || self.profile.chars().count() > 80
@@ -541,20 +548,41 @@ pub(crate) fn continues_workers(db: &Connection, k: &SessionKey) -> Option<bool>
 /// Only a successful lookup with no override lets the card change shared Settings.
 /// Update just this switch so a concurrent edit to the panel survives.
 pub(crate) fn set_continues_workers(db: &Connection, k: &SessionKey, on: bool) -> Result<bool> {
-    db.execute(
-        "UPDATE metadata
+    let before = read(db, k)?;
+    let changed = db
+        .execute(
+            "UPDATE metadata
          SET value = json_set(value, '$.ownRows.continueWorkers', json(?2), '$.nonce', ?3),
              updatedAt = ?4
          WHERE key = ?1 AND json_type(value, '$.ownRows.continueWorkers') IN ('true', 'false')",
-        rusqlite::params![
-            storage(k),
-            on.to_string(),
-            uuid::Uuid::new_v4().to_string(),
-            now_iso()
-        ],
-    )
-    .map(|changed| changed != 0)
-    .map_err(sql_error)
+            rusqlite::params![
+                storage(k),
+                on.to_string(),
+                uuid::Uuid::new_v4().to_string(),
+                now_iso()
+            ],
+        )
+        .map_err(sql_error)?
+        != 0;
+    if changed {
+        note_change(db, k, &before, &read(db, k)?, true)?;
+    }
+    Ok(changed)
+}
+
+/// Writes down a change made from outside the panel.
+fn note_change(
+    db: &Connection,
+    k: &SessionKey,
+    before: &Draft,
+    after: &Draft,
+    own: bool,
+) -> Result<()> {
+    let author = history::Author {
+        own,
+        suggested: false,
+    };
+    history::note(db, k, before, after, &json!({}), author, None)
 }
 
 /// Where a saved panel keeps its rows of Settings > Coordinators ([`OwnRows`]).
@@ -646,9 +674,22 @@ pub(crate) fn kind_row(db: &Connection, k: &SessionKey, id: &str) -> Result<Opti
     Ok(rows.into_iter().find(|kind| kind.id == id))
 }
 
+/// Saves a change the coordinator asked for and the user said yes to.
+fn save_asked(db: &Connection, k: &SessionKey, agents: &[Agent], mut next: Draft) -> Result<()> {
+    next.config.settle()?;
+    let named = |mut draft: Draft| {
+        draft.config.name_models(agents);
+        draft
+    };
+    let before = named(read(db, k)?);
+    write_config(db, k, &next.config, &next.first_request)?;
+    note_change(db, k, &before, &named(next), false)
+}
+
 /// Puts `row` in `k`'s panel over the one with its id, or takes that one out.
 pub(crate) fn put_kind_row(
     db: &Connection,
+    repo: &DomainRepository<'_>,
     k: &SessionKey,
     id: &str,
     row: Option<Kind>,
@@ -662,14 +703,13 @@ pub(crate) fn put_kind_row(
         (None, Some(row)) => rows.push(row),
         (None, None) => {}
     }
-    draft.config.mirror_cases();
-    draft.config.validate()?;
-    write_config(db, k, &draft.config, &draft.first_request)
+    save_asked(db, k, &super::settings::agents_here(repo)?, draft)
 }
 
 /// Gives the kind of work with the words `when`, one that is only in `k`'s panel, `models`.
 pub(crate) fn set_case_models(
     db: &Connection,
+    repo: &DomainRepository<'_>,
     k: &SessionKey,
     when: &str,
     models: &[RuleModel],
@@ -690,9 +730,7 @@ pub(crate) fn set_case_models(
             })
             .collect();
     }
-    config.mirror_cases();
-    config.validate()?;
-    write_config(db, k, &draft.config, &draft.first_request)
+    save_asked(db, k, &super::settings::agents_here(repo)?, draft)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {
@@ -716,6 +754,40 @@ fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
         shared_standing_rules: Some(super::project_shared::read_shared_standing_rules(db, &k.0)),
     })
 }
+/// The goal and the instructions before a save from outside the panel (`ghostex coordinator
+/// set-goal`, an older phone app), so that it is on the panel's list of changes too.
+pub(crate) struct TextsBefore(SessionKey, String, String);
+
+pub(crate) fn texts_before(
+    db: &Connection,
+    endpoint: &str,
+    params: &Map<String, Value>,
+) -> Result<Option<TextsBefore>> {
+    let changes = params.contains_key("goal") || params.contains_key("instructions");
+    if endpoint != "/api/updateCoordinator" || !changes {
+        return Ok(None);
+    }
+    let (project, session) = (text(params, "projectId"), text(params, "sessionId"));
+    let now = read_coordinator(db, project, session)?;
+    Ok(now.map(|now| TextsBefore(now.key(), now.goal, now.instructions)))
+}
+
+impl TextsBefore {
+    pub(crate) fn note(self, db: &Connection, own: bool) -> Result<()> {
+        let TextsBefore(k, goal, instructions) = self;
+        let Some(now) = read_coordinator(db, &k.0, &k.1)? else {
+            return Ok(());
+        };
+        let of = |goal: String, instructions: String| Draft {
+            goal,
+            instructions,
+            ..Draft::default()
+        };
+        let (before, after) = (of(goal, instructions), of(now.goal, now.instructions));
+        note_change(db, &k, &before, &after, own)
+    }
+}
+
 pub(crate) fn validate_create(v: &Value) -> Result<Draft> {
     Draft::parse(v, &Draft::default())
 }
@@ -828,10 +900,7 @@ pub(super) fn handoff_fingerprint(db: &Connection, from: &SessionKey) -> Result<
     let row = read_metadata(db, &storage(from))?;
     let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
     let has_config = row.get("config").is_some();
-    let has_changes = changes_raw
-        .get("changes")
-        .and_then(Value::as_array)
-        .is_some_and(|arr| !arr.is_empty());
+    let has_changes = direct::has_changes(&changes_raw);
     if !has_config && !has_changes {
         return Ok(None);
     }
@@ -854,10 +923,7 @@ pub(super) fn copy_for_handoff(
     let row = read_metadata(db, &storage(from))?;
     let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
     let has_config = row.get("config").is_some();
-    let has_changes = changes_raw
-        .get("changes")
-        .and_then(Value::as_array)
-        .is_some_and(|arr| !arr.is_empty());
+    let has_changes = direct::has_changes(&changes_raw);
     if !has_config && !has_changes {
         return Ok((false, String::new()));
     }
@@ -1039,7 +1105,17 @@ pub(crate) fn handle(
             }
         };
         let pending_key = format!("{}/pending", storage(&k));
-        let pending = read_metadata(db, &pending_key)?;
+        // `pending` is the suggestion on top of what is saved now, `waiting` as it was made.
+        let waiting = read_metadata(db, &pending_key)?;
+        let pending = history::on_top(&waiting, &current, &rev);
+        let note = |author: history::Author, together: Option<history::Together<'_>>| {
+            let after = read(db, &k)?;
+            history::note(db, &k, &current, &after, &defaults, author, together)
+        };
+        let by_caller = history::Author {
+            own,
+            suggested: false,
+        };
         match op {
             "resolve" => {
                 let chosen = choose(&current.config, &setup, &agents, params)?;
@@ -1108,9 +1184,29 @@ pub(crate) fn handle(
             }
             "show" | "read" => {}
             "changes" => {
-                return Ok(json!({"changes": direct::changes_view(db, &k, &current.config)?}));
+                return Ok(json!({
+                    "changes": direct::changes_view(db, &k, &current.config)?,
+                    "history": history::view(db, &k, &current)?,
+                }));
             }
             "set" | "undo" if !k.1.is_empty() => {
+                let undone = match op {
+                    "undo" => history::undo(db, &k, &current, params, own)?,
+                    _ => None,
+                };
+                if let Some(undone) = undone {
+                    let next = &undone.draft;
+                    let stale_tags = save_with_stale_tags(db, &k, next, false)?;
+                    let (was, is) = (&current.config, &next.config);
+                    direct::note_user_save(db, &k, was, is, &defaults, false, false)?;
+                    history::mark_undone(db, &k, undone.number)?;
+                    return Ok(json!({
+                        "undone": undone.number,
+                        "text": undone.text,
+                        "changed": true,
+                        "_staleConfirmTags": stale_confirm_tags_json(stale_tags),
+                    }));
+                }
                 let apply = if op == "set" {
                     direct::set
                 } else {
@@ -1131,7 +1227,11 @@ pub(crate) fn handle(
                     }
                     direct::Pending::Rebase(mut proposal) => {
                         let row = read_metadata(db, &storage(&k))?;
-                        proposal["revision"] = json!(revision(&read(db, &k)?, &row));
+                        let now = read(db, &k)?;
+                        proposal["revision"] = json!(revision(&now, &row));
+                        if waiting["base"].is_object() {
+                            proposal["base"] = history::whole(&now);
+                        }
                         write_metadata(db, &pending_key, &proposal)?;
                     }
                     direct::Pending::Keep => {}
@@ -1157,6 +1257,7 @@ pub(crate) fn handle(
                 } else {
                     super::standing_rules::add_standing_rule(db, &k, when, rule_text, own)?
                 };
+                note(by_caller, None)?;
                 return Ok(json!({
                     "rule": rule,
                     "shared": is_shared,
@@ -1173,6 +1274,7 @@ pub(crate) fn handle(
                 } else {
                     super::standing_rules::remove_standing_rule(db, &k, selector, own)?
                 };
+                note(by_caller, None)?;
                 return Ok(json!({
                     "removed": removed,
                     "shared": is_shared,
@@ -1201,6 +1303,7 @@ pub(crate) fn handle(
                             false,
                             expected_rev,
                         )?;
+                    note(by_caller, None)?;
                     return Ok(json!({
                         "rules": saved,
                         "shared": true,
@@ -1211,6 +1314,7 @@ pub(crate) fn handle(
                 }
                 let (saved, stale_tags) =
                     super::standing_rules::save_owner_standing_rules(db, &k, parsed, false)?;
+                note(by_caller, None)?;
                 let stale_pairs: Vec<(String, String)> = stale_tags
                     .into_iter()
                     .map(|tag| (tag, String::new()))
@@ -1314,7 +1418,7 @@ pub(crate) fn handle(
                     return Err(bad("The opening message has already been sent."));
                 }
                 if op == "propose" {
-                    if pending["revision"] == rev {
+                    if waiting["revision"] == rev {
                         return Err(bad("A change already awaits review in the control panel."));
                     }
                     if let Some(rules) = next.standing_rules.as_mut() {
@@ -1329,29 +1433,58 @@ pub(crate) fn handle(
                     write_metadata(
                         db,
                         &pending_key,
-                        &json!({"id":id,"revision":rev,"draft":next,"fields":fields}),
+                        &json!({
+                            "id": id,
+                            "revision": rev,
+                            "base": history::whole(&current),
+                            "draft": history::whole(&next),
+                            "fields": fields,
+                        }),
                     )?;
                     return Ok(
                         json!({"pending":id,"message":"Awaiting user review in Control panel. Nothing applied."}),
                     );
                 }
-                if pending["id"].is_string() && pending["revision"] != rev {
-                    return Err(bad("Dismiss the outdated proposal first."));
-                }
+                // Every change counts at once, so one of the user's own doesn't wait for what they
+                // say to a suggestion: that stays, on top of what is saved then.
                 let proposal_id = text(params, "proposalId");
-                if proposal_id != pending["id"].as_str().unwrap_or_default() {
-                    return Err(bad("The pending edit changed. Refresh the panel."));
+                let suggested = !proposal_id.is_empty();
+                if suggested {
+                    if proposal_id != pending["id"].as_str().unwrap_or_default() {
+                        return Err(bad("The suggestion changed. Look at it again."));
+                    }
+                    if pending["revision"] != rev {
+                        return Err(bad("This suggestion is out of date. Dismiss it first."));
+                    }
                 }
-                let stale_tags = save_with_stale_tags(db, &k, &next, !proposal_id.is_empty())?;
-                direct::note_user_save(db, &k, &current.config, &next.config, &defaults)?;
-                write_metadata(db, &pending_key, &json!({}))?;
+                let together = match text(params, "together") {
+                    "profile" => Some(history::Together::Profile(&next.config.profile)),
+                    "settings" => Some(history::Together::Settings),
+                    _ => None,
+                };
+                let stale_tags = save_with_stale_tags(db, &k, &next, suggested)?;
+                let each = together.is_none();
+                let (was, is) = (&current.config, &next.config);
+                direct::note_user_save(db, &k, was, is, &defaults, suggested, each)?;
+                note(history::Author { own, suggested }, together)?;
+                if suggested {
+                    write_metadata(db, &pending_key, &json!({}))?;
+                }
                 let saved_row = read_metadata(db, &storage(&k))?;
                 let saved_draft = read(db, &k)?;
                 let next_rev = revision(&saved_draft, &saved_row);
+                let waiting = read_metadata(db, &pending_key)?;
+                let pending = history::on_top(&waiting, &saved_draft, &next_rev);
+                if waiting["id"].is_string() && pending["id"].is_null() {
+                    write_metadata(db, &pending_key, &json!({}))?;
+                }
+                let waiting = read_metadata(db, &pending_key)?;
                 let next_stamp =
-                    direct::stamp(&saved_draft, &saved_row, &json!({}), &defaults, db, &k)?;
+                    direct::stamp(&saved_draft, &saved_row, &waiting, &defaults, db, &k)?;
                 return Ok(json!({
                     "saved": true,
+                    "pending": history::told(pending, &saved_draft, &defaults),
+                    "history": history::view(db, &k, &saved_draft)?,
                     "_staleConfirmTags": stale_confirm_tags_json(stale_tags),
                     "draft": saved_draft,
                     "revision": next_rev,
@@ -1359,8 +1492,7 @@ pub(crate) fn handle(
                 }));
             }
             "dismiss" if own && !k.1.is_empty() => {
-                check()?;
-                if pending["id"] != text(params, "proposalId") {
+                if waiting["id"] != text(params, "proposalId") {
                     return Err(bad("Reload the latest proposal."));
                 }
                 write_metadata(db, &pending_key, &json!({}))?;
@@ -1378,14 +1510,15 @@ pub(crate) fn handle(
             "lowUsageChoices": super::settings::LOW_USAGE_CHOICES,
             "kindsOfWork": kinds_view(&current.config, &setup, &agents),
             "shared": shared,
-            "pending": pending,
+            "pending": history::told(pending, &current, &defaults),
             "agents": lineup,
             "hardGuards": super::standing_rules::STANDING_RULE_HARD_GUARDS,
             "settings": direct::settings_view(&current.config, &defaults),
             "changes": direct::changes_view(db, &k, &current.config)?,
+            "history": history::view(db, &k, &current)?,
         });
         if !k.1.is_empty() {
-            response["stamp"] = json!(direct::stamp(&current, &row, &pending, &defaults, db, &k)?);
+            response["stamp"] = json!(direct::stamp(&current, &row, &waiting, &defaults, db, &k)?);
         }
         if own {
             response["profiles"] = with_rows(profiles, &read_metadata(db, PROFILE_ROWS)?);

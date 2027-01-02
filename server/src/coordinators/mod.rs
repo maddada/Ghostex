@@ -18,6 +18,7 @@ mod compaction_policy;
 mod completion_gate;
 pub(crate) mod control;
 mod control_direct;
+mod control_history;
 pub use control::{apply_controls, AUTO_COMPUTER};
 mod copy_from;
 mod create;

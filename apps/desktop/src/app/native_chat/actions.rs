@@ -382,12 +382,15 @@ impl NativeChatView {
             "skills" => vec![self.skills_row()],
             "chatOptions" => self.folded_option_rows(),
             "coordinator" => {
-                let mut rows = match shared.get(place) {
+                let rows: Vec<Value> = match shared.get(place) {
                     Some(items) => items.iter().map(sidebar_row_to_chat).collect(),
                     None => self.unlisted_place(place, shared.is_empty()),
                 };
-                rows.extend(self.control_panel_menu_row());
-                rows
+                if rows.is_empty() {
+                    self.control_panel_menu_row().into_iter().collect()
+                } else {
+                    rows
+                }
             }
             _ => match shared.get(place) {
                 Some(items) => items.iter().map(sidebar_row_to_chat).collect(),
@@ -396,7 +399,8 @@ impl NativeChatView {
         }
     }
 
-    /// Control panel, while the chat box is maximized: its pill is in the strip, which that box lacks.
+    /// Control panel for a coordinator without the Coordinator submenu (one that isn't started
+    /// yet), while the chat box is maximized: its pill is in the strip, which that box lacks.
     ///
     /// CDXC:CoordinatorControl 2026-12-26 DECISION:
     /// User, of the crown pill alone in the bottom row of a coordinator's maximized chat box: "pls remove this from the maximized chat box". That row has the model pill and the buttons only.
@@ -413,13 +417,13 @@ impl NativeChatView {
         }))
     }
 
-    /// A shared place the store had no row for. A coordinator's chat still offers View Playbook
+    /// A shared place the store had no row for. A coordinator's chat still offers its Control panel
     /// from the chat core, in the Coordinator submenu it always stands in, and a session no list draws (a filter hides another computer's row,
     /// or the list is not ready) still offers Close, so those never vanish with the sidebar row.
     fn unlisted_place(&self, place: &str, unlisted: bool) -> Vec<Value> {
         match place {
             "coordinator" => self
-                .host_action("viewPlaybook")
+                .host_action("controlPanel")
                 .map(|action| {
                     named_row(
                         "coordinator",
@@ -427,8 +431,8 @@ impl NativeChatView {
                             "openOnHover": false,
                             "children": [{
                                 "label": action["label"],
-                                "iconPath": "titlebar/book.svg",
-                                "command": {"type":"host","action":"viewPlaybook"},
+                                "iconPath": "titlebar/adjustments-horizontal.svg",
+                                "command": {"type":"host","action":"controlPanel"},
                             }],
                         }),
                     )

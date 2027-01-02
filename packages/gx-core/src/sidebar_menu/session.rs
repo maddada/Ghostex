@@ -645,7 +645,7 @@ fn move_to_group_item(
 /// Thread is `thread_rows`.
 ///
 /// CDXC:Coordinators 2026-10-13 DECISION:
-/// User: "Mark done / Reopen on threads, Goal & instructions and Memory editing on coordinators on both the phone and the desktop" (2026-10-01), ported onto the Orchestrator menus ("port all of it, rebased onto main"). Goal & Instructions and Memory open editors that save through gxserver; Mark Thread Done does what `ghostex orchestrator resolve` does (marks the thread done and closes its session) and is disabled while the thread works or waits on an answer, which resolve refuses; Reopen Thread shows instead on a done thread still in the list. A machine that is not connected gets none of them. The phone's menus fill the same places (layout.rs).
+/// User: "Mark done / Reopen on threads, Goal & instructions and Memory editing on coordinators on both the phone and the desktop" (2026-10-01), ported onto the Orchestrator menus ("port all of it, rebased onto main"). Goal, instructions and memory are in the Control panel since 2027-01-02 (below); Mark Thread Done does what `ghostex orchestrator resolve` does (marks the thread done and closes its session) and is disabled while the thread works or waits on an answer, which resolve refuses; Reopen Thread shows instead on a done thread still in the list. A machine that is not connected gets none of them. The phone's menus fill the same places (layout.rs).
 fn coordinator_rows(
     row: &SessionRow,
     stale: bool,
@@ -675,42 +675,28 @@ fn coordinator_rows(
     if row.is_coordinator {
         // CDXC:Coordinators 2026-11-16 DECISION:
         // User (Android screenshot of the long-press menu of a coordinator): "the context menu for
-        // coordinator is too long. Also view playbook didn't have icon. Pls put all these under 1
-        // menu", then confirmed the desktop gets the same. Every coordinator row is in one
-        // "Coordinator" submenu (the coordinator's crown icon) where the loose rows were. View
-        // Playbook's icon (`book`) is drawn on the phone too.
+        // coordinator is too long ... Pls put all these under 1 menu", then confirmed the desktop
+        // gets the same. Every coordinator row is in one "Coordinator" submenu (the coordinator's
+        // crown icon) where the loose rows were.
         //
         // CDXC:Coordinators 2026-12-27 DECISION:
         // User: "please move "make main coordinator" to under coordinator sub menu in context menu
         // of sidebar", and "also for chat box menu". It was a row of its own above the submenu. The
         // chat box ⋯ draws these same rows (native_chat/actions.rs); the phone's menus list the same.
+        //
+        // CDXC:CoordinatorControl 2027-01-02 DECISION:
+        // User: "we should merge the memory and other stuff that we have in the context menu for
+        // coordinators separated from the control panel so they are all under the control panel".
+        // Control Panel… stands for Goal & Instructions…, Memory…, View Playbook and Playbook
+        // Overrides…; the overrides for every coordinator are in Settings > Agents > Coordinators.
+        // Where Move, Make Main and Sleep Inactive Threads go (Q4408): "in the menu", under a line.
         let mut children = vec![
             MenuItem::row(
-                "Goal & Instructions…",
-                "checklist",
-                MenuCommand::coordinator_session(id, "goal"),
+                "Control Panel…",
+                "adjustments-horizontal",
+                MenuCommand::coordinator_session(id, "controlPanel"),
             ),
-            MenuItem::row(
-                "Memory…",
-                "brain",
-                MenuCommand::coordinator_session(id, "memory"),
-            ),
-            // CDXC:Coordinators 2026-11-09 WHY: the user, after View playbook had shipped inside the
-            // New Coordinator dialog, Settings and the overrides editor: "i still don't know how a
-            // user can see the coordinator playbook". The playbook this coordinator reads (Ghostex's,
-            // the reply format, then the user's overrides) opens straight from its own menu.
-            MenuItem::row(
-                "View Playbook",
-                "book",
-                MenuCommand::coordinator_session(id, "viewPlaybook"),
-            ),
-            // CDXC:Coordinators 2026-11-07: the user's playbook overrides (for every coordinator on
-            // this one's computer) open from here too; see server/src/coordinators/playbook/.
-            MenuItem::row(
-                "Playbook Overrides…",
-                "pencil",
-                MenuCommand::coordinator_session(id, "playbookOverrides"),
-            ),
+            MenuItem::separator(),
         ];
         // CDXC:Coordinators 2026-12-29 DECISION:
         // User: "should be just Move Coordinator... then u pick how to move it in the modal (to new

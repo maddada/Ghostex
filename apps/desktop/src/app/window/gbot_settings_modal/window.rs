@@ -5,7 +5,7 @@
 //! User (Q2104 A): a GBot's settings open in "its own window, from the bot's row", and "the window has the same look as Settings": Settings' palette and font, a left tab rail headed by the bot's icon in its colour and its name, and Settings' page titles and grouped rows.
 //!
 //! CDXC:GBots 2026-11-09 WHY:
-//! Settings applies each change at once, but every GBot edit is a change record, a SOUL.md write and, for a new name, a project rename, so typing in Name or Instructions must not save per keystroke. The window edits a copy and Save sends only the fields that changed in one `edit`; like the orchestrator editors (CDXC:Coordinators 2026-10-14 in window/coordinator_details_modal.rs) it stays open while the save runs, keeps the edits and shows gxserver's sentence when the save is refused, and closes on success.
+//! Settings applies each change at once, but every GBot edit is a change record, a SOUL.md write and, for a new name, a project rename, so typing in Name or Instructions must not save per keystroke. The window edits a copy and Save sends only the fields that changed in one `edit`; like the orchestrator editors of 2026-10-14 (the Control panel since, window/coordinator_control.rs) it stays open while the save runs, keeps the edits and shows gxserver's sentence when the save is refused, and closes on success.
 //! SEE-ALSO: apps/desktop/src/app/gbot_settings_modal_lifecycle.rs (open, save), server/src/gbots/endpoint.rs (`show`, `edit`).
 use super::super::native_modal_kit::*;
 use super::super::settings_modal::palette::{SETTINGS_FONT, SettingsPalette};

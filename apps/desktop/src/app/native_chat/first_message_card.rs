@@ -10,8 +10,11 @@
 
 use super::tone_card::ToneButton;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::coordinator_control_lifecycle::NewCoordinatorPanel;
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::coordinator_control::PanelPage;
 use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
+use ghostex_gx_core::MachineId;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -275,7 +278,7 @@ impl NativeChatView {
             "id": super::chat_pills::CONTROL_PANEL,
             "label": label,
             "ariaLabel": label,
-            "hint": "Edit thread models, profiles, memory and instructions"
+            "hint": "Goal, models, memory and playbook"
         }))
     }
 
@@ -289,35 +292,40 @@ impl NativeChatView {
         let chat = cx.weak_entity();
         let remote = self.config.remote.clone();
         let target = self.pending_draft_target.clone().filter(|_| draft);
-        let project = target
-            .as_ref()
-            .map(|t| t.project_id.clone())
-            .unwrap_or_else(|| self.config.project_id.clone());
-        let sid = if draft {
-            String::new()
-        } else {
-            self.config.session_id.clone()
-        };
-        let initial = if draft {
-            self.coordinator_control.clone()
-        } else {
-            None
-        };
+        let mut session = self.links_session_key();
+        if draft {
+            session.session_id.clear();
+        }
+        if let Some(target) = &target {
+            session.project_id = target.project_id.clone();
+            session.machine = match target.machine_id.as_str() {
+                ghostex_gx_core::LOCAL_MACHINE_ID => MachineId::Local,
+                id => MachineId::Remote(id.to_string()),
+            };
+        }
+        let initial = self.coordinator_control.clone();
         cx.defer(move |cx| {
-                let _ = app.update(cx, |app, cx| {
-                    let remote=match target {
-                        None=>remote,
-                        Some(t) if t.machine_id==ghostex_gx_core::LOCAL_MACHINE_ID=>None,
-                        Some(t)=>match app.gpui_remote_gxserver_request_target(&t.machine_id){
-                            Some(remote)=>Some(remote),
-                            None=>{
-                                let _=chat.update(cx,|view,cx|{view.error=Some("Connect to the selected computer to edit its control panel.".into());cx.notify()});
-                                return;
-                            }
-                        }
-                    };
-                    app.open_coordinator_control(chat, remote, project, sid, initial, cx)
-                });
+            let _ = app.update(cx, |app, cx| {
+                let remote = match (target, &session.machine) {
+                    (None, _) => remote,
+                    (Some(_), MachineId::Local) => None,
+                    (Some(_), MachineId::Remote(id)) => {
+                        let Some(remote) = app.gpui_remote_gxserver_request_target(id) else {
+                            let _ = chat.update(cx, |view, cx| {
+                                view.error = Some(
+                                    "Connect to the selected computer to edit its control panel."
+                                        .into(),
+                                );
+                                cx.notify()
+                            });
+                            return;
+                        };
+                        Some(remote)
+                    }
+                };
+                let new = draft.then_some(NewCoordinatorPanel { chat, initial });
+                app.open_coordinator_control(session, remote, PanelPage::default(), new, cx)
             });
+        });
     }
 }

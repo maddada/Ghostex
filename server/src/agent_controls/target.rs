@@ -320,7 +320,8 @@ impl Target {
                         .map_err(|error| failed(error.to_string()))?;
                 let db = crate::joined_chat::switch::open(state)?;
                 let key = (project_id.clone(), session_id.clone());
-                crate::coordinators::control::set_case_models(&db, &key, when, &models)?;
+                let repo = DomainRepository::new(&db, &state.metadata.server_id);
+                crate::coordinators::control::set_case_models(&db, &repo, &key, when, &models)?;
             }
             Self::WorkKind {
                 id,
@@ -349,7 +350,8 @@ impl Target {
                 let row = serde_json::from_value(value.clone())
                     .map_err(|error| failed(error.to_string()))?;
                 let db = crate::joined_chat::switch::open(state)?;
-                crate::coordinators::control::put_kind_row(&db, key, id, row)?;
+                let repo = DomainRepository::new(&db, &state.metadata.server_id);
+                crate::coordinators::control::put_kind_row(&db, &repo, key, id, row)?;
             }
             Self::CarryOn {} => {
                 let change = json!({ "carryOn": value });

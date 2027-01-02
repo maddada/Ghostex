@@ -516,7 +516,7 @@ impl GhostexGpuiApp {
         let has_chief = chief.is_some();
         self.load_native_sidebar_chief_agents(&machine, cx);
         if let Some(chief) = chief {
-            self.gx_store_prefetch_coordinator_details_for_row(&chief.sidebar_session_id, cx);
+            self.gx_store_prefetch_control_panel(&chief.sidebar_session_id, cx);
         }
         Value::Array(self.native_sidebar_chief_menu_rows(&machine, has_chief))
     }
@@ -532,8 +532,7 @@ impl GhostexGpuiApp {
         ];
         items.push(self.native_sidebar_chief_agents_row(machine, has_chief));
         items.push(json!({ "label": "Earlier Chats…", "icon": "history", "command": chief_command("earlier", machine) }));
-        items.push(json!({ "label": "Goal & Instructions…", "icon": "target", "disabled": !has_chief, "command": chief_command("goal", machine) }));
-        items.push(json!({ "label": "Memory…", "icon": "brain", "disabled": !has_chief, "command": chief_command("memory", machine) }));
+        items.push(json!({ "label": "Control Panel…", "icon": "adjustments-horizontal", "disabled": !has_chief, "command": chief_command("controlPanel", machine) }));
         items.extend(self.native_sidebar_chief_mute_row(machine));
         items
     }
@@ -627,7 +626,7 @@ impl GhostexGpuiApp {
                     self.change_native_sidebar_chief(&machine, params, cx);
                 }
             }
-            action @ ("goal" | "memory") => {
+            action @ "controlPanel" => {
                 if let Some(chief) = chief {
                     self.dispatch_native_sidebar_command(
                         json!({

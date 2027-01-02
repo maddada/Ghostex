@@ -1237,10 +1237,10 @@ impl GhostexGpuiApp {
                 self.web_open_chat_delayed_send(session, &row, cx);
                 return true;
             }
-            // A coordinator's View playbook: the page its sidebar menu row opens.
-            Some("viewPlaybook") => {
+            // A coordinator's Control panel, as its sidebar menu row opens it.
+            Some("controlPanel") => {
                 self.gx_store_run_coordinator_action(
-                    &json!({ "type": "coordinatorSessionAction", "sessionId": row, "action": "viewPlaybook" }),
+                    &json!({ "type": "coordinatorSessionAction", "sessionId": row, "action": "controlPanel" }),
                     cx,
                 );
                 return true;

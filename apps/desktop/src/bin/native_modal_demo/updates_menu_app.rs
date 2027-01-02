@@ -983,10 +983,6 @@ pub(crate) mod gx_store {
         params: serde_json::Value,
     ) -> Result<serde_json::Value, GxRpcError> {
         if path == "/api/coordinatorControlPanel" {
-            let op = params["op"].as_str().unwrap_or_default();
-            if op == "save" {
-                return Ok(serde_json::json!({ "saved": true }));
-            }
             if let Ok(file_path) = std::env::var("GHOSTEX_DEMO_CONTROL_PANEL_JSON") {
                 if let Ok(raw) = std::fs::read_to_string(file_path.trim()) {
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
@@ -994,7 +990,7 @@ pub(crate) mod gx_store {
                     }
                 }
             }
-            return Ok(crate::coordinator_control_demo::demo_read_payload());
+            return Ok(crate::coordinator_control_demo::answer(&params));
         }
         if path != "/api/scanImportableChats" {
             return Err(GxRpcError {

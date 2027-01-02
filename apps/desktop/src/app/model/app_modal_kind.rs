@@ -94,7 +94,7 @@ pub(crate) enum GpuiAppModalKind {
     GbotTeam,
     /// Make an existing session a coordinator, with an optional goal (new_coordinator_modal_lifecycle.rs).
     MakeCoordinator,
-    /// An orchestrator's Goal & Instructions or Memory editor (coordinator_details_modal_lifecycle.rs).
+    /// A coordinator's Control panel (coordinator_control_lifecycle.rs).
     CoordinatorDetails,
     /// Send Bug / Feedback, from the More options menu (feedback_modal_lifecycle.rs).
     Feedback,
@@ -555,8 +555,8 @@ impl GpuiAppModalKind {
                 px(crate::app::window::MAKE_COORDINATOR_MODAL_INITIAL_HEIGHT),
             ),
             Self::CoordinatorDetails => size(
-                px(crate::app::window::COORDINATOR_DETAILS_MODAL_WIDTH),
-                px(crate::app::window::COORDINATOR_DETAILS_MODAL_INITIAL_HEIGHT),
+                px(crate::app::window::settings_modal::SETTINGS_MODAL_WIDTH),
+                px(crate::app::window::settings_modal::SETTINGS_MODAL_HEIGHT),
             ),
             Self::NewGbot => size(
                 px(crate::app::window::NEW_GBOT_MODAL_WIDTH),

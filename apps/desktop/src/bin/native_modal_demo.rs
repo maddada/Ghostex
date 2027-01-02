@@ -115,10 +115,6 @@ mod connect_device_modal;
 mod coordinator_control;
 #[path = "native_modal_demo/coordinator_control.rs"]
 mod coordinator_control_demo;
-#[path = "native_modal_demo/coordinator_details.rs"]
-mod coordinator_details_demo;
-#[path = "../app/window/coordinator_details_modal.rs"]
-mod coordinator_details_modal;
 #[path = "native_modal_demo/create_worktree.rs"]
 mod create_worktree_demo;
 #[path = "../app/window/create_worktree_modal.rs"]
@@ -1065,7 +1061,6 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "rename-session" => rename_session_demo::open(&demo, cx),
         "new-orchestrator" => new_coordinator_demo::open(&demo, cx),
         "coordinator-control" => coordinator_control_demo::open(&demo, cx),
-        "orchestrator-memory" => coordinator_details_demo::open(&demo, cx),
         "gbot-settings" => gbot_settings_demo::open(&demo, cx),
         "gbot-team" => gbot_team_demo::open(&demo, cx),
         "new-gbot" => new_gbot_demo::open(&demo, cx),

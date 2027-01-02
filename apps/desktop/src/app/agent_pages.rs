@@ -5,7 +5,7 @@
 //! SEE-ALSO: server/src/agent_controls/, server/src/switch_requests.rs, the web build's own in
 //! apps/gpui-web/src/app/web_host/agent_pages.rs.
 
-use gpui::{Context, WeakEntity, Window};
+use gpui::{Context, Window};
 use serde_json::json;
 
 use crate::GhostexGpuiApp;
@@ -13,6 +13,7 @@ use crate::app::claude_web::TakeoverPage;
 use crate::app::helpers::{
     gpui_remote_machine_id_from_value, gpui_remote_machine_name_from_settings,
 };
+use crate::app::window::coordinator_control::PanelPage;
 use ghostex_gx_core::{MachineId, SessionKey};
 
 impl GhostexGpuiApp {
@@ -78,18 +79,7 @@ impl GhostexGpuiApp {
                     ),
                     _ => None,
                 };
-                // Its chat may still be opening; the panel looks for it again on Add to chat.
-                let chat = self
-                    .visible_native_chat(&sidebar_id)
-                    .map_or_else(WeakEntity::new_invalid, |view| view.downgrade());
-                self.open_coordinator_control(
-                    chat,
-                    remote,
-                    key.project_id,
-                    key.session_id,
-                    None,
-                    cx,
-                );
+                self.open_coordinator_control(key, remote, PanelPage::default(), None, cx);
             }
             _ => return Err("This Ghostex does not know that page.".into()),
         }

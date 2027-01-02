@@ -95,7 +95,7 @@ fn settings_summary(settings: &Value) -> Value {
         .into()
 }
 
-const SEE_IT: &str = "Control panel > Tools & checks > Recent changes";
+const SEE_IT: &str = "Control panel > Overview > Latest changes";
 
 /// `panel set <switch> <on|off|default>`, `panel undo [<number>]` and `panel changes`.
 fn direct(row: &Value, op: &str, parsed: &ParsedArgs, flags: &Flags) -> CliResult<()> {
@@ -131,13 +131,17 @@ fn direct(row: &Value, op: &str, parsed: &ParsedArgs, flags: &Flags) -> CliResul
         return Ok(());
     }
     if op == "changes" {
-        let changes = reply["changes"].as_array().cloned().unwrap_or_default();
+        let changes = reply["history"].as_array().cloned().unwrap_or_default();
         if changes.is_empty() {
-            println!("No direct changes yet.");
+            println!("No changes yet.");
         }
         for change in changes {
             println!("{}", change_line(&change));
         }
+        return Ok(());
+    }
+    if let Some(text) = reply["text"].as_str().filter(|_| op == "undo") {
+        println!("Undone: {text}.");
         return Ok(());
     }
     let label = agents::text(&reply, "label");
@@ -165,7 +169,7 @@ fn direct(row: &Value, op: &str, parsed: &ParsedArgs, flags: &Flags) -> CliResul
     Ok(())
 }
 
-/// "3. Work items: on to off, by the coordinator, 2026-12-24T14:05:00.000Z (undone by the user)".
+/// "3. Work items turned off, by the coordinator, 2026-12-24T14:05:00.000Z (undone by the user)".
 fn change_line(change: &Value) -> String {
     let who = |by: &str| {
         if by == "you" {
@@ -174,20 +178,21 @@ fn change_line(change: &Value) -> String {
             "the coordinator"
         }
     };
-    let state = |on: &Value| if *on == true { "on" } else { "off" };
     let undone = agents::text(change, "undoneBy");
     let undone = if undone.is_empty() {
         String::new()
     } else {
         format!(" (undone by {})", who(undone))
     };
+    let by = if change["suggested"] == true {
+        "suggested by the coordinator and applied by the user"
+    } else {
+        &format!("by {}", who(agents::text(change, "by")))
+    };
     format!(
-        "{}. {}: {} to {}, by {}, {}{undone}",
+        "{}. {}, {by}, {}{undone}",
         change["number"],
-        agents::text(change, "label"),
-        state(&change["wasOn"]),
-        state(&change["isOn"]),
-        who(agents::text(change, "by")),
+        agents::text(change, "text"),
         agents::text(change, "at"),
     )
 }
