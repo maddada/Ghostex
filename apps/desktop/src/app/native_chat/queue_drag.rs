@@ -135,6 +135,8 @@ impl QueueDrag {
     }
 
     /// Ends a press or drag without a release; a dragged row goes back.
+    /// For the list's closing only: its window may become the active one with the very press that
+    /// starts a drag, so the chat losing the focus must not end it.
     pub(super) fn let_go(&mut self) {
         self.hold = None;
     }
