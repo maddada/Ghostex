@@ -36,7 +36,7 @@ const TOLD: [&str; 2] = ["may already have this message", "already has this mess
 
 /// Stories that went wrong once, each for a reason of its own. They go on being told here as long as
 /// the world below rolls its dice the same way.
-const ONCE_WRONG: [u64; 7] = [2818, 4485, 5789, 7341, 8573, 9512, 10820];
+const ONCE_WRONG: [u64; 9] = [2818, 4485, 5789, 7341, 8573, 9512, 10820, 19207, 19736];
 
 struct Rng(u64);
 
@@ -140,6 +140,7 @@ enum Copy {
 
 #[derive(Clone, Debug)]
 struct Got {
+    send_id: Option<String>,
     text: String,
     images: Value,
     paused: bool,
@@ -171,6 +172,7 @@ struct App {
     computer: SessionComputer,
     events: VecDeque<Event>,
     todo: VecDeque<Effect>,
+    answering: Option<u64>,
     writing: bool,
     timer: u64,
     /// The text field, and the draft version it stands under.
@@ -239,6 +241,7 @@ struct World {
     calls: Vec<Call>,
     messages: Vec<Message>,
     toasts: Vec<String>,
+    too_late: Vec<String>,
     /// Nothing breaks any more.
     calm: bool,
     unsend: bool,
@@ -294,6 +297,7 @@ impl World {
             calls: Vec::new(),
             messages: Vec::new(),
             toasts: Vec::new(),
+            too_late: Vec::new(),
             calm: false,
             unsend,
             restarted: false,
@@ -500,6 +504,7 @@ impl World {
             computer,
             events: VecDeque::new(),
             todo: VecDeque::new(),
+            answering: None,
             writing: false,
             timer: 0,
             field: String::new(),
@@ -576,6 +581,10 @@ impl World {
             };
             let context = self.context();
             if let Some(app) = &mut self.app {
+                app.answering = match &event {
+                    Event::RpcSettled { request_id, .. } => Some(*request_id),
+                    _ => None,
+                };
                 let effects = app.core.handle(event, context);
                 app.todo.extend(effects);
             }
@@ -669,6 +678,16 @@ impl World {
             }
             Effect::Toast { message, .. } => {
                 self.tell(format!("toast: {message}"));
+                if message.contains(TOLD[1]) {
+                    let reply = self.app.as_ref().and_then(|app| app.answering);
+                    let call = self
+                        .calls
+                        .iter()
+                        .find(|call| call.run == self.run && Some(call.request_id) == reply);
+                    if let Some(id) = call.and_then(|call| call.params["sendRequestId"].as_str()) {
+                        self.too_late.push(id.to_owned());
+                    }
+                }
                 self.toasts.push(message);
             }
             Effect::HostAction { action, params } => self.host_action(&action, &params),
@@ -1297,6 +1316,7 @@ impl World {
 
     fn give_agent(&mut self, body: &Value, paused: bool) {
         let got = Got {
+            send_id: body["sendRequestId"].as_str().map(str::to_owned),
             text: body["text"].as_str().unwrap_or_default().to_string(),
             images: body["imagePaths"].clone(),
             paused,
@@ -1680,10 +1700,24 @@ impl World {
                     );
                 }
                 Some(at) => {
-                    assert!(
-                        !message.stayed,
-                        "IN BOTH: the agent has {text:?}, and it still stands in the chat box"
-                    );
+                    // Cancel puts the draft back. A second Enter can be cut off before its
+                    // first write, leaving that draft intact. If the original had already
+                    // arrived before the second tap, the phone must say it was too late.
+                    // give_agent still rejects a second delivery unconditionally.
+                    if message.stayed && message.again && agent[at].at < message.sent_at {
+                        assert!(
+                            agent[at]
+                                .send_id
+                                .as_ref()
+                                .is_some_and(|id| self.too_late.contains(id)),
+                            "IN BOTH: {text:?} arrived before the retry without a warning"
+                        );
+                    } else {
+                        assert!(
+                            !message.stayed,
+                            "IN BOTH: the agent has {text:?}, and it still stands in the chat box"
+                        );
+                    }
                     assert!(
                         !shown || unknown,
                         "SHOWN AS WAITING: the agent has {text:?}, {waits:?}"
