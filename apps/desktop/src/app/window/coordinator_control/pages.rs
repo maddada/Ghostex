@@ -253,7 +253,10 @@ impl ControlPanel {
             ("extraRules", "Extra rules"),
             ("workerRules", "What every thread is told"),
         ] {
-            parts.push((format!("/config/{key}"), ghostex_i18n::tr(label).to_string()));
+            parts.push((
+                format!("/config/{key}"),
+                ghostex_i18n::tr(label).to_string(),
+            ));
         }
         parts
     }

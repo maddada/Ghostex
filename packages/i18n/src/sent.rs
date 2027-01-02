@@ -1435,10 +1435,11 @@ fn one_sent(message: &str, place: &impl Fn(&str, &str) -> String) -> String {
     if SENT.contains(&message) {
         return tr(message).to_owned();
     }
-    // The longest: "A safety check stopped {model}" also fits what a longer sentence says.
+    // The longest: "A safety check stopped {model}" also fits what a longer sentence says. One that starts with its
+    // own words goes first: "{sentence} turned off" also fits a rule someone wrote that ends so.
     SENT.iter()
         .filter_map(|sentence| Some((sentence, filled_in(sentence, message)?)))
-        .max_by_key(|(sentence, _)| sentence.len())
+        .max_by_key(|(sentence, _)| (!sentence.starts_with('{'), sentence.len()))
         .map(|(sentence, filled)| {
             let filled: Vec<(&str, String)> = filled
                 .into_iter()

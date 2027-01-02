@@ -96,3 +96,16 @@ fn a_sentence_inside_another_one_is_said_in_german_too() {
         expected
     );
 }
+
+#[test]
+fn a_rule_someone_wrote_stays_as_it_is_when_it_ends_like_another_sentence() {
+    let words = german();
+    assert_eq!(
+        tr_sent("Rule added: Work items turned off"),
+        words["Rule added: {text}"].replace("{text}", "Work items turned off")
+    );
+    assert_eq!(
+        tr_sent("Work items turned off"),
+        words["{sentence} turned off"].replace("{sentence}", &words["Work items"])
+    );
+}
