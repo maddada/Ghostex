@@ -10,7 +10,7 @@ use super::settings_modal::{
     fields::{self, model_picker::PickerHost},
     palette::SettingsPalette,
 };
-use super::work_kinds::{WorkKinds, WorkKindsEvent, kinds_of, same_kind};
+use super::work_kinds::{WorkKinds, WorkKindsEvent, kinds_of, same_kind, same_models};
 use crate::app::{gx_store::gx_rpc, model::GpuiRemoteGxserverRequestTarget};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription,

@@ -938,7 +938,7 @@ impl ControlPanel {
     // ---- Models ----
 
     /// Settings' kinds of work as this coordinator uses them, and those it has beside them.
-    fn kind_rows(&self) -> Vec<KindRow> {
+    pub(super) fn kind_rows(&self) -> Vec<KindRow> {
         let own = rows(&self.draft["config"]["work"]);
         let mut all: Vec<KindRow> = kinds_of(&self.data["shared"])
             .into_iter()
