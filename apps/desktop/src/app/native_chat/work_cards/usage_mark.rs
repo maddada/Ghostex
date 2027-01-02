@@ -5,6 +5,7 @@
 use super::*;
 use crate::app::native_chat::chat_pills::ATTENTION_COLOR;
 use crate::app::native_chat::option_menu::MenuSide;
+use gpui_component::ElementExt as _;
 
 /// The mark's name among the bar's hovered chips and as its menu's trigger.
 const USAGE_MARK: &str = "work-dock-usage-mark";
