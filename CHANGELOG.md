@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Coordinators and their workers have a compaction size of their own.** Pick it in **Settings > Agents > Claude Code**, right below Compact chats above: 100K to 500K, or Never. It starts at 300K, up from 250K, and counts while they work and while they sit idle. A size you saved in **Compact chats above** no longer counts for Claude coordinators and their workers, only for your other chats.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.

@@ -1146,5 +1146,40 @@ pub(crate) fn detect_session_chat_stored_options(
             .get_or_insert_with(SessionChatDetectedSelection::default)
             .mode = Some(mode_choice);
     }
+    if let Some(status) = selection
+        .as_mut()
+        .and_then(|selection| selection.claude_status.as_mut())
+    {
+        with_coordinator_size(repository, project_id, session_id, status);
+    }
     selection.map(SessionChatDetectedOptions::new)
+}
+
+/// [`with_idle_compaction`]'s size for a coordinator or its thread, which has its own.
+fn with_coordinator_size(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    status: &mut Value,
+) {
+    use crate::agents::claude_idle_compaction as sizes;
+    let Some(cache) = status
+        .get_mut("promptCache")
+        .and_then(Value::as_object_mut)
+        .filter(|cache| cache.contains_key("idleCompactMinTokens"))
+    else {
+        return;
+    };
+    let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        return;
+    };
+    if !sizes::follows_coordinator_size(repository.db, &session) {
+        return;
+    }
+    let saved =
+        crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None));
+    match sizes::coordinator_compact_tokens(saved.as_ref()) {
+        Some(tokens) => cache.insert("idleCompactMinTokens".to_string(), json!(tokens)),
+        None => cache.remove("idleCompactMinTokens"),
+    };
 }

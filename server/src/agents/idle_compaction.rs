@@ -154,6 +154,8 @@ pub(crate) struct IdleCompactionSettings {
     enabled: [bool; 4],
     /// Each agent's size, in `IdleCompactAgent::ALL`'s order: its own, or the shared one.
     min_tokens: [u64; 4],
+    /// The size of Claude coordinators and their threads; `None` is Never.
+    coordinator_tokens: Option<u64>,
 }
 
 /// The settings keys of every agent's own Compact chats above, Claude Code's first.
@@ -210,6 +212,7 @@ impl IdleCompactionSettings {
                     .unwrap_or(min_tokens)
                     .max(MIN_TOKENS_FLOOR)
             }),
+            coordinator_tokens: super::claude_idle_compaction::coordinator_compact_tokens(settings),
         }
     }
 
@@ -223,6 +226,21 @@ impl IdleCompactionSettings {
     /// The size at and above which this agent's idle chats are compacted.
     pub(crate) fn min_tokens(&self, agent: IdleCompactAgent) -> u64 {
         self.min_tokens[Self::index(agent)]
+    }
+
+    /// The size at and above which this idle chat is compacted; `None` when it never is.
+    pub(crate) fn min_tokens_of(
+        &self,
+        db: &rusqlite::Connection,
+        session: &Value,
+        agent: IdleCompactAgent,
+    ) -> Option<u64> {
+        if agent == IdleCompactAgent::Claude
+            && super::claude_idle_compaction::follows_coordinator_size(db, session)
+        {
+            return self.coordinator_tokens;
+        }
+        Some(self.min_tokens(agent))
     }
 
     /// This computer's settings.
