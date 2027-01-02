@@ -581,7 +581,28 @@ fn change_kind(
         let usual = next.models.first().cloned().unwrap_or_default();
         next.models = list
             .iter()
-            .map(|wanted| wanted_pick(agents, &usual, wanted, "high"))
+            .map(|wanted| {
+                // A full row is sent even when only its name changed. A saved model can
+                // temporarily disappear from the local catalog without becoming the default.
+                if let Some(saved) = next.models.iter().find(|saved| {
+                    wanted["agent"] == saved.agent
+                        && wanted["model"] == saved.model
+                        && wanted["effort"].as_str().unwrap_or_default() == saved.effort
+                }) {
+                    return Ok(saved.clone());
+                }
+                let pick = wanted_pick(agents, &usual, wanted, "high")?;
+                if let Some(model) = wanted["model"]
+                    .as_str()
+                    .filter(|m| !m.is_empty() && pick.model.is_empty())
+                {
+                    return Err(DomainStateError::bad_request(format!(
+                        "Model {model} is not available for {} here.",
+                        pick.agent
+                    )));
+                }
+                Ok(pick)
+            })
             .collect::<Result<_, _>>()?;
     }
     next.validate()?;

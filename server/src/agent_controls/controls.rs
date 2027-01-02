@@ -447,7 +447,14 @@ async fn work_kind(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
         Ok(row) => (parse(row)?, false),
         Err(_) => (
             Kind {
-                id: crate::coordinators::kinds::new_id(),
+                // Retrying an approval must plan the same new row. Bind its identity to the
+                // scope and request, keeping the entire resolved value in the approval.
+                id: {
+                    use sha2::{Digest, Sha256};
+                    let request = json!([state.metadata.server_id, coordinator, params]);
+                    let digest = Sha256::digest(request.to_string().as_bytes());
+                    format!("kind-{}", &format!("{digest:x}")[..24])
+                },
                 name: wanted.to_string(),
                 only: coordinator.is_some(),
                 ..Kind::default()
@@ -464,6 +471,14 @@ async fn work_kind(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
         return Err(bad(format!(
             "No kind of work is called \"{wanted}\". To add it, name its models too: --models \"<agent> <model> <effort>, <agent> <model> <effort>\"."
         )));
+    } else if let Some(key) = &coordinator {
+        // The view expands inherited models. A change to a different field must not pin them.
+        let db = crate::joined_chat::switch::open(state)?;
+        if crate::coordinators::control::kind_row(&db, key, &kind.id)?
+            .is_none_or(|row| row.models.is_empty())
+        {
+            kind.models.clear();
+        }
     }
     if ["rename", "when"]
         .iter()
@@ -483,9 +498,13 @@ async fn work_kind(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
         words.push(format!("called \"{name}\""));
         kind.name = name;
     }
-    if let Some(when) = given("when") {
-        words.push(format!("for: {when}"));
-        kind.when = when;
+    if params.contains_key("when") {
+        kind.when = text(params, "when").to_string();
+        words.push(if kind.when.is_empty() {
+            "clear the condition".to_string()
+        } else {
+            format!("for: {}", kind.when)
+        });
     }
     if let Some(on) = params.get("otherProvider").and_then(Value::as_bool) {
         words.push(if on {

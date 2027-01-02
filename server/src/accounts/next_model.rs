@@ -357,7 +357,7 @@ pub(super) fn next(
     }
     let mut others = list.others(agent_id, model, Utc::now());
     if list.most_left {
-        most_left_first(state, &mut others);
+        most_left_first(state, repo, accounts, &mut others);
     }
     let mut steps: Vec<Step> = Vec::new();
     for next in others {
@@ -407,13 +407,44 @@ pub(super) fn next(
 
 /// Puts what would waste most at its reset first (a kind of work's "Start with"); as the list has
 /// them while the accounts can't be read.
-fn most_left_first(state: &AppState, others: &mut Vec<ListModel>) {
-    let mut ask = Map::new();
-    ask.insert("operation".into(), json!("roster"));
-    ask.insert("cachedOnly".into(), json!(true));
-    let Ok(roster) = endpoint::dispatch(state, &ask) else {
+fn most_left_first(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    accounts: Option<&Accounts<'_>>,
+    others: &mut Vec<ListModel>,
+) {
+    // Recovery already holds the account mutation gate. Even a cached roster request may
+    // register a discovered login and wait on that same gate. Use the planner's data directly.
+    let (registry, snapshot);
+    let (saved, readings) = match accounts {
+        Some(accounts) => (accounts.registry, accounts.snapshot),
+        None => {
+            let Ok(rows) = super::store::read(repo.connection()) else {
+                return;
+            };
+            registry = rows;
+            snapshot = state.accounts.snapshot();
+            (&registry, &snapshot)
+        }
+    };
+    let Ok(mut roster) = super::endpoint_state::state_value(
+        repo,
+        saved,
+        readings,
+        &state.paths.home_dir,
+        &Map::new(),
+    ) else {
         return;
     };
+    if super::cli::roster(repo, saved, readings, &mut roster, false).is_err() {
+        return;
+    }
+    roster["usageAccounts"] = json!(super::usage_only::rows(
+        &state.paths,
+        false,
+        super::usage_only::Wait::Never,
+        false
+    ));
     let picks: Vec<Value> = others
         .iter()
         .enumerate()

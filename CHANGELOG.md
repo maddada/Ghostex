@@ -14,7 +14,7 @@
 - **Review by another provider.** For a kind such as Review, turn on **Another provider than the work** to prefer a different provider from the one that did the work.
 - **Choose which model starts.** Each kind defaults to **First with room**. Choose **Most left to use** to start with the model that would lose the most unused capacity at its next reset.
 - **Settings for one coordinator.** The crown in a coordinator’s chat now opens the **Control panel** for everyone. A row follows Settings until you change it here. Choose **Use Settings** to follow the shared choices again. You can also add or disable a kind for just this coordinator. Existing cases become kinds of work here.
-- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
+- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > Power User Flags**.
 - **Everything about a Space is in one window.** Right-click a Space > **Edit Space**: beside its name, icon and color are now **Accounts**, **Connectors** and **Browser**. Its chats can use all of them until you turn on **Only some Claude accounts**, **Only some Codex accounts** or **Only some connectors** and pick. Home has the same pages under right-click > **Accounts and connectors**.
 
 ## 15.2.0 - 2027-01-01

@@ -217,7 +217,10 @@ fn plan(
             })
             .collect();
     let whole = source["allKinds"].is_array();
-    for mut wanted in kinds_of(source) {
+    let incoming = kinds_of(source);
+    // Exact matches take priority even if a renamed kind appears later in the source.
+    let mut claimed = std::collections::BTreeSet::new();
+    for mut wanted in incoming.iter().cloned() {
         if wanted.models.is_empty() {
             continue;
         }
@@ -227,8 +230,11 @@ fn plan(
             false => setup.kind(&wanted.id).or_else(|| {
                 let name = wanted.name.trim().to_lowercase();
                 let mut own = setup.kinds.iter();
-                own.find(|kind| kind.name.trim().to_lowercase() == name)
-                    .cloned()
+                own.find(|kind| {
+                    kind.name.trim().to_lowercase() == name
+                        && !incoming.iter().any(|row| row.id == kind.id)
+                })
+                .cloned()
             }),
         };
         match &current {
@@ -242,6 +248,11 @@ fn plan(
                 }
             }
             None => wanted.id = super::kinds::new_id(),
+        }
+        if !claimed.insert(wanted.id.clone()) {
+            return Err(DomainStateError::bad_request(
+                "Two kinds of work match the same row. Check their names before copying.",
+            ));
         }
         let known = ["", super::AUTO_COMPUTER, "main"].contains(&wanted.computer.as_str())
             || computers.iter().any(|(id, _)| *id == wanted.computer);
@@ -428,15 +439,18 @@ pub fn handle_copy_coordinator_settings(
                 .keys()
                 .map(|key| (key.clone(), setting(settings, key)))
                 .collect();
-            write_undo(
-                db,
-                Some(&json!({ "setup": setup_default(db)?, "settings": before })),
-            )?;
-            for change in &plan.setup_changes {
-                if let Some(change) = change.as_object() {
-                    apply_change(db, repository, change)?;
+            super::playbook::in_write_transaction(db, |db| {
+                write_undo(
+                    db,
+                    Some(&json!({ "setup": setup_default(db)?, "settings": before })),
+                )?;
+                for change in &plan.setup_changes {
+                    if let Some(change) = change.as_object() {
+                        apply_change(db, repository, change)?;
+                    }
                 }
-            }
+                Ok(())
+            })?;
             answer["applied"] = json!(true);
             answer["canUndo"] = json!(true);
             Ok(CopyOutcome {
@@ -449,8 +463,10 @@ pub fn handle_copy_coordinator_settings(
                 return Err(DomainStateError::bad_request("There is nothing to undo."));
             };
             let setup = before.get("setup").filter(|setup| setup.is_object());
-            set_setup_default(db, setup)?;
-            write_undo(db, None)?;
+            super::playbook::in_write_transaction(db, |db| {
+                set_setup_default(db, setup)?;
+                write_undo(db, None)
+            })?;
             let patch = before["settings"].as_object().cloned().unwrap_or_default();
             Ok(CopyOutcome {
                 answer: json!({ "undone": true, "canUndo": false }),

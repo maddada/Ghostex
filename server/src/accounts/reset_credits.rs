@@ -11,7 +11,10 @@ pub(crate) fn read(row: &Value) -> Result<Vec<ResetCredit>, String> {
     )
 }
 
-fn parse(value: &Value, now: chrono::DateTime<chrono::Utc>) -> Result<Vec<ResetCredit>, String> {
+pub(super) fn parse(
+    value: &Value,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<ResetCredit>, String> {
     let rows = value["credits"]
         .as_array()
         .ok_or("Reset expiry details are unavailable.")?;

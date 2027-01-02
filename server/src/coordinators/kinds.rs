@@ -284,6 +284,7 @@ impl Setup {
     /// A kind of work by its id.
     pub(crate) fn kind(&self, id: &str) -> Option<Kind> {
         match fixed_index(id) {
+            Some(index) if self.unused[index] => None,
             Some(index) => Some(Kind {
                 id: id.to_string(),
                 name: FIXED_NAMES[index].to_string(),
@@ -325,6 +326,7 @@ impl Setup {
         if let Some(index) = fixed_index(&kind.id) {
             self.set_models(index, kind.models);
             self.most_left[index] = kind.most_left;
+            self.unused[index] = kind.unused;
             self.computer[index] = kind.computer;
             return;
         }

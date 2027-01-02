@@ -285,7 +285,22 @@ impl SyncStore {
     }
 
     pub(crate) fn save(&self, db: &Connection) -> Result<(), DomainStateError> {
-        let (entries, follow) = self.saved_text()?;
+        // Follow-main can save a backup in the middle of a sync, before the engine
+        // puts the work kinds back outside the legacy baseline. Keep that save safe too.
+        let (entries, follow) = if self
+            .value_baselines
+            .get("coordinator")
+            .is_some_and(|row| row.contains_key(super::categories::WORK_KINDS))
+        {
+            let mut saved = self.clone();
+            saved.work_kinds_baseline = saved
+                .value_baselines
+                .get_mut("coordinator")
+                .and_then(|row| row.remove(super::categories::WORK_KINDS));
+            saved.saved_text()?
+        } else {
+            self.saved_text()?
+        };
         let now = chrono::Utc::now().to_rfc3339();
         // Both or neither: a Go back with only one of them saved would look like edits made here.
         db.execute_batch("SAVEPOINT settings_sync_save")

@@ -565,6 +565,18 @@ impl Engine<'_> {
                         if repaired_key.as_ref() == Some(key) {
                             continue;
                         }
+                        // Older versions keep the entry but drop our separate baseline.
+                        // Import a newer entry before treating the old local document as an edit.
+                        if key == WORK_KINDS
+                            && !baseline.contains_key(key)
+                            && self
+                                .store
+                                .entries
+                                .get(key)
+                                .is_some_and(|entry| entry.value.is_some())
+                        {
+                            continue;
+                        }
                         if baseline.contains_key(key) || setting_of_sync_key(key).is_none() {
                             if baseline.get(key) != Some(value)
                                 && !drops_sign_ins_choice(key, value)
