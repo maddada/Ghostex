@@ -24,7 +24,7 @@ fn collect_user_processes(
     snapshot: &crate::proc_snapshot_linux::ProcSnapshot,
     uid: u32,
 ) -> Vec<ProcessRow> {
-    snapshot
+    let mut rows: Vec<ProcessRow> = snapshot
         .entries()
         .values()
         .filter_map(|entry| {
@@ -46,7 +46,11 @@ fn collect_user_processes(
                 session_tag,
             })
         })
-        .collect()
+        .collect();
+    super::processes::tag_shared_codex_commands(&mut rows, |pid| {
+        environment_value(pid, "ZMX_SESSION")
+    });
+    rows
 }
 
 /// Private + shared-anonymous memory (`RssAnon + RssShmem` from `/proc/<pid>/status`), falling

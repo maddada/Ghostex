@@ -71,6 +71,11 @@ fn publish(current: &mut PageSettings) {
             .get(ghostex_i18n::SETTING_KEY)
             .and_then(Value::as_str),
     );
+    ghostex_i18n::clock::set_from_setting(
+        object
+            .get(ghostex_i18n::clock::SETTING_KEY)
+            .and_then(Value::as_str),
+    );
     current.snapshot.revision += 1;
     current.snapshot.object = Arc::new(object);
 }
@@ -96,6 +101,16 @@ pub fn install(object: Map<String, Value>) {
         }
         publish(&mut current);
     });
+}
+
+/// Draws the page at Scale, as the desktop's `interface_scale_zoom::sync_app_zoom`; call it once
+/// new settings are installed.
+pub fn sync_app_zoom(cx: &mut gpui::App) {
+    let settings = shared_sidebar_settings_snapshot();
+    let percent = ghostex_settings_catalog::interface_scale::app_zoom_percent(settings.object());
+    let zoom = percent as f32 / 100.0;
+    crate::app::app_zoom::set(zoom);
+    cx.set_zoom(zoom);
 }
 
 /// Starts a read of gxserver's settings and returns its number for [`install_saved`], which

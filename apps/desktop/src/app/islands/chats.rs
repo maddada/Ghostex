@@ -6,12 +6,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use ghostex_gx_core::{
-    Intent, MachineId, SessionKey, session_chat_view_unavailable_showing_cloud_pages,
-    session_claude_cloud_page,
+    ExternalFocusUpdate, Intent, MachineId, SessionKey,
+    session_chat_view_unavailable_showing_cloud_pages, session_claude_cloud_page,
 };
-use ghostex_islands_core::{Content, ContentId, ContentKind};
+use ghostex_islands_core::{Action, Content, ContentId, ContentKind};
 use ghostex_settings_catalog::agents_in_terminal;
-use gpui::{AppContext as _, Context, Entity, Hsla, SharedString, Window, rgb};
+use gpui::{AppContext as _, Context, Entity, Hsla, Window, rgb};
 
 use super::body::Body;
 use super::saved::Listing;
@@ -100,6 +100,13 @@ pub(super) struct News {
 }
 
 impl News {
+    pub(super) fn gone(id: ContentId) -> Self {
+        Self {
+            gone: vec![id],
+            ..Self::default()
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.gone.is_empty()
             && self.moved.is_empty()
@@ -230,6 +237,15 @@ impl GhostexGpuiApp {
             .map(shell_id)
     }
 
+    /// Whether another pane than this session's is in front. Never for one that is popped out.
+    pub(crate) fn island_is_behind(&self, session: TerminalSessionId) -> bool {
+        let front = self.islands.focused.filter(|_| self.islands_on());
+        let Some(id) = content_id(session) else {
+            return false;
+        };
+        front.is_some_and(|front| front != id) && !self.islands.popped.contains_key(&id)
+    }
+
     /// Brings the chats and terminals, the keyboard, the sidebar's selection and the saved layout in
     /// line with the strip. Nothing happens when they are.
     pub(crate) fn islands_reconcile(&mut self, cx: &mut Context<Self>) {
@@ -296,6 +312,8 @@ impl GhostexGpuiApp {
         }
         self.islands.finishing.forget_idle(&terminals, cx);
         self.islands.contents.keep(&open);
+        #[cfg(not(target_os = "macos"))]
+        self.keep_island_pictures(cx);
         if self.islands_on() {
             let zoomed = stage.read(cx).scene.away_from_lane();
             let mut shown = shown;
@@ -326,6 +344,7 @@ impl GhostexGpuiApp {
             }
             self.islands_follow_project(cx);
             self.islands_note_visit(cx);
+            self.islands_note_first_strip(cx);
             self.islands_put_message_box(cx);
             self.flush_asked_of_chats_on_screen(cx);
         } else if !self.islands.popped.is_empty() {
@@ -333,6 +352,9 @@ impl GhostexGpuiApp {
             self.ensure_island_chats(chats, false, cx);
             self.show_popped_out_only(&popped, cx);
         }
+        self.islands_tell_open_rows(cx);
+        self.sidebar_follows_islands(cx);
+        self.empty_projects_note(&stage, cx);
         self.islands.saved = super::saved::to_json(&super::saved::Strip {
             on: self.islands_on(),
             lanes: &stage.read(cx).scene.lanes,
@@ -341,6 +363,10 @@ impl GhostexGpuiApp {
         });
         self.persist_shell_layout_state();
         cx.notify();
+        if self.islands_on() {
+            // The pane of a draft may have closed beside the one with the focus.
+            self.gx_store_prune_untouched_drafts(cx);
+        }
     }
 
     /// Islands left the screen: its chats keep what they hold and stop working, and its terminals say
@@ -388,7 +414,19 @@ impl GhostexGpuiApp {
                 true => self.islands.seen_at_rest = Some(key.clone()),
                 false => self.gx_store_acknowledge_attention(key.clone(), cx),
             }
-            if self.gx_store.core.focus().focused_session.as_ref() != Some(&key) {
+            // A side chat has no row in the sidebar; its main chat's is the one selected, as in Classic.
+            let opener = |id| self.islands.contents.opener(id).cloned();
+            let main = self
+                .gx_store_main_chat_of(&key)
+                .or_else(|| self.islands.focused.and_then(opener));
+            let key = main.unwrap_or(key);
+            // The one that is there at a start is the user's own.
+            self.islands.opened.get_or_insert_with(|| key.clone());
+            // The row of a chat on its way may still be the picked one, also when the user goes back
+            // to the chat that was in front before.
+            let picked = self.gx_store.core.pending_focus();
+            let picked = picked.is_some_and(|row| *row != key);
+            if picked || self.gx_store.session_in_front() != Some(&key) {
                 self.gx_store_select_opened_session(&key, cx);
                 self.gx_store_persist_remembered_sessions(cx);
             }
@@ -399,21 +437,41 @@ impl GhostexGpuiApp {
         self.islands_hand_over_keyboard();
     }
 
-    /// A page or a view is no session, so while one has the focus the sidebar shows its project.
+    /// A page or a view is no session, so while one has the focus the sidebar shows its project, and
+    /// so it does where nothing is open.
     /// At a start the page has the focus before the projects are there, so this is asked again once
     /// the strip's project is known (`islands_follow_project`).
     pub(super) fn islands_sidebar_shows_whose_page(&mut self, cx: &mut Context<Self>) {
-        let on_page = |id| self.islands.contents.key(id).is_none();
-        if self.islands.focused.is_some_and(on_page)
-            && let Some(project) = self.islands_project_in_view(cx)
-            && self.gx_store.core.focus().active_project.as_ref() != Some(&project)
-        {
+        let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
+        let empty = || stage.is_some_and(|stage| stage.empty_in_view().is_some());
+        // A swipe with nothing focused leaves it so, also at another workspace's project.
+        let active = self.gx_store.core.focus().active_project.as_ref();
+        let left_behind =
+            || active.is_some_and(|project| self.foreign_workspace_of_project(project).is_some());
+        let of_project = match self.islands.focused {
+            Some(id) => self.islands.contents.key(id).is_none(),
+            None => empty() || left_behind(),
+        };
+        let nothing_open = self.islands.focused.is_none() && of_project;
+        let project = of_project.then(|| self.islands_project_in_view(cx));
+        let Some(project) = project.flatten() else {
+            return;
+        };
+        let focus = self.gx_store.core.focus();
+        if focus.active_project.as_ref() != Some(&project) {
             let mut sessions = self.gx_store.core.focus().visible_sessions.clone();
             sessions.retain(|session| session.project_key() == project);
             self.gx_store_focus_intent(Intent::FocusProject { project }, cx);
             // That leaves the chats marked as on screen to the host (CDXC:FocusRouting 2026-10-26
             // in gx_store/local_focus.rs), and those of the project left behind are not.
             self.gx_store_focus_intent(Intent::SetVisibleSessions { sessions }, cx);
+        }
+        // The chat that was closed here last is of this project, and it isn't open any more.
+        let focus = self.gx_store.core.focus();
+        if nothing_open && focus.focused_session.is_some() {
+            let nothing = ExternalFocusUpdate::new(focus.local_stamp).clear_focused_session();
+            let nothing = nothing.with_visible_sessions(Vec::new());
+            self.gx_store_focus_intent(Intent::ExternalFocus(nothing), cx);
         }
     }
 
@@ -441,6 +499,9 @@ impl GhostexGpuiApp {
     }
 
     fn ensure_island_chat(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        if self.island_is_failed_start(id) {
+            return;
+        }
         if let Some(chat) = self.islands.finishing.take(id) {
             self.islands.chats.insert(id, chat);
         }
@@ -454,7 +515,7 @@ impl GhostexGpuiApp {
             };
             // The computer was not connected yet when its chat was made.
             if let Some(machine_id) = machine_id
-                && let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id)
+                && let Some(target) = self.gpui_remote_gxserver_chat_target(&machine_id)
             {
                 if let Some(base_url) = target.tunnel_origin() {
                     crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &target.token);
@@ -515,7 +576,7 @@ impl GhostexGpuiApp {
             MachineId::Local => (crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(), None),
             MachineId::Remote(machine_id) => (
                 machine_id.clone(),
-                self.gpui_remote_gxserver_request_target(machine_id),
+                self.gpui_remote_gxserver_chat_target(machine_id),
             ),
         };
         NativeChatConfig {
@@ -681,6 +742,10 @@ impl GhostexGpuiApp {
             let Some(key) = self.islands.contents.key(id).cloned() else {
                 continue;
             };
+            // No list has it. It stays until its card is closed.
+            if self.failed_start(&key).is_some() {
+                continue;
+            }
             // A computer that is not connected says nothing about its sessions.
             let Some(loaded) = store.loaded_live(&key.machine) else {
                 continue;
@@ -705,6 +770,14 @@ impl GhostexGpuiApp {
                 {
                     continue;
                 }
+            }
+            // A side chat that has ended is in no list, and its main chat still offers it.
+            let main = self.islands.contents.opener(id);
+            if !listed
+                && self.islands.contents.awaited(id)
+                && main.is_some_and(|main| store.session(main).is_some())
+            {
+                continue;
             }
             if session_claude_cloud_page(&self.gx_store.core, &key).is_some()
                 && !self.is_popped_out(id)
@@ -744,9 +817,13 @@ impl GhostexGpuiApp {
             stage.update(cx, |stage, cx| stage.remove_contents(&[id], cx));
         }
         if let Some(stage) = self.islands.stage.clone() {
+            let boxes = self.message_boxes_of(&news.gone, &stage, cx);
             self.islands_remember(&news.gone, cx, |_, cx| {
                 stage.update(cx, |stage, cx| stage.remove_contents(&news.gone, cx));
             });
+            for lane in boxes {
+                stage.update(cx, |stage, cx| _ = stage.act(Action::DropLane(lane), cx));
+            }
         }
         for id in news.gone {
             self.popped_out_ended(id, cx);
@@ -761,7 +838,8 @@ impl GhostexGpuiApp {
     }
 
     /// What the strip says and shows for each open session.
-    pub(super) fn island_faces(&self) -> HashMap<ContentId, Face> {
+    pub(super) fn island_faces(&self, cx: &gpui::App) -> HashMap<ContentId, Face> {
+        let playing = crate::app::sound_player::playing_now(cx);
         self.islands
             .contents
             .ids()
@@ -771,15 +849,34 @@ impl GhostexGpuiApp {
                     return Some((id, self.island_page_face(id, page)));
                 }
                 if let Some(view) = self.islands.contents.view(id) {
-                    return Some((id, self.island_view_face(id, view)));
+                    let face = self.island_view_face(id, view);
+                    let Some(row) = self.island_waits_for(id) else {
+                        return Some((id, face));
+                    };
+                    let mut waits = self.island_face(row, face.body);
+                    waits.terminal = self.island_waits(id) == Some(true);
+                    return Some((id, waits));
                 }
                 let key = self.islands.contents.key(id)?;
+                let failed = self.failed_start(key);
+                let failed = failed.map(|failed| Body::Failed(failed.card().clone()));
                 let chat = self.islands.chats.get(&id);
                 let chat = chat.map(|chat| Body::Chat(chat.view.clone()));
-                let body = chat.or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
+                let body = failed
+                    .or(chat)
+                    .or_else(|| self.island_terminal_pane(id).map(Body::Terminal));
                 // The popup draws it, also while its island still fades.
                 let body = body.filter(|_| !self.is_popped_out(id));
-                Some((id, self.island_face(key, body)))
+                let mut face = self.island_face(key, body);
+                face.heard = playing.as_ref().is_some_and(|playing| {
+                    let machine = key.machine.remote_id().unwrap_or("local");
+                    playing.starts_with(&crate::app::native_chat::sounds::chat_sound_prefix(
+                        machine,
+                        &key.project_id,
+                        &key.session_id,
+                    ))
+                });
+                Some((id, face))
             })
             .collect()
     }
@@ -787,6 +884,11 @@ impl GhostexGpuiApp {
     /// The session's name, as the sidebar has it.
     pub(super) fn island_title(&self, key: &SessionKey) -> String {
         let row = self.gx_store.core.presentation().session(key);
+        let contents = &self.islands.contents;
+        let opened = contents.id_of(key).and_then(|id| contents.opener(id));
+        if row.is_none() && opened.is_some() {
+            return TitlebarMode::SideChat.display_label().to_string();
+        }
         let title = row.as_deref().map(|row| {
             row.display_title
                 .as_deref()
@@ -797,16 +899,17 @@ impl GhostexGpuiApp {
         crate::app::screenshot_mode::masked_string(title.unwrap_or_default())
     }
 
-    fn island_face(&self, key: &SessionKey, body: Option<Body>) -> Face {
+    pub(super) fn island_face(&self, key: &SessionKey, body: Option<Body>) -> Face {
         let row = self.gx_store.core.presentation().session(key);
         let Some(row) = row.as_deref() else {
             return Face {
-                title: SharedString::default(),
+                title: self.island_title(key).into(),
                 icon: None,
                 view_icon: None,
                 view_rows: Vec::new(),
                 terminal: false,
                 page: None,
+                heard: false,
                 dot: None,
                 doing: None,
                 both: false,
@@ -815,11 +918,22 @@ impl GhostexGpuiApp {
         };
         // The order the sidebar's row draws them in (native_sidebar/rows.rs).
         let activity = row.activity.as_str();
-        let state: Option<(Hsla, &str)> = if row.awaiting_approval {
+        // A muted project's panes and tabs say nothing of what waits (server/src/inbox_list/mutes.rs).
+        let muted = (self.gx_store.core.presentation().machine(&key.machine))
+            .is_some_and(|machine| machine.project_is_muted(&key.project_id));
+        let state: Option<(Hsla, &str)> = if muted {
+            None
+        } else if row.awaiting_approval {
             Some((rgb(APPROVAL_COLOR).into(), "Waiting for approval"))
         } else if row.has_question() {
             Some((rgb(QUESTION_COLOR).into(), "Question"))
         } else if activity == "working" {
+            Some((rgb(WORKING_COLOR).into(), "Working"))
+        } else if ghostex_gx_core::finished_turn_waits_for_crew(
+            self.gx_store.core.presentation(),
+            key,
+            row,
+        ) {
             Some((rgb(WORKING_COLOR).into(), "Working"))
         } else if activity == "attention" {
             Some((rgb(ATTENTION_COLOR).into(), "Done"))
@@ -837,11 +951,16 @@ impl GhostexGpuiApp {
             },
             view_icon: None,
             view_rows: Vec::new(),
-            terminal: matches!(body, Some(Body::Terminal(_))),
+            terminal: matches!(body, Some(Body::Terminal(_)))
+                || self
+                    .failed_start(key)
+                    .is_some_and(|failed| failed.is_terminal()),
             page: None,
+            heard: false,
             dot: state.map(|(color, _)| color),
             doing: state.map(|(_, doing)| doing),
             both: !row.is_draft
+                && !matches!(body, Some(Body::Failed(_)))
                 && self.session_chat_agent(key).is_some()
                 && (!row.non_cli_mode
                     || agents_in_terminal::shown(

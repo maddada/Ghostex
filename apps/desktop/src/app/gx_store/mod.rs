@@ -73,6 +73,10 @@ mod computer_icons;
 pub(crate) mod computer_input_report;
 pub(crate) mod computer_presence;
 pub(crate) mod coordinator_actions;
+mod coordinator_carry;
+mod coordinator_crew;
+pub(crate) mod coordinator_move;
+mod coordinator_move_finish;
 mod create;
 mod custom_tags_sync;
 mod default_agent;
@@ -84,6 +88,7 @@ mod diagnostics_remote_last_seen;
 mod diagnostics_runtime_facts;
 mod draft_arrivals;
 mod draft_send_move;
+mod drag_rest;
 mod effects;
 mod flow_keys;
 pub(crate) mod flow_lanes;
@@ -102,6 +107,7 @@ mod indicators;
 pub(crate) mod language_files;
 mod layout_persist;
 pub(crate) mod linked;
+pub(crate) mod linked_drafts;
 mod live_snapshot;
 mod local_delayed_sends;
 mod local_focus;
@@ -117,6 +123,7 @@ mod primary_launcher;
 mod project_activation;
 mod project_docs;
 mod project_folders;
+mod pump_yield;
 mod quick_access_data;
 mod quick_access_files;
 mod quick_access_search;
@@ -146,6 +153,7 @@ mod sidebar_clock;
 mod sidebar_close_confirm;
 pub(crate) use sidebar_close_confirm::close_confirm_mode;
 mod manual_order_seed;
+mod mute;
 mod sidebar_close_project;
 mod sidebar_command_run;
 mod sidebar_drag;
@@ -180,12 +188,15 @@ mod sidebar_ui_storage;
 mod space_editor;
 mod space_hide;
 mod space_sleep;
+#[cfg(not(ghostex_web))]
+mod space_start;
 mod space_switch;
 pub(crate) mod terminal_lifecycle;
 pub(crate) mod unified_new_session;
 pub(crate) mod unified_sidebar;
 mod work_links;
 mod work_mode;
+mod worker_resort;
 mod workspace_groups;
 mod workspace_return;
 mod workspaces;
@@ -194,6 +205,8 @@ mod workspaces;
 /// their own. The chat host (`src/app/gx_chat/storage.rs`) writes its own catalog rows through the
 /// same connection pool rather than opening a second one: there is one client-storage database and
 /// one busy timeout, and a second pool would deadlock against this one.
+#[cfg(not(ghostex_web))]
+pub(crate) use create::Start;
 pub(crate) use records_storage::{
     RecordRead, RecordStore, RecordWrite, read_record_raw, remove_record, scan_record_raw,
     scan_record_raw_on, write_record,
@@ -213,6 +226,7 @@ pub(crate) use attention::{AlertSoundKind, attention_sound_choice, play_alert_so
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
+use computer_icons::saved_machine_shown;
 pub(crate) use computer_icons::{
     COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, computer_picked_short_name,
     saved_machine_of_server,
@@ -221,13 +235,14 @@ pub(crate) use create::AskedFrom;
 pub(crate) use focus_perform::RowFocusOptions;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{
-    InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings, can_sweep,
-    done_words, offered, queued_in,
+    AS_WORDS, InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings,
+    can_sweep, done_words, inbox_answer_can_be_undone, inbox_chat_opened, merge_picks, offered,
+    queued_in, sweep_count, watch_inbox_page,
 };
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
-pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
+pub(crate) use quick_access_search::{QUICK_ACCESS_SEARCH_TYPES, why_unanswered};
 pub(crate) use remote_clients::enabled_remote_machines;
 pub(crate) use remote_last_contact::remote_last_contact_ms;
 pub(crate) use remote_last_seen::remote_last_connected_ms;

@@ -3,9 +3,10 @@
 //! Two fingers sideways slide the strip, which always comes to rest on a stop (`coast`). While a
 //! chat has the focus, up and down belongs to the island under the pointer (its chat scrolls), except over the
 //! ground, an island's bar, a gap or a slice at the edge, where it changes lanes. With nothing
-//! focused, or with the keys for it held, it changes lanes from anywhere. A web page that can
-//! scroll sideways under the pointer gets a swipe before the strip does, which has it from the
-//! page's edge. A gesture keeps the direction it started with, and whoever it began with.
+//! focused, or with the keys for it held, it changes lanes from anywhere. A web page or a view that
+//! can scroll sideways under the pointer gets a swipe before the strip does, which has it from the
+//! edge. A gesture keeps the direction it started with, and whoever it began with. So do the
+//! notches of a mouse wheel turned sideways, until it rests.
 //!
 //! CDXC:Islands 2026-12-23 DECISION:
 //! The user: "if no chat or browser tab is focused then i want 2 finger swipe up/down inside the app to go between the different lanes" and "pinching to zoom out gesture should take us to the overview look".
@@ -52,6 +53,23 @@ pub enum Sideways {
     Content,
     /// The content has not said yet. The strip stands still, and catches up when it gets the swipe.
     Asked,
+    /// The content's as far as it has room towards its start and its end.
+    Scrolls {
+        to_start: bool,
+        to_end: bool,
+    },
+}
+
+impl Sideways {
+    /// The same for fingers or a wheel going by `dx`: more than 0 shows what is towards the start.
+    fn going(self, dx: f32) -> Self {
+        match self {
+            Self::Scrolls { to_start, .. } if dx > 0.0 && to_start => Self::Content,
+            Self::Scrolls { to_end, .. } if dx < 0.0 && to_end => Self::Content,
+            Self::Scrolls { .. } => Self::Strip,
+            whose => whose,
+        }
+    }
 }
 
 /// Who gets a scroll event.
@@ -119,6 +137,12 @@ pub(crate) struct Swipe {
     asked_at: Option<f32>,
     /// Recent (time, position) of what the fingers move, for the speed at release.
     trail: Vec<(f64, f32)>,
+    /// The same of the fingers alone, while nobody has the swipe yet.
+    undecided: Vec<(f64, Point)>,
+    /// The fingers left before the page said whose the swipe is.
+    lifted: Option<Scroll>,
+    /// How far the strip still is from the fingers that got it late.
+    behind: Option<Spring>,
     /// The strip stands still under fingers that caught it coasting and have not said yet what they
     /// are up to.
     pub(crate) caught: Option<LaneId>,
@@ -130,6 +154,8 @@ pub(crate) struct Swipe {
     /// The part of a notch a wheel has turned, and when it last did.
     turned: f32,
     turned_at: f64,
+    /// When the content last had a notch to the side.
+    content_at: f64,
 }
 
 impl Swipe {
@@ -147,7 +173,22 @@ impl Swipe {
 
     fn sample(&mut self, now: f64, v: f32) {
         self.trail.push((now, v));
-        self.trail.retain(|t| now - t.0 < 0.09);
+        self.trail.retain(|t| now - t.0 < TRAIL);
+    }
+
+    /// Nobody has the swipe yet. Fingers that only lie there are not slow ones.
+    fn note_undecided(&mut self, s: Scroll) {
+        if s.dx != 0.0 || s.dy != 0.0 {
+            self.undecided.push((s.at, self.sum));
+            self.undecided.retain(|t| s.at - t.0 < TRAIL);
+        }
+    }
+
+    /// The fingers were on their way before it was clear whose swipe it is, and their speed counts from
+    /// then on: a flick can be over by the time a page has answered. What they do `now` is `follow`'s.
+    fn trail_so_far(&mut self, now: f64, place: impl Fn(Point) -> f32) {
+        let before = self.undecided.drain(..).filter(|(t, _)| *t < now);
+        self.trail = before.map(|(t, p)| (t, place(p))).collect();
     }
 
     pub(crate) fn speed(&self, now: f64) -> f32 {
@@ -181,6 +222,13 @@ fn rubber_in(v: f32, min: f32, max: f32, size: f32) -> f32 {
 /// How far a gap can be taken over the edge of the islands beside it: their border and the point
 /// next to it, so that what looks like the gap's edge is the gap's.
 const GAP_REACH: f32 = 2.0;
+/// The speed at release is that of this many seconds.
+const TRAIL: f64 = 0.09;
+/// How soon a strip that got its swipe late is with the fingers.
+const CATCH_UP: Params = Params {
+    response: 0.14,
+    damping: 1.0,
+};
 /// How far a throw of this speed carries, in seconds of travel.
 const COAST: f32 = 0.16;
 /// Fingers move this far before their direction counts.
@@ -373,6 +421,7 @@ impl Scene {
             self.swipe.sum.y += s.dy;
             let sum = self.swipe.sum;
             if sum.x.hypot(sum.y) < DECIDED && self.swipe.asked_at.is_none() {
+                self.swipe.note_undecided(s);
                 if s.phase == Phase::Ended {
                     self.lift(s.at);
                 }
@@ -381,24 +430,44 @@ impl Scene {
             let sideways = self.swipe.asked_at.is_some() || sum.x.abs() > sum.y.abs() * 1.1;
             let whose = match s.sideways {
                 _ if !sideways || self.in_overview() || !self.on_content(s.pos) => Sideways::Strip,
-                // The fingers are gone before it said anything.
-                Sideways::Asked if s.phase == Phase::Ended => Sideways::Strip,
-                whose => whose,
+                whose => whose.going(sum.x),
             };
             if whose == Sideways::Asked {
                 self.swipe.asked_at.get_or_insert(sum.x - s.dx);
+                self.swipe.note_undecided(s);
+                if s.phase == Phase::Ended {
+                    self.swipe.lifted = Some(s);
+                }
                 return Route::Content;
             }
-            if let Some(from) = self.swipe.asked_at.take() {
-                s.dx = sum.x - from;
+            let late = self.swipe.asked_at.take().map(|from| sum.x - from);
+            if let Some(late) = late {
+                s.dx = late;
             }
-            self.swipe.trail.clear();
             self.swipe.track = if whose == Sideways::Content {
                 Track::Content
             } else {
                 self.track_for(s, sideways)
             };
             self.swipe.eat_momentum = self.swipe.track != Track::Content;
+            let view = self.view.h;
+            match self.swipe.track {
+                Track::Strip { from, .. } => {
+                    let start = sum.x - s.dx;
+                    self.swipe.trail_so_far(s.at, |p| from - (p.x - start));
+                    self.swipe.behind = late.map(|late| {
+                        let mut behind = Spring::new(late, CATCH_UP);
+                        behind.to(0.0);
+                        behind
+                    });
+                }
+                Track::Lanes { from, .. } => {
+                    let start = sum.y - s.dy;
+                    let place = |p: Point| from - (p.y - start) * LANE_GAIN / view;
+                    self.swipe.trail_so_far(s.at, place);
+                }
+                _ => {}
+            }
             // From here on the strip follows the fingers, or they are not for it.
             if let Some(caught) = self.swipe.caught.take()
                 && !self.swipe.on_strip()
@@ -442,15 +511,11 @@ impl Scene {
 
     fn follow(&mut self, s: Scroll) {
         match &mut self.swipe.track {
-            Track::Strip { lane, raw, .. } => {
+            Track::Strip { raw, .. } => {
                 *raw -= s.dx;
-                let (lane, raw) = (*lane, *raw);
-                if let Some(strip) = self.strips.get_mut(&lane) {
-                    let max = strip.layout.max_cam;
-                    strip.cam.value = rubber_in(raw, 0.0, max, self.view.w * 0.55);
-                    strip.cam.velocity = 0.0;
-                }
+                let raw = *raw;
                 self.swipe.sample(s.at, raw);
+                self.hold_strip();
             }
             Track::Lanes { from, raw } => {
                 *raw -= s.dy * LANE_GAIN / self.view.h;
@@ -481,6 +546,49 @@ impl Scene {
         }
     }
 
+    /// The fingers left before the page said whose the swipe is, so the app asks again every frame.
+    pub fn waits_for_page(&self) -> bool {
+        self.swipe.lifted.is_some()
+    }
+
+    /// Now it is `whose`: the swipe ends as it would have then, with the speed it had then.
+    pub fn page_said(&mut self, whose: Sideways) -> Route {
+        let end = self.swipe.lifted.take();
+        end.map_or(Route::Content, |end| {
+            self.scroll(Scroll {
+                dx: 0.0,
+                dy: 0.0,
+                sideways: whose,
+                ..end
+            })
+        })
+    }
+
+    /// Puts the strip where the fingers have it, or as near as it got when it had to wait for them.
+    fn hold_strip(&mut self) {
+        let Track::Strip { lane, raw, .. } = self.swipe.track else {
+            return;
+        };
+        let behind = self.swipe.behind.map_or(0.0, |behind| behind.value);
+        if let Some(strip) = self.strips.get_mut(&lane) {
+            let max = strip.layout.max_cam;
+            strip.cam.value = rubber_in(raw + behind, 0.0, max, self.view.w * 0.55);
+            strip.cam.velocity = 0.0;
+        }
+    }
+
+    /// Once per frame. Returns whether the strip is still on its way to the fingers.
+    pub(crate) fn catch_up_with_fingers(&mut self, dt: f32) -> bool {
+        let Some(behind) = &mut self.swipe.behind else {
+            return false;
+        };
+        if !behind.step(dt) {
+            self.swipe.behind = None;
+        }
+        self.hold_strip();
+        self.swipe.behind.is_some()
+    }
+
     pub(crate) fn finish_swipe(&mut self) {
         self.lift(self.now);
     }
@@ -489,6 +597,8 @@ impl Scene {
     fn lift(&mut self, at: f64) {
         let track = std::mem::take(&mut self.swipe.track);
         let speed = self.swipe.speed(at);
+        self.swipe.behind = None;
+        self.swipe.lifted = None;
         if let Some(caught) = self.swipe.caught.take() {
             self.let_strip_go(caught);
         }
@@ -497,16 +607,16 @@ impl Scene {
             Track::Lanes { from, raw } => {
                 // From where it was going: a swipe that catches the lanes on their way counts from
                 // there.
-                let start = from.round();
-                let to = (raw + speed * COAST).clamp(start - 1.0, start + 1.0);
-                let to = if (to - from).abs() > 0.28 {
-                    from + (to - from).signum()
+                let start = self.lanes.at() as i32;
+                let by = raw + speed * COAST - from;
+                let to = if by.abs() > 0.28 {
+                    start + by.signum() as i32
                 } else {
-                    from
+                    start
                 };
                 self.lane_pos.velocity = speed.clamp(-6.0, 6.0);
-                let last = self.lanes.list().len() as f32 - 1.0;
-                self.swipe_to_lane(to.round().clamp(0.0, last) as i32);
+                let last = self.lanes.list().len() as i32 - 1;
+                self.swipe_to_lane(to.min(last).max(0));
             }
             Track::None | Track::Deciding | Track::Steps { .. } | Track::Content => {}
         }
@@ -516,8 +626,9 @@ impl Scene {
     /// Lanes changed with nothing focused stay that way, so the next swipe goes on to the next lane
     /// instead of scrolling the chat that happens to be under the pointer.
     fn swipe_to_lane(&mut self, to: i32) {
-        let nothing = self.focused().is_none();
-        if self.go_lane(to) && nothing {
+        // One with nothing open on the way has no focus either, and takes it from none of the others.
+        let nothing = self.unfocused;
+        if self.walk_to_lane(to) && nothing {
             self.blur();
         }
     }
@@ -534,6 +645,10 @@ impl Scene {
         }
         let sideways = dx.abs() > dy.abs();
         if !sideways && !self.in_overview() && !s.always && self.scrolls_vertically(s.pos) {
+            return Route::Content;
+        }
+        if sideways && self.wheel_scrolls(s, dx) {
+            self.swipe.content_at = self.now;
             return Route::Content;
         }
         if self.now - self.swipe.wheel_at < NOTCH {
@@ -553,6 +668,19 @@ impl Scene {
         self.swipe.wheel_at = self.now;
         self.step(sideways, turn < 0.0);
         Route::Taken
+    }
+
+    /// Whether a notch to the side is for what it is over. One that brings the content to its edge is
+    /// followed by more of the same turn, which would take the strip away from under the pointer.
+    fn wheel_scrolls(&self, s: Scroll, dx: f32) -> bool {
+        let Sideways::Scrolls { .. } = s.sideways else {
+            return false;
+        };
+        let turning = |since: f64| self.now - since < TURN_REST;
+        !self.in_overview()
+            && self.on_content(s.pos)
+            && !turning(self.swipe.wheel_at)
+            && (turning(self.swipe.content_at) || s.sideways.going(dx) == Sideways::Content)
     }
 
     /// One island along the lane, or one lane on: what a notch of a mouse wheel is worth.

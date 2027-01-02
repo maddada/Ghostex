@@ -1179,6 +1179,19 @@ pub(super) fn decide_prompt(
                 },
             );
         }
+        // What a picture or video may cost is the user's choice too (CDXC:MediaGen 2026-12-28
+        // DECISION in server/src/media/second_model.rs), and these cards spend money.
+        if crate::media::is_media_card(&prompt) {
+            return decision(
+                "question",
+                "Media Gen asks about a picture, video or sound.".to_string(),
+                PromptAct::Leave {
+                    note:
+                        "Media Gen asks you about a picture, video or sound. You decide what it may cost."
+                            .to_string(),
+                },
+            );
+        }
         match prompt {
             SessionChatInteractivePrompt::Question {
                 questions,
@@ -1977,6 +1990,21 @@ fn answer_body(
             json!({ "kind": "terminalChoice", "choiceIndex": index, "noticeDetectedAt": notice.detected_at })
         }
     }
+}
+
+/// Whether the supervisor's own chat waits on an approval or a question, `None` when its host gives
+/// no answer. Its "Trust this folder?" is answered with the next wake (autopilot_judge.rs).
+pub(super) fn waits_on_own_card(
+    state: &super::AppState,
+    session: &Value,
+    key: &crate::coordinators::SessionKey,
+) -> Option<bool> {
+    let stored =
+        crate::acp::waiting_request::decision_prompt_setting(&key.0, &key.1, session).ok()?;
+    let on_screen =
+        crate::session_chat_options::cached_session_chat_terminal_notice(state, &key.0, &key.1)
+            .is_some_and(|notice| notice.kind == "permissionPrompt" && !notice.auto_trust);
+    Some(stored.is_some() || on_screen)
 }
 
 /// The answer that trusts the folder when the session shows its agent's "Trust this folder?"

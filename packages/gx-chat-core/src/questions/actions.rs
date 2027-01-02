@@ -6,7 +6,6 @@
 //! an action leaves a request behind and `crate::questions::events` finishes the work when the
 //! answer arrives.
 
-use ghostex_gx_protocol::snooze::SnoozeFor;
 use serde_json::{json, Map, Value};
 
 use crate::action::{ActionKind, UserAction};
@@ -33,11 +32,23 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
     let prompt = InteractivePrompt::parse(state.session.prompt.as_ref());
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
     match action.kind {
-        ActionKind::DismissNotice => {
-            effects.extend(dismiss_notice(state, notice.as_ref(), context));
+        // What a row of the Inbox does, which gxserver runs too (row_actions.rs).
+        ActionKind::DismissNotice
+        | ActionKind::InlineAnswer
+        | ActionKind::InlineAnswerText
+        | ActionKind::QuestionForLater
+        | ActionKind::SnoozeQuestion
+        | ActionKind::CancelQuestion
+        | ActionKind::MarkQuestionAnswered
+        | ActionKind::QuestionsReply
+        | ActionKind::Answer => {
+            effects.extend(crate::questions::row_actions::press(state, action, context));
         }
         ActionKind::SignInCode => {
             effects.extend(crate::questions::sign_in::send_code(state, action));
+        }
+        ActionKind::StopAsking => {
+            effects.extend(crate::questions::approval_why::act(state, action));
         }
         ActionKind::NoticePrimary | ActionKind::NoticeSecondary => {
             let primary = action.kind == ActionKind::NoticePrimary;
@@ -75,36 +86,12 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 _ => crate::questions::forms::send(state, context, &id),
             });
         }
-        ActionKind::InlineAnswer => {
-            let id = action
-                .param("form")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let choice = action
-                .param("choice")
-                .and_then(Value::as_u64)
-                .unwrap_or(u64::MAX) as usize;
-            effects.extend(crate::questions::inline_answers::pick(
-                state, context, &id, choice,
-            ));
-        }
         ActionKind::InlineAnswerChange => {
             let id = action
                 .param("form")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             crate::questions::inline_answers::toggle_change(state, id);
-        }
-        ActionKind::InlineAnswerText => {
-            let text = |key: &str| action.param(key).and_then(Value::as_str);
-            effects.extend(crate::questions::inline_answers::answer_text(
-                state,
-                context,
-                text("form"),
-                text("tag"),
-                text("text").unwrap_or_default(),
-            ));
         }
         ActionKind::PreviousQuestion => {
             effects.extend(crate::questions::open_questions::previous(state, context));
@@ -114,8 +101,20 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .param("id")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            effects.extend(crate::questions::open_questions::jump_to_id(
-                state, context, id,
+            effects.extend(if action.param("list") == Some(&Value::Bool(true)) {
+                crate::questions::open_questions::open_from_list(state, context, id)
+            } else {
+                crate::questions::open_questions::jump_to_id(state, context, id)
+            });
+        }
+        ActionKind::StepPage => {
+            let from = action
+                .param("from")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let back = action.param("back") == Some(&Value::Bool(true));
+            effects.extend(crate::questions::open_questions::step_page(
+                state, context, from, back,
             ));
         }
         ActionKind::QuestionListFilter => {
@@ -164,60 +163,6 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             effects.extend(crate::questions::page_import::import(state, text, false));
-        }
-        ActionKind::QuestionForLater => {
-            let id = action
-                .param("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let later = action
-                .param("later")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            effects.extend(if later {
-                crate::questions::later::set(state, id, true)
-            } else {
-                crate::extras::row_snooze::unsnooze(state, action, context.now_millis())
-            });
-        }
-        ActionKind::SnoozeQuestion => {
-            let length = SnoozeFor::from_params(&action.params).unwrap_or(SnoozeFor::Hours(1));
-            effects.extend(crate::extras::row_snooze::snooze(
-                state,
-                &Value::Object(action.params.clone()),
-                length,
-                context.now_millis(),
-            ));
-        }
-        ActionKind::CancelQuestion => {
-            let id = action
-                .param("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            effects.extend(crate::questions::later::cancel(state, id));
-        }
-        ActionKind::MarkQuestionAnswered => {
-            let id = action
-                .param("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            effects.extend(crate::questions::later::mark_answered(state, id));
-        }
-        ActionKind::QuestionsReply => {
-            let field = |name: &str| {
-                action
-                    .param(name)
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-            };
-            let raw_reply = action.param("reply").and_then(Value::as_str);
-            effects.extend(crate::questions::later::reply(
-                state,
-                context,
-                field("id"),
-                field("text"),
-                raw_reply,
-            ));
         }
         // A page the desktop floated itself (page_card.rs): the core never saw it open.
         ActionKind::PageOpened => {
@@ -279,23 +224,6 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             crate::questions::forms::toggle(state, id);
-        }
-        ActionKind::Answer => {
-            if let Some(answer) = action.param("answer").filter(|value| value.is_object()) {
-                let answer = answer.clone();
-                // Retry on a failed message's card goes through its notice: remembered, so a
-                // second failure leads with Fix it (`composer/delivery_card.rs`).
-                if answer.get("actionId").and_then(Value::as_str) == Some("retrySend") {
-                    if let Some(prompt_id) = notice
-                        .as_ref()
-                        .and_then(crate::composer::delivery_card::send_failure_prompt_id)
-                        .map(str::to_string)
-                    {
-                        crate::composer::delivery_card::note_retry(state, &prompt_id);
-                    }
-                }
-                effects.extend(answer_prompt(state, &answer));
-            }
         }
         ActionKind::QuestionText => {
             effects.extend(question_text(
@@ -406,9 +334,14 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         }
         _ => {}
     }
-    crate::questions::sync::refresh_gates(state);
-    crate::questions::unreachable_retry::stamp_answer_send(state, context, &mut effects);
+    close(state, context, &mut effects);
     effects
+}
+
+/// How every press on a question, an approval or a notice ends.
+pub(super) fn close(state: &mut ChatState, context: &ChatContext, effects: &mut Vec<Effect>) {
+    crate::questions::sync::refresh_gates(state);
+    crate::questions::unreachable_retry::stamp_answer_send(state, context, effects);
 }
 
 /// The strip as it stands right now, which is what the navigate and option arms read.
@@ -456,7 +389,7 @@ fn is_unacknowledged_pool_wait(notice: &TerminalNotice) -> bool {
 /// Closing a notice that only describes a state. A notice with a picker or a dialog has to be
 /// answered instead, so the button does nothing there, unless an answer on it was refused or it is
 /// an unacknowledged every-account-full usage-limit wait (Q4472).
-fn dismiss_notice(
+pub(super) fn dismiss_notice(
     state: &mut ChatState,
     notice: Option<&TerminalNotice>,
     context: &ChatContext,
@@ -597,7 +530,7 @@ pub(crate) fn send_navigation(state: &mut ChatState, answer: &Value) -> Vec<Effe
 }
 
 /// Sends one answer, whatever asked for it.
-fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
+pub(super) fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
     if crate::questions::terminal_picker::is_navigation_answer(answer) {
         return send_navigation(state, answer);
     }
@@ -665,6 +598,55 @@ fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect> {
         params: Box::new(with_identity(state, answer.clone())),
     }]
 }
+
+/// Allows the request on the card and stops the asking in this chat, once its notice was
+/// confirmed (`questions/approval_why.rs`). The card waits dimmed, as for Allow.
+pub(crate) fn send_stop_asking(
+    state: &mut ChatState,
+    tool_use_id: &str,
+    every_chat: bool,
+) -> Vec<Effect> {
+    if state.questions.answer_request.is_some() {
+        return Vec::new();
+    }
+    state.questions.settled_approval = None;
+    state.questions.pending_approval = state.questions.prompt_key.clone().map(|key| {
+        crate::questions::pending_approval::PendingApproval {
+            card: crate::questions::pending_approval::PendingCard::Prompt(key),
+            label: "Allow and stop asking".to_string(),
+            denied: false,
+            applied: false,
+            command: crate::extras::dock_approvals::open_command(state),
+        }
+    });
+    let restore_dismissed = Some(dismiss_answered_prompt(state));
+    let request_id = allocate(state);
+    state.questions.answer_request = Some(AnswerRequest {
+        request_id,
+        prompt_key: state.questions.prompt_key.clone(),
+        notice_key: None,
+        answer_kind: STOP_ASKING.to_string(),
+        submitted: AnswerDrafts::new(),
+        content_key: None,
+        restore_dismissed,
+        params: json!({ "everyChat": every_chat }),
+        retry: Default::default(),
+    });
+    vec![Effect::SendRpc {
+        request_id,
+        method: ChatRpcMethod::StopAskingInChat,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "toolUseId": tool_use_id,
+            "confirmed": true,
+            "everyChat": every_chat,
+        })),
+    }]
+}
+
+/// [`send_stop_asking`]'s `AnswerRequest::answer_kind`.
+pub(crate) const STOP_ASKING: &str = "stopAsking";
 
 /// CDXC:SessionChat 2026-10-06 DECISION: User: "I don't want to see the question asking component which I already answered appear again after I sent the answer needlessly. It looks wrong." The question or approval card hides the moment its answer goes out, not when gxserver's reply lands (on Windows it reads the terminal first, so the busy card stayed up for half a second), and the answered prompt stays hidden while gxserver keeps reporting it or a stale read re-reports it. Only a different prompt, or the same question from a new asking call (another `toolUseId`), shows the card again; a refused answer brings this card back with its error.
 ///
@@ -974,6 +956,6 @@ fn with_identity(state: &ChatState, params: Value) -> Value {
 }
 
 /// The next request id, from the core's one allocator.
-fn allocate(state: &mut ChatState) -> u64 {
+pub(crate) fn allocate(state: &mut ChatState) -> u64 {
     state.core.allocate_request_id()
 }

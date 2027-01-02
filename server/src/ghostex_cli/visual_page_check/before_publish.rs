@@ -41,8 +41,11 @@ pub(crate) fn check_for_show_from_cli(
     prepared_html: &str,
     flags: &Flags,
 ) -> CliResult<PublishGateReport> {
-    let results = request::check_from_cli(prepared_html, &show_checks(), flags, None)?;
-    Ok(publish_gate_report(&results))
+    let run = request::check_from_cli(prepared_html, &show_checks(), flags, None);
+    if let Some(error) = run.error {
+        return Err(error);
+    }
+    Ok(publish_gate_report(&run.results))
 }
 
 fn show_checks() -> Vec<PageCheck> {

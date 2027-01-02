@@ -399,6 +399,14 @@ pub struct Document {
     /// Family f.
     #[serde(default)]
     pub inbox_reply_in_chat: bool,
+    /// A tapped answer goes into the chat box (`questions::box_answers::label_says_so`): the Send of
+    /// a pick-several ask's Choices menu says so. Family f.
+    #[serde(default)]
+    pub answers_go_in_chat: bool,
+    /// What the chat box answers now, not sent yet: the words after its pill by question tag
+    /// (`Q12`), which an ask card marks its answer by; `""` by form id for a card. Family f.
+    #[serde(default)]
+    pub answers_in_box: std::collections::BTreeMap<String, String>,
     /// This chat is a coordinator's worker thread (`extras::agent_message_bubbles`): messages from
     /// and to other agents draw as open bubbles, and thread reports start opened. Family f.
     #[serde(default)]
@@ -413,6 +421,10 @@ pub struct Document {
     /// The dock above a coordinator's chat box (`extras::work_cards::dock`): `{cards, line}`, or
     /// `null` for a chat with no work. Family f.
     pub work_dock: Tri<SharedValue>,
+    /// Every form and Live page this chat had, by when it was settled, for the Inbox's search
+    /// (`extras::inbox_search`): only while that is open. Family f.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub inbox_past: Tri<SharedValue>,
     /// How each ask settled in the last hour went, by dock row key
     /// (`extras::work_cards::settled_asks`): `"answered"` or `"withdrawn"`. Family f.
     pub work_asks_settled: Tri<Value>,
@@ -478,8 +490,9 @@ pub struct Document {
     pub rewind_available: bool,
     /// Whether rewinding is allowed right now, the same gate the composer sends under.
     pub rewind_enabled: bool,
-    /// Whether a prompt's menu offers Fork from here (#362; a reply's menu does not): the agent's
-    /// conversation can be copied up to one message (`agent_supports_fork_from_message`).
+    /// Whether a prompt's menu and the menu of a turn's last reply offer Fork from here (#362; the
+    /// reply's again since 2026-12-31, #3526): the conversation can be copied up to one message
+    /// (`fork_from_message_available`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fork_from_message_available: bool,
     /// Which message ids have a saved prompt, so the rail can mark them. Family b.
@@ -504,6 +517,10 @@ pub struct Document {
     /// lines; absent where the host sends no Quiet View settings (the phone). Family b.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiet_view: Option<crate::transcript::quiet_view::QuietViewDocument>,
+    /// The Summary view's shut replies (`transcript/reply_folds.rs`); absent in every other view.
+    /// Family b.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_folds: Option<crate::transcript::reply_folds::ReplyFolds>,
 
     // ---- modes and loading -----------------------------------------------
     pub summary_mode: bool,
@@ -511,8 +528,9 @@ pub struct Document {
     /// the renderers draw from it rather than from the records below.
     #[serde(default)]
     pub view_level: String,
-    /// Whether Live page cards start folded to a single compact row in the transcript: true in
-    /// Summary view (`transcript::view_level::collapse_page_cards`), absent otherwise.
+    /// Whether Live page cards start folded to a single compact row in the transcript, before the
+    /// row of the newest reply (`replyFolds.until`): true in Summary view
+    /// (`transcript::view_level::collapse_page_cards`), absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub collapse_page_cards: bool,
     /// The user's verbose override, or `null` to follow the setting.

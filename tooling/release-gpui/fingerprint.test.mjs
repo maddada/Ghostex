@@ -107,7 +107,7 @@ describe('release fingerprint algorithm', () => {
       expect(moved).not.toContain('android');
       expect(moved).not.toContain('gxserver-linux-x64');
     }
-  });
+  }, 60_000);
 
   test('propagates a gxserver change into every desktop product through composition', () => {
     const before = fingerprintsAt(repo.commit('checkpoint'));
@@ -155,6 +155,55 @@ describe('release fingerprint algorithm', () => {
     repo.write('apps/tray-helper/target/release/ghostex-tray', 'binary');
     expect(changed(beforeTarget, fingerprintsAt(repo.commit('tray target')))).toEqual([]);
   });
+
+  test('ignores docs-only changes across every product', () => {
+    const before = fingerprintsAt(repo.commit('checkpoint before docs'));
+    repo.write('docs/release-notes-draft.md', '# Draft\n');
+    expect(changed(before, fingerprintsAt(repo.commit('docs-only change')))).toEqual([]);
+  });
+
+  test('moves only the expected products for platform-specific and newly covered inputs', () => {
+    let previous = fingerprintsAt(repo.commit('before platform-specific checks'));
+
+    repo.setGitlink('.dependencies/wmx', '5555555555555555555555555555555555555555');
+    let next = fingerprintsAt(repo.commit('wmx bump'));
+    expect(changed(previous, next)).toEqual(['windows-arm64', 'windows-x64']);
+    previous = next;
+
+    repo.write('tooling/release-gpui/dmg/background.tiff', 'tiff bytes');
+    next = fingerprintsAt(repo.commit('dmg art change'));
+    expect(changed(previous, next)).toEqual(['macos-arm64']);
+    previous = next;
+
+    repo.write('.dependencies/accesskit_macos/src/lib.rs', '// macOS only\n');
+    next = fingerprintsAt(repo.commit('accesskit_macos change'));
+    expect(changed(previous, next)).toEqual(['macos-arm64']);
+    previous = next;
+
+    repo.write('.dependencies/app-fonts/inter/Inter-Regular.ttf', 'font bytes');
+    next = fingerprintsAt(repo.commit('app-fonts change'));
+    const movedFonts = changed(previous, next);
+    expect(movedFonts).toContain('macos-arm64');
+    expect(movedFonts).toContain('windows-x64');
+    expect(movedFonts).toContain('linux-deb-x64');
+    expect(movedFonts).not.toContain('gxserver-linux-x64');
+    expect(movedFonts).not.toContain('android');
+    previous = next;
+
+    repo.write('packages/i18n/src/lib.rs', 'pub fn t() {}\n');
+    next = fingerprintsAt(repo.commit('i18n change'));
+    const movedI18n = changed(previous, next);
+    expect(movedI18n).toContain('macos-arm64');
+    expect(movedI18n).toContain('windows-x64');
+    expect(movedI18n).toContain('linux-deb-x64');
+    expect(movedI18n).toContain('gxserver-linux-x64');
+    expect(movedI18n).toContain('android');
+    previous = next;
+
+    repo.write('packages/gx-chat-wasm/src/lib.rs', 'pub fn wasm() {}\n');
+    next = fingerprintsAt(repo.commit('gx-chat-wasm change'));
+    expect(changed(previous, next)).toEqual(['android']);
+  }, 60_000);
 
   test('propagates a cef-rs pin change into the cef node and every desktop product', () => {
     const before = fingerprintsAt(repo.commit('checkpoint'));

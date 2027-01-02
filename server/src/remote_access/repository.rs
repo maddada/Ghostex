@@ -325,6 +325,21 @@ impl<'a> RemotePairingRepository<'a> {
         Ok(())
     }
 
+    /// Backfills a paired phone's approver key id when it was missing (mesh-paired phones added
+    /// before `approver_key_id` was stored on the row). Never overwrites an existing key or
+    /// touches legacy rows.
+    pub(crate) fn set_approver_key_id(&self, id: &str, approver_key_id: &str) -> Result<bool> {
+        let updated = self
+            .db
+            .execute(
+                "UPDATE remote_paired_devices SET approverKeyId = ?2
+                 WHERE id = ?1 AND status = 'paired' AND approverKeyId IS NULL",
+                params![id, approver_key_id],
+            )
+            .with_context(|| "save a paired phone's approver key id")?;
+        Ok(updated > 0)
+    }
+
     /// Marks a legacy row's SSH key line as gone.
     pub fn mark_legacy_key_line_removed(&self, id: &str) -> Result<()> {
         self.db

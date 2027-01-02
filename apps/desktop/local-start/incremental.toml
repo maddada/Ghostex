@@ -1,5 +1,6 @@
 # Read with `cargo build --config` by every local start's desktop build (macOS, Linux and Windows), never by a release.
 # A crate split out of ghostex-gpui is added here and in opt0.toml, and nowhere else (CDXC:Build 2026-12-26 in server/local-start/incremental.toml).
+# CDXC:Build 2026-12-27 DECISION: user (Q16, "Keep the names"): local builds of the app keep their symbol table, the one exception to the October rule (CDXC:Build 2026-10-11 in .cargo/config.toml). The freeze detector (src/freeze_detector/, local starts only) names the stuck functions from it; without it gpui-freezes.log would hold bare addresses. Removing it saves 193 MB and no build time. It is kept because cargo drops the repository-wide `strip` for a crate that has a section here, so don't add `strip` to this one.
 [profile.release.package.ghostex-gpui]
 incremental = true
 

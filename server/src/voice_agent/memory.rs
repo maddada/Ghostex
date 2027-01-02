@@ -457,6 +457,7 @@ enum Failure {
     Fail(String),
 }
 
+#[crate::one_copy]
 async fn summarize(state: Arc<AppState>, path: PathBuf) {
     let _turn = summarizing().lock().await;
     let generation = FORGET_GENERATION.load(Ordering::SeqCst);

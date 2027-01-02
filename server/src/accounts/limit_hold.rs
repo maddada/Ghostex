@@ -144,7 +144,7 @@ fn open_limit_at(
     // full means the user changed the model since.
     let has_room = account.is_some_and(|account| {
         recovery::trusted_room(account, model)
-            && (recovery::reading_time(account).is_some_and(|read| read > at)
+            && (recovery::reading_time_for(account, model).is_some_and(|read| read > at)
                 || account.limits().any(|window| {
                     window.used_percent >= 100. && !recovery::relevant(window, model)
                 }))

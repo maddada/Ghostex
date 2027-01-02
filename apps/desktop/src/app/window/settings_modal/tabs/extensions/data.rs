@@ -7,7 +7,7 @@
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::icon;
 use super::super::super::store::SettingsValues;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
 // ---- the built-in descriptors ------------------------------------------------------------
@@ -190,6 +190,7 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "canvas" => "titlebar/edit.svg",
         "docs" => "modals/settings/file-text.svg",
         "changes" => "modals/settings/git-commit.svg",
+        "issues" => "modals/settings/briefcase.svg",
         "extensionsButton" => "modals/settings/puzzle.svg",
         "connectors" => "modals/settings/plug-connected.svg",
         "osIntegration" => "modals/settings/device-desktop.svg",
@@ -215,6 +216,9 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "islands" => "titlebar/layout-columns.svg",
         "gxAir" => "gbots/ghost.svg",
         "toolCallLines" => "titlebar/list-details.svg",
+        "coordinatorControlPanel" => {
+            ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH
+        }
         _ => "modals/settings/world.svg",
     }
 }
@@ -350,6 +354,9 @@ impl ExtensionFilter {
         let mut haystack = vec![subject.title.clone()];
         haystack.extend(subject.search_text.iter().cloned());
         haystack.extend(subject.categories.iter().cloned());
+        // A card shows our own description in the app's language: those words find it too.
+        let shown = subject.search_text.iter();
+        haystack.extend(shown.map(|text| ghostex_i18n::tr(text).to_string()));
         haystack.join(" ").to_lowercase().contains(&query)
     }
 }
@@ -521,6 +528,11 @@ impl InstalledExtension {
         string_list(self.state().get("grantedPermissions"))
     }
 
+    /// The websites its sidebar page may reach (`grantedHosts`).
+    pub(crate) fn granted_hosts(&self) -> Vec<String> {
+        string_list(self.state().get("grantedHosts"))
+    }
+
     pub(crate) fn preferences(&self) -> Vec<Preference> {
         parse_preferences(self.manifest().get("preferences"))
     }
@@ -530,6 +542,34 @@ impl InstalledExtension {
             .as_object()
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The required preferences without a value, also on a [`Self::without_private`] copy.
+    pub(crate) fn missing_preferences(&self) -> Vec<String> {
+        if let Some(names) = self.state()["missingPreferences"].as_array() {
+            return (names.iter())
+                .filter_map(|name| name.as_str().map(str::to_string))
+                .collect();
+        }
+        let definitions = self.preferences();
+        let values = preference_values(&definitions, &self.stored_preferences());
+        missing_required_preferences(&definitions, &values)
+    }
+
+    /// What the app may remember after Settings closed: what the cards draw. Preferences can be
+    /// passwords and an extension's storage can hold anything, so of those only the names of the
+    /// required preferences without a value stay, for the form's height.
+    pub(crate) fn without_private(&self) -> Self {
+        let missing = self.missing_preferences();
+        let mut state = self.state().clone();
+        if let Some(state) = state.as_object_mut() {
+            state.remove("preferences");
+            state.remove("storage");
+            state.insert("missingPreferences".to_string(), json!(missing));
+        }
+        Self {
+            raw: json!({ "id": self.id(), "manifest": self.manifest(), "state": state }),
+        }
     }
 
     /// `placementLabel`: the card footer's placement.
@@ -607,6 +647,11 @@ impl CatalogEntry {
 
     pub(crate) fn permissions(&self) -> Vec<String> {
         string_list(self.raw.get("permissions"))
+    }
+
+    /// The websites its sidebar page asks to reach (`allowedHosts`).
+    pub(crate) fn allowed_hosts(&self) -> Vec<String> {
+        string_list(self.raw.get("allowedHosts"))
     }
 
     /// Its folder in the source repository (`sourceUrl`, gxserver keeps only https addresses).
@@ -805,7 +850,11 @@ pub(crate) fn permission_label(permission: &str) -> String {
         "ssh" => "SSH access",
         "projects.read" => "See your projects",
         "sessions.read" => "See your sessions",
+        "spaces.read" => "See and switch your Spaces",
+        "inbox.read" => "See your Inbox count",
         "sessions.open" => "Open projects and sessions",
+        "sessions.manage" => "Pin, rename, and park chats",
+        "usage.read" => "See your AI usage limits",
         "agents.start" => "Start agents",
         "agents.message" => "Hear from your agents",
         "sessions.message" => "Message a thread when you tap its panel",
@@ -822,6 +871,23 @@ pub(crate) fn permission_label(permission: &str) -> String {
     ghostex_i18n::tr(label).to_string()
 }
 
+/// The websites as people read them: `api.example.com, example.org`.
+pub(crate) fn website_names(hosts: &[String]) -> String {
+    hosts
+        .iter()
+        .map(|host| host.trim_start_matches("https://"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What an install consent says about the websites of a sidebar page.
+pub(crate) fn websites_description(hosts: &[String]) -> String {
+    ghostex_i18n::tr_args(
+        "Its sidebar can reach {websites} and no other website.",
+        &[("websites", &website_names(hosts))],
+    )
+}
+
 /// `PERMISSION_DESCRIPTIONS` of the install consent.
 pub(crate) fn permission_description(permission: &str) -> &'static str {
     let description = match permission {
@@ -832,7 +898,13 @@ pub(crate) fn permission_description(permission: &str) -> &'static str {
         "ssh" => "Use configured SSH access for remote machines.",
         "projects.read" => "Read your project names and folders on this computer.",
         "sessions.read" => "Read your sessions' titles and what they are doing.",
+        "spaces.read" => "See your Spaces and switch between them.",
+        "inbox.read" => {
+            "See how many items wait in your Inbox, not what they say. It can open the Inbox."
+        }
         "sessions.open" => "Open a project or session when you click it in its panel.",
+        "sessions.manage" => "Pin, rename, and park chats. It can never close or delete a chat.",
+        "usage.read" => "See your AI provider usage percentages and reset times.",
         "agents.start" => "Start a new agent when you click it in its panel.",
         "agents.message" => "An agent can send it updates about its own thread.",
         "coordinators.message" => {

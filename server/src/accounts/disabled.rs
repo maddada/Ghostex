@@ -618,6 +618,7 @@ fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, Do
 }
 
 /// Waits for the restart on the new account to finish and its input box to appear, about a minute and a half at most; the send's own checks take over after that.
+#[crate::one_copy]
 async fn wait_for_switch(
     state: &AppState,
     project: &str,

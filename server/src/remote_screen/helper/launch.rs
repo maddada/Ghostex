@@ -11,13 +11,24 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ghostex_first_use::{NotReady, Phase};
+use ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload;
 use rand::TryRng;
 
 use super::session::{Capture, HelperTarget, LaunchSpec, StartError};
+use crate::first_use;
 use crate::paths::GxserverPaths;
 
-/// The helper's file name beside gxserver.
-const HELPER_STEM: &str = "ghostex-screen";
+/// The helper's file name.
+#[cfg(not(windows))]
+const HELPER_FILE: &str = "ghostex-screen";
+#[cfg(windows)]
+const HELPER_FILE: &str = "ghostex-screen.exe";
+/// The bundle it is in on macOS, and where it is inside.
+#[cfg(target_os = "macos")]
+const HELPER_APP: &str = "GhostexScreen.app";
+#[cfg(target_os = "macos")]
+const HELPER_IN_APP: &str = "Contents/MacOS/ghostex-screen";
 /// Overrides where the helper is, for a test build.
 pub(super) const HELPER_PATH_VARIABLE: &str = "GHOSTEX_SCREEN_HELPER";
 /// The helper's log in gxserver's logs folder (`ghostex logs --file <it>`): what the helper writes,
@@ -67,62 +78,164 @@ pub(crate) fn trail(line: &str) {
     }
 }
 
-/// The helper gxserver starts: `GHOSTEX_SCREEN_HELPER`, else on macOS the package's
-/// `GhostexScreen.app`, else `ghostex-screen` in the package's `bin` folder.
+/// The helper gxserver starts: `GHOSTEX_SCREEN_HELPER`, else the one inside the package (a local
+/// build carries it: `GhostexScreen.app` on macOS, `ghostex-screen` in `bin` elsewhere), else the
+/// one gxserver downloaded ([`fetch_helper`]).
 ///
 /// CDXC:RemoteScreen 2026-12-16 WHY: on macOS gxserver runs as `GhostexServer.app/Contents/MacOS/gxserver`,
 /// so a lookup beside its own executable searched inside that bundle and never found the helper
-/// (#1702). The helper ships as `GhostexScreen.app` in the gxserver package, a bundle of its own so
-/// macOS keeps its Screen Recording and Accessibility grants across updates
-/// (package-macos-gxserver-bundles.sh), and is found from the package's `bin` folder the way the
-/// tray helper is (server/src/tray/supervisor.rs).
+/// (#1702). The helper is `GhostexScreen.app`, a bundle of its own so macOS keeps its Screen
+/// Recording and Accessibility grants across updates (package-macos-gxserver-bundles.sh), and the
+/// package's one is found from its `bin` folder the way the tray helper is
+/// (server/src/tray/supervisor.rs).
 pub(crate) fn helper_binary() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(HELPER_PATH_VARIABLE) {
         let path = PathBuf::from(path);
         return path.is_file().then_some(path);
     }
+    if let Some(helper) = bundled_helper() {
+        return Some(helper);
+    }
+    let part = first_use::parts().installed(first_use::SCREEN_HELPER);
+    #[cfg(target_os = "macos")]
+    {
+        match part {
+            Some(part) => standalone_screen_bundle(&part.path.join(HELPER_APP))
+                .inspect_err(|error| trail(&format!("could not prepare GhostexScreen: {error}")))
+                .ok(),
+            None => earlier_screen_bundle(),
+        }
+        .map(|app| app.join(HELPER_IN_APP))
+    }
+    #[cfg(not(target_os = "macos"))]
+    part.map(|part| part.path.join(HELPER_FILE))
+}
+
+/// The helper inside gxserver's own package, which only a local build carries.
+fn bundled_helper() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     let bin_dir = crate::ghostex_cli::launchers::package_bin_dir(&exe)?;
     #[cfg(target_os = "macos")]
     {
         let package = bin_dir.parent()?;
-        let bundle = package.join("GhostexScreen.app");
-        let executable = format!("Contents/MacOS/{HELPER_STEM}");
-        if bundle.join(&executable).is_file() {
+        let bundle = package.join(HELPER_APP);
+        if bundle.join(HELPER_IN_APP).is_file() {
             if !package
                 .ancestors()
                 .any(|p| p.extension().is_some_and(|e| e == "app"))
             {
-                return Some(bundle.join(executable));
+                return Some(bundle.join(HELPER_IN_APP));
             }
             return standalone_screen_bundle(&bundle)
                 .inspect_err(|error| trail(&format!("could not prepare GhostexScreen: {error}")))
                 .ok()
-                .map(|app| app.join(executable));
+                .map(|app| app.join(HELPER_IN_APP));
         }
     }
-    let beside = bin_dir.join(format!("{HELPER_STEM}{}", std::env::consts::EXE_SUFFIX));
+    let beside = bin_dir.join(HELPER_FILE);
     beside.is_file().then_some(beside)
+}
+
+/// How long a call that needs the helper waits for its download. The viewers wait 80 seconds for
+/// a start, and the helper itself then takes a few.
+const DOWNLOAD_PATIENCE: Duration = Duration::from_secs(60);
+
+/// Whether this computer can share its screen: the helper is here, or gxserver knows where to get
+/// it. Clients read it as `helperInstalled`; one that predates the download would otherwise tell
+/// its user to update Ghostex.
+pub(crate) fn helper_available() -> bool {
+    helper_binary().is_some() || first_use::parts().status(first_use::SCREEN_HELPER).offered
+}
+
+/// Remote screen is on: the helper downloads now, not when the first viewer connects.
+pub(crate) fn want_helper() {
+    if std::env::var_os(HELPER_PATH_VARIABLE).is_none() && bundled_helper().is_none() {
+        first_use::parts().want(first_use::SCREEN_HELPER);
+    }
+}
+
+/// Someone pressed Try again on a download that failed.
+pub(crate) fn download_helper_again() {
+    first_use::parts().again(first_use::SCREEN_HELPER);
+}
+
+/// The helper's download, while there is no helper to use yet: `None` once there is.
+pub(crate) fn helper_download() -> Option<RemoteScreenHelperDownload> {
+    if helper_binary().is_some() {
+        return None;
+    }
+    let status = first_use::parts().status(first_use::SCREEN_HELPER);
+    if !status.offered {
+        return None;
+    }
+    let (phase, reason) = match &status.phase {
+        Phase::Idle => ("waiting", None),
+        Phase::Downloading { .. } => ("downloading", None),
+        Phase::Installing => ("installing", None),
+        Phase::Failed { failure, .. } => ("failed", Some(failure.reason.code())),
+    };
+    Some(RemoteScreenHelperDownload {
+        phase: phase.to_string(),
+        percent: status.percent(),
+        size_bytes: status.size_bytes,
+        reason: reason.map(str::to_string),
+    })
+}
+
+/// Waits for the helper (blocking: run off the async threads). `false` when it did not come.
+pub(crate) fn wait_for_helper(patience: Duration) -> bool {
+    helper_binary().is_some()
+        || first_use::parts()
+            .wait(first_use::SCREEN_HELPER, patience)
+            .is_ok()
+}
+
+/// Makes sure the helper is here before a call needs it, downloading it when it is not.
+pub(crate) async fn fetch_helper() -> Result<(), StartError> {
+    let found = tokio::task::spawn_blocking(|| {
+        if helper_binary().is_some() {
+            return Ok(());
+        }
+        first_use::parts()
+            .wait(first_use::SCREEN_HELPER, DOWNLOAD_PATIENCE)
+            .map(|_| ())
+    })
+    .await
+    .map_err(|error| StartError::Failed(error.to_string()))?;
+    found.map_err(|not_ready| match not_ready {
+        NotReady::NotOffered => StartError::HelperMissing,
+        NotReady::StillDownloading => {
+            StartError::Diagnosed(vec![crate::remote_screen::diagnose::helper_downloading()])
+        }
+        NotReady::Failed(failure) => {
+            StartError::Diagnosed(vec![crate::remote_screen::diagnose::helper_not_downloaded(
+                &failure,
+            )])
+        }
+    })
 }
 
 /// CDXC:RemoteScreen 2026-12-20 WHY: even with ghostex-screen as the responsible process,
 /// tccd attributes ScreenCapture to the outermost Ghostex.app and Accessibility to the inner
 /// GhostexScreen.app (#1840). Run both permission probes and streams from the same standalone
-/// signed bundle. Refresh it once per server, atomically so a restart never sees a partial app.
+/// signed bundle. Refresh it once per server and when a download replaces the source, atomically so
+/// a restart never sees a partial app. The downloaded helper is copied here too, although it is a
+/// bundle of its own already: its folder's name changes with every version, and the permission
+/// guide, the report and System Settings' own list all know this path.
 #[cfg(target_os = "macos")]
 fn standalone_screen_bundle(source: &std::path::Path) -> std::io::Result<PathBuf> {
     use std::{ffi::CString, io, os::unix::ffi::OsStrExt};
-    static READY: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
-    let mut ready = READY.lock().unwrap_or_else(|e| e.into_inner());
-    let root = crate::ghostex_cli::rpc::ghostex_data_home().join("remote-screen.noindex");
-    let app = root.join("GhostexScreen.app");
-    if *ready && app.join("Contents/MacOS/ghostex-screen").is_file() {
+    static COPIED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    let mut copied = COPIED.lock().unwrap_or_else(|e| e.into_inner());
+    let root = standalone_root();
+    let app = root.join(HELPER_APP);
+    if copied.as_deref() == Some(source) && app.join(HELPER_IN_APP).is_file() {
         return Ok(app);
     }
     std::fs::create_dir_all(&root)?;
     let staging = tempfile::tempdir_in(&root)?;
-    let copy = staging.path().join("GhostexScreen.app");
+    let copy = staging.path().join(HELPER_APP);
     let status = crate::platform::process::background_command("/usr/bin/ditto")
         .arg(source)
         .arg(&copy)
@@ -141,8 +254,37 @@ fn standalone_screen_bundle(source: &std::path::Path) -> std::io::Result<PathBuf
     } else {
         std::fs::rename(copy, &app)?;
     }
-    *ready = true;
+    std::fs::write(
+        root.join(CONTRACT_FILE),
+        &ghostex_first_use::find(first_use::SCREEN_HELPER).contract,
+    )?;
+    *copied = Some(source.to_path_buf());
     Ok(app)
+}
+
+#[cfg(target_os = "macos")]
+fn standalone_root() -> PathBuf {
+    crate::ghostex_cli::rpc::ghostex_data_home().join("remote-screen.noindex")
+}
+
+/// Beside the standalone copy: the contract it was made for (packages/first-use/parts.json).
+#[cfg(target_os = "macos")]
+const CONTRACT_FILE: &str = "contract";
+/// The contract of a copy made before the helper left the app, which wrote no file.
+#[cfg(target_os = "macos")]
+const FIRST_CONTRACT: &str = "1";
+
+/// The standalone copy an earlier start made, used until the download is here: right after the
+/// update that took the helper out of the app, and on a Mac that is offline then.
+#[cfg(target_os = "macos")]
+fn earlier_screen_bundle() -> Option<PathBuf> {
+    let root = standalone_root();
+    let contract = std::fs::read_to_string(root.join(CONTRACT_FILE));
+    let contract = contract.as_deref().unwrap_or(FIRST_CONTRACT);
+    let app = root.join(HELPER_APP);
+    (contract == ghostex_first_use::find(first_use::SCREEN_HELPER).contract
+        && app.join(HELPER_IN_APP).is_file())
+    .then_some(app)
 }
 
 /// Computes `--file-transfers` and `--ghostex-sound` launch values. A read-only helper (an

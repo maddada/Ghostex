@@ -48,6 +48,8 @@ const PART_AT_MOST: usize = 25 * PCM_SECOND;
 /// The last words are written together with this much before them (see [`write_along`]).
 const BEFORE_LAST: usize = 4 * PCM_SECOND;
 const PCM_SECOND: usize = 2 * wav::RATE_16K as usize;
+/// What stays of noise before the next word (`without_noise`).
+const NOISE_KEPT: usize = 2 * PCM_SECOND;
 /// This much quiet is a pause.
 const PAUSE: usize = PCM_SECOND * 2 / 5;
 /// A piece whose loudest 20 ms stay below this (of 32,768) has no voice in it.
@@ -257,12 +259,13 @@ fn forget_ended(id: &str, heard: &Arc<Mutex<Heard>>) {
     }
 }
 
-/// Up to where in recording `id` its words so far go: what was said later is still to come.
-pub(crate) fn heard_until(id: &str) -> Option<Duration> {
+/// The words so far of recording `id`, and up to where in it they go: what was said later is still
+/// to come. Read together, or a word could be missing from words that seem to go past it.
+pub(crate) fn heard_until(id: &str) -> Option<(String, Duration)> {
     let all = sessions();
     let session = all.get(id).filter(|session| session.written_along)?;
-    let until = lock(&session.heard).until;
-    Some(until)
+    let heard = lock(&session.heard);
+    Some((heard.text(), heard.until))
 }
 
 /// The recording was dismissed or deleted: Hex stops hearing it.
@@ -338,6 +341,8 @@ fn transcribe_live(start: &Start, rate: u32, jobs: &Receiver<Job>, heard: &Arc<M
 /// on the processor too. It often hears nothing in one short word on its own, so an "over" said after
 /// a pause was lost: the last words always go with the sentence before them, without the silence
 /// between.
+///
+/// CDXC:HeyGhostex 2026-12-28 WHY: in a room that is never silent the same sentence was written again and again with ever more noise behind it, which took longer each time, so a message went out 10 seconds late. Noise that brought no word goes the way of the silence ([`without_noise`]).
 fn write_along(
     write: impl Fn(&[u8]) -> Option<String>,
     language: &str,
@@ -357,6 +362,8 @@ fn write_along(
     let mut spoke = false;
     // The guess has everything there is.
     let mut written = false;
+    // How much of the part was there when its last word was written.
+    let mut settled = 0;
     loop {
         let mut next = jobs.recv_timeout(ABANDONED);
         loop {
@@ -409,7 +416,9 @@ fn write_along(
         let end = (part.len() > PART_ENDS_FROM)
             .then(|| {
                 let latest = part.len() - BEFORE_LAST;
-                let pause = pauses.iter().copied().rfind(|at| *at <= latest);
+                // Behind the last word there may be noise only, and the next one needs its sentence.
+                let last = settled.min(part.len()).saturating_sub(BEFORE_LAST);
+                let pause = pauses.iter().copied().rfind(|at| *at <= last);
                 pause.or_else(|| {
                     (part.len() >= PART_AT_MOST)
                         .then(|| quietest(&part[..latest], PART_ENDS_FROM - BEFORE_LAST))
@@ -448,9 +457,27 @@ fn write_along(
             written = true;
             continue;
         }
+        let last = heard.guess.as_ref().filter(|(of, _)| *of == number);
+        if last.is_none_or(|(_, last)| !ghostex_hey_ghostex::words::same(last, &text)) {
+            settled = part.len();
+        }
+        without_noise(&mut part, settled, &mut pauses);
         heard.guess = Some((number, text));
         (spoke, written) = (false, true);
     }
+}
+
+/// Takes out of `part` what came after its last word and brought none, as a pause. A little stays at
+/// both ends: the end of that word, and the beginning of one that isn't written yet.
+pub(super) fn without_noise(part: &mut Vec<u8>, settled: usize, pauses: &mut Vec<usize>) {
+    let from = settled + NOISE_KEPT / 2;
+    let to = part.len().saturating_sub(NOISE_KEPT);
+    if to < from + NOISE_KEPT {
+        return;
+    }
+    part.drain(from..to);
+    pauses.retain(|at| *at < from);
+    pauses.push(from);
 }
 
 fn count(text: &str) -> usize {

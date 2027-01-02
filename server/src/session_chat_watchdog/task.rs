@@ -335,6 +335,7 @@ worse than a missed one:
      (a WARNING suggestion, not an error) — or, for `MismatchedInput`, positive
      proof that something else was submitted.
 */
+#[crate::one_copy]
 pub(super) async fn escalate_undelivered_send(
     probe: &SessionChatSendProbe,
     transcript_watched: bool,

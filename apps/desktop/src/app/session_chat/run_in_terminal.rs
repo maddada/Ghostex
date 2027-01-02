@@ -1,18 +1,26 @@
 //! A chat's Run in terminal and Paste in terminal: the command a reply showed, run (Enter pressed)
 //! or only typed, in a terminal of the Commands panel.
 //!
-//! CDXC:SessionChat 2026-10-24 DECISION: User: "please make clicking on the floating terminal button that we added add that command to a terminal in the commands panel not a new terminal session in the sidebar". Run and Paste in terminal type into the bottom Commands panel's terminal: its focused plain terminal tab when that is idle (not an Action's tab, not running something), else another idle plain tab, else a new tab; the panel opens and that tab takes focus. Supersedes the earlier new sidebar terminal session. The chat's own terminal never gets the command, where the agent would read it as a prompt. A session outside the project the Commands panel belongs to (the window's active project) keeps the new terminal session in its own folder (`gx_store/create/command_terminal.rs`).
+//! CDXC:SessionChat 2026-10-24 DECISION: User: "please make clicking on the floating terminal button that we added add that command to a terminal in the commands panel not a new terminal session in the sidebar". Run and Paste in terminal type into the bottom Commands panel's terminal: its focused plain terminal tab when that is idle (not an Action's tab, not running something), else another idle plain tab, else a new tab (free_prompt.rs says what is idle); the panel opens and that tab takes focus. Supersedes the earlier new sidebar terminal session. The chat's own terminal never gets the command, where the agent would read it as a prompt. A session outside the project the Commands panel belongs to (the window's active project) keeps the new terminal session in its own folder (`gx_store/create/command_terminal.rs`).
 //! SEE-ALSO: packages/gx-chat-core/src/transcript/run_command.rs decides which commands qualify and what runs; `ghostex run-in-terminal` (server/src/ghostex_cli/run_in_terminal.rs) types into the same Commands panel terminal for the phone.
 
 use ghostex_gx_core::{MachineId, ProjectKey, SessionKey};
-use gpui::Window;
+use gpui::{Task, Window};
 
+use super::free_prompt::{TypedAtPrompt, type_at_free_prompt};
 use crate::app::model::*;
 use crate::*;
 
-/// Ctrl-U: the shell clears the line being typed at its prompt. Sent through gxserver, which writes
-/// it as the session's own shell's line clear (PowerShell has none on Ctrl-U).
-const CLEAR_PROMPT_LINE: &str = "\u{15}";
+/// A second press of Run in terminal this soon after the first is not meant.
+const PRESSED_TWICE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A chat's command for a terminal. `submit` presses Enter after it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct ChatCommand {
+    chat: SessionKey,
+    command: String,
+    submit: bool,
+}
 
 impl GhostexGpuiApp {
     pub(crate) fn run_session_chat_command_in_terminal(
@@ -40,10 +48,36 @@ impl GhostexGpuiApp {
                 return;
             }
         };
-        if !self.islands_on() && self.command_pane_belongs_to_session_project(&session) {
-            self.send_session_chat_command_to_command_pane(command, submit, window, cx);
+        // The second press would find the first one's terminal busy and run it again in another.
+        let pressed = ChatCommand {
+            chat: session.clone(),
+            command: command.to_string(),
+            submit,
+        };
+        if self.chat_commands.contains(&pressed) {
             return;
         }
+        self.chat_commands.push(pressed.clone());
+        let sent = self.send_session_chat_command(session, command.to_string(), submit, window, cx);
+        cx.spawn(async move |this, cx| {
+            let moment = cx.background_executor().timer(PRESSED_TWICE);
+            sent.await;
+            moment.await;
+            let _ = this.update(cx, |this, _| {
+                this.chat_commands.retain(|sent| *sent != pressed);
+            });
+        })
+        .detach();
+    }
+
+    fn send_session_chat_command(
+        &mut self,
+        session: SessionKey,
+        command: String,
+        submit: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Task<()> {
         let cwd = self
             .gx_store
             .core
@@ -51,22 +85,70 @@ impl GhostexGpuiApp {
             .session(&session)
             .and_then(|row| row.cwd.clone());
         // Flow has no Commands panel: there the terminal is a pane beside the chat.
-        #[cfg(not(ghostex_web))]
         if self.islands_on() {
-            self.islands_run_chat_command(session, cwd, command.to_string(), submit, cx);
-            return;
+            return self.islands_run_chat_command(session, cwd, command, submit, cx);
         }
-        self.gx_store_create_command_terminal(
-            ProjectKey {
-                machine: session.machine,
-                project_id: session.project_id,
-            },
-            cwd,
-            command.to_string(),
-            submit,
-            cx,
-        )
-        .detach();
+        let project = ProjectKey {
+            machine: session.machine.clone(),
+            project_id: session.project_id.clone(),
+        };
+        if !self.command_pane_belongs_to_session_project(&session) {
+            return self.gx_store_create_command_terminal(project, cwd, command, submit, cx);
+        }
+        let epoch = self.command_pane_project_epoch;
+        let tabs = self.idle_command_pane_terminals();
+        cx.spawn_in(window, async move |this, cx| {
+            let enter = if submit { "\r" } else { "" };
+            for tab in tabs {
+                let key = this.update(cx, |this, _| {
+                    this.command_gxserver_session_key_for_command_tab(tab.session_id)
+                });
+                // A tab with no session behind it yet is a new terminal, with nothing at its prompt.
+                let Ok(Some(key)) = key else {
+                    let fresh = this.update_in(cx, |this, window, cx| {
+                        this.command_pane_project_epoch == epoch
+                            && this.start_chat_command_in_new_tab(tab, &command, submit, window, cx)
+                    });
+                    if fresh.unwrap_or(true) {
+                        return;
+                    }
+                    continue;
+                };
+                let text = format!("{command}{enter}");
+                let typed = type_at_free_prompt(None, &key.project_id, &key.session_id, text).await;
+                if matches!(typed, TypedAtPrompt::Busy | TypedAtPrompt::Unknown) {
+                    continue;
+                }
+                let _ = this.update_in(cx, |this, window, cx| {
+                    // The panel may show another project by now.
+                    if !matches!(typed, TypedAtPrompt::TurnedDown(_))
+                        && this.command_pane_project_epoch == epoch
+                    {
+                        this.show_command_pane_tab(tab, window, cx);
+                    }
+                    this.typed_at_prompt_notice(&typed, cx);
+                });
+                return;
+            }
+            let made = this.update_in(cx, |this, window, cx| {
+                if this.command_pane_project_epoch != epoch {
+                    return Some(
+                        this.gx_store_create_command_terminal(project, cwd, command, submit, cx),
+                    );
+                }
+                let target_group = this.command_pane.bottom_dock_target_group();
+                let (group_id, session_id) = this.command_pane.add_new_session(target_group)?;
+                let tab = CommandTerminalBodyMountSlotId {
+                    group_id,
+                    session_id,
+                };
+                this.start_chat_command_in_new_tab(tab, &command, submit, window, cx);
+                None
+            });
+            if let Ok(Some(made)) = made {
+                made.await;
+            }
+        })
     }
 
     /// Whether the Commands panel shown now is the session's project's: the panel follows the
@@ -86,9 +168,10 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The Commands panel tab a command goes to: the focused group's active tab, else the active
-    /// tab of another group, when it is a plain terminal of the bottom panel that is not busy.
-    fn idle_command_pane_terminal(&self) -> Option<(CommandPaneGroupId, CommandSessionId)> {
+    /// The Commands panel tabs a command may go to, the best one first: the focused group's active
+    /// tab, the active tabs of the other groups, then the rest. Only plain terminals of the bottom
+    /// panel that are not known to be busy.
+    fn idle_command_pane_terminals(&self) -> Vec<CommandTerminalBodyMountSlotId> {
         let idle = |group_id: CommandPaneGroupId, session_id: CommandSessionId| {
             self.command_pane.dock_for_group(group_id) == Some(CommandPaneDock::Panel)
                 && self
@@ -102,178 +185,102 @@ impl GhostexGpuiApp {
                             && !session.delayed_send_active
                     })
         };
-        self.command_pane
+        let active = self
+            .command_pane
+            .group_order()
+            .into_iter()
+            .filter_map(|group_id| {
+                let group = self.command_pane.find_leaf(group_id)?;
+                Some((group_id, group.tab_group.active_session_id()?))
+            });
+        let mut tabs = Vec::new();
+        for (group_id, session_id) in self
+            .command_pane
             .focused_group_active_session_id()
-            .filter(|(group_id, session_id)| idle(*group_id, *session_id))
-            .or_else(|| {
-                self.command_pane
-                    .group_order()
-                    .into_iter()
-                    .find_map(|group_id| {
-                        let session_id = self
-                            .command_pane
-                            .find_leaf(group_id)?
-                            .tab_group
-                            .active_session_id()?;
-                        idle(group_id, session_id).then_some((group_id, session_id))
-                    })
-            })
+            .into_iter()
+            .chain(active)
+            .chain(self.command_pane.flat_tab_ids())
+        {
+            let tab = CommandTerminalBodyMountSlotId {
+                group_id,
+                session_id,
+            };
+            if idle(group_id, session_id) && !tabs.contains(&tab) {
+                tabs.push(tab);
+            }
+        }
+        tabs
     }
 
-    /// Types `command` into a terminal of the Commands panel, pressing Enter after it when
-    /// `submit`, then opens the panel on that tab. A tab whose terminal is on screen is typed into
-    /// directly; any other gets the text as its attach input, the way a rerun Action does
-    /// (`titlebar/action_execution.rs`).
-    fn send_session_chat_command_to_command_pane(
+    /// Starts the terminal of a tab that has none yet with `command`, and shows it. False when one
+    /// is already starting there. Run hands the command over as the new session's startup command;
+    /// Paste types it at the new shell's prompt (CDXC:SessionChat 2026-12-03 in
+    /// `gpui_type_at_new_shell_prompt`).
+    fn start_chat_command_in_new_tab(
         &mut self,
+        tab: CommandTerminalBodyMountSlotId,
         command: &str,
         submit: bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self
+            .command_gxserver_attach_pending
+            .contains(&tab.session_id)
+            || self
+                .command_gpui_engine_terminals
+                .contains_key(&tab.session_id)
+        {
+            return false;
+        }
+        let Some(title) = self
+            .command_pane
+            .session(tab.session_id)
+            .map(|session| session.title.clone())
+        else {
+            return false;
+        };
+        if submit {
+            self.start_command_terminal_gxserver_attach_for_slot(
+                tab,
+                title,
+                Some(format!("{command}\r")),
+                None,
+                None,
+                cx,
+            );
+        } else {
+            self.start_new_command_terminal_typing_for_slot(tab, title, command.to_string(), cx);
+        }
+        self.show_command_pane_tab(tab, window, cx);
+        true
+    }
+
+    /// Opens the panel on a tab and gives its terminal the focus.
+    fn show_command_pane_tab(
+        &mut self,
+        tab: CommandTerminalBodyMountSlotId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
     ) {
+        if self.command_pane.session(tab.session_id).is_none() {
+            return;
+        }
         if !self.command_pane.is_expanded() {
             self.prepare_hidden_command_pane_open_height_from_shared_settings(window);
         }
-        let attach_input = if submit {
-            format!("{command}\r")
-        } else {
-            command.to_string()
-        };
-        let slot = match self.idle_command_pane_terminal() {
-            Some((group_id, session_id)) => {
-                self.command_pane
-                    .select_session_in_group(group_id, session_id);
-                let slot = CommandTerminalBodyMountSlotId {
-                    group_id,
-                    session_id,
-                };
-                /*
-                CDXC:SessionChat 2026-11-18 WHY:
-                User (Discord, Leech): "I cannot send code to the terminal.. it opens the terminal and nothing is pasted"; a second click worked. With the Commands panel closed, the tab's terminal is not on screen, so the command used to go out as the attach input of a fresh attach. The tab's terminal view is usually still alive behind the closed panel, and a tab that already has a view never takes an attach input, so the panel opened on that terminal with nothing typed. Any live view of this exact tab is typed into directly, shown or not; only a tab with no view takes the attach path.
-                */
-                let live_view = self
-                    .command_gpui_engine_terminals
-                    .get(&session_id)
-                    .map(|record| record.view.clone());
-                let title = self
-                    .command_pane
-                    .session(session_id)
-                    .map(|session| session.title.clone())
-                    .unwrap_or_else(|| COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string());
-                // A tab with no session behind it yet would start one with the attach input as
-                // its startup command, which runs it; Paste types it at the new prompt instead.
-                let gxserver_key = self.command_gxserver_session_key_for_command_tab(session_id);
-                let needs_new_session = gxserver_key.is_none()
-                    && self
-                        .command_remote_action_session_for_command_tab(session_id)
-                        .is_none()
-                    && !self.command_gxserver_attach_pending.contains(&session_id);
-                // A reused tab's prompt may hold half-typed text (a command pasted earlier and
-                // never run), which is cleared so the command is not appended to it. A tab with
-                // no gxserver session yet has had nothing typed at its prompt.
-                if let Some(key) = gxserver_key {
-                    self.type_into_command_terminal_through_gxserver(key, command, submit, cx);
-                    if live_view.is_none() {
-                        self.start_command_terminal_gxserver_attach_for_slot(
-                            slot, title, None, None, None, cx,
-                        );
-                    }
-                } else if let Some(view) = live_view {
-                    view.update(cx, |view, cx| {
-                        view.send_text_input(command, cx);
-                        if submit {
-                            view.send_return_key(cx);
-                        }
-                    });
-                } else if !submit && needs_new_session {
-                    self.start_new_command_terminal_typing_for_slot(
-                        slot,
-                        title,
-                        command.to_string(),
-                        cx,
-                    );
-                } else {
-                    self.start_command_terminal_gxserver_attach_for_slot(
-                        slot,
-                        title,
-                        Some(attach_input),
-                        None,
-                        None,
-                        cx,
-                    );
-                }
-                slot
-            }
-            None => {
-                let target_group = self.command_pane.bottom_dock_target_group();
-                let Some((group_id, session_id)) = self.command_pane.add_new_session(target_group)
-                else {
-                    return;
-                };
-                let slot = CommandTerminalBodyMountSlotId {
-                    group_id,
-                    session_id,
-                };
-                // Run hands the command over as the new session's startup command; Paste types
-                // it at the new shell's prompt (CDXC:SessionChat 2026-12-03 in
-                // `gpui_type_at_new_shell_prompt`).
-                if submit {
-                    self.start_command_terminal_gxserver_attach_for_slot(
-                        slot,
-                        COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string(),
-                        Some(attach_input),
-                        None,
-                        None,
-                        cx,
-                    );
-                } else {
-                    self.start_new_command_terminal_typing_for_slot(
-                        slot,
-                        COMMAND_PANE_DEFAULT_SESSION_TITLE.to_string(),
-                        command.to_string(),
-                        cx,
-                    );
-                }
-                slot
-            }
-        };
+        self.command_pane
+            .select_session_in_group(tab.group_id, tab.session_id);
         if !self.command_pane.is_expanded() {
             self.open_command_pane_from_shared_settings(window, cx);
         }
         self.command_pane
             .acknowledge_attention_for_focused_session_activation();
         self.focus_command_pane(cx);
-        self.request_command_terminal_text_focus_handoff(slot);
+        self.request_command_terminal_text_focus_handoff(tab);
         self.scroll_focused_command_active_tab();
         self.persist_shell_layout_state();
         self.refresh_sidebar_command_pane_sessions_if_changed(cx);
         cx.notify();
-    }
-
-    /// Types `command` into a running Commands panel session through gxserver, after the prompt
-    /// line is cleared, and presses Enter after it when `submit`: the steps `ghostex
-    /// run-in-terminal` takes.
-    ///
-    /// CDXC:SessionChat 2026-12-03 WHY: The user, of Paste in terminal on Windows: the reused tab showed `PS C:\dev\Ghostex> ^UWrite-Output "paste-in-terminal test"`. The pane typed Ctrl-U itself, which PowerShell inserts as a character. gxserver knows the session's shell and writes a leading Ctrl-U as that shell's own line clear (`server/src/zmx/prompt_line_clear.rs`), so a tab with a gxserver session is typed into through it.
-    fn type_into_command_terminal_through_gxserver(
-        &self,
-        key: GpuiLocalWorkspaceSessionKey,
-        command: &str,
-        submit: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let ids = serde_json::json!({ "projectId": key.project_id, "sessionId": key.session_id });
-        let mut typed = ids.clone();
-        typed["text"] = serde_json::json!(format!("{CLEAR_PROMPT_LINE}{command}"));
-        cx.spawn(async move |_, _| {
-            if crate::app::gx_store::gx_rpc(None, "/api/sendSessionText", typed)
-                .await
-                .is_ok()
-                && submit
-            {
-                let _ = crate::app::gx_store::gx_rpc(None, "/api/sendSessionEnter", ids).await;
-            }
-        })
-        .detach();
     }
 }

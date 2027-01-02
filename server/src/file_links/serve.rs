@@ -193,6 +193,7 @@ fn content_type(file: &Path) -> &'static str {
         "wav" => "audio/wav",
         "ogg" | "oga" | "opus" => "audio/ogg",
         "flac" => "audio/flac",
+        "aac" => "audio/aac",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",

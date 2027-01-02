@@ -141,6 +141,8 @@ pub(crate) const BOT_AUTOMATIONS_HIDDEN_SETTINGS_KEY: &str = "botAutomationsHidd
 
 pub(crate) const DOCS_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "docsViewTabHidden";
 pub(crate) const CHANGES_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "changesViewTabHidden";
+/// CDXC:WorkMode 2026-12-28 DECISION: User, of the views of New pane: "have x button i need to click twice to disable a view". So Issues has a switch as every other view has. It hides only the view: Issues Workflow itself still has none (CDXC:WorkMode 2026-10-24 in packages/settings-catalog/src/data/defaults.rs), and a ticket's chip opens its page in the Browser then.
+pub(crate) const ISSUES_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "issuesViewTabHidden";
 
 pub(crate) const TERMINAL_VIEW_TAB_HIDDEN_SETTINGS_KEY: &str = "terminalViewTabHidden";
 
@@ -185,7 +187,11 @@ pub(crate) const SOURCE_CODE_SERVER_REMOTE_PLATFORM_UNKNOWN_MESSAGE: &str = "Gho
 
 pub(crate) const SOURCE_CODE_SERVER_PORT_BUSY_WAIT_INTERVAL: Duration = Duration::from_secs(2);
 
-pub(crate) const SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(200);
+pub(crate) const SOURCE_CODE_SERVER_HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// CDXC:CodeEditor 2026-12-30 DECISION:
+/// User (Q3941): keep the local single-process `code-server` warm for 10 minutes after the last VS Code pane closes instead of stopping immediately or pre-starting at launch, so reopens answer in milliseconds (~142 MB RAM, 0% idle CPU) before it stops automatically.
+pub(crate) const SOURCE_CODE_SERVER_WARM_KEEP_ALIVE: Duration = Duration::from_secs(10 * 60);
 
 /// CDXC:CodeEditor 2026-10-19 WHY:
 /// The editor another computer starts on this one over SSH has its own profile (`code-server/runtime`), so it gets its own port. It shared 3777 with this computer's own Code view: a remote editor, live or left behind by a dropped SSH connection, held the port and every local Source open failed with "VS Code didn't start in time" (a Windows PC, 2026-10-19), and a remote client could tunnel into the local editor's profile instead of its own.

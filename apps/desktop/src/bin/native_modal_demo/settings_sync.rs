@@ -5,7 +5,8 @@
 //! settings; `sync-import-confirm-list` with its list shown), `sync-transfer` (Sync searched for its Export and
 //! import rows), `autopilot`, `autopilot-supervisor`, `collab`, `security`. Environment: `GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_URL` (`http://127.0.0.1:<port>`)
 //! and `GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_TOKEN_FILE` (that server's `auth/token`). Without them
-//! the page shows the service as unreachable.
+//! the page shows the service as unreachable. `security` also takes `GHOSTEX_NATIVE_MODAL_DEMO_SECTION`
+//! (a section a link names, such as `agentChanges`, or `log`) and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` (a Settings search).
 use serde_json::{Value, json};
 
 pub(super) fn owns(state: &str) -> bool {
@@ -31,7 +32,21 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
     if state.starts_with("sync-import-confirm") {
         return Some(json!({ "initialTab": "sync" }));
     }
-    owns(state).then(|| json!({ "initialTab": state }))
+    let mut open = json!({ "initialTab": state });
+    // `security` is Agent Permissions: at the section a link names, or searched.
+    if state == "security" {
+        for (key, name) in [
+            ("initialSection", "GHOSTEX_NATIVE_MODAL_DEMO_SECTION"),
+            ("initialSearchQuery", "GHOSTEX_NATIVE_MODAL_DEMO_QUERY"),
+        ] {
+            // As written: a section's name counts its capitals (`agentChanges`).
+            let value = std::env::var(name).unwrap_or_default();
+            if !value.trim().is_empty() {
+                open[key] = json!(value.trim());
+            }
+        }
+    }
+    owns(state).then_some(open)
 }
 
 /// The `collab` state with Collab installed and nothing shared or logged yet, whether or not the
@@ -53,6 +68,28 @@ pub(super) fn collab_stand_in(path: &str, params: &Value) -> Option<Value> {
 
 /// Two computers and a phone, for the Main computer row of Gx Air's settings.
 pub(super) fn main_computer_stand_in(path: &str, params: &Value) -> Option<Value> {
+    if path == "/api/previewSettingsSync" {
+        let change =
+            |title: &str, from: &str, to: &str| json!({ "title": title, "from": from, "to": to });
+        return Some(json!({
+            "main": { "serverId": "S2", "name": "Sam's laptop", "known": true },
+            "picking": true,
+            "categories": [{
+                "settingKey": "syncSoundsAndNotifications",
+                "label": "Sounds and notifications",
+                "merged": false,
+                "mainKnown": true,
+                "computers": [{
+                    "serverId": "S1", "name": "Living room PC", "thisComputer": true, "known": true,
+                    "changes": [
+                        change("Agent finished sound", "Off", "Glass"),
+                        change("Sound volume", "100", "40"),
+                        change("Finished-work border", "on", "off"),
+                    ],
+                }],
+            }],
+        }));
+    }
     let main = match path {
         "/api/readSettingsSync" => "S1",
         "/api/setSettingsSyncPrimary" => params["serverId"].as_str()?,
@@ -73,6 +110,23 @@ pub(super) fn main_computer_stand_in(path: &str, params: &Value) -> Option<Value
     }))
 }
 
+/// The computers the Reset all settings? confirmation names, for its states with others.
+pub(super) fn reset_stand_in(state: &str) -> Option<Value> {
+    let primary = match state {
+        "about-reset-confirm-main" => json!({ "serverId": "S2", "name": "Sam's laptop" }),
+        "about-reset-confirm-shared" => Value::Null,
+        _ => return None,
+    };
+    Some(json!({
+        "primary": primary,
+        "computers": [
+            { "serverId": "S1", "name": "Living room PC", "thisComputer": true },
+            { "serverId": "S2", "name": "Sam's laptop", "connected": true },
+            { "serverId": "S3", "name": "Office Mac" },
+        ],
+    }))
+}
+
 pub(super) fn gxserver_rpc_available() -> bool {
     !super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_URL").is_empty()
 }
@@ -86,7 +140,14 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
     .map_err(|error| error.to_string())?;
     let body = json!({ "protocolVersion": 1, "params": params });
     let output = std::process::Command::new("curl")
-        .args(["-s", "-X", "POST", &format!("{base}{path}")])
+        .args([
+            "-s",
+            "--max-time",
+            "15",
+            "-X",
+            "POST",
+            &format!("{base}{path}"),
+        ])
         .args(["-H", &format!("authorization: Bearer {}", token.trim())])
         .args(["-H", "content-type: application/json"])
         .args(["-H", "x-gxserver-protocol-version: 1"])

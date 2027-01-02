@@ -1,13 +1,16 @@
 //! "Your boxes": every agentbox box on this computer's account (`/api/agentbox list`), with Open
 //! Web App, Stop and Destroy (after a confirmation row, since it deletes the box's work).
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_icon, settings_list_item,
-    settings_section,
+    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_note_row,
+    settings_section, skeleton, waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
+use super::cloud_state::AGENTBOX_BOXES;
+use super::last_answers::AGENTBOX_ROWS;
 use super::model::{BoxRow, agent_label, provider_label, state_label};
-use super::{CloudBoxesTab, info_row};
+use super::rows::stale_note;
+use super::{CloudBoxesTab, info_row, info_row_of};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
@@ -85,7 +88,12 @@ impl CloudBoxesTab {
     }
 
     /// `stop` keeps the box's work; `destroy` removes the box.
-    fn change_box(&mut self, name: String, action: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn change_box(
+        &mut self,
+        name: String,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.busy_boxes.insert(name.clone());
         self.confirm_destroy = None;
         cx.notify();
@@ -99,30 +107,52 @@ impl CloudBoxesTab {
                 let _ = this.update(cx, |page, cx| {
                     page.busy_boxes.remove(&name);
                     let (done, failed) = if action == "destroy" {
-                        ("destroyed", "Couldn't destroy")
+                        (
+                            ghostex_i18n::tr_args("{name} destroyed", &[("name", &name)]),
+                            ghostex_i18n::tr_args("Couldn't destroy {name}", &[("name", &name)]),
+                        )
                     } else {
-                        ("stopped", "Couldn't stop")
+                        (
+                            ghostex_i18n::tr_args("{name} stopped", &[("name", &name)]),
+                            ghostex_i18n::tr_args("Couldn't stop {name}", &[("name", &name)]),
+                        )
                     };
                     match result {
                         Ok(answer) if answer["ok"] != false => {
-                            page.toast("success", &format!("{name} {done}"), "", cx)
+                            page.show_changed_box(&name, action, cx);
+                            page.toast("success", &done, "", cx)
                         }
                         Ok(answer) => page.toast(
                             "error",
-                            &format!("{failed} {name}"),
+                            &failed,
                             answer["output"]
                                 .as_str()
-                                .unwrap_or("agentbox reported a failure."),
+                                .unwrap_or(ghostex_i18n::tr("agentbox reported a failure.")),
                             cx,
                         ),
-                        Err(error) => page.toast("error", &format!("{failed} {name}"), &error, cx),
+                        Err(error) => page.toast("error", &failed, &error, cx),
                     }
+                    page.boxes_overtaken = page.boxes_loading;
                     page.load_boxes(cx);
                     cx.notify();
                 });
             },
             cx,
         );
+    }
+
+    /// What a `stop` or `destroy` that worked did shows at once: the list that says so too can take
+    /// AgentBox many seconds.
+    fn show_changed_box(&mut self, name: &str, action: &str, cx: &mut Context<Self>) {
+        let Some(boxes) = self.boxes.as_mut() else {
+            return;
+        };
+        if action == "destroy" {
+            boxes.retain(|row| row.name != name);
+        } else if let Some(row) = boxes.iter_mut().find(|row| row.name == name) {
+            row.state = Some("stopped".to_string());
+        }
+        self.remember_answers(cx);
     }
 
     pub(super) fn boxes_section(
@@ -140,32 +170,26 @@ impl CloudBoxesTab {
             "Refresh",
             Some(ICON_REFRESH),
             ButtonVariant::Ghost,
-            self.boxes_loading,
+            self.boxes_wait.off(!self.boxes_loading, false, cx),
             Some("Reading your boxes…".into()),
             |page: &mut Self, _window, cx| page.load_boxes(cx),
             cx,
         );
         let mut rows: Vec<AnyElement> = Vec::new();
-        match (&self.boxes, &self.boxes_error) {
-            (_, Some(error)) => rows.push(info_row(
-                p,
-                "boxes-error",
-                Some(ListItemStatus::Warning),
-                ICON_BOX,
-                "Boxes",
-                format!("Ghostex could not read your boxes: {error}"),
-                Some(format!("Ghostex could not read your boxes: {error}")),
-                Vec::new(),
-            )),
-            (None, None) => rows.push(settings_list_item(
-                p,
-                None,
-                Some(settings_icon(ICON_BOX, 17.0, p.muted).into_any_element()),
-                "Boxes",
-                Some(div().child(ghostex_i18n::tr("Reading your boxes…")).into_any_element()),
-                None,
-            )),
-            (Some(boxes), None) if boxes.is_empty() => rows.push(info_row(
+        // Rows from before, or their skeletons, stay, with why beside the heading.
+        let stale = self.boxes_error.as_ref().map(|error| {
+            let why = ghostex_i18n::tr_args(
+                "Ghostex could not read your boxes: {error}",
+                &[("error", &error)],
+            );
+            stale_note(p, "cloud-boxes-list-stale", why)
+        });
+        match &self.boxes {
+            None if !self.rpc_available(cx) => {
+                rows.push(settings_note_row(p, "Server not reachable"))
+            }
+            None => rows.extend(self.agentbox_rows_to_come(p, cx)),
+            Some(boxes) if boxes.is_empty() => rows.push(info_row(
                 p,
                 "boxes-empty",
                 None,
@@ -175,7 +199,7 @@ impl CloudBoxesTab {
                 None,
                 Vec::new(),
             )),
-            (Some(boxes), None) => {
+            Some(boxes) => {
                 for row in boxes.clone() {
                     let confirming = self.confirm_destroy.as_deref() == Some(row.name.as_str());
                     rows.push(self.box_row(p, &row, cx));
@@ -185,12 +209,71 @@ impl CloudBoxesTab {
                 }
             }
         }
-        settings_section(p, "Your agentbox boxes", None, Some(refresh), rows)
+        let actions = h_flex()
+            .items_center()
+            .gap(px(8.0))
+            .children(stale)
+            .child(refresh);
+        let actions = Some(actions.into_any_element());
+        settings_section(p, "Your agentbox boxes", None, actions, rows)
             .map(IntoElement::into_any_element)
     }
 
+    /// As many rows as there were the last time, or the one that says there are none.
+    fn agentbox_rows_to_come(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let boxes = self.rows_to_come(AGENTBOX_ROWS, 0, cx).saturating_sub(1);
+        if boxes == 0 {
+            let title = waiting_bar(p, 90.0, 18.9).into_any_element();
+            let id = "boxes-to-come";
+            return vec![info_row_of(p, id, None, ICON_BOX, title, None, Vec::new())];
+        }
+        (0..boxes)
+            .map(|index| {
+                let id = format!("boxes-to-come-{index}");
+                let mut button = |label: &'static str, icon: &'static str| {
+                    let button = settings_button(
+                        p,
+                        SharedString::from(format!("{id}-{label}")),
+                        label,
+                        Some(icon),
+                        ButtonVariant::Outline,
+                        false,
+                        None,
+                        |_: &mut Self, _, _| {},
+                        cx,
+                    );
+                    skeleton(p, button).into_any_element()
+                };
+                let controls = vec![
+                    button("Open Web App", ICON_EXTERNAL),
+                    button("Destroy", ICON_TRASH),
+                ];
+                info_row_of(
+                    p,
+                    &id,
+                    Some(ListItemStatus::Neutral),
+                    ICON_BOX,
+                    waiting_name(p, index, 18.9).into_any_element(),
+                    Some(waiting_bar(p, 200.0, 18.2).into_any_element()),
+                    controls,
+                )
+            })
+            .collect()
+    }
+
     fn box_row(&mut self, p: &SettingsPalette, row: &BoxRow, cx: &mut Context<Self>) -> AnyElement {
-        let busy = self.busy_boxes.contains(&row.name);
+        // Why nothing can be pressed.
+        let wait: Option<SharedString> = if self.busy_boxes.contains(&row.name) {
+            Some("Working…".into())
+        } else {
+            self.cloud.held(AGENTBOX_BOXES).map(SharedString::from)
+        };
+        let working = self.busy_boxes.contains(&row.name);
+        let off = self.cloud.off(AGENTBOX_BOXES, cx).or(working);
         let running = is_running(row);
         let mut facts: Vec<String> = Vec::new();
         if let Some(agent) = &row.agent {
@@ -200,12 +283,12 @@ impl CloudBoxesTab {
             facts.push(provider_label(provider));
         }
         if let Some(state) = &row.state {
-            facts.push(state_label(state));
+            facts.push(ghostex_i18n::tr(&state_label(state)).to_string());
         }
         if row.session_id.is_some() {
             facts.push(match &row.session_title {
-                Some(title) => format!("Session: {title}"),
-                None => "Linked to a Ghostex session".to_string(),
+                Some(title) => ghostex_i18n::tr_args("Session: {title}", &[("title", &title)]),
+                None => ghostex_i18n::tr("Linked to a Ghostex session").to_string(),
             });
         }
         let name = row.name.clone();
@@ -217,12 +300,8 @@ impl CloudBoxesTab {
             "Open Web App",
             Some(ICON_EXTERNAL),
             ButtonVariant::Outline,
-            busy || !has_web_app,
-            Some(if busy {
-                "Working…".into()
-            } else {
-                "This box has no web app.".into()
-            }),
+            off.or(!has_web_app),
+            Some((wait.clone()).unwrap_or_else(|| "This box has no web app.".into())),
             move |page: &mut Self, _window, cx| page.open_box_web_app(open_row.clone(), cx),
             cx,
         )];
@@ -234,8 +313,8 @@ impl CloudBoxesTab {
                 "Stop",
                 Some(ICON_STOP),
                 ButtonVariant::Ghost,
-                busy,
-                Some("Working…".into()),
+                off,
+                wait.clone(),
                 move |page: &mut Self, _window, cx| page.change_box(stop_name.clone(), "stop", cx),
                 cx,
             ));
@@ -247,8 +326,8 @@ impl CloudBoxesTab {
             "Destroy",
             Some(ICON_TRASH),
             ButtonVariant::Ghost,
-            busy,
-            Some("Working…".into()),
+            off,
+            wait,
             move |page: &mut Self, _window, cx| {
                 page.confirm_destroy = if page.confirm_destroy.as_deref() == Some(&destroy_name) {
                     None
@@ -269,8 +348,9 @@ impl CloudBoxesTab {
             }),
             ICON_BOX,
             name.clone(),
-            format!(
-                "The agentbox box {name}. Open Web App opens the app it serves on this computer. Stop keeps its work; Destroy deletes it, and a cloud box stops billing."
+            ghostex_i18n::tr_args(
+                "The agentbox box {name}. Open Web App opens the app it serves on this computer. Stop keeps its work; Destroy deletes it, and a cloud box stops billing.",
+                &[("name", &name)],
             ),
             Some(facts.join(" · ")),
             controls,
@@ -316,7 +396,7 @@ impl CloudBoxesTab {
             p,
             Some(ListItemStatus::Warning),
             None,
-            format!("Destroy {name}?"),
+            ghostex_i18n::tr_args("Destroy {name}?", &[("name", &name)]),
             Some(
                 div()
                     .whitespace_normal()

@@ -83,6 +83,7 @@ impl GhostexGpuiApp {
                         | "inboxSnooze"
                         | "inboxReply"
                         | "inboxOpenLink"
+                        | "inboxOpenChat"
                         | "inboxMarkRead"
                 ) {
                     self.run_inbox_hotkey_from_palette(action_id, window, cx);

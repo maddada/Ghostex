@@ -12,6 +12,7 @@ pub(crate) mod create_linear_ticket_modal;
 pub(crate) mod create_worktree_modal;
 pub(crate) mod delayed_send_modal;
 pub(crate) mod delete_worktree_modal;
+pub(crate) mod easy_fallback;
 pub(crate) mod edit_project_modal;
 pub(crate) mod export_transcript_modal;
 pub(crate) mod feedback_modal;
@@ -47,6 +48,7 @@ pub(crate) mod text_field_menu;
 pub(crate) mod toast;
 pub(crate) mod work_link_picker_modal;
 
+pub(crate) use super::helpers::window_art_style;
 pub(crate) use add_session_link_modal::*;
 pub(crate) use agent_hooks_required_modal::*;
 pub(crate) use agent_update_password_modal::*;
@@ -88,6 +90,7 @@ pub(crate) fn attach_gpui_app_modal_window_to_main_window(
 /// The Space editor dialog (the desktop's file): Settings' icon pickers and searchable lists use
 /// its icon allowlist and scorer.
 pub(crate) mod space_editor_modal;
+pub(crate) mod window_name;
 
 /// Where the Settings window was last left (the desktop's `visual_page_modal/frame.rs`, which moves
 /// native windows across displays). A page's Settings opens centred over the page each time, so
@@ -137,3 +140,8 @@ pub(crate) const CONNECT_DEVICE_MODAL_INITIAL_HEIGHT: f32 = 560.0;
 /// which [`crate::app::GpuiAppModalKind`] names; only the desktop app opens that window.
 pub(crate) const MAIN_COMPUTER_MODAL_WIDTH: f32 = 440.0;
 pub(crate) const MAIN_COMPUTER_MODAL_INITIAL_HEIGHT: f32 = 320.0;
+
+/// The Move Coordinator window's size (`window/move_coordinator_modal.rs` on the desktop), named
+/// the same way; a page is connected to its own computer only, so it moves none.
+pub(crate) const MOVE_COORDINATOR_MODAL_WIDTH: f32 = 440.0;
+pub(crate) const MOVE_COORDINATOR_MODAL_INITIAL_HEIGHT: f32 = 340.0;

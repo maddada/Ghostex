@@ -10,7 +10,6 @@ pub(crate) mod background_model;
 pub(crate) mod beads;
 mod boosts;
 pub(crate) mod broadcast_mode;
-pub(crate) mod browser_profiles;
 pub(crate) mod cloud_boxes;
 pub(crate) mod collab;
 pub(crate) mod connectors;
@@ -23,6 +22,7 @@ pub(crate) mod follow_main;
 pub(crate) mod freefall;
 pub(crate) mod general;
 pub(crate) mod grok_bot;
+pub(crate) mod gx_air;
 mod hey_ghostex;
 pub(crate) mod hey_ghostex_shortcut;
 pub(crate) mod hotkeys;
@@ -77,17 +77,11 @@ pub(crate) fn settings_tab_view(
         | SettingsTabId::PowerSleep => cx
             .new(|cx| general::GeneralTab::new(store.clone(), tab, window, cx))
             .into(),
-        SettingsTabId::BrowserProfiles => {
-            browser_profiles::browser_profiles_tab_view(store, window, cx)
-        }
         SettingsTabId::Updates => updates::updates_tab_view(store, cx),
         SettingsTabId::Remote
         | SettingsTabId::DevicesPairing
-        | SettingsTabId::DevicesSaved
-        | SettingsTabId::DevicesThisComputer
-        | SettingsTabId::DevicesTailscale
         | SettingsTabId::DevicesScreen
-        | SettingsTabId::DevicesAdvanced => remote::remote_tab_view(store, tab, window, cx),
+        | SettingsTabId::DevicesApps => remote::remote_tab_view(store, tab, window, cx),
         SettingsTabId::Sync => sync::sync_tab_view(store, cx),
         SettingsTabId::Projects => projects::projects_tab_view(store, window, cx),
         SettingsTabId::Agents => agents::agents_tab_view(store, window, cx),
@@ -104,10 +98,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::GrokBot => grok_bot::grok_bot_tab_view(store, window, cx),
         SettingsTabId::CloudBoxes => cloud_boxes::cloud_boxes_tab_view(store, window, cx),
         SettingsTabId::Hotkeys => hotkeys::hotkeys_tab_view(store, cx),
-        SettingsTabId::Theme
-        | SettingsTabId::TextFonts
-        | SettingsTabId::SizeZoom
-        | SettingsTabId::WindowLayout => theme::theme_tab_view(store, tab, window, cx),
+        SettingsTabId::Theme => theme::theme_tab_view(store, window, cx),
         SettingsTabId::BroadcastMode => broadcast_mode::broadcast_mode_tab_view(store, cx),
         SettingsTabId::Flow => flow::flow_tab_view(store, cx),
         SettingsTabId::OpenTargets => open_targets::open_targets_tab_view(store, window, cx),
@@ -129,6 +120,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Dictation => voice_agent::dictation_tab_view(store, window, cx),
         SettingsTabId::VoiceAgent => voice_agent::voice_agent_tab_view(store, window, cx),
         SettingsTabId::Freefall => freefall::freefall_tab_view(store, window, cx),
+        SettingsTabId::GxAir => gx_air::gx_air_tab_view(store, cx),
         // TAB-ARMS: one arm per page.
     }
 }
@@ -169,11 +161,12 @@ pub(crate) fn settings_tab_holds_unsaved_input(view: &AnyView, cx: &App) -> bool
         || holds::<extensions::ExtensionsTab>(view, cx)
         || holds::<hotkeys::HotkeysTab>(view, cx)
         || holds::<integrations::IntegrationsTab>(view, cx)
+        || holds::<media_gen::MediaGenTab>(view, cx)
         || holds::<open_targets::OpenTargetsTab>(view, cx)
         || holds::<projects::ProjectsTab>(view, cx)
         || holds::<remote::RemoteTab>(view, cx)
         || holds::<secrets::SecretsTab>(view, cx)
         || holds::<grok_bot::GrokBotTab>(view, cx)
         || holds::<permissions::PermissionsTab>(view, cx)
-        || holds::<browser_profiles::BrowserProfilesTab>(view, cx)
+        || holds::<general::GeneralTab>(view, cx)
 }

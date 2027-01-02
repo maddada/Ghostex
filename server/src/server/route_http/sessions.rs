@@ -132,11 +132,7 @@ pub(super) async fn route_sessions_http(
                 // Only gxserver makes a box session (a box create, or reopening one from history).
                 let mut params = crate::agentbox::without_client_agentbox_record(params);
                 // Guard client-supplied `acpApprovalLevel` / `acceptAllMode` / raw launch plans.
-                params = crate::acp::approval::guard_create_session_params(
-                    &params,
-                    caller.is_user_device(),
-                    true,
-                )?;
+                params = crate::acp::approval::guard_create_from(&caller, &params, true)?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
                 crate::no_project::place_create_alias(
                     &state,
@@ -165,7 +161,11 @@ pub(super) async fn route_sessions_http(
                 let params = &params;
                 crate::gbots::refuse_bot_project_create(&target, params)?;
                 let created_session = repository.create_session(params, false)?;
+                crate::agents::worker_folders::note_create(
+                    &state, db, repository, &caller, params, &target,
+                )?;
                 let session = apply_created_session_identity(repository, &created_session, params)?;
+                let session = crate::agents::own_terminal::note_opener(repository, &caller, session)?;
                 let project_id = value_text(&session, "projectId")?;
                 let session_id = value_text(&session, "sessionId")?;
                 if let Some(closed) = params.get("restoredFromSessionId").and_then(Value::as_str) {
@@ -186,6 +186,7 @@ pub(super) async fn route_sessions_http(
                     &project_id,
                     &session_id,
                 )?;
+                crate::server::note_made_there(&caller, &session);
                 Ok(json!({ "session": session }))
             },
         ).await,
@@ -196,12 +197,14 @@ pub(super) async fn route_sessions_http(
             body_json,
             move |repository, db, params, _| {
                 // `--path <folder>` is added as a project first (gbots/project.rs).
-                let mut placed = crate::acp::approval::guard_create_session_params(
-                    params,
-                    caller.is_user_device(),
-                    false,
+                let mut placed = crate::acp::approval::guard_create_from(&caller, params, false)?;
+                crate::gbots::add_create_project_path(
+                    &state,
+                    db,
+                    repository,
+                    &caller,
+                    &mut placed,
                 )?;
-                crate::gbots::add_create_project_path(&state, db, repository, &mut placed)?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
                 crate::no_project::place_create_alias(
                     &state,
@@ -223,6 +226,11 @@ pub(super) async fn route_sessions_http(
                 let params = &placed;
                 // A Claude cloud create goes to the repo's main checkout project (claude_cloud/create.rs).
                 let cloud_params = crate::claude_cloud::cloud_create_params(repository, params)?;
+                if cloud_params.is_some() {
+                    crate::claude_cloud::refuse_one_more_subworker(
+                        db, repository, &caller, params,
+                    )?;
+                }
                 let params = cloud_params.as_ref().unwrap_or(params);
                 // `create-agent --group-id` needs the session in the group's own project, and a
                 // cloud session moves to the main checkout's, so that create is refused up front.
@@ -246,7 +254,7 @@ pub(super) async fn route_sessions_http(
                     &caller,
                 )?;
                 // A named account is checked against a current usage reading (launch.rs `requested_account`).
-                if params.contains_key("account") {
+                if crate::accounts::named_by::names_account(params) {
                     state.accounts.refresh(&state.paths.home_dir, false);
                 }
                 if params
@@ -287,6 +295,9 @@ pub(super) async fn route_sessions_http(
                 crate::coordinators::refuse_duplicate_chief_create(db, params)?;
                 let create_params = create_agent_session_params_for_project(db, &project, params)?;
                 let created_session = repository.create_session(&create_params, false)?;
+                crate::agents::worker_folders::note_create(
+                    &state, db, repository, &caller, params, &project,
+                )?;
                 crate::agents::turn_create_cap::record_turn_create(turn_create);
                 let session =
                     apply_created_session_identity(repository, &created_session, &create_params)?;
@@ -430,6 +441,7 @@ pub(super) async fn route_sessions_http(
                     }
                 }
                 let mut response = json!({ "session": session, "launchPresentation": launch });
+                response[crate::coordinators::KNOWS_WORKER_WORDS] = json!(true);
                 if let Some(role) = saved_standing_role {
                     response["standingRole"] = json!(role);
                 }
@@ -515,6 +527,17 @@ pub(super) async fn route_sessions_http(
             )
             .await
         }
+        // Move Coordinator…: a coordinator goes to another computer (coordinator_move/http.rs).
+        crate::coordinator_move::ENDPOINT => {
+            crate::coordinator_move::handle(
+                state.clone(),
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
+        }
         // Another agent takes over a chat that already has a conversation, in the same chat.
         "/api/switchChatAgent" => {
             crate::joined_chat::switch::handle_switch_chat_agent(
@@ -563,8 +586,31 @@ pub(super) async fn route_sessions_http(
                     .get("includeStopped")
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
+                // CDXC:StateSync 2026-12-29 WHY:
+                // Every `ghostex` command an agent runs first reads its own row, and asking for one
+                // row listed them all: 1.4 MB and about 0.3 s of processor time with 400 open
+                // sessions, about once a second with 40 agents (an estimated third of its steady use).
+                // `onlySessions` names the rows wanted, as on `/api/readPresentationSnapshot`; a
+                // gxserver from before it ignores it and lists every row, which the caller filters.
+                let only_sessions = parse_only_sessions_param(params);
                 let list_sessions = |project_id: Option<&str>| {
-                    if include_stopped {
+                    if let Some(keys) = only_sessions.as_deref() {
+                        let mut sessions = Vec::with_capacity(keys.len());
+                        for (key_project_id, key_session_id) in keys {
+                            if project_id.is_some_and(|wanted| wanted != key_project_id) {
+                                continue;
+                            }
+                            sessions.extend(
+                                repository
+                                    .get_session(key_project_id, key_session_id)?
+                                    .filter(|session| {
+                                        include_stopped
+                                            || session["lifecycleState"].as_str() != Some("stopped")
+                                    }),
+                            );
+                        }
+                        Ok(sessions)
+                    } else if include_stopped {
                         repository.list_sessions(project_id)
                     } else {
                         repository.list_sessions_excluding_stopped(project_id)
@@ -576,6 +622,9 @@ pub(super) async fn route_sessions_http(
                 response. The passes can mutate rows, so re-read only when one
                 of them reports an actual change.
                 */
+                if only_sessions.is_some() {
+                    repair_all_sometimes(&state, db, repository, "list-named-sessions");
+                }
                 let sessions = list_sessions(project_id.as_deref())?;
                 // The three repair passes run on this list's rows that are due, at most every 5
                 // seconds per session (server/session_repair_gate.rs). Every write gxserver makes
@@ -588,6 +637,14 @@ pub(super) async fn route_sessions_http(
                 } else {
                     sessions
                 };
+                // A chat the user deleted is in no list. One asked for by its id is still answered,
+                // and a coordinator on another computer takes a thread that is missing here for
+                // closed, so it is told once the chat is gone: until then an Undo brings it back.
+                if only_sessions.is_none()
+                    && !matches!(caller, crate::security::Principal::Peer { .. })
+                {
+                    sessions.retain(|session| !crate::session_delete::is_deleted_session(session));
+                }
                 // Opt-in: rows without the bulky texts no list caller reads (slim_payloads.rs).
                 if slim_payloads::wants(params, "slim") {
                     slim_payloads::slim_listed_sessions(&mut sessions);
@@ -677,6 +734,9 @@ pub(super) async fn route_sessions_http(
                 if changed {
                     found = repository.find_session_candidates(selector, &hooked)?;
                 }
+                found
+                    .sessions
+                    .retain(|session| !crate::session_delete::is_deleted_session(session));
                 let mut result = moved_result("sessions", Value::Array(found.sessions));
                 result["complete"] = Value::Bool(found.complete);
                 Ok(result)
@@ -715,12 +775,13 @@ pub(super) async fn route_sessions_http(
                     crate::acp::approval::global_accept_all_enabled_in_shared_settings(
                         &state.paths,
                     );
-                let params = crate::acp::approval::guard_update_session_params(
+                let mut params = crate::acp::approval::guard_update_session_params(
                     current_session.as_ref(),
                     &params,
                     caller.is_user_device(),
                     global_accept_all_enabled,
                 )?;
+                crate::accounts::named_by::keep_stored(current_session.as_ref(), &mut params);
                 let (session, project_id, session_id) = presentation_write(&state, db, |events| {
                     let session = repository.update_session(&params)?;
                     let project_id = value_text(&session, "projectId")?;
@@ -836,6 +897,16 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "session": session }))
             },
         ).await,
+        crate::session_delete::DELETE_ENDPOINT | crate::session_delete::UNDO_ENDPOINT => {
+            super::super::session_delete_http::handle_session_delete_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/readPresentationSnapshot" => {
             // Fast path for peer `onlySessions` + `sessionsOnly` polls carrying `ifRevision`:
             // when no writer is active, every requested session was repaired within `REPAIR_EVERY`,
@@ -1218,7 +1289,7 @@ pub(super) async fn route_sessions_http(
                     .get("params")
                     .and_then(|params| params.get("op"))
                     .and_then(Value::as_str),
-                Some("runCommand" | "stopCommand")
+                Some("runCommand" | "stopCommand" | "connectOpened")
             ) =>
         {
             let caller = caller.clone();
@@ -1235,10 +1306,12 @@ pub(super) async fn route_sessions_http(
             ).await
         }
         // The one search and `ghostex sessions search`: every chat's messages, a preview of one
-        // chat (chat_search/) and the names to look through (search_names.rs). Off the async
+        // chat (chat_search/), the Live pages by their words (page_search/) and the names to look
+        // through (search_names.rs). Off the async
         // workers: a search reads the disk for some milliseconds at every key press.
         crate::chat_search::SEARCH_ENDPOINT
         | crate::chat_search::PREVIEW_ENDPOINT
+        | crate::page_search::SEARCH_ENDPOINT
         | crate::search_names::SEARCH_NAMES_ENDPOINT => {
             let (path, id) = (endpoint.path.clone(), request_id.clone());
             tokio::task::spawn_blocking(move || {
@@ -1249,6 +1322,9 @@ pub(super) async fn route_sessions_http(
                         }
                         crate::chat_search::PREVIEW_ENDPOINT => {
                             Ok(crate::chat_search::preview(&state, db, params))
+                        }
+                        crate::page_search::SEARCH_ENDPOINT => {
+                            crate::page_search::search(&state, db, params)
                         }
                         _ => crate::search_names::read(&state, db, params),
                     }
@@ -1290,6 +1366,15 @@ pub(super) async fn route_sessions_http(
             super::super::session_clear_http::handle_clear_session_http(
                 &state,
                 &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        super::super::session_clear_http::COMPACTION_PROGRESS_ENDPOINT => {
+            super::super::session_clear_http::handle_compaction_progress_http(
+                &state,
                 endpoint.path,
                 request_id,
                 &body_json,
@@ -1419,6 +1504,18 @@ pub(super) async fn route_sessions_http(
                 },
             ).await
         }
+        crate::agents::lead_links::PROJECT_LEADS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                body_json,
+                move |_, db, params, _| {
+                    crate::agents::lead_links::handle_project_leads_endpoint(&caller, db, params)
+                },
+            ).await
+        }
         crate::coordinators::FINISHED_WORKERS_ENDPOINT => {
             let (worker_state, caller) = (state.clone(), caller.clone());
             match tokio::task::spawn_blocking(move || {
@@ -1467,6 +1564,7 @@ pub(super) async fn route_sessions_http(
         | "/api/setCoordinatorThreadResolved"
         | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | crate::coordinators::stays_here::ENDPOINT
         | "/api/coordinatorThreadTitleReminder"
         | "/api/coordinatorBoard"
         | "/api/coordinatorWork"
@@ -1649,7 +1747,9 @@ pub(super) async fn route_sessions_http(
                 )
             },
         ).await,
-        "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" => {
+        "/api/readCoordinatorSettings"
+        | "/api/readCoordinatorShape"
+        | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
             handle_domain_http(
                 state.clone(),
@@ -1758,6 +1858,21 @@ pub(super) async fn route_sessions_http(
                 request_id,
                 body_json,
                 move |_, db, _, _| crate::ghostex_way_page::open_ghostex_way_page(&state_clone, db),
+            ).await
+        }
+        "/api/ghostexWayAsset" => {
+            handle_domain_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                body_json,
+                move |_, _, params, _| {
+                    let name = params
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    crate::ghostex_way_page::ghostex_way_asset(name)
+                },
             ).await
         }
         "/api/openCoordinatorsV2NumbersPage" => {
@@ -2042,7 +2157,7 @@ pub(super) async fn route_sessions_http(
             endpoint.path,
             request_id,
             body_json,
-            move |repository, _db, params, _| hold_sessions_awake(repository, params),
+            move |repository, db, params, _| hold_sessions_awake(db, repository, params),
         ).await,
         "/api/holdSessionChatGrid" => handle_domain_http(
             state.clone(),

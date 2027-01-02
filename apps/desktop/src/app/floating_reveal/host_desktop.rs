@@ -74,6 +74,7 @@ impl GhostexGpuiApp {
             })
             .unwrap_or(false);
         let mut inside = hovered
+            || self.floating_reveal.pinning
             || self.floating_reveal_chat_child_active(cx)
             || self.floating_reveal.edge_hovered
             // The rail, left of the panel, keeps it out as the window's left edge does on macOS
@@ -84,7 +85,8 @@ impl GhostexGpuiApp {
             // A menu or a rename field opened from the floating sidebar owns the pointer for as
             // long as it is up; taking the panel away under it would close both.
             || self.native_sidebar.menu.is_some()
-            || self.native_sidebar.name_editor.is_some();
+            || self.native_sidebar.name_editor.is_some()
+            || self.native_sidebar.space_start.maker.is_some();
         if let Some(until) = self.floating_reveal.requested_until {
             if hovered || now >= until {
                 self.floating_reveal.requested_until = None;
@@ -92,7 +94,9 @@ impl GhostexGpuiApp {
                 inside = true;
             }
         }
-        if inside {
+        if self.floating_reveal.leaving {
+            self.set_floating_reveal_slide_target(0.0);
+        } else if inside {
             self.floating_reveal.outside_since = None;
             self.set_floating_reveal_slide_target(1.0);
         } else {

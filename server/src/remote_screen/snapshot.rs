@@ -209,6 +209,7 @@ pub(crate) fn resolve_live_typed_approval(
             reason,
             summary_cut_at,
             summary_omitted_chars,
+            why: _,
         } => Some(build_typed_approval_target(
             project_id,
             session_id,
@@ -400,6 +401,7 @@ async fn capture_display_png(
 
 #[cfg(target_os = "macos")]
 fn run_helper_snapshot(flag: &str, max_pixels: u64) -> Result<CapturedSnapshot, CaptureError> {
+    helper::wait_for_helper(Duration::from_secs(60));
     let Some(binary) = helper::helper_binary() else {
         return Err(CaptureError::HelperMissing);
     };

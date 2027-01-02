@@ -10,7 +10,7 @@ name: Cache janitor
 # amends) and once a day,
 # so stale sccache objects and superseded entries are removed first and the
 # release caches (Gradle, ccache, tailcat bridge, CEF, Zig, cargo registry,
-# GhosttyKit, Go) stay under the cap. A manual dispatch is a dry run unless
+# Go) stay under the cap. A manual dispatch is a dry run unless
 # `apply` is checked.
 
 on:

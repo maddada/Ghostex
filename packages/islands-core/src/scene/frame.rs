@@ -51,6 +51,8 @@ pub struct RowFrame {
     /// those are.
     pub label: Option<Rect>,
     pub ungrouped: bool,
+    /// Nothing is open in it, so it has no island and `rect` is as large as the view.
+    pub empty: bool,
     /// It is the one in view, or the one zooming in goes to.
     pub active: bool,
 }
@@ -112,6 +114,7 @@ impl Scene {
                     )
                 }),
                 ungrouped: lane.ungrouped,
+                empty: lane.is_empty(),
                 active,
             });
             for (col, column) in lane.columns.iter().enumerate() {
@@ -170,7 +173,10 @@ impl Scene {
         out.islands.sort_by(|a, b| order(a).total_cmp(&order(b)));
         if let Some(drag) = self.drag.as_ref().filter(|d| d.active) {
             out.ghost = self.ghost(drag);
-            if let Some((_, crate::layout::Drop::Tabs { tile })) = drag.drop {
+            // Its own island it is in already: there the mark between its tabs says it all.
+            if let Some((_, crate::layout::Drop::Tabs { tile, .. })) = drag.drop
+                && drag.tile() != Some(tile)
+            {
                 let into = out.islands.iter().find(|i| i.tile == tile);
                 out.merge = into.map(|i| i.visible);
             }

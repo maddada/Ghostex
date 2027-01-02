@@ -56,6 +56,15 @@ pub(super) fn claude_launch(
     } else {
         explicit_approval_level
     };
+    if parsed.profile.custom_agent.is_some()
+        && explicit_approval_level != Some(AcpApprovalLevel::FullAccess)
+    {
+        super::custom_command::keep_own_mode(
+            spec.family,
+            parsed.profile.custom_agent_asks,
+            &mut argv,
+        );
+    }
     // Only pass `--permission-mode` when Ghostex is enforcing `--read-only` (`plan`) or an
     // explicit approval level (`default`, then synced to `auto` if requested). Under Keep default
     // (`explicit_approval_level == None`), omit `--permission-mode` so Claude resolves its own
@@ -124,7 +133,8 @@ pub(super) fn claude_launch(
     {
         argv.push(flag.to_string());
     }
-    let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
+    let suggestions_on = !crate::coordinators::launched_as_worker()
+        && crate::agents::claude_prompt_suggestions::enabled();
     let prompt_suggestions =
         suggestions_on && super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
     if prompt_suggestions {
@@ -157,6 +167,13 @@ pub(super) fn claude_launch(
     }
     // Last: `--mcp-config` and `--allowedTools` each take several values.
     argv.extend(crate::connectors::native_connector_tool_args("claude"));
+    argv.extend(crate::connectors::when_used_args(
+        "claude",
+        &parsed.profile,
+        &acp_envs,
+        &argv,
+        Path::new(cwd),
+    ));
     argv.extend(crate::acp::spec::slack_args(&parsed.profile));
     Ok(ClaudeLaunch {
         acp_envs,
@@ -166,4 +183,68 @@ pub(super) fn claude_launch(
         suggestions_on,
         explicit_approval_level,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The arguments Claude starts with for a custom agent that runs `command`; `asks` is
+    /// `AcpLaunchProfile::custom_agent_asks`.
+    fn started(
+        command: &str,
+        asks: bool,
+        read_only: bool,
+        level: Option<AcpApprovalLevel>,
+    ) -> String {
+        let _store = custom_command::tests::save("custom-work", command);
+        let mut args = vec!["--agent", "claude", "--custom-agent", "custom-work"];
+        args.extend(asks.then_some("--custom-agent-asks"));
+        let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
+        let parsed = host::parse_args(&args).expect("host arguments");
+        let state = ClaudeState::new(level, read_only, PathBuf::from("/"), vec![], None, None);
+        claude_launch(
+            crate::acp::spec::spec_for_family("claude").expect("claude"),
+            &parsed,
+            "/",
+            None,
+            false,
+            None,
+            None,
+            read_only,
+            level,
+            &Arc::new(Mutex::new(state)),
+        )
+        .map(|launch| launch.argv.join(" "))
+        .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn a_chats_level_decides_how_a_custom_agent_starts() {
+        use AcpApprovalLevel::{Ask, Auto, AutoEdits, FullAccess};
+        let command = "/opt/none/work --dangerously-skip-permissions --verbose";
+        for level in [None, Some(Ask), Some(AutoEdits), Some(Auto)] {
+            let argv = started(command, false, false, level);
+            assert!(argv.starts_with("--verbose "), "{level:?}: {argv}");
+            assert!(!argv.contains("--dangerously"), "{level:?}: {argv}");
+        }
+        assert!(!started(command, false, true, Some(FullAccess)).contains("--dangerously"));
+        // An agent that follows starts at the level of its command.
+        assert!(started(command, false, false, Some(FullAccess)).contains("--dangerously"));
+    }
+
+    #[test]
+    fn an_agents_own_mode_decides_how_a_custom_agent_starts() {
+        for mode in ["auto", "acceptEdits"] {
+            let command = format!("/opt/none/work --permission-mode {mode} --verbose");
+            let argv = started(&command, true, false, None);
+            assert!(argv.starts_with("--verbose "), "{argv}");
+            assert!(!argv.contains("--permission-mode"), "{argv}");
+            let follows = started(&command, false, false, None);
+            assert!(
+                follows.contains(&format!("--permission-mode {mode}")),
+                "{follows}"
+            );
+        }
+    }
 }

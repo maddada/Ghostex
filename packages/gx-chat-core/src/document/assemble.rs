@@ -26,6 +26,7 @@ pub struct AssembleCache {
     )>,
     board: Option<crate::extras::coordinator_board::KeptBoard>,
     dock: Option<crate::extras::work_cards::KeptDock>,
+    inbox_past: Option<crate::extras::inbox_search::KeptPast>,
     question_list: Option<crate::questions::open_questions::KeptList>,
     turns: Option<crate::extras::work_cards::KeptTurns>,
     work: Option<crate::extras::work_cards::KeptWork>,
@@ -37,6 +38,7 @@ pub struct AssembleCache {
     reply_cards: Option<crate::extras::reply_cards::KeptReplyCards>,
     model_menu: Option<crate::menus::picker::document::KeptModelMenu>,
     quiet: Option<crate::transcript::quiet_view::KeptQuiet>,
+    reply_folds: Option<crate::transcript::reply_folds::KeptFolds>,
     transcript: Option<crate::transcript::document::KeptTranscript>,
     async_questions: Option<crate::questions::async_controller::KeptAsyncQuestions>,
     /// The screen mask the kept work cards and dock were built under
@@ -93,6 +95,14 @@ pub fn assemble_with(
         crate::questions::open_questions::inbox_asks(&work_dock),
     );
     document.work_dock = ghostex_gx_protocol::Tri::Value(work_dock.clone());
+    if let Some(past) = crate::extras::inbox_search::past_kept(
+        state,
+        context,
+        cache.question_list.as_ref().map(|(_, list, _)| list),
+        &mut cache.inbox_past,
+    ) {
+        document.inbox_past = ghostex_gx_protocol::Tri::Value(past);
+    }
     document.work_asks_settled =
         ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::settled_asks(state, context));
     document.work_ask_tags = ghostex_gx_protocol::Tri::Value(work_ask_tags(state, cache));
@@ -114,6 +124,15 @@ pub fn assemble_with(
     extras::document_with_board(state, context, &mut document, board);
     crate::read_aloud::document(state, context, &mut document);
     crate::announcements::document(state, &mut document);
+    document.reply_folds = crate::transcript::reply_folds::document(
+        state,
+        context,
+        document
+            .relayed_approvals
+            .value()
+            .unwrap_or(&serde_json::Value::Null),
+        &mut cache.reply_folds,
+    );
     // After the work item lines and relayed approvals, which the quiet lines read.
     document.quiet_view = crate::transcript::quiet_view::document_kept(
         state,
@@ -127,6 +146,7 @@ pub fn assemble_with(
             .relayed_approvals
             .value()
             .unwrap_or(&serde_json::Value::Null),
+        document.reply_folds.as_ref().map(|folds| folds.until),
         &mut cache.quiet,
     );
     if screen_mask.is_some() {
@@ -207,19 +227,6 @@ fn item_identity(state: &ChatState, item: &TranscriptItem) -> u64 {
     let mix = |seed: u64, part: u64| seed.wrapping_mul(0x0100_0000_01b3).wrapping_add(part);
     match item {
         TranscriptItem::Message { message } => placeholder(message),
-        TranscriptItem::Summary {
-            user,
-            final_message,
-            earlier_replies,
-            work,
-            ..
-        } => earlier_replies.iter().chain(work.iter()).fold(
-            mix(
-                placeholder(user),
-                final_message.as_ref().map_or(0, placeholder),
-            ),
-            |seed, row| mix(seed, placeholder(row)),
-        ),
         TranscriptItem::CompletedWork {
             id,
             deferred,

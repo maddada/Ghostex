@@ -150,7 +150,13 @@ impl NativeChatView {
         self.secret_request_inputs.key_watch =
             Some(cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = chat.update(cx, |chat, cx| {
-                    if chat.pane_hidden || !chat.secret_request_open() || key_comes_again() {
+                    if chat.pane_hidden || key_comes_again() {
+                        return false;
+                    }
+                    if chat.key_for_floating_secret(&event.keystroke, window, cx) {
+                        return true;
+                    }
+                    if !chat.secret_request_open() {
                         return false;
                     }
                     chat.settle_private_field(window, cx);

@@ -60,6 +60,7 @@ type PopupSignature = (
     bool,
     bool,
     bool,
+    bool,
     u64,
     Vec<(bool, bool, usize)>,
 );
@@ -120,6 +121,7 @@ fn popup_signature(
         popup.pinned,
         popup.expanded,
         app.gx_store_sidebar_list_ready(),
+        app.session_popup_can_hand_over_keyboard(id, cx),
         window_glass_redraw_key(),
         work,
     ))
@@ -141,7 +143,13 @@ impl SessionPopupRoot {
         });
         let bounds_app = app.downgrade();
         let bounds = cx.observe_window_bounds(window, move |_, window, cx| {
-            let frame = window.bounds();
+            // Without the shadow Linux draws around it: a window opens at a frame that has none, so
+            // it grew by the shadow each time.
+            let frame = if cfg!(target_os = "linux") {
+                window.inner_window_bounds().get_bounds()
+            } else {
+                window.bounds()
+            };
             let display = window.display(cx).map(|display| display.id());
             let _ = bounds_app.update(cx, |app, _| {
                 app.session_popup_note_bounds(id, frame, display)
@@ -245,7 +253,10 @@ impl SessionPopupRoot {
                 cx.defer(move |cx| {
                     let _ = main.update(cx, |_, window, cx| {
                         let _ = app.update(cx, |app, cx| {
-                            app.run_configured_ghostex_hotkey(&action_id, window, cx)
+                            app.run_configured_ghostex_hotkey(&action_id, window, cx);
+                            if action_id == "createAgentSession" {
+                                app.islands_leave_popup(popup, window, cx);
+                            }
                         });
                     });
                 });
@@ -278,7 +289,14 @@ impl Render for SessionPopupRoot {
             cx,
         );
         let body = app.update(cx, |app, cx| {
-            app.render_session_popup_window(id, window, cx)
+            let body = app.render_session_popup_window(id, window, cx);
+            // Behind another window it waits: that this one comes forward draws it again.
+            if window.is_window_active() && app.session_popup_can_hand_over_keyboard(id, cx) {
+                cx.defer_in(window, move |app, window, cx| {
+                    app.session_popup_hand_over_keyboard(id, window, cx);
+                });
+            }
+            body
         });
         let drop_app = self.app.clone();
         // Under an art theme the pop-up paints the artwork under its body, as a workspace window
@@ -291,6 +309,21 @@ impl Render for SessionPopupRoot {
             .children(art)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::run_hotkey))
+            .capture_key_down(cx.listener(|root, event: &gpui::KeyDownEvent, window, cx| {
+                let popup = root.id;
+                let app = root.app.upgrade();
+                if app.is_some_and(|app| {
+                    app.update(cx, |app, cx| app.islands_popup_key_down(popup, event, cx))
+                }) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_any_mouse_down(cx.listener(|root, _, _, cx| {
+                if let Some(app) = root.app.upgrade() {
+                    app.update(cx, |app, _| app.islands_popup_pressed());
+                }
+            }))
             // The Dictate shortcut's key coming up (voice_agent/dictate_hotkey.rs), as in the main
             // window (render/root.rs).
             .capture_key_up(cx.listener(|root, event: &gpui::KeyUpEvent, window, cx| {
@@ -373,8 +406,7 @@ impl GhostexGpuiApp {
             .as_ref()
             .and_then(|key| self.session_popup_shell_session(key))
             .and_then(|id| self.agents_terminal_agent_icon(id));
-        // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
-        window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
+        crate::app::window::window_name::name_window(window, &title, cx);
         // The selected session's Work panel, from the popup's own header.
         let work = active
             .as_ref()

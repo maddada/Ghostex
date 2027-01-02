@@ -25,12 +25,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GPUI_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # cef-dll-sys resolves its CEF distribution from CEF_PATH. The bundle packager
-# stages the framework from this same cache, so the two must agree: both use
-# the pinned build's versioned folder (see cef-distribution.sh).
-export CEF_PATH="$GPUI_DIR/build/cef-cache"
+# stages the framework from this same cache, so the two must agree (see
+# cef-distribution.sh).
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_PATH" >/dev/null
+case "${GHOSTEX_MACOS_ARCH:-$(uname -m)}" in
+x86_64 | x64 | amd64) CEF_RUST_TARGET=x86_64-apple-darwin ;;
+*) CEF_RUST_TARGET=aarch64-apple-darwin ;;
+esac
+ghostex_prepare_cef "$GPUI_DIR/build/cef-cache" "$CEF_RUST_TARGET"
 
 # CDXC:Build 2026-09-04 WHY:
 # `--bins` also compiled the three smoke/demo binaries and the Windows
@@ -43,7 +46,7 @@ cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)
 # full non-incremental release compile of it (~27s) even for a one-line edit.
 # A per-package profile override turns incremental codegen on for that crate
 # only: dependencies keep their profile hash and stay served by kache, and
-# release packaging (no GHOSTEX_LOCAL_START) keeps the plain release profile.
+# release packaging (no GHOSTEX_LOCAL_START) reads release-size.toml instead.
 # Do not move this into Cargo.toml or the release build inherits it.
 if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 	cargo_args+=(--config "$GPUI_DIR/local-start/incremental.toml")
@@ -57,6 +60,8 @@ if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 	if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
 		cargo_args+=(--config "$GPUI_DIR/local-start/opt0.toml")
 	fi
+else
+	cargo_args+=(--config "$GPUI_DIR/release-size.toml")
 fi
 case "$(printf '%s' "${GHOSTEX_CARGO_TIMINGS:-0}" | tr '[:upper:]' '[:lower:]')" in
 1 | true | yes | on)

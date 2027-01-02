@@ -154,6 +154,7 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
                     nesting: Default::default(),
                     machine_fold: None,
                     thread_of: None,
+                    crew_working: false,
                 })
                 .collect(),
             remote_machine: None,
@@ -174,6 +175,8 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
             moved_to: None,
         }),
         holds_active_session_group: false,
+        only_coordinator: None,
+        nothing_to_unfold: false,
     }
 }
 
@@ -302,6 +305,7 @@ fn borrow_remote_threads(
             nesting: Default::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         });
     }
 }
@@ -395,6 +399,8 @@ fn expected_of(case: &Value) -> Value {
         unfolded: strings(&case["folds"]["unfolded"]).into_iter().collect(),
         older_shown: strings(&case["folds"]["olderShown"]).into_iter().collect(),
         reveal: case["folds"]["reveal"].as_str().map(str::to_string),
+        opened_last: Default::default(),
+        worker_order: Default::default(),
     };
     let view = build_unified_sidebar_folded(&inputs, settings, &filter, None, &folds, now);
     let mut crews = BTreeMap::new();

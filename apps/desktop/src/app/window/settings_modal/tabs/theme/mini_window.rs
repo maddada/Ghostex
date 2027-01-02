@@ -1,24 +1,33 @@
 //! A theme's preview, drawn from its own settings: a little Ghostex window (sidebar with session
 //! rows, a reply, your message in the accent and the chat box) in the theme's colours, over its
-//! artwork when it has one and over nothing when it doesn't. The Built-in themes and Your themes
-//! cards (library.rs) and the floating Theme editor's tiles (theme_editor/) all draw it, so every
-//! theme is shown in the same layout.
+//! artwork when it has one and over nothing when it doesn't. Every card of the themes library
+//! (library.rs: built-in, community and saved themes) and the setup window's theme tiles draw it,
+//! so every theme is shown in the same layout.
 //!
 //! CDXC:Theming 2026-12-10 DECISION:
 //! User: "I hate how our themes have different images they are not the same consistent image please instead of showing a preview I think for the theme previews let's just do a simple sidebar/rail/chatbox/ etc that shows how the theme looks programatically with the art behind or not behind so we don't need to take and update screenshots like we do now". Every built-in theme's tile is drawn in code from the theme's settings over its artwork's bundled thumbnail; the per-theme screenshots (assets/modals/settings/theme-previews) are gone. Supersedes the 2026-11-21 decision that every tile shows a screenshot of the app in that theme.
+//!
+//! CDXC:Theming 2026-12-28 DECISION:
+//! User: "for all community theme in settings make them look like the built in themes in the preview there". A community theme's card is this little window too, from the theme's own settings over a small copy of its artwork, instead of its author's screenshot. The artwork is drawn in the theme's own style (ASCII, Dither, Black and white), so a theme is recognised by it.
 //! SEE-ALSO: apps/mobile/app/src/screens/settings/ThemeLibrary.tsx (the phone draws the same little window).
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::super::window_art_style::{
+    ArtStyle, ArtTone, art_dim, art_tone, styled_thumbnail,
+};
 use super::super::super::store::SettingsValues;
-use super::artwork::{Backdrop, backdrop, file_preview, your_image_path};
+use super::artwork::{Backdrop, art_key, backdrop, file_preview, your_image_path};
 use super::colours::{Rgb, accent_for_tint, preset_controls, preview_colours};
 use super::gallery;
 use super::prompt_gallery::{GalleryTheme, picture_preview};
 use super::role_defaults::role_default;
 use super::roles::{hex_of, saved_role};
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, Image, IntoElement, ParentElement as _, Styled as _, div, px};
+use gpui::{
+    AnyElement, App, Image, ImageSource, IntoElement, ObjectFit, ParentElement as _, Styled as _,
+    StyledImage as _, div, img, px,
+};
 use gpui_component::{h_flex, v_flex};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 /// `#rrggbb` (or `#rrggbbaa`) as a colour.
@@ -127,12 +136,42 @@ pub(crate) fn gallery_theme_values_with(
     background: Option<&str>,
     overrides: &Map<String, Value>,
 ) -> SettingsValues {
+    theme_values(&theme.apply_changes_with(background), theme.dark, overrides)
+}
+
+/// The settings community theme `changes` (gxserver's list) show when applied, `artwork` when it
+/// comes with one: the dimming, style and tints the theme leaves out are the ones gxserver applies
+/// it with.
+pub(crate) fn community_theme_values(
+    changes: &Map<String, Value>,
+    dark: bool,
+    artwork: bool,
+) -> SettingsValues {
+    let mut all = changes.clone();
+    if artwork {
+        for (key, value) in ghostex_settings_catalog::art_background_defaults(dark) {
+            all.entry(key).or_insert_with(|| json!(value));
+        }
+        all.insert(
+            art_key(dark).into(),
+            json!(ghostex_settings_catalog::YOUR_IMAGE_ART_ID),
+        );
+    } else {
+        all.insert(art_key(dark).into(), json!("none"));
+        all.entry("windowGlassSource")
+            .or_insert_with(|| json!("desktopAndWindows"));
+    }
+    theme_values(&all, dark, &Map::new())
+}
+
+/// A `dark` (or light) theme's `changes`, as `ghostex theme set` takes them, as settings.
+fn theme_values(
+    changes: &Map<String, Value>,
+    dark: bool,
+    overrides: &Map<String, Value>,
+) -> SettingsValues {
     use super::super::super::catalog::settings_catalog;
-    let mut changes = ghostex_settings_catalog::setups::setup_changes(
-        &theme.apply_changes_with(background),
-        !theme.dark,
-        &Map::new(),
-    );
+    let mut changes = ghostex_settings_catalog::setups::setup_changes(changes, !dark, &Map::new());
     changes.extend(overrides.clone());
     let mut map = Map::new();
     let mut roles = Map::new();
@@ -176,9 +215,12 @@ pub(crate) fn theme_preview(
     artwork: &mut dyn FnMut(&str) -> Option<Arc<Image>>,
     height: f32,
     corner: f32,
+    cx: &mut App,
 ) -> AnyElement {
     let backdrop_element = match backdrop(values, dark) {
-        Backdrop::Artwork(id) => artwork(id).map(|picture| picture_preview(picture, false)),
+        Backdrop::Artwork(id) => {
+            artwork(id).and_then(|picture| art_backdrop(picture, values, dark, cx))
+        }
         Backdrop::YourImage => your_image_path(values, dark).map(|path| file_preview(path, false)),
         Backdrop::Live => {
             let style = values.string(if dark {
@@ -191,8 +233,74 @@ pub(crate) fn theme_preview(
         }
         Backdrop::None => None,
     };
-    let colours = mini_colours(values, dark, backdrop_element.is_some());
-    mini_window_scaled(&colours, backdrop_element, height / 48.0, corner)
+    preview_over(values, dark, backdrop_element, height, corner)
+}
+
+/// A community theme's preview: its little window over `artwork`, a small copy of its artwork
+/// (`None` while that is on its way, and for a theme without one).
+pub(crate) fn community_theme_preview(
+    values: &SettingsValues,
+    dark: bool,
+    artwork: Option<Arc<Image>>,
+    height: f32,
+    corner: f32,
+    cx: &mut App,
+) -> AnyElement {
+    match artwork {
+        Some(picture) => {
+            let backdrop = art_backdrop(picture, values, dark, cx);
+            preview_over(values, dark, backdrop, height, corner)
+        }
+        // Your image without a picture paints nothing, so this is the theme's plain window.
+        None => theme_preview(values, dark, &mut |_| None, height, corner, cx),
+    }
+}
+
+fn preview_over(
+    values: &SettingsValues,
+    dark: bool,
+    backdrop: Option<AnyElement>,
+    height: f32,
+    corner: f32,
+) -> AnyElement {
+    let colours = mini_colours(values, dark, backdrop.is_some());
+    mini_window_scaled(&colours, backdrop, height / 48.0, corner)
+}
+
+/// The dimming most themes show their artwork with. The little window shows artwork undimmed up to
+/// here, so it reads at a card's size, and fades it by what a theme dims beyond it.
+const USUAL_DIM: f32 = 45.0;
+
+/// `picture` behind the little window as `values` draw it: in their style (ASCII, Dither, Black
+/// and white), the plain picture for a coloured Picture. `None` while it is being drawn in its style.
+fn art_backdrop(
+    picture: Arc<Image>,
+    values: &SettingsValues,
+    dark: bool,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let tone = art_tone(values.map(), !dark);
+    let dim = f32::from(art_dim(values.map(), !dark));
+    let source: ImageSource = if tone.style != ArtStyle::Picture || tone.monochrome {
+        styled_thumbnail(&picture, tone, !dark, cx)?.into()
+    } else {
+        picture.into()
+    };
+    let backdrop = div()
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .opacity(1.0 - (dim - USUAL_DIM).max(0.0) / 100.0)
+        .child(
+            img(source)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .object_fit(ObjectFit::Cover),
+        )
+        .into_any_element();
+    Some(backdrop)
 }
 
 /// A low-fidelity Ghostex window in a theme's colours, drawn `scale` times its 48-tall size with

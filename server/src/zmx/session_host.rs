@@ -191,12 +191,20 @@ mod macos {
                 return None;
             }
             let app = apps.last()?.to_path_buf();
-            let relative_zmx = zmx.strip_prefix(&app).ok()?.to_path_buf();
             let session_host = app.join(SESSION_HOST_IN_APP);
-            let source = if session_host.join(&relative_zmx).is_file() {
-                session_host
+            // Signed bundles ship zmx once inside GhostexSessionHost.app and symlink Web/gxserver/bin/zmx
+            // into it, so canonicalizing zmx lands inside `session_host` directly. Older and ad-hoc
+            // bundles keep zmx under Ghostex.app/Contents/Resources/Web/gxserver/.
+            let (source, relative_zmx) = if let Ok(relative) = zmx.strip_prefix(&session_host) {
+                (session_host, relative.to_path_buf())
             } else {
-                app.clone()
+                let relative = zmx.strip_prefix(&app).ok()?.to_path_buf();
+                let source = if session_host.join(&relative).is_file() {
+                    session_host
+                } else {
+                    app.clone()
+                };
+                (source, relative)
             };
             let metadata = fs::metadata(source.join(&relative_zmx)).ok()?;
             let identity = format!(

@@ -18,7 +18,7 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
     let (icon, tooltip, command) = match action {
         "approve" => (
             "titlebar/check.svg",
-            "Tell the agent to go ahead with this, such as merging it. You have a few seconds to undo.",
+            "Tell the agent to merge this. You have a few seconds to undo.",
             row["review"]["approve"]["command"].clone(),
         ),
         "reply" => (
@@ -26,7 +26,7 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
             "Write to the agent about this in your own words.",
             write(&row["reply"]),
         ),
-        // Under Recent (gx-chat-core extras/recent_menu.rs): the line under it says who gets it.
+        // Under Recent (gx-chat-core extras/recent_menu.rs): the label says who gets it.
         "replyTo" => (
             "titlebar/arrow-back-up.svg",
             "Write to whoever sent this. They get its title and your answer with your words.",
@@ -40,11 +40,19 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
                 "children": row["changeAnswer"],
             }));
         }
+        "rate" => {
+            return Some(json!({
+                "label": label,
+                "iconPath": "titlebar/arrows-sort.svg",
+                "tooltip": ghostex_gx_protocol::suggestion_ratings::MENU_HINT,
+                "children": row["rate"],
+            }));
+        }
         "openThread" => {
             let agent = text(&row["sender"], "agent");
             let mut item = json!({
                 "label": label,
-                "tooltip": "Open the chat this came from, where it was asked.",
+                "tooltip": "Open the chat that sent this, where it was sent. Its agent isn't started.",
                 "command": row["openThread"],
             });
             match crate::app::helpers::workspace_tab_agent_icon_path(&agent) {
@@ -100,7 +108,7 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
         ),
         "dismissWhy" => (
             "titlebar/x.svg",
-            "Dismiss this and write why. The next agent that comes across the same thing reads it.",
+            "Discard this and write why. The next agent that comes across the same thing reads it.",
             write(&row["dismissWhy"]),
         ),
         "copyCommand" => (
@@ -191,6 +199,7 @@ fn page_action(entry: &Value, page: &Value) -> Option<Option<Value>> {
             json!({ "type": "openMarkdownLink", "href": exported_page_url(&url), "external": true })
         }
         PageAction::Export => host(json!({ "type": "exportVisualPage", "url": url })),
+        PageAction::SendToClaude => host(json!({ "type": "sendVisualPageToClaude", "url": url })),
         _ => return Some(None),
     };
     Some(Some(item))
@@ -244,8 +253,8 @@ impl NativeChatView {
                     return action;
                 }
                 let mut item = menu_action(&text(entry, "action"), &text(entry, "label"), row)?;
-                if entry["hint"].is_string() {
-                    item["description"] = entry["hint"].clone();
+                if entry["letter"].is_string() {
+                    item["letter"] = entry["letter"].clone();
                 }
                 Some(item)
             })
@@ -668,10 +677,12 @@ impl NativeChatView {
         age: &str,
         hover: &gpui::SharedString,
         row: &Value,
+        ends_row: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let out = if ends_row { dock_trail_out() } else { 0.0 };
         let pinned = self.dock_row_menu_open(key);
         // It keeps its place beside the buttons while the row's Choices are open too.
         let shown = pinned || self.row_menu_open(key);
@@ -685,7 +696,7 @@ impl NativeChatView {
         div()
             .relative()
             .flex_shrink_0()
-            .min_w(px(dock_trail_button() * s))
+            .min_w(px((dock_trail_button() - out) * s))
             .h(px(PROSE_LINE_HEIGHT * s))
             .flex()
             .items_center()
@@ -703,7 +714,7 @@ impl NativeChatView {
                     .role(gpui::Role::Button)
                     .aria_label(label)
                     .absolute()
-                    .right_0()
+                    .right(px(-out * s))
                     .top(px((PROSE_LINE_HEIGHT - dock_trail_button()) / 2.0 * s))
                     .size(px(dock_trail_button() * s))
                     .flex()
@@ -762,8 +773,8 @@ impl NativeChatView {
         let in_main = self
             .open_main_window(cx)
             .is_none_or(|main| main == window.window_handle());
-        // Reply in Recent says under it which thread it goes to: its name needs the room.
-        let named = rows.iter().any(|row| row["description"].is_string());
+        // Reply in Recent names the thread it goes to, which needs the room.
+        let named = (rows.iter()).any(|row| row["letter"].is_string());
         let widest = if named { 320.0 } else { 180.0 };
         if in_main {
             self.show_chat_menu_at(rows, at, widest, window, cx);

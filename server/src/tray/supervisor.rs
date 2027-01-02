@@ -128,9 +128,8 @@ fn helper_binary() -> Option<PathBuf> {
 }
 
 /// On Windows gxserver runs from its managed copy under Ghostex's data folder, which holds only
-/// gxserver.exe and wmx.exe (apps/desktop/src/windows_terminal_backend/native_package.rs), so the
-/// helper is taken from the installed app: the folder the app last recorded, then the per-user
-/// install (the order code_server_prompt_editor_command in ghostex_cli/editors/prompt.rs uses).
+/// gxserver.exe and wmx.exe, so the helper is taken from the installed app
+/// (platform/windows_app_dirs.rs).
 #[cfg(windows)]
 fn windows_installed_helper() -> Option<PathBuf> {
     windows_helper_places()
@@ -141,18 +140,8 @@ fn windows_installed_helper() -> Option<PathBuf> {
 /// Where the installed app's helper is or will be, whether or not it is there right now.
 #[cfg(windows)]
 fn windows_helper_places() -> Vec<PathBuf> {
-    let recorded =
-        std::fs::read_to_string(crate::ghostex_cli::rpc::storage_paths().windows_app_dir_file())
-            .ok()
-            .map(|dir| dir.trim().to_string())
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from);
-    let per_user = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .map(|root| root.join("Ghostex").join("current"));
-    [recorded, per_user]
+    crate::platform::windows_app_dirs::windows_app_dirs()
         .into_iter()
-        .flatten()
         .map(|app| ghostex_paths::windows_tray_pause::helper_in(&app))
         .collect()
 }

@@ -17,6 +17,8 @@ use super::pick;
 use crate::media::{catalog, runner, store, types};
 
 pub(crate) const MEDIA_REMOTE_ENDPOINT: &str = "/api/mediaRemote";
+/// `/api/readMediaGenShape` on the main computer.
+pub(crate) const READ_SHAPE_OP: &str = "readShape";
 
 fn bad(msg: impl Into<String>) -> DomainStateError {
     DomainStateError::bad_request(msg)
@@ -77,7 +79,7 @@ pub(crate) async fn handle_media_remote(
     }
 }
 
-async fn dispatch_op(
+pub(in crate::media) async fn dispatch_op(
     state: Arc<AppState>,
     op: &str,
     params: Map<String, Value>,
@@ -85,9 +87,25 @@ async fn dispatch_op(
     match op {
         "readState" => {
             let paths = state.paths.clone();
-            tokio::task::spawn_blocking(move || Ok(runner::local_read_state(&paths)))
+            // An older Ghostex can't read a list that names a kind it doesn't know.
+            let knows_audio = params.get("audio").and_then(Value::as_bool) == Some(true);
+            tokio::task::spawn_blocking(move || {
+                let mut state = runner::local_read_state_for(&paths, &params);
+                if !knows_audio {
+                    if let Some(models) = state["models"].as_array_mut() {
+                        models.retain(|model| model.get("sound").is_none());
+                    }
+                }
+                Ok(state)
+            })
+            .await
+            .map_err(|_| bad("Media Gen state read failed."))?
+        }
+        READ_SHAPE_OP => {
+            let paths = state.paths.clone();
+            tokio::task::spawn_blocking(move || runner::local_read_shape(&paths))
                 .await
-                .map_err(|_| bad("Media Gen state read failed."))?
+                .map_err(|_| bad("Media Gen state read failed."))
         }
         "setKey" => {
             let paths = state.paths.clone();

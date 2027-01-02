@@ -5,6 +5,7 @@
 
 use anyhow::Result;
 
+use super::deleted_agent::DeletedAgent;
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::sidebar_state::*;
 use crate::app::helpers::remote::attach::*;
@@ -49,6 +50,7 @@ impl GhostexGpuiApp {
             }
         };
         let failure_order_sync_result = write.order_sync_result("error", Vec::new());
+        let deleted = DeletedAgent::from_command(command);
         let active_project_id = self.gpui_app_modal_active_project_id();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -59,12 +61,16 @@ impl GhostexGpuiApp {
                     })
                     .await;
             let _ = this.update(cx, |this, cx| {
+                let deleted = deleted.filter(|_| result.is_ok());
                 this.finish_gpui_sidebar_metadata_write(
                     GpuiSidebarMetadataWriteKind::Agents,
                     result,
                     failure_order_sync_result,
                     cx,
                 );
+                if let Some(agent) = deleted {
+                    this.agent_was_deleted(agent, cx);
+                }
             });
         })
         .detach();
@@ -267,7 +273,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if error_code == GPUI_SIDEBAR_DUPLICATE_ACTION_TITLE_ERROR {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Action title already exists",
                 "An action with that title already exists in this project.",
@@ -275,7 +281,7 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        self.dispatch_gpui_app_modal_toast(
+        self.dispatch_gpui_sidebar_toast(
             "warning",
             "Settings were not saved",
             kind.failure_message(),

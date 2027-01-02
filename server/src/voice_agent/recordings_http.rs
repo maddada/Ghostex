@@ -283,7 +283,10 @@ async fn save(state: &AppState, params: &Map<String, Value>) -> Result<Value, Do
             )?;
             let heard =
                 hex_live::piece(&id, offset, &chunk, last, || live_start(&paths, live_words));
-            Ok((saved, heard, hex_live::heard_until(&id)))
+            Ok(match hex_live::heard_until(&id) {
+                Some((text, until)) => (saved, (!text.is_empty()).then_some(text), Some(until)),
+                None => (saved, heard, None),
+            })
         })
         .await?
     };

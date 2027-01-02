@@ -386,6 +386,7 @@ async fn repaint_claude(
 
 /// Sleeps and wakes the session, which resumes the agent on its own conversation: what the
 /// user's Full Reload did. Refused for a live agent that is doing anything.
+#[crate::one_copy]
 pub(crate) async fn restart_agent_for_send(
     state: &AppState,
     target: &crate::session_chat_send::SessionChatSendTarget,
@@ -634,6 +635,7 @@ async fn wake_fingerprint(state: &AppState, session: &Value) -> Option<String> {
 
 /// What the screen of an agent that is gone says about the conversation its last wake tried to
 /// resume, and what a restart does about it (resume_missing.rs). `None` when it says nothing.
+#[crate::one_copy]
 async fn missing_resume_restart(
     state: &AppState,
     target: &crate::session_chat_send::SessionChatSendTarget,
@@ -755,6 +757,7 @@ async fn restart_without_missing_resume(
 
 /// Sleep, then wake: the order the sidebar's Full Reload uses. The screen readings of the old
 /// process are dropped so the queue waits for the new input box rather than the broken one.
+#[crate::one_copy]
 pub(crate) async fn cycle_session(
     state: &AppState,
     project_id: &str,
@@ -787,6 +790,7 @@ impl std::fmt::Display for CycleFailure {
 
 /// [`cycle_session`] keeping the sleep's or wake's own error, for a person reading why a reload
 /// failed (GitHub #522: "the session could not be started again" hid a refused macOS start).
+#[crate::one_copy]
 pub(crate) async fn cycle_session_explained(
     state: &AppState,
     project_id: &str,
@@ -1141,7 +1145,8 @@ async fn record_with_screen(
 
 /// The refusals the heal takes on: the terminal refused or never showed the message, or the
 /// input box could not be cleared. Account switches and their recovery sends run their own
-/// restart, and Empryo's uncleared box is an attached image only the user can remove.
+/// restart, an app's words are typed once (outside_apps/send.rs), and Empryo's uncleared box is an
+/// attached image only the user can remove.
 pub(super) fn heals_refused_send(
     error: &crate::session_chat_send::SessionChatSendError,
     source: SessionChatMessageSource,
@@ -1149,7 +1154,9 @@ pub(super) fn heals_refused_send(
 ) -> bool {
     if matches!(
         source,
-        SessionChatMessageSource::AutomaticRecovery | SessionChatMessageSource::AccountSwitch(_)
+        SessionChatMessageSource::AutomaticRecovery
+            | SessionChatMessageSource::AccountSwitch(_)
+            | SessionChatMessageSource::OutsideApp(_)
     ) || error.cancelled()
     {
         return false;
@@ -1311,7 +1318,11 @@ fn hold_as_startup_send(
     };
     // A carry-on is tried again by its own recovery. Left in the queue it would go out even after
     // Stop ended that recovery.
-    if matches!(source, SessionChatMessageSource::AccountSwitch(_)) {
+    // An app's words wait outside the queue (outside_apps/send.rs).
+    if matches!(
+        source,
+        SessionChatMessageSource::AccountSwitch(_) | SessionChatMessageSource::OutsideApp(_)
+    ) {
         return Err(restarting());
     }
     if source == SessionChatMessageSource::Composer

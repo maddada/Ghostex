@@ -2,8 +2,9 @@
 //! drop's writes applied.
 //!
 //! SEE-ALSO: packages/gx-core/src/sidebar_drag/session_drop.rs (the writes),
-//! apps/desktop/src/app/native_sidebar/drag.rs (the line).
+//! apps/desktop/src/app/native_sidebar/drop_lines.rs (the line).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::groups::lay_out_group_rows;
@@ -62,12 +63,14 @@ impl SidebarViewModel {
             })?;
             rows.push(carried.clone());
         }
+        // A drag asks this for every row it passes, so the numbers and places are looked up rather
+        // than searched for each row: a project has hundreds of them.
+        let numbers = writes.sidebar_orders.iter();
+        let numbers: HashMap<&str, i64> =
+            numbers.map(|(id, order)| (id.as_str(), *order)).collect();
         for session in &mut rows {
-            if let Some((_, order)) = writes
-                .sidebar_orders
-                .iter()
-                .find(|(id, _)| *id == session.row.sidebar_session_id)
-            {
+            let number = numbers.get(session.row.sidebar_session_id.as_str());
+            if let Some(order) = number.filter(|order| session.row.sidebar_order != Some(**order)) {
                 let mut row = (*session.row).clone();
                 row.sidebar_order = Some(*order);
                 session.row = Arc::new(row);
@@ -87,13 +90,12 @@ impl SidebarViewModel {
         if let Some(order) = &writes.order {
             // Rows the order does not name keep their place after the named ones, as a daemon
             // order write leaves them.
-            let rank = |session: &SessionView| {
-                order
-                    .iter()
-                    .position(|id| *id == session.row.sidebar_session_id)
-                    .unwrap_or(usize::MAX)
-            };
-            rows.sort_by_key(rank);
+            let places = order.iter().enumerate();
+            let places: HashMap<&str, usize> = places.map(|(at, id)| (id.as_str(), at)).collect();
+            rows.sort_by_key(|session| {
+                let id = session.row.sidebar_session_id.as_str();
+                places.get(id).copied().unwrap_or(usize::MAX)
+            });
         }
         let core = &build.core;
         let is_home = core

@@ -168,7 +168,7 @@ impl ClaudeState {
         if self.compacting {
             return json!({
                 "kind": "compacting",
-                "label": "Compacting conversation",
+                "label": self.background.compacting_label(),
                 "detectedAt": self.compacting_started_at.as_deref().unwrap_or_default(),
             });
         }
@@ -410,6 +410,7 @@ impl Drop for ClaudeExitGuard {
         }
         {
             let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            crate::acp::out_of_memory::agent_output_ended(s.working);
             s.child_exited = true;
             s.working = false;
             s.turn_interrupt_requested = false;

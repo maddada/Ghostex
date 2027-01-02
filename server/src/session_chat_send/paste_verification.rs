@@ -65,6 +65,7 @@ pub(crate) async fn session_agent_process_running(zmx_name: &str, home_dir: &Pat
     .unwrap_or(true)
 }
 
+#[crate::one_copy]
 pub(crate) async fn capture_session_terminal_text(zmx_name: &str) -> Option<String> {
     #[cfg(test)]
     if let Some(screen) = test_terminal::capture(zmx_name) {
@@ -79,6 +80,7 @@ pub(crate) async fn capture_session_terminal_text(zmx_name: &str) -> Option<Stri
     (!capture.truncated).then_some(capture.text)
 }
 
+#[crate::one_copy]
 pub(crate) async fn capture_session_terminal_text_vt(zmx_name: &str) -> Option<String> {
     #[cfg(test)]
     if let Some(screen) = test_terminal::capture(zmx_name) {

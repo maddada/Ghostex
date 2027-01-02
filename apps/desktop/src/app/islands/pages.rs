@@ -82,8 +82,17 @@ impl GhostexGpuiApp {
         pages.filter_map(|page| page.surface.as_ref())
     }
 
-    /// Closes its tab, as the tab's x does.
     pub(super) fn close_island_page(&mut self, id: ContentId, cx: &mut Context<Self>) {
+        self.close_island_content(id, "page", cx);
+    }
+
+    /// Closes its tab, as the tab's x does.
+    pub(super) fn close_island_content(
+        &mut self,
+        id: ContentId,
+        source: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         let stage = self.islands_stage(cx);
         let lanes = &stage.read(cx).scene.lanes;
         let tab = lanes.place(id).and_then(|at| {
@@ -91,7 +100,7 @@ impl GhostexGpuiApp {
             Some(Action::CloseTab(at.tile, tab.id))
         });
         if let Some(close) = tab {
-            self.islands_close(close, "page", cx);
+            self.islands_close(close, source, cx);
         }
     }
 
@@ -350,6 +359,11 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<Entity<CefSurface>> {
         let tab = self.island_page_tab(page)?.clone();
+        if cef::gpu_pages_paused() {
+            let name = format!("island-page-{}", id.0);
+            let background = cef::browser_pane_background();
+            return Some(cx.new(|cx| CefSurface::paused(name, background, true, true, cx)));
+        }
         if !cef::context_initialized() {
             self.request_cef_runtime(cx);
             return None;
@@ -461,7 +475,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:Browser 2026-12-26 DECISION:
-    /// User, of a link in Flow's browser that wants a new window: "it's openning new pane automatically, it should open new tab and switch to that tab instead please". So a page a page opens is a tab in the same pane, right behind it, in front only where it went in front before; a Cmd or middle click still leaves it in the background. This supersedes the pane beside it. Pages from chats, and from views that are no web page, still open beside what they came from.
+    /// User, of a link in Flow's browser that wants a new window: "it's openning new pane automatically, it should open new tab and switch to that tab instead please". So a page a page opens is a tab in the same pane, right behind it, in front only where it went in front before; a Cmd or middle click still leaves it in the background. This supersedes the pane beside it. A chat's links: `near_open_browser` in page_links.rs. Pages from views that are no web page still open beside what they came from.
     fn island_page_popups(
         &self,
         page: &PageKey,
@@ -647,6 +661,7 @@ impl GhostexGpuiApp {
             view_rows: Vec::new(),
             terminal: false,
             page: tab.map(|tab| PageFace::of(tab, self.island_page_surface(id).is_some())),
+            heard: false,
             dot: None,
             doing: None,
             both: false,

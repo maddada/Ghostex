@@ -28,13 +28,16 @@ form"):
 | --- | --- | --- | --- |
 | Ghostex visuals | gx visuals | a ```visual block: charts, graphs, stats, tables, text layouts | inline graphs, inline charts |
 | Ghostex form | gx form | a ```questions block, or one-click answers for a quick pick | inline questions, inline q, question form |
-| Live page | page | a self-contained HTML page published with `ghostex show` | Ghostex page, gx page, inline HTML, chat page, HTML page |
+| Live page | page | a page made of ready-made parts, published with `ghostex show` | Ghostex page, gx page, inline HTML, chat page, HTML page |
 
 "Give me a Live page for this" (or, in older words, a gx page or inline
 HTML) means a Live page, "ask me in a gx form" a Ghostex form, "show it as
 gx visuals" a ```visual block.
 
 - Prefer Ghostex visuals for charts, tables, stats and text layouts.
+- One question with two to four short choices is a card with buttons
+  (`ghostex needs-you add`), not a page: `ghostex show` turns such a page into
+  that card by itself, with a link to its pictures.
 - Ask questions in a Ghostex form: the chat shows a ```questions block as a
   form.
 - Use a Live page only for what a block cannot express: UI mockups, small
@@ -179,8 +182,7 @@ a note box per question, and one Send button. Use it instead of asking in
 prose or as a numbered list, and instead of your agent's own question tool
 (AskUserQuestion and the like), which shows one question at a time. Only when
 the reader has to see something to answer (a UI mockup, a layout, a diagram)
-use a Live page with questions instead (see "Live pages with questions"
-below).
+use a Live page with questions instead (`ghostex visual guide pages`).
 
 First run `ghostex visual --help`: if it doesn't mention ```questions, this
 Ghostex can't show the form, so ask in prose instead.
@@ -354,89 +356,104 @@ mentions `ghostex-answer:`; older versions show plain links.
   </ghostex-page-answers>
   ```
 
-## Live pages: HTML published with `ghostex show`
+## Live pages: made of ready-made parts
 
-### Build the page from a spec (options and reports)
+### What a page is for
 
-When the decision is about how something behaves, put it inside a task the
-reader can finish: a working example (an `example` in the spec, or
-`<gx-example>` in your own HTML; see "A working example" below) that does what
-the picked option says, shows the result, and has a way back (Cancel, Undo,
-the kit's Restart). Side-by-side cards with pictures are for how something
-looks. The example `ghostex visual build --example` prints has one of each.
+A Live page is for the person who reads it. It helps them understand something,
+decide something or act on it: how a thing looks and works, how it is put
+together, a design, a choice and what each side of it costs, or an explanation.
 
-For options compared side by side and for reports, don't write the HTML:
-give Ghostex a short JSON spec and let it build the page. It writes the cards
-with their Pick buttons, the Recommended ribbon, each question right under
-its cards with a matching choice per card, and the column, so none of it can
-come out wrong.
+- **Say what it means for them.** What they will see, what changes, what gets
+  faster, safer or more work: "A chat opens in one second instead of four on an
+  old phone", not "The message list now loads in batches of forty".
+- **Leave out the code.** No files, functions, class names, commands, settings
+  keys, commits, logs or internal ids, unless they asked for something technical.
+- **When a technical fact decides something,** write its consequence in the text
+  and fold the fact itself into a `details` part, which can also stand inside a
+  question.
+- **How something is built is welcome** when that is what the page is about: the
+  pieces, what each one does and why, in plain words and a drawing, not where
+  its code is.
+- **One page, one thing.** Start with what they need to know or decide. What
+  only some readers want goes into `details`.
 
-```bash
-ghostex visual build --example > page.json   # a spec to start from
-ghostex visual build page.json               # writes page.html next to it
-ghostex visual check page.html
-ghostex show page.html
-```
+### Build the page from ready-made parts
 
-The spec: `title` (the page's name, see Title below), `area` (the eyebrow),
-`summary` (the lede), `facts` or `chips` (small chips) and `sections`, in reading order (a status page has no
-sections; see "A status page is short"). Each section can have a `heading`,
-`text` (a string, or a list of paragraphs), a `picture` with a `caption`,
-`bullets` (Markdown links work), `cards` (`label`, `title`, `text`; a report's status cards)
-and `example`: a working example, with `html` (its markup), `screens` (the
-named states behind its buttons, such as `["Working", "Asked first"]`) and
-`script` (JavaScript as a string, a list of lines, or a `.js` file next to the
-spec), which goes at the end of the page and can use `ghostex.picks` and
-`ghostex.example`. Put the example's question in the same section, so its
-cards sit right under the example. A report section that shows one choice of a
-question asked further down takes `"pick": {"question": "merge", "choice": "merge"}`
-(that question's `name` and the choice's `value`): it gets that choice's Pick button.
-A section that asks something adds `question` (its text; `tag`, `name`,
-`note` and `multiple` are optional) and either:
-
-- `options`: two to four options, each with `title`, a `picture` (an image
-  path, relative to the spec or absolute) or `html` (a small mockup of your
-  own), `summary` (one line on how it works), `pros` and `cons` (a string or
-  a list), `stats` (`[["Work", "S"], ["Old phones", "Safe"]]`, in order),
-  `recommended: true` on the one you recommend, and an optional `value`
-  (the answer you get back; the title's words by default) and `choice` (the
-  short line under the choice). Each option gets its own card and its own
-  picture: never draw two options in one picture.
-- `choices`: the same fields without pictures, for a plain choice.
-- `"type": "text"` for a text box.
-
-A page with no question is a report (`<gx-page>`, Seen). Letters
-(A., B., C.) are added for you. Write the HTML yourself only for what the
-spec can't hold (an interactive tool, a full-window mockup), from the
-skeleton below.
-
-### A working example: picks, screens and Restart
-
-Wrap a working example in `<gx-example screens="Working, Asked first,
-Archived">` (or give a spec section an `example`). The kit draws it on a
-card with a bar under it: the named screens, which open that state when
-pressed, and Restart. The example stays mounted while the reader picks;
-only Restart starts it over. In the page's script:
-
-```js
-ghostex.picks.get("archive");                  // the pick now: a value, a list for `multiple`, or null
-ghostex.picks.on("archive", (value) => draw()); // now and on every change, also when a saved draft comes back
-ghostex.example.onScreen((name) => open(name)); // a Screens button, or `ghostex visual check --screens`
-ghostex.example.onRestart(() => reset());       // the Restart button
-ghostex.example.at("Asked first");             // tell the bar which screen the example is on
-```
-
-A question is named by its `name`, title or tag. Never read the kit's buttons
-(`aria-pressed`) to learn the picks: use `ghostex.picks`. Keep every named
-screen reachable from `onScreen`, and check them all before publishing:
+Write a list of parts, and Ghostex draws them: right on phones and computers, in
+dark and light, with the questions, numbers and Pick buttons in place. You write no
+HTML and don't need to look at the result.
 
 ```bash
-ghostex visual check page.html --screens   # every size, then every size again on each named screen
+ghostex visual parts                    # every part, one line each
+ghostex visual parts gallery question   # how to write the ones you need
+ghostex show page.json                  # builds the page, checks it and publishes it
 ```
 
-It fails when a screen overflows, or when nothing answered `onScreen` for it.
-Older Ghostex versions have no `ghostex.picks` or `ghostex.example`; check
-they exist before using them if the page may open there.
+```json
+{"title": "Sidebar: where the pin goes", "area": "Sidebar", "summary": "One sentence.",
+ "chips": ["1 question"],
+ "parts": [{"heading": "The two places"},
+           {"gallery": ["a.png", "b.png"]},
+           {"question": {"ask": "Where should the pin button go?", "choices": ["Left", "Right"],
+                         "details": "Why it matters, for who wants to know."}}]}
+```
+
+- **Sections:** `heading` and `subheading`. Ghostex numbers them.
+- **Pictures:** several go into a `gallery`. They stay outside the page and load when
+  someone looks at them, so use as many as you need. A recording: `video`.
+- **Numbers:** over time a `graph`, sizes or costs `amounts`, parts of a whole
+  `share`. They fit a phone by themselves.
+- **Side by side:** `cards`, `columns`, `comparison`, `before_after`.
+- **Your own drawing, mockup, chart or small tool:** `canvas`, with your HTML and
+  script in it. It opens in its real size, scrolls inside its borders and can't
+  break the page. Something to press on a computer and a phone at once: `try`. An
+  example that follows the reader's answers: `example`.
+- **Beside any part:** `"caption"` (a line below it) and `"wide": true`.
+- **Fold what only some want to know** into `details`: a part of its own, and a
+  field of cards, steps, questions, their choices and items.
+
+A mockup of an app in a canvas is judged against the real app: read
+`ghostex visual guide pages mockups` before you draw one. A field Ghostex doesn't
+know is refused with its name, so nothing you write is lost without a word. A page
+keeps its list, so a part that is improved later also improves the pages made with
+it before.
+
+### Ask on the page
+
+Ask only what the reader can answer by seeing something. Plain questions go in
+a ```questions block (`ghostex visual guide forms`).
+
+- **Which part:** choices in words `question`; looks to choose from `options` (a card
+  each, with a picture or a drawing); a longer list to pick from `rows`. Never list
+  things and then ask about them again below: ask on the list itself.
+- **Right below what it is about.** The picture first, then its question, then the
+  next picture. Never all questions at the end.
+- **The question names its subject:** it also shows alone in the Inbox and on the
+  phone. "Where should the pin button go?", never "Which one?".
+- **One question for each kind of choice** (a look, a place, extras). Set
+  `"multiple": true` unless the choices exclude each other, and say so in the `note`.
+- **Recommend:** `"recommended": true` opens a choice already picked, so the reader
+  can send your recommendations as they are. One in each question, more with
+  `multiple`.
+- **What decides it stands in the open,** the rest goes into the question's
+  `details`. A reply you would send goes into a `reply` above the question: the
+  reader can change its words.
+- **Don't add** Q numbers, letters, a note box, "Other", "Anything else?" or a send
+  button: Ghostex does.
+
+### Title
+
+Give every page a short, specific, human title: what it asks or
+shows, the way you would name it to the reader, such as "Changes view: one
+scope toggle" or "Cloud sessions: where the terminal switch goes". Ghostex
+uses it as the page's name everywhere: the card in the chat and the list of
+open questions and pages under the chat's "?" pill. Never a generic title
+("Questions", "Mockups", "Report", "Options", "Page"), which can't be told
+apart from the others in that list (`ghostex show` and `ghostex visual check`
+refuse generic titles). `area` holds the
+subject above it. `ghostex show --title "…"` overrides
+it and follows the same rule.
 
 ### A status page is short
 
@@ -444,7 +461,7 @@ A page that asks nothing is a status: it waits under Review in the reader's
 Inbox, and they read it in a few seconds. Build it from a status spec
 (`ghostex visual build --example status`), which has no `sections`. When the
 reader asked for a report or findings on a page, put the whole report there
-instead, with the report spec above. A status has:
+instead, as a page of parts. A status has:
 
 - `title`: the outcome, such as "Work items fixes are on main", never the
   first sentence of your reply.
@@ -469,6 +486,307 @@ with a Seen button, and never pings. The detail is Markdown (text, bullets,
 links, ``` blocks), up to 4000 characters, no pictures. Otherwise answer in the
 chat, however long; a Live page is for a reader who asked for one, or for a
 coordinator's long report, mockup, pictures or question.
+
+### Section numbers
+
+Ghostex numbers a page's section headings (1, 2, 3) and the headings under
+them (1.1, 2.4), so the reader can write "make 2.4 smaller". Write headings
+without numbers. Only headings have numbers: never type one in front of a bullet, a paragraph, a
+table row or a card, and give a part the reader may want to name a heading.
+
+- `ghostex show` prints the numbers when it publishes, and
+  `ghostex page numbers <page> 2.4` says what one stands for. In a published
+  page's HTML it is the element's `data-gx-n`.
+- A new version of a page (the same file, or `--replaces`) keeps the number of
+  every heading that stayed, also when you reorder sections; new ones get the
+  next free number, and a removed one's number is not used again.
+- Numbers you wrote yourself stay when they count the page's own sections
+  (1. 2. 3., or 1.1 1.2). `"number": false` on a heading leaves it out; in
+  your own HTML `data-gx-no-number` does.
+
+### Publish it
+
+```bash
+ghostex show page.json
+```
+
+- **Ghostex checks the page** at every size first and refuses one that doesn't fit,
+  saying what to change: nothing reaches the reader then. Run it as a command of its
+  own that starts with `ghostex`, so Codex's sandbox lets it through.
+- **Look at it yourself** only when a drawing of your own is hard to get right:
+  `ghostex visual build page.json`, then
+  `ghostex visual check page.html --width 900 --out page.png`.
+- **Paste the ```visual block it prints** into your reply exactly as printed, with
+  its `"open"` mark, and never pipe the command through `tail` or `grep`. Then end
+  your turn. Threads of a v2 coordinator paste nothing: the page goes to the Inbox by
+  itself, and the final report has its `[Title](url)` link.
+- **Workers of a lead:** the page goes to your lead's chat; `--keep-local` keeps it
+  in this one.
+- **A newer version** of the same file replaces the older card by itself. From
+  another file: `--replaces <id|url|file.html>`. The reader's picks come along.
+  `ghostex page retire <page>` takes back a page that is out of date.
+- **Never on a page that is shared:** passwords, keys, tokens, private addresses.
+- **Exporting** a page as one file: `ghostex visual guide pages export`.
+
+### When the answers come
+
+They arrive as the next user message. Don't poll or wait in a loop.
+
+```text
+<ghostex-page-answers page="7ea5c5be1f2d68ebc9e40f790db0ef29" title="Settings redesign">
+{
+  "Which layout should I build?": "tabs",
+  "Which layout should I build? (note)": "keep search at the top",
+  "Which platforms first?": ["Windows", "Phone"],
+  "Which color scheme?": "skipped",
+  "Additional notes": "ship macOS first [Image #1](/Users/me/…/shot.png)"
+}
+</ghostex-page-answers>
+```
+
+- The key is the question's `name`, or its words. You get the choice's `value`, or
+  its title; `"Other"` means the note holds the answer. `"skipped"`: move on and don't
+  ask again unless it blocks the work. On `rows` a line's own note arrives as
+  `"<key> · <value> (note)"`.
+- Say a combined pick back in one line ("Building A + D + G").
+- **A page that asks nothing** ends with "Reply about this page" and a Seen button.
+  Seen alone sends you nothing; a reply arrives as `{"seen": true, "reply": "…"}`.
+- `answers-from="Q1: Ben's answer"` names whose answer the user took over from a shared
+  page. It is the user's own answer all the same.
+- `<ghostex-page-change>` asks for edits and has the exact `--replaces` command;
+  `<ghostex-page-withdrawn>` means nobody will answer that page any more.
+
+### One card on its own
+
+On a page with five or more questions the reader can send one card before the
+rest ("Send this one"), so its work can start while they read on. You then get
+only that card, and the page stays open:
+
+```text
+<ghostex-page-card page="7ea5c5be1f2d68ebc9e40f790db0ef29" title="Triage" tags="Q2310" open="21">
+{
+  "Ghostex #2110": "merge",
+  "Ghostex #2110 (note)": "start a thread for this"
+}
+The user sent only this card. The other 21 questions on the page are still open: …
+</ghostex-page-card>
+```
+
+- Act on every card in the message, and on those only: cards that belong
+  together, or were sent within the same few seconds, arrive in one message.
+  The others are not answered: don't act on them, don't ask them again, and
+  don't retire or replace the page while they are open.
+  When you must publish a newer version, use `--replaces` and keep the sent
+  cards' tags, so they stay marked as sent; a question you ask anew needs a
+  new tag.
+- The card shows how its work goes when you say so:
+  `ghostex page card <page id> Q2310 working --thread <session ref>` when it
+  starts, `… finished --link <url>` with the result, `… left` when they asked
+  to leave it. A coordinator starts its thread with
+  `ghostex coordinator start-thread … --card <page id>#Q2310`, which marks the
+  card as working by itself.
+- With `change="true"` the reader changed a card they sent before: the message
+  holds what it `was` and what it is `now`. Adjust the work, and say what can't
+  be undone.
+- What they send at the end holds only the cards not sent before
+  (`already-sent="…"` names the others). A page whose every card was sent on
+  its own is finished without another message, unless they wrote in "Anything
+  else?": that comes when they press Send.
+
+## Mockups in a Live page
+
+### Mockups that look like the app
+
+A mockup is judged against the app it draws. One that looks like a generic
+dashboard, or goes muddy on the glass, gets redone. Before drawing, look at
+the real view (a screenshot; for Ghostex, the GPUI web build) and read its
+colours, radii, fonts and sizes from the app's source.
+
+- **Opaque, in the app's own palette.** The window, cards and controls are
+  solid fills from the app's source: the dark set on the mockup's class, the
+  light set under `[data-gx-theme=light]`, so the reader's switch flips the
+  mockup with the page. Never `--gx-card`, translucent fills or
+  `backdrop-filter` inside a mockup: glass on the page's glass goes muddy.
+  Frame it as a window (a hairline, its real radius, a soft shadow).
+- **Real logos and icons, never letter avatars.** Embed the app's own
+  artwork by path. A one-colour SVG drawn in `currentColor` goes in as a mask,
+  so it takes the colour the app gives it. With no artwork, use the app's
+  generic icon for that kind (a desktop for a machine), never a coloured
+  letter in a square.
+- **State, quietly.** One word, or a small dot and a word, in the muted text
+  colour. At most one accent colour in the whole mockup (red for a failure),
+  never as a coloured border, a tinted card or a row of coloured pills.
+  Neutral buttons, one primary.
+- **Real sizes.** The app's real widths, type sizes and spacing. One main
+  mockup, sized to its content rather than to the window. Thumbnails that
+  compare options may be schematic (grey bars), in the same palette.
+- **Nothing stray.** Every word inside the mockup is one the app shows: no
+  notes, quotes or labels of your own in it, nothing peeking past its edges.
+- **When in doubt, compare it with the real thing.** Render it
+  (`ghostex visual check page.html --width 1280 --out page.png`, again with
+  `--light`), open the picture next to a screenshot of the real view, and
+  redo the mockup if it wouldn't pass for a screenshot of the app.
+
+```css
+.app { --a-win: #0d0d0d; --a-card: #161616; --a-line: rgba(255,255,255,.08); --a-fg: #e5e5e5; --a-muted: #9ca2ab;
+  background: var(--a-win); color: var(--a-fg); font: 14px/1.35 Helvetica, Arial, sans-serif; }
+[data-gx-theme=light] .app { --a-win: #f5f5f5; --a-card: #fff; --a-line: rgba(0,0,0,.14); --a-fg: #262626; --a-muted: #626262; }
+.logo { display: inline-block; width: 16px; height: 16px; background: var(--c, var(--a-fg)); mask: center / contain no-repeat; }
+.l-claude { mask-image: url(/abs/path/to/Ghostex/packages/core-ui/assets/claude.svg); } /* <i class="logo l-claude" style="--c:#d97757"> */
+```
+
+That palette is Ghostex's Settings. In a Ghostex checkout: colours and sizes
+in `apps/desktop/src/app/window/settings_modal/` (`palette.rs`,
+`fields/row.rs`); agent logos in `packages/core-ui/assets/<agent>.svg`, their
+brand colours in `settings_modal/tabs/agents/logos.rs` (white logos take the
+text colour in light); icons in `apps/desktop/assets/titlebar/` and
+`apps/desktop/assets/modals/settings/`; the app icon in
+`apps/desktop/resources/AppIcon.appiconset/`.
+
+## Exported Live pages
+
+### Exported pages
+
+Every Live page can be exported: one HTML file that opens in any browser
+without Ghostex, for the user to send to someone else (a customer, a teammate,
+an issue's author) who answers it there. The user presses Export on the page's
+card or in its window's ⋯ menu (on the phone, on its card or sheet); you can write the same file yourself with
+`ghostex visual export <file.html or page id> --out <file.html>` (Ghostex
+releases after 11.5.0; an older one says `visual export` is unknown, and
+its pages have no Export button). Nothing about the
+page changes: write it as usual. In the exported file the kit's send button
+reads Export answers and shows the answers as JSON (Copy, Download .json), and
+a page's own `ghostex.submit(answers)` does the same there (`ghostex.exported`
+is set in an exported page). The file makes no requests and keeps its draft in
+the browser; what the page itself loads from https still needs the internet,
+so keep a page meant for export self-contained, and pictures can't be pasted
+into it. Its local recordings go into the file (on Ghostex newer than 15.0.0; before
+that they don't play there), up to 24 MB together (6 MB when exported on the
+phone). A larger one is replaced by its picture and a line saying so, and
+`visual export` tells you. When the user drops or pastes that JSON into the chat, you receive the
+page's usual answers message, keyed the same way as the page's own Send, so
+read it the same way. Several people may answer one exported page, so answers
+to the same page can arrive more than once, once per person. A JSON for a page
+from another computer arrives with the title it carries. The JSON itself, if
+the user pastes it somewhere you read, looks like this:
+
+```json
+{
+  "ghostexPageAnswers": 1,
+  "page": "7ea5c5be1f2d68ebc9e40f790db0ef29",
+  "title": "Settings redesign",
+  "exportedAt": "2026-11-13T09:30:00.000Z",
+  "answers": {"Q1": "tabs", "Q1 (note)": "keep search at the top"},
+  "questions": [{"tag": "Q1", "question": "Which layout should I build?",
+                 "key": "Q1", "value": "tabs", "label": "Tabs",
+                 "note": "keep search at the top"}]
+}
+```
+
+## A Live page drawn by hand
+
+### Almost never needed
+
+The ready-made parts (`ghostex visual parts`) draw nearly every page, and a `canvas`
+holds whatever they don't have: a mockup, a diagram, a chart of a special kind, a
+small tool with its own script. It can't break the page, fits a phone by itself, and
+later repairs reach it. A page written by hand has none of that, and is the
+kind that ends up looking broken.
+
+Write a whole page by hand only when the page itself is what you show and no `canvas`,
+`try` or `example` can hold it. Say in your reply why. The rest of this guide is for
+that case.
+
+### Build the page from a spec (options and reports)
+
+The older way to describe a page, from before the ready-made parts. Pages written with it
+keep working; start a new one with the parts.
+
+When the decision is about how something behaves, put it inside a task the
+reader can finish: a working example (an `example` in the spec, or
+`<gx-example>` in your own HTML; see "A working example" below) that does what
+the picked option says, shows the result, and has a way back (Cancel, Undo,
+the kit's Restart). Side-by-side cards with pictures are for how something
+looks. The example `ghostex visual build --example` prints has one of each.
+
+For options compared side by side and for reports, don't write the HTML:
+give Ghostex a short JSON spec and let it build the page. It writes the cards
+with their Pick buttons, the Recommended ribbon, each question right under
+its cards with a matching choice per card, and the column, so none of it can
+come out wrong.
+
+```bash
+ghostex visual build --example > page.json   # a spec to start from
+ghostex visual build page.json               # writes page.html next to it
+ghostex show page.html                       # checks the page, then publishes it
+```
+
+The spec: `title` (the page's name, see Title below), `area` (the eyebrow),
+`summary` (the lede), `facts` or `chips` (small chips) and `sections`, in reading order (a status page has no
+sections; see "A status page is short"). Each section can have a `heading`,
+`text` (a string, or a list of paragraphs), a `picture` with a `caption`,
+`bullets` (Markdown links work), `cards` (`label`, `title`, `text`; a report's status cards)
+and `example`: a working example, with `html` (its markup), `screens` (the
+named states behind its buttons, such as `["Working", "Asked first"]`) and
+`script` (JavaScript as a string, a list of lines, or a `.js` file next to the
+spec), which goes at the end of the page and can use `ghostex.picks` and
+`ghostex.example`. Put the example's question in the same section, so its
+cards sit right under the example. When two or more sections each show a
+competing choice of a question asked further down, give each one
+`"pick": {"question": "layout", "choice": "tabs"}` (that question's `name` and
+the choice's `value`) so each gets its Pick button. Never put `"pick"` (or
+`data-question` / `data-choice`) on pictures for a yes/change question
+("Merge it?", "Build it?", "Repair it?", "Seen") or on a single choice: leave
+them as plain sections or figures.
+A section that asks something adds `question` (its text; `tag`, `name`,
+`note` and `multiple` are optional) and either:
+
+- `options`: two to four options, each with `title`, a `picture` (an image
+  path, relative to the spec or absolute) or `html` (a small mockup of your
+  own), `summary` (one line on how it works), `pros` and `cons` (a string or
+  a list), `stats` (`[["Work", "S"], ["Old phones", "Safe"]]`, in order),
+  `recommended: true` on the one you recommend, and an optional `value`
+  (the answer you get back; the title's words by default) and `choice` (the
+  short line under the choice). Each option gets its own card and its own
+  picture: never draw two options in one picture.
+- `choices`: the same fields without pictures, for a plain choice.
+- `"type": "text"` for a text box.
+
+A page with no question is a report (`<gx-page>`, Seen). Letters
+(A., B., C.) are added for you. Write the HTML yourself only for what the
+spec can't hold (an interactive tool, a full-window mockup), from the
+skeleton below.
+
+### A working example: picks, screens and Restart
+
+Wrap a working example in `<gx-example screens="Working, Asked first,
+Archived">` (or give a spec section an `example`). The kit draws it on a
+card with a bar under it: the named screens, which open that state when
+pressed, and Restart. Each shows only once the page's script answers it
+(`onScreen`, `onRestart`). The example stays mounted while the reader picks;
+only Restart starts it over. A still drawing needs no `<gx-example>`: use a
+`canvas`, or put it on the page as it is. In the page's script:
+
+```js
+ghostex.picks.get("archive");                  // the pick now: a value, a list for `multiple`, or null
+ghostex.picks.on("archive", (value) => draw()); // now and on every change, also when a saved draft comes back
+ghostex.example.onScreen((name) => open(name)); // a Screens button, or `ghostex visual check --screens`
+ghostex.example.onRestart(() => reset());       // puts the example back to its start; without it there is no Restart button
+ghostex.example.at("Asked first");             // tell the bar which screen the example is on
+```
+
+A question is named by its `name`, title or tag. Never read the kit's buttons
+(`aria-pressed`) to learn the picks: use `ghostex.picks`. Keep every named
+screen reachable from `onScreen`. `ghostex show` checks the example as it
+opens, not its other screens; to try those too:
+
+```bash
+ghostex visual check page.html --screens   # every size, then every size again on each named screen
+```
+
+It fails when a screen overflows, or when nothing answered `onScreen` for it.
+Older Ghostex versions have no `ghostex.picks` or `ghostex.example`; check
+they exist before using them if the page may open there.
 
 ### Writing the HTML yourself
 
@@ -511,19 +829,6 @@ out with `<gx-page>` or `<gx-questions>` counts as this layout even without
 it; any other page without it shows the reader a notice that an older
 version of this guide made the page, and `ghostex show` says so when you
 publish.
-
-### Title
-
-Give every page a short, specific, human title in `<title>`: what it asks or
-shows, the way you would name it to the reader, such as "Changes view: one
-scope toggle" or "Cloud sessions: where the terminal switch goes". Ghostex
-uses it as the page's name everywhere: the card in the chat and the list of
-open questions and pages under the chat's "?" pill. Never a generic title
-("Questions", "Mockups", "Report", "Options", "Page"), which can't be told
-apart from the others in that list (`ghostex show` and `ghostex visual check`
-refuse generic titles). Repeat it in the `<h1>` (the eyebrow can
-carry the area, as in the skeleton). `ghostex show --title "…"` overrides
-`<title>` and follows the same rule.
 
 ### Layout
 
@@ -590,9 +895,19 @@ phone app. Design mobile-first: write one column, then let it widen.
 Ghostex fits a page that misses some of these (it widens or stacks the
 columns, keeps frames inside their column, keeps the pills whole and makes a
 too-wide block scroll sideways), but a page that needs it reads worse, and
-some mistakes it can't fix. Check every page before you publish it:
+some mistakes it can't fix.
+
+`ghostex show` checks every page itself before it publishes it, so publish
+when the page is ready; you don't need to check it first. If something is
+wrong it refuses, says what, and nothing reaches the reader: fix what it lists
+and run it again.
+
+Whether you look at the page before you send it is up to you. The check finds
+what doesn't fit, not what looks wrong, so a look can be worth it for a mockup
+you drew yourself, and rarely is for text, options or screenshots:
 
 ```bash
+ghostex visual check page.html --width 900 --out page.png   # one size, one picture
 ghostex visual check page.html   # 360, 600, 900 and 1280px, then 360 and 900px with 130% text
                                  # (add --screens for a working example's named screens)
 ```
@@ -601,22 +916,21 @@ Run `ghostex visual check` and `ghostex show` as commands of their own that
 start with `ghostex` (not after `cd … &&`, and with no variables in front), so
 Codex's sandbox lets them reach Ghostex, which opens the page for you.
 
-It saves a screenshot of each size and lists, by CSS selector, every box
+Both open the page at the same sizes and list, by CSS selector, every box
 whose content overflows it or is cut off, content a sideways scroller can't
-reach, and text drawn over other text; it ends with an error while any are
-left. Look at the screenshots and fix everything it lists. It also fails,
+reach, and text drawn over other text; `visual check` also saves a screenshot
+of each size and ends with an error while any are left. They also fail,
 under "Pick buttons", on a question that sits under mockups with no Pick
 button tied, and on lettered choices ("A. …", "B. …") asked under one
 combined picture: give each option its own card (see Live pages with
-questions), or build the page from a spec. It also fails, under "Nothing to pick", on a
+questions), or build the page from a spec, and, under "Nothing to pick", on a
 question with no `<gx-choice>` of its own, a card tied to a question or choice
 that does not exist, and an option card (one marked Recommended, or one in a
 `.gx-options` row of lettered or Recommended options) with no Pick button; each
 line says the markup that fixes it. `ghostex show` repairs safe mechanical slips
-first, then runs the same full six-size check (plus generic-title and
-question-placement checks) before publishing, for both local files and
-`--computer` remote pages, and refuses before printing a chat card while
-overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
+first, then checks (generic titles and question placement too), for both local
+files and `--computer` remote pages, and refuses before printing a chat card
+while overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
 refused; for a rare emergency pass `--allow-broken --reason "<why>"`. If
 `visual check` can't read an `.html` file, this Ghostex is older than the check:
 skip it.
@@ -624,24 +938,6 @@ skip it.
 A file is one page. Both refuse a file that holds a second copy of the page or
 anything after its closing `</html>`, which a script patching the built file
 easily leaves behind. Change the spec and build again instead.
-
-### Section numbers
-
-Ghostex numbers a page's section headings (1, 2, 3) and the headings under
-them (1.1, 2.4), so the reader can write "make 2.4 smaller". Write headings
-without numbers (`<h2>Where it sits</h2>`, `<h3>On a phone</h3>`). Only
-headings have numbers: never type one in front of a bullet, a paragraph, a
-table row or a card, and give a part the reader may want to name a heading.
-
-- `ghostex show` prints the numbers when it publishes, and
-  `ghostex page numbers <page> 2.4` says what one stands for. In a published
-  page's HTML it is the element's `data-gx-n`.
-- A new version of a page (the same file, or `--replaces`) keeps the number of
-  every heading that stayed, also when you reorder sections; new ones get the
-  next free number, and a removed one's number is not used again.
-- Numbers you wrote yourself stay when they count the page's own sections
-  (1. 2. 3., or 1.1 1.2). `data-gx-no-number` on a mockup keeps its headings
-  out of the numbering.
 
 ### No page chrome of your own
 
@@ -668,8 +964,8 @@ Ghostex injects the page's look, so a page that styles itself fights it:
     for an option's trade-offs and
     `<div class="gx-stats"><div class="gx-stat"><small>Time</small><b>28m</b></div></div>`
     for the numbers each option is judged by (one quiet line in an option).
-  - `<gx-example screens="A, B">` around a working example (see "A working
-    example" above).
+  - `<gx-example screens="A, B">` around a working example, not a still drawing (see
+    "A working example" above).
   - `<figure class="gx-figure">` with an `<img>` or a `.gx-frame`, and a
     `<figcaption>`.
   - `<gx-tabs>` with one child per tab: `<section data-tab="Before">…`. The
@@ -695,54 +991,6 @@ add `backdrop-filter: blur(22px)`), `--gx-line`, `--gx-line-strong`,
 `--font-mono`. Never an opaque black or grey slab around your own content:
 it hides the backdrop and reads as a hole in the glass. A mockup of an app
 window is the exception, framed as a window (below).
-
-### Mockups that look like the app
-
-A mockup is judged against the app it draws. One that looks like a generic
-dashboard, or goes muddy on the glass, gets redone. Before drawing, look at
-the real view (a screenshot; for Ghostex, the GPUI web build) and read its
-colours, radii, fonts and sizes from the app's source.
-
-- **Opaque, in the app's own palette.** The window, cards and controls are
-  solid fills from the app's source: the dark set on the mockup's class, the
-  light set under `[data-gx-theme=light]`, so the reader's switch flips the
-  mockup with the page. Never `--gx-card`, translucent fills or
-  `backdrop-filter` inside a mockup: glass on the page's glass goes muddy.
-  Frame it as a window (a hairline, its real radius, a soft shadow).
-- **Real logos and icons, never letter avatars.** Embed the app's own
-  artwork by path. A one-colour SVG drawn in `currentColor` goes in as a mask,
-  so it takes the colour the app gives it. With no artwork, use the app's
-  generic icon for that kind (a desktop for a machine), never a coloured
-  letter in a square.
-- **State, quietly.** One word, or a small dot and a word, in the muted text
-  colour. At most one accent colour in the whole mockup (red for a failure),
-  never as a coloured border, a tinted card or a row of coloured pills.
-  Neutral buttons, one primary.
-- **Real sizes.** The app's real widths, type sizes and spacing. One main
-  mockup, sized to its content rather than to the window. Thumbnails that
-  compare options may be schematic (grey bars), in the same palette.
-- **Nothing stray.** Every word inside the mockup is one the app shows: no
-  notes, quotes or labels of your own in it, nothing peeking past its edges.
-- **Check it against the real thing.** Render it
-  (`ghostex visual check page.html --out page.png`, again with `--light`),
-  open the PNGs next to a screenshot of the real view, and
-  redo the mockup if it wouldn't pass for a screenshot of the app.
-
-```css
-.app { --a-win: #0d0d0d; --a-card: #161616; --a-line: rgba(255,255,255,.08); --a-fg: #e5e5e5; --a-muted: #9ca2ab;
-  background: var(--a-win); color: var(--a-fg); font: 14px/1.35 Helvetica, Arial, sans-serif; }
-[data-gx-theme=light] .app { --a-win: #f5f5f5; --a-card: #fff; --a-line: rgba(0,0,0,.14); --a-fg: #262626; --a-muted: #626262; }
-.logo { display: inline-block; width: 16px; height: 16px; background: var(--c, var(--a-fg)); mask: center / contain no-repeat; }
-.l-claude { mask-image: url(/abs/path/to/Ghostex/packages/core-ui/assets/claude.svg); } /* <i class="logo l-claude" style="--c:#d97757"> */
-```
-
-That palette is Ghostex's Settings. In a Ghostex checkout: colours and sizes
-in `apps/desktop/src/app/window/settings_modal/` (`palette.rs`,
-`fields/row.rs`); agent logos in `packages/core-ui/assets/<agent>.svg`, their
-brand colours in `settings_modal/tabs/agents/logos.rs` (white logos take the
-text colour in light); icons in `apps/desktop/assets/titlebar/` and
-`apps/desktop/assets/modals/settings/`; the app icon in
-`apps/desktop/resources/AppIcon.appiconset/`.
 
 ### Make it look good
 
@@ -815,7 +1063,7 @@ works.
    A video may offer several `<source>` files: the player uses one the reader's
    device can play (H.264 first on phones) and tries the others if it fails.
    Web videos load from their host on Play. Avoid private URLs and filenames
-   in labels. Share the Live page link so recipients can stream its recordings.
+   in labels. Share the Live page link so recipients can stream long recordings.
    Passwords, keys and tokens never go to GitHub, Discord or a public share link.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,
    cookies and requests to `http://` or `localhost` don't work. Keep state in
@@ -856,12 +1104,12 @@ works.
    A page with no questions (a report, a mockup to look at, a comparison)
    waits for the reader until they mark it seen: Ghostex ends it with a
    "Reply about this page" box and gives it the bar a page with questions has,
-   with Seen in place of Submit (it says Send to agent as soon as they type a
+   with Seen in place of Send (it says Send as soon as they type a
    reply), and its
    block carries `"awaitsSeen": true`, which keeps it in the reader's list of
    things that need them. Pressing Seen with no reply marks it seen and
    clears it from their list without sending a message to your chat; if they
-   write a reply and press Send to agent, you receive the page's answers
+   write a reply and press Send, you receive the page's answers
    message with `{"seen": true}` and `"reply"`:
 
    ```
@@ -881,6 +1129,12 @@ works.
    block. In your final report, cite the clickable `[Title](url)` `/visual/<id>`
    link printed on stderr, never a raw local `.html` file path.
 
+   **Workers of a lead:** by default `ghostex show` delivers your page to your
+   lead's chat. Pass `--keep-local` when you are talking directly to the user
+   (for example, as a sub-lead) and want the page to stay in this chat instead
+   (then paste the ```visual block as usual). Coordinator threads cannot use
+   `--keep-local`; their pages always go to their coordinator's Inbox.
+
 Publishing a newer version of the same file with `ghostex show` replaces its
 older cards by itself. To replace an older page from a different file, pass
 `--replaces <id|url|file.html>` to `ghostex show` (the reader's draft picks
@@ -895,41 +1149,6 @@ answers.
 
 If `ghostex show` is an unknown command, say this Ghostex is too old to show
 pages and give the HTML file's path instead.
-
-### Exported pages
-
-Every Live page can be exported: one HTML file that opens in any browser
-without Ghostex, for the user to send to someone else (a customer, a teammate,
-an issue's author) who answers it there. The user presses Export on the page's
-card or in its window's ⋯ menu (on the phone, on its card or sheet); you can write the same file yourself with
-`ghostex visual export <file.html or page id> --out <file.html>` (Ghostex
-releases after 11.5.0; an older one says `visual export` is unknown, and
-its pages have no Export button). Nothing about the
-page changes: write it as usual. In the exported file the kit's send button
-reads Export answers and shows the answers as JSON (Copy, Download .json), and
-a page's own `ghostex.submit(answers)` does the same there (`ghostex.exported`
-is set in an exported page). The file makes no requests and keeps its draft in
-the browser; what the page itself loads from https still needs the internet,
-so keep a page meant for export self-contained, and pictures can't be pasted
-into it. When the user drops or pastes that JSON into the chat, you receive the
-page's usual answers message, keyed the same way as the page's own Send, so
-read it the same way. Several people may answer one exported page, so answers
-to the same page can arrive more than once, once per person. A JSON for a page
-from another computer arrives with the title it carries. The JSON itself, if
-the user pastes it somewhere you read, looks like this:
-
-```json
-{
-  "ghostexPageAnswers": 1,
-  "page": "7ea5c5be1f2d68ebc9e40f790db0ef29",
-  "title": "Settings redesign",
-  "exportedAt": "2026-11-13T09:30:00.000Z",
-  "answers": {"Q1": "tabs", "Q1 (note)": "keep search at the top"},
-  "questions": [{"tag": "Q1", "question": "Which layout should I build?",
-                 "key": "Q1", "value": "tabs", "label": "Tabs",
-                 "note": "keep search at the top"}]
-}
-```
 
 ### Live pages with questions
 
@@ -1001,7 +1220,15 @@ and `data-choice` (first bullet below), which gives it a Pick button:
     another heading, gets no button, because a wrong Pick is worse than none.
   - When a question sits under mockups and no Pick could be tied,
     `ghostex visual check` fails and `ghostex show` says so, naming the
-    question. Add the attributes and check again.
+    question. Add the attributes and check again. Never put `data-question` /
+    `data-choice` (or `"pick"`) on pictures for a yes/change question
+    ("Merge it?", "Build it?", "Repair it?", "Seen") or on a single choice —
+    leave them as plain sections or figures, and they pass without Pick buttons.
+    For other context pictures (such as a before-and-after pair above a
+    non-yes/no question), put `data-gx-no-pick` on each `<figure>` or on the
+    element around them so the checker leaves them alone — never use
+    `data-gx-no-pick` on designs the reader chooses between. (`ghostex visual build`
+    adds it automatically for a report section's own pictures.)
 - **A list you ask about carries its picks on its rows** (see "Lists you
   ask about" below): never list the items above a question and then again
   as its choices.
@@ -1060,9 +1287,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   `"Other"` with that text, or adds a note to a pick) under every choice
   question, ends the page with
   an "Anything else?" box (the reader can type there and paste or attach images), and adds
-  the send bar: a row at the top of the page on a computer, flat on the bottom
-  edge on a phone (above the keyboard while the reader types). On a computer Submit floats at the
-  bottom, in line with the cards' right edge, and the page ends above it, so leave no space for them and put nothing fixed there. Nothing is preselected
+  the send bar: on a computer a row at the top that says how much is answered, and Send in the
+  page's bottom right corner; on a phone both flat on the bottom edge (above the keyboard while the
+  reader types). The page ends above them, so leave no space for them and put nothing fixed there. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
   pick again to clear it), and a question left blank arrives as `"skipped"` (`null` in older
   Ghostex versions). Don't write your
@@ -1098,7 +1325,7 @@ and `data-choice` (first bullet below), which gives it a Pick button:
 
 ### One card on its own
 
-On a page with five or more questions the reader can send one card before the
+On a page with two or more questions the reader can send one card before the
 rest ("Send this one"), so its work can start while they read on. You then get
 only that card, and the page stays open:
 
@@ -1131,7 +1358,35 @@ The user sent only this card. The other 21 questions on the page are still open:
 - What they send at the end holds only the cards not sent before
   (`already-sent="…"` names the others). A page whose every card was sent on
   its own is finished without another message, unless they wrote in "Anything
-  else?": that comes when they press Submit.
+  else?": that comes when they press Send.
+
+### A Live page about one card
+
+Beside "Send this one" stands "Live page": the reader wants one card explained
+before they answer it. You get the card's words, links and questions, with
+what they picked and wrote so far:
+
+```text
+<ghostex-page-card page="7ea5c5be1f2d68ebc9e40f790db0ef29" title="Triage" tags="Q2310" open="21" asks="live-page" ask="explain-…">
+{
+  "Live page about this card": "A closed page goes on playing",
+  "Note so far": "I don't get what stays open"
+}
+The user wants a Live page about this card. They have not answered it: …
+```
+
+- It is no answer. The question stays open: don't act on it, and don't retire
+  or replace the page it is on.
+- Explain that one card in plain words: what happens now, what each answer
+  would change, and what you recommend, with pictures where they help. Leave
+  the question itself on the page it is on.
+- When they send the rest of the page meanwhile, you get those answers as
+  cards, with "Asked for a Live page, no answer yet: Q2310." Those questions
+  wait for your page: never take the recommended answer for theirs, and don't
+  start on part of them when several are named. "Note on …, no answer yet" is
+  what they typed there, not an answer.
+- Publish it with `ghostex show <file.html> --about <page id>#Q2310`, as the
+  message says: the card then links to your page.
 
 ### Lists you ask about: picks on rows
 

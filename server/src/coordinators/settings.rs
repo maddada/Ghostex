@@ -18,7 +18,8 @@ use super::records::{
 };
 use super::setup_lineup::{
     find_agent, lineup, low_usage_rule, matched_work, playbook_setup, rule_for, setup_from_json,
-    setup_from_notes, setup_notes, Agent, Pick, Setup, KINDS,
+    setup_from_notes, setup_notes, Agent, Model, Pick, Setup, KINDS, LOW_USAGE_AT_FIRST,
+    MODELS_MAX,
 };
 use super::{set_setup_default, setup_default, SETUP_NOTE_PREFIX};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -26,6 +27,7 @@ use crate::free_computers::rules::{ComputerRules, Rule};
 
 pub const COORDINATOR_SETTINGS_ENDPOINTS: &[&str] = &[
     "/api/readCoordinatorSettings",
+    "/api/readCoordinatorShape",
     "/api/setCoordinatorSettings",
     "/api/tellCoordinatorReread",
 ];
@@ -127,28 +129,36 @@ pub(crate) fn shared_setup_as_saved(
 fn known_computers() -> Vec<(String, String)> {
     let own = crate::ghostex_cli::rpc::local_gxserver_server_id().unwrap_or_default();
     let mut known = vec![(own, crate::connected_computers::this_computer_name())];
-    for computer in crate::connected_computers::list() {
-        if computer.agent_access
-            && computer.waiting_message().is_none()
-            && !computer.name.is_empty()
-        {
-            known.push((computer.server_id.clone(), computer.name.clone()));
-        }
-    }
+    known.extend(connected_for_agents());
     known
+}
+
+/// The connected computers agents here may use, by server id and name.
+fn connected_for_agents() -> Vec<(String, String)> {
+    crate::connected_computers::list()
+        .into_iter()
+        .filter(|computer| {
+            computer.agent_access && computer.waiting.is_none() && !computer.name.is_empty()
+        })
+        .map(|computer| (computer.server_id, computer.name))
+        .collect()
 }
 
 /// Each computer with when agents may start work there. `allowed` is what an older page's
 /// switches show. A computer with a rule that isn't connected now is listed too (`offline`), so
 /// its rule can be seen and changed.
 fn computers_view(setup: &Setup, own_id: &str) -> Vec<Value> {
-    let rules = &setup.rules;
-    let known = known_computers();
+    let mut known = known_computers();
+    known[0].0 = own_id.to_string();
+    computer_rows(&setup.rules, &known)
+}
+
+/// `known`: this computer first, then the connected ones, by server id and name.
+fn computer_rows(rules: &ComputerRules, known: &[(String, String)]) -> Vec<Value> {
     let mut rows: Vec<Value> = known
         .iter()
         .enumerate()
         .map(|(index, (id, name))| {
-            let id = if index == 0 { own_id } else { id };
             let rule = rules.rule(id, name, index == 0);
             json!({
                 "name": name,
@@ -190,6 +200,20 @@ pub(crate) fn saved_computer_rules(db: &Connection) -> Result<ComputerRules, Dom
     Ok(ComputerRules::from_setup(&stored, older.as_ref()))
 }
 
+fn models_view(models: &[Model]) -> Vec<Value> {
+    models
+        .iter()
+        .map(|model| {
+            json!({
+                "value": model.value,
+                "label": model.label,
+                "defaultEffort": model.default_effort,
+                "efforts": model.efforts.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
 pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
     agents
         .iter()
@@ -208,12 +232,7 @@ pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
                 "family": agent.family,
                 "icon": agent.icon,
                 "defaultModel": agent.main_model().map(|model| model.value.clone()),
-                "models": models.iter().map(|model| json!({
-                    "value": model.value,
-                    "label": model.label,
-                    "defaultEffort": model.default_effort,
-                    "efforts": model.efforts.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect::<Vec<_>>(),
-                })).collect::<Vec<_>>(),
+                "models": models_view(models),
             })
         })
         .collect()
@@ -375,6 +394,29 @@ fn read_view(
     }))
 }
 
+/// `/api/readCoordinatorShape`: only what decides which rows the page has. The desktop asks it by
+/// itself before the page was ever opened, so it reads no agent, model or coordinator, and names no
+/// computer.
+fn shape(db: &Connection, own_id: &str) -> Result<Value, DomainStateError> {
+    let stored = setup_default(db)?;
+    // A Mac starts a program to learn its own name, and neither number needs it.
+    let mut known = vec![(own_id.to_string(), String::new())];
+    known.extend(connected_for_agents());
+    Ok(shape_of(
+        stored.as_ref(),
+        &computer_rows(&saved_computer_rules(db)?, &known),
+    ))
+}
+
+fn shape_of(stored: Option<&Value>, computers: &[Value]) -> Value {
+    let low = stored.and_then(|stored| stored["lowUsage"]["choice"].as_str());
+    json!({
+        "computers": computers.len(),
+        "waitsForAway": computers.iter().any(|row| row["rule"] == Rule::WhenAway.word()),
+        "switchesAgent": low.unwrap_or(LOW_USAGE_AT_FIRST) == "switch",
+    })
+}
+
 /// Saves `setup` as the shared setup, keeping what the page does not change (the
 /// accounts the old interview named).
 fn save(db: &Connection, setup: &mut Setup) -> Result<(), DomainStateError> {
@@ -389,8 +431,109 @@ fn save(db: &Connection, setup: &mut Setup) -> Result<(), DomainStateError> {
     set_setup_default(db, Some(&setup.to_json()))
 }
 
-/// One change from the page: `{ work: { kind, agent?, model?, effort? } }`, `{ lowUsage }`,
-/// `{ otherAgent }`,
+/// The model `work` names, on this computer's lineup: `current` with the agent, model and effort
+/// it says instead.
+fn wanted_pick(
+    agents: &[Agent],
+    current: &Pick,
+    work: &Value,
+    usual_effort: &str,
+) -> Result<Pick, DomainStateError> {
+    let agent_id = work["agent"].as_str().unwrap_or(&current.agent);
+    let agent = find_agent(agents, agent_id).ok_or_else(|| {
+        DomainStateError::bad_request(format!("No agent \"{agent_id}\" can start threads here."))
+    })?;
+    let agent_changed = agent.id != current.agent;
+    let model = match work["model"].as_str() {
+        Some(model) => agent.model(model),
+        None if agent_changed => agent.main_model(),
+        None => agent.model(&current.model).or_else(|| agent.main_model()),
+    };
+    let effort = work["effort"]
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| (!agent_changed).then(|| current.effort.clone()))
+        .filter(|effort| !effort.is_empty())
+        .unwrap_or_else(|| usual_effort.to_string());
+    Ok(Pick::of(agent, model, Some(&effort)))
+}
+
+/// One change of a kind of work's models: the model at `at` (the first without it, one past the
+/// last adds one), `remove` to take it out, `moveTo` to put it at another place, or `list` for all
+/// of them.
+fn change_work(setup: &mut Setup, agents: &[Agent], work: &Value) -> Result<(), DomainStateError> {
+    let bad = |message: &str| Err(DomainStateError::bad_request(message));
+    let kind = work["kind"].as_str().unwrap_or_default();
+    let kind = if kind == "focused" { "hard" } else { kind };
+    let Some(index) = KINDS.iter().position(|(key, ..)| *key == kind) else {
+        return bad("work.kind is large, focused or simple.");
+    };
+    let usual_effort = KINDS[index].3;
+    let mut models = setup.models(index);
+    if let Some(list) = work.get("list") {
+        let Some(list) = list.as_array().filter(|list| !list.is_empty()) else {
+            return bad("work.list is one model or more.");
+        };
+        models = list
+            .iter()
+            .map(|wanted| wanted_pick(agents, &setup.work[index], wanted, usual_effort))
+            .collect::<Result<_, _>>()?;
+    } else {
+        let place = |key: &str| work[key].as_u64().and_then(|at| usize::try_from(at).ok());
+        let at = if work["at"].is_null() {
+            Some(0)
+        } else {
+            place("at")
+        };
+        let Some(at) = at.filter(|at| *at <= models.len()) else {
+            return bad("That model is no longer in the list.");
+        };
+        if work["remove"] == true {
+            if at == models.len() {
+                return bad("That model is no longer in the list.");
+            }
+            if models.len() == 1 {
+                return bad("A kind of work needs at least one model.");
+            }
+            models.remove(at);
+        } else if !work["moveTo"].is_null() {
+            let to = place("moveTo").filter(|to| *to < models.len() && at < models.len());
+            let Some(to) = to else {
+                return bad("That model is no longer in the list.");
+            };
+            let moved = models.remove(at);
+            models.insert(to, moved);
+        } else if let Some(current) = models.get(at).cloned() {
+            models[at] = wanted_pick(agents, &current, work, usual_effort)?;
+        } else {
+            models.push(wanted_pick(agents, &setup.work[index], work, usual_effort)?);
+        }
+    }
+    if models.len() > MODELS_MAX {
+        return bad(&format!(
+            "A kind of work can name {MODELS_MAX} models. Remove one first."
+        ));
+    }
+    let same = |one: &Pick, two: &Pick| {
+        (&one.agent, &one.model, &one.effort) == (&two.agent, &two.model, &two.effort)
+    };
+    if let Some(twice) = models
+        .iter()
+        .enumerate()
+        .find(|(at, pick)| models[..*at].iter().any(|before| same(before, pick)))
+        .map(|(_, pick)| pick)
+    {
+        return bad(&format!(
+            "{} is already in this list.",
+            super::copy_from::pick_label(&twice.to_json())
+        ));
+    }
+    setup.set_models(index, models);
+    Ok(())
+}
+
+/// One change from the page: `{ work: { kind, at?, agent?, model?, effort? } }` (and the rest
+/// [`change_work`] takes), `{ carryOn }`, `{ lowUsage }`, `{ otherAgent }`,
 /// `{ computer: { serverId or name, rule } }` (an older page sends `{ name, allowed }`),
 /// `{ awayAfterMinutes }` or `{ keepFree: { memoryGb, storageGb } }`.
 pub(super) fn apply_change(
@@ -401,34 +544,12 @@ pub(super) fn apply_change(
     let agents = agents_here(repository)?;
     let (mut setup, _) = shared_setup_as_saved(db, &agents)?;
     if let Some(work) = params.get("work") {
-        let kind = work["kind"].as_str().unwrap_or_default();
-        let kind = if kind == "focused" { "hard" } else { kind };
-        let index = KINDS
-            .iter()
-            .position(|(key, ..)| *key == kind)
-            .ok_or_else(|| {
-                DomainStateError::bad_request("work.kind is large, focused or simple.")
-            })?;
-        let current = setup.work[index].clone();
-        let agent_id = work["agent"].as_str().unwrap_or(&current.agent);
-        let agent = find_agent(&agents, agent_id).ok_or_else(|| {
-            DomainStateError::bad_request(format!(
-                "No agent \"{agent_id}\" can start threads here."
-            ))
-        })?;
-        let agent_changed = agent.id != current.agent;
-        let model = match work["model"].as_str() {
-            Some(model) => agent.model(model),
-            None if agent_changed => agent.main_model(),
-            None => agent.model(&current.model).or_else(|| agent.main_model()),
-        };
-        let effort = work["effort"]
-            .as_str()
-            .map(str::to_string)
-            .or_else(|| (!agent_changed).then(|| current.effort.clone()))
-            .filter(|effort| !effort.is_empty())
-            .unwrap_or_else(|| KINDS[index].3.to_string());
-        setup.work[index] = Pick::of(agent, model, Some(&effort));
+        change_work(&mut setup, &agents, work)?;
+    }
+    if let Some(on) = params.get("carryOn") {
+        setup.carry_on = on
+            .as_bool()
+            .ok_or_else(|| DomainStateError::bad_request("carryOn is true or false."))?;
     }
     if let Some(choice) = params.get("lowUsage").and_then(Value::as_str) {
         if !LOW_USAGE_CHOICES.contains(&choice) {
@@ -516,8 +637,9 @@ pub(super) fn apply_change(
 
 /// `/api/readCoordinatorSettings` `{}` answers `{ setup, agents, lowUsageChoices, computers,
 /// coordinators, flowPageSeen }` (`{ flowPage: true }` also writes the How
-/// coordinators work page and adds `flowPagePath`); `/api/setCoordinatorSettings` takes one change (see
-/// [`apply_change`]) and answers the same. `/api/tellCoordinatorReread` is routed with the chat
+/// coordinators work page and adds `flowPagePath`; `{ allModels: true }` adds each agent's full
+/// `allModels`); `/api/setCoordinatorSettings` takes one change (see
+/// [`apply_change`]) and answers the same. `/api/readCoordinatorShape` is [`shape`]. `/api/tellCoordinatorReread` is routed with the chat
 /// queue (server/route_http/sessions.rs), which [`tell_coordinator_reread`] checks for.
 pub fn handle_coordinator_settings_endpoint(
     endpoint_path: &str,
@@ -526,6 +648,9 @@ pub fn handle_coordinator_settings_endpoint(
     params: &Map<String, Value>,
     own: bool,
 ) -> Result<Value, DomainStateError> {
+    if endpoint_path == "/api/readCoordinatorShape" {
+        return shape(db, &repository.server_id);
+    }
     if endpoint_path == "/api/setCoordinatorSettings" {
         // CDXC:FreeComputers 2026-12-23 WHY: the rules say where agents may start work, so an agent that could change them would not be held by them.
         if !own
@@ -543,6 +668,19 @@ pub fn handle_coordinator_settings_endpoint(
     let mut view = read_view(db, repository)?;
     if params.get("flowPage").and_then(Value::as_bool) == Some(true) {
         view["flowPagePath"] = json!(write_flow_page()?);
+    }
+    // What a pick may name (`Agent::model`), beside the shortlist in `models`.
+    if params.get("allModels").and_then(Value::as_bool) == Some(true) {
+        for agent in agents_here(repository)? {
+            let row = view["agents"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .find(|row| row["agentId"] == agent.id.as_str());
+            if let Some(row) = row {
+                row["allModels"] = json!(models_view(&agent.all_models));
+            }
+        }
     }
     Ok(view)
 }
@@ -590,7 +728,8 @@ pub fn tell_coordinator_reread(
 }
 
 /// The line a new coordinator starts its first reply with, once: `None` for a coordinator that
-/// already got it (or existed before it).
+/// already got it (or existed before it, already has threads or assistant replies, or woke on an
+/// internal message rather than a user message) (CDXC:Coordinators 2026-12-27 SAF-4).
 pub fn take_first_reply_line(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -599,6 +738,38 @@ pub fn take_first_reply_line(
     let id = format!("{}:{}", key.0, key.1);
     if read_json(db, HELLO_KEY)?.is_some_and(|shown| shown.get(&id).is_some()) {
         return Ok(None);
+    }
+    let mark_shown = || -> Result<(), DomainStateError> {
+        super::playbook::in_write_transaction(db, |db| {
+            let mut shown = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
+            if shown.get(&id).is_none() {
+                shown[id.as_str()] = json!(now_iso());
+                write_json(db, HELLO_KEY, &shown)?;
+            }
+            Ok(())
+        })
+    };
+    // An existing coordinator that already started threads must never emit a first-reply greeting.
+    if !super::records::list_threads_for(db, &key.0, &key.1)?.is_empty() {
+        mark_shown()?;
+        return Ok(None);
+    }
+    if let Some(session) = repository.get_session(&key.0, &key.1)? {
+        if let Some(messages) = super::drift::transcript_tail(&session) {
+            let has_assistant_reply = messages.iter().any(|message| {
+                message.role == crate::session_chat::SessionChatRole::Assistant
+                    && !super::drift::text_of(message).is_empty()
+            });
+            if has_assistant_reply {
+                mark_shown()?;
+                return Ok(None);
+            }
+            // Do not greet an internal wake / handover / background notification (leave HELLO_KEY
+            // untouched in case the coordinator has not received its first real human turn yet).
+            if super::drift::turn_prompt_is_internal_wake(&messages) {
+                return Ok(None);
+            }
+        }
     }
     let agents = agents_here(repository)?;
     let first = super::playbook::in_write_transaction(db, |db| {
@@ -726,7 +897,9 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
             !text.starts_with(SETUP_NOTE_PREFIX) && !text.starts_with(SETUP_OFFERED_PREFIX)
         });
         if !own.is_empty() {
+            let new_id = super::records::allocate_memory_note_id(db, &record.key(), &record.memory);
             record.memory.push(CoordinatorMemoryNote {
+                id: new_id,
                 text: format!(
                     "This coordinator's own setup, kept from before Settings > Coordinators (the user's earlier choice; it outranks the shared setup until the user says otherwise, so pass these start-thread flags and keep to these limits): {}",
                     own.join("; ")
@@ -806,5 +979,53 @@ fn differs_from_shared(
             sorted(&note.computers) != sorted(&shared.computers)
         }
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shape_has_the_rows_of_the_page() {
+        let known = |own: &str| {
+            let computer = |id: &str, name: &str| (id.to_string(), name.to_string());
+            [computer("S-own", own), computer("S-attic", "Attic")]
+        };
+        let rule = |name: &str, rule: &str| json!({ "name": name, "rule": rule });
+        for (stored, expected) in [
+            // Nothing chosen yet: another computer waits until the user is away.
+            (None, (2, true, true)),
+            (
+                Some(json!({
+                    "lowUsage": { "choice": "ask" },
+                    "computerRules": {
+                        "S-attic": rule("Attic", "always"),
+                        "S-harbour": rule("Harbour", "never"),
+                    },
+                })),
+                (3, false, false),
+            ),
+            // An older Ghostex's list of names.
+            (
+                Some(json!({ "computers": ["Studio"], "lowUsage": { "choice": "switch" } })),
+                (2, false, true),
+            ),
+        ] {
+            let base = playbook_setup(&[], &None);
+            let setup = match &stored {
+                Some(stored) => setup_from_json(stored, &[], &base),
+                None => base,
+            };
+            let page = computer_rows(&setup.rules, &known("Studio"));
+            let shape = shape_of(stored.as_ref(), &computer_rows(&setup.rules, &known("")));
+            let (computers, waits, switches) = expected;
+            assert_eq!(shape["computers"], computers, "{stored:?}");
+            assert_eq!(page.len(), computers);
+            assert_eq!(shape["waitsForAway"], waits, "{stored:?}");
+            assert_eq!(page.iter().any(|row| row["rule"] == "away"), waits);
+            assert_eq!(shape["switchesAgent"], switches, "{stored:?}");
+            assert_eq!(setup.low == "switch", switches);
+        }
     }
 }

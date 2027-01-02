@@ -7,10 +7,13 @@
 //! Detection is cheap and conservative, because a false reminder is worse than a missed one: the reply is judged once, when the next message is delivered (no hook or turn-end work), and only while the coordinator is not mid-turn; an unmarked reply counts only when it is longer than a short acknowledgement and holds no marker emoji at all; a question counts only when the reply's last paragraph ends with "?", outside code, with no form (```questions) or page in the reply, no ask tag named in it, and no item ask made since the coordinator's turn started; working itself counts only when the turn (from the prompt that started it, inside the transcript tail read) edited a file of its own project outside `docs/`, or ran a build or test command (cargo build/test, bun run, npm, xcodebuild and the like; never a `ghostex` call or `cargo xtask rebuild`, which coordinators run), and ran no `start-thread`. A turn is a new reply judged here. The compaction note is for the agents whose hooks cannot hand a coordinator its role again (Claude and Codex get it as SessionStart context, role.rs `coordinator_role_again`), read from the "Context compacted" row their transcript decoders write; the first look at a coordinator only notes the compaction it already had.
 //! SEE-ALSO: server/src/session_chat_queue_runtime/send.rs (adds the notes and records them once delivered), packages/gx-chat-core/src/session/appended_notes.rs (the note texts every chat hides), server/src/coordinators/playbook/guide_reads.rs (`playbook_update_note`, the other note on the same seam).
 
+use std::collections::{BTreeMap, HashSet};
+
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::records::{now_iso, SessionKey};
+use super::records::{now_iso, sql_error, SessionKey};
+use crate::domain::DomainStateError;
 use crate::session_chat::{SessionChatBlock, SessionChatMessage, SessionChatRole};
 use ghostex_gx_chat_core::session::appended_notes::{
     drift_reminder, DriftSlip, CONTEXT_COMPACTED_NOTE,
@@ -50,6 +53,10 @@ pub struct DriftRecord {
     problems_reminded_at_turn: Option<u64>,
     /// Epoch ms when the last automatic work-items problem note went out (30m cooldown, Q1132).
     problems_reminded_at_ms: Option<i64>,
+    /// Per-item cooldown timestamps keyed by `problem_cooldown_key` (`W12:unowned`, `W9:recheck`,
+    /// etc.), so fixing 1 item, flipping `mine -> idle`, or a `mid_turn` delivery never wipes or
+    /// bypasses the 30-minute cooldown for other items (CDXC:Coordinators 2026-12-27 WK-1).
+    problems_by_item: BTreeMap<String, i64>,
     /// Digest of the last leftover smoke-session note sent (dedupe + 30m cooldown, Q1132).
     leftovers_digest: Option<String>,
     /// Epoch ms when the last leftover smoke-session note went out.
@@ -77,6 +84,14 @@ impl DriftRecord {
             problems_digest: value["problemsDigest"].as_str().map(str::to_string),
             problems_reminded_at_turn: value["problemsRemindedAtTurn"].as_u64(),
             problems_reminded_at_ms: value["problemsRemindedAtMs"].as_i64(),
+            problems_by_item: value["problemsByItem"]
+                .as_object()
+                .map(|obj| {
+                    obj.iter()
+                        .filter_map(|(k, v)| v.as_i64().map(|ts| (k.clone(), ts)))
+                        .collect()
+                })
+                .unwrap_or_default(),
             leftovers_digest: value["leftoversDigest"].as_str().map(str::to_string),
             leftovers_reminded_at_ms: value["leftoversRemindedAtMs"].as_i64(),
             pending_post_compact_summary: value["pendingPostCompactSummary"]
@@ -94,6 +109,7 @@ impl DriftRecord {
             "problemsDigest": self.problems_digest,
             "problemsRemindedAtTurn": self.problems_reminded_at_turn,
             "problemsRemindedAtMs": self.problems_reminded_at_ms,
+            "problemsByItem": self.problems_by_item,
             "leftoversDigest": self.leftovers_digest,
             "leftoversRemindedAtMs": self.leftovers_reminded_at_ms,
             "pendingPostCompactSummary": self.pending_post_compact_summary,
@@ -128,6 +144,31 @@ fn read_record(db: &Connection, key: &SessionKey) -> Option<DriftRecord> {
     .map(|value| DriftRecord::from_value(&value))
 }
 
+/// Moves a coordinator's drift-reminder record from `from` to `to` inside the caller's write
+/// transaction, replacing any stale row at `to` and removing `from`'s row.
+pub fn carry_coordinator_drift(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    if from == to {
+        return Ok(());
+    }
+    let from_key = metadata_key(from);
+    let to_key = metadata_key(to);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&to_key])
+        .map_err(sql_error)?;
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) \
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1",
+        rusqlite::params![&from_key, &to_key, now_iso()],
+    )
+    .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&from_key])
+        .map_err(sql_error)?;
+    Ok(())
+}
+
 /// Records that a Ghostex-initiated compaction just completed on `key`, ensuring the very next
 /// delivered message carries `CONTEXT_COMPACTED_NOTE` and `compaction_summary` on agents whose
 /// hooks do not inject post-compaction context (such as Native Codex, Q1115).
@@ -139,6 +180,7 @@ pub fn mark_compaction_needs_summary(db: &Connection, key: &SessionKey) {
     record.pending_post_compact_summary = true;
     record.problems_digest = None;
     record.problems_reminded_at_turn = None;
+    record.problems_by_item.clear();
     let _ = db.execute(
         "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
@@ -185,14 +227,18 @@ pub(super) fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(
         crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
     )?;
-    let path = crate::session_chat::resolve_session_chat_transcript_path(
+    let path = crate::session_chat::resolve_session_chat_transcript_path_local(
         agent,
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let page =
-        crate::session_chat::read_session_chat_tail_page(agent, &path, DRIFT_SCAN_LIMIT, None)
-            .ok()?;
+    let page = crate::session_chat::read_session_chat_tail_page_local(
+        agent,
+        &path,
+        DRIFT_SCAN_LIMIT,
+        None,
+    )
+    .ok()?;
     match &*page {
         crate::session_chat::SessionChatTailPage::Page { messages, .. } => Some(messages.clone()),
         crate::session_chat::SessionChatTailPage::NotFound => None,
@@ -237,7 +283,7 @@ pub(crate) fn newest_compaction_for_session(session: &Value) -> Option<String> {
 }
 
 /// `markdown` without its fenced code blocks.
-fn without_code(markdown: &str) -> String {
+pub(super) fn without_code(markdown: &str) -> String {
     let mut out = Vec::new();
     let mut fenced = false;
     for line in markdown.lines() {
@@ -298,7 +344,7 @@ fn misses_marked_sections(reply: &str) -> bool {
 
 /// Whether the newest turn's triggering user prompt was an internal wake/report (not typed by
 /// the user).
-fn turn_prompt_is_internal_wake(messages: &[SessionChatMessage]) -> bool {
+pub(super) fn turn_prompt_is_internal_wake(messages: &[SessionChatMessage]) -> bool {
     let Some(prompt) = messages.iter().rposition(|message| {
         message.role == SessionChatRole::User
             && !message.queued
@@ -321,6 +367,34 @@ fn turn_prompt_is_internal_wake(messages: &[SessionChatMessage]) -> bool {
     super::is_internal_coordinator_wake_text(&text)
 }
 
+/// Whether the turn that `messages` end with was an internal wake's alone, with no message of the
+/// user in it.
+///
+/// CDXC:Coordinators 2026-12-30 WHY: the newest prompt alone decided this, so a thread's report that landed while the coordinator worked on the user's message took the turn over, and the coordinator was told off for answering the user: 172 of 301 "reply only `ok`" reminders in a week of real chats. That taught it to leave the next question unanswered. A turn that began before `messages` counts as the user's, since a false reminder is worse than a missed one.
+fn turn_was_an_internal_wake(messages: &[SessionChatMessage], session: &Value) -> bool {
+    if !turn_prompt_is_internal_wake(messages) || super::stop_guard::asked_for_answer(messages) {
+        return false;
+    }
+    let reply = messages.iter().rposition(|message| {
+        message.role == SessionChatRole::Assistant
+            && !message.queued
+            && !text_of(message).is_empty()
+    });
+    reply.is_some_and(|at| {
+        let since = crate::session_status::working_started_ms(
+            session.pointer("/runtimeSettings/agentActivity"),
+        );
+        !crate::session_chat_joined_report::turn_before_ack(
+            messages,
+            at,
+            since,
+            true,
+            super::is_internal_coordinator_wake_text,
+        )
+        .users
+    })
+}
+
 /// Whether the newest turn invoked `start-thread`.
 fn turn_ran_start_thread(messages: &[SessionChatMessage]) -> bool {
     turn_tool_calls(messages).is_some_and(|calls| {
@@ -328,6 +402,64 @@ fn turn_ran_start_thread(messages: &[SessionChatMessage]) -> bool {
             shell_command(name, input).is_some_and(|cmd| cmd.contains("start-thread"))
         })
     })
+}
+
+/// Whether the coordinator ran direct `gh pr ...` commands in the newest turn instead of
+/// delegating PR inspection, CI waits, and merges to a worker thread (CDXC:Coordinators
+/// 2026-12-27 SAF-4).
+fn turn_ran_direct_gh_pr(messages: &[SessionChatMessage]) -> bool {
+    let Some(calls) = turn_tool_calls(messages) else {
+        return false;
+    };
+    calls.iter().any(|(name, input)| {
+        shell_command(name, input).is_some_and(|cmd| {
+            cmd.split(['\n', ';', '|', '&']).any(|part| {
+                let part = part.trim();
+                !part.starts_with("ghostex")
+                    && (part.starts_with("gh pr ") || part.contains(" gh pr "))
+            })
+        })
+    })
+}
+
+/// Whether the coordinator ran a polling or sleep-wait loop inside its own shell (SAF-4).
+fn turn_ran_polling_shell(messages: &[SessionChatMessage]) -> bool {
+    let Some(calls) = turn_tool_calls(messages) else {
+        return false;
+    };
+    calls.iter().any(|(name, input)| {
+        shell_command(name, input).is_some_and(|cmd| {
+            let lower = cmd.to_ascii_lowercase();
+            (lower.contains("gh run watch") || lower.contains("gh pr checks --watch"))
+                || ((lower.contains("while ") || lower.contains("for "))
+                    && lower.contains("sleep "))
+        })
+    })
+}
+
+/// Whether `reply` pastes a bare raw local Live page URL (`http://127.0.0.1:.../visual/...` or
+/// `http://localhost:.../visual/...`) in chat prose outside fenced code blocks and Markdown links
+/// (SAF-4).
+fn has_bare_local_visual_url(reply: &str) -> bool {
+    let prose = without_code(reply);
+    for needle in ["http://127.0.0.1:", "http://localhost:"] {
+        let mut rest = prose.as_str();
+        while let Some(idx) = rest.find(needle) {
+            let prefix = &rest[..idx];
+            let after = &rest[idx..];
+            let url_end = after
+                .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\''))
+                .unwrap_or(after.len());
+            let url = &after[..url_end];
+            // Markdown `[title](http://...)` is preceded by `](`; bare URLs are not.
+            let in_markdown_link = prefix.ends_with("](");
+            if !in_markdown_link && url.contains("/visual/") {
+                return true;
+            }
+            rest = &after[url_end..];
+        }
+    }
+    false
 }
 
 /// Detects Coordinator v2 chat replies that echo Inbox bucket headings (`Needs you:`, `Blocked:`,
@@ -1179,6 +1311,7 @@ pub fn coordinator_drift_delivery(
     // unresolved work-item problems resurface on the next turn.
     let hook_hands_role_back = crate::agents::standing_role::hook_hands_role_back(session);
     let mut summary_digest: Option<String> = None;
+    let mut summary_problem_keys: Vec<String> = Vec::new();
     let newest_comp = newest_compaction(&messages);
     let saw_new_transcript_compaction = newest_comp
         .as_deref()
@@ -1191,6 +1324,7 @@ pub fn coordinator_drift_delivery(
         if !first_look || pending_from_supervisor {
             record.problems_digest = None;
             record.problems_reminded_at_turn = None;
+            record.problems_by_item.clear();
             // Every agent gets its rules here: a hook's text is capped at 10,000 characters.
             rules = super::playbook::rules_after_compaction(db, paths, key, session);
             compaction_noted = rules.is_some() || !hook_hands_role_back;
@@ -1200,9 +1334,12 @@ pub fn coordinator_drift_delivery(
                 notes.push(CONTEXT_COMPACTED_NOTE.to_string());
             }
             if !hook_hands_role_back {
-                if let Some((summary, digest)) = super::work::compaction_summary(db, key) {
+                if let Some((summary, digest, keys)) =
+                    super::work::compaction_summary_with_keys(db, key)
+                {
                     notes.push(summary);
                     summary_digest = digest;
+                    summary_problem_keys = keys;
                 }
             }
         }
@@ -1288,8 +1425,8 @@ pub fn coordinator_drift_delivery(
             // (1) internal wakes (thread reports/notes/pipeline/peer messages) must reply only `ok`
             //     in chat (routing any user-facing result to Inbox);
             // (2) start-thread turns keep chat to 1 short line (putting catches in Inbox > Pings);
-            // (3) direct answers longer than a quick 1-2 line lookup belong in Inbox via
-            //     `ghostex coordinator answer` or a Live page.
+            // (3) an answer is up to four short lines, with a Live page for the rest (Q4006,
+            //     2026-12-30).
             if is_v2 {
                 let server_id = session
                     .get("serverId")
@@ -1298,7 +1435,7 @@ pub fn coordinator_drift_delivery(
                 let repo = crate::domain::DomainRepository::new(db, server_id);
                 let checks = super::control::checks(paths, &repo, &key.0, &key.1);
                 if checks.reply_length_check {
-                    let internal_wake = turn_prompt_is_internal_wake(&messages);
+                    let internal_wake = turn_was_an_internal_wake(&messages, session);
                     if internal_wake && !super::is_quiet_ack_text(&reply) {
                         notes.push(
                             "Reminder: your last turn replied in chat to an internal wake/report instead of replying `ok`. Never narrate merges, releases, or thread updates in chat; put user-facing results into Inbox (`item done`, `ghostex coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok`.".to_string(),
@@ -1318,10 +1455,25 @@ pub fn coordinator_drift_delivery(
                             );
                         } else {
                             notes.push(
-                                "Reminder: put each answer in one place only (never repeat the same text in chat and an Inbox card). Keep quick direct Q&A in chat, or put opinions (\"what do you think?\") and longer answers or steps in Inbox with `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` (one topic per card, naming the subject in the title) and only a 1-line pointer in chat.".to_string(),
+                                "Reminder: answer the user in at most four short lines, the answer and its reason. Put the rest, and any pictures, on a Live page and say in the answer that it is coming. Never repeat the same text in chat and an Inbox card.".to_string(),
                             );
                         }
                     }
+                }
+                if turn_ran_direct_gh_pr(&messages) {
+                    notes.push(
+                        "Reminder: delegate PR inspection, CI polling, and merges (`gh pr ...`) to a worker thread instead of running `gh pr` in the coordinator; once the worker reports the PR/CI result, clear any `--on pr:<num>` wait with `ghostex coordinator item delivered pr <num>`.".to_string(),
+                    );
+                }
+                if turn_ran_polling_shell(&messages) {
+                    notes.push(
+                        "Reminder: never poll or sleep in a shell inside the coordinator; use `ghostex coordinator item wait <W> --on ...` or let a worker thread wait.".to_string(),
+                    );
+                }
+                if has_bare_local_visual_url(&reply) {
+                    notes.push(
+                        "Reminder: never paste raw local Live page URLs (`http://127.0.0.1:.../visual/...`) in chat; `ghostex show` already delivers the Live page card to the user's Inbox.".to_string(),
+                    );
                 }
             }
             // Coordinators v2: `start-thread` auto-attaches or auto-creates a `moving` work item
@@ -1329,7 +1481,7 @@ pub fn coordinator_drift_delivery(
             // `item add --thread` after `start-thread` is a stale false positive.
             if wrote_side_rules_file(&messages) {
                 notes.push(
-                    "Reminder: save rules the user states into your coordinator memory in the same turn (`ghostex coordinator remember --replaces <n> \"<rule>\"`), never in side files.".to_string(),
+                    "Reminder: save project/user facts into coordinator memory (`ghostex coordinator remember [--shared] [--replaces M<n>] \"<fact>\"`) and recurring habits or triggers into Standing Rules (`ghostex coordinator rule add [--shared] --when <trigger> \"<rule>\"`), never in side files.".to_string(),
                 );
             }
             if turn_ran_smoke_or_test(&messages) {
@@ -1362,38 +1514,57 @@ pub fn coordinator_drift_delivery(
         }
     }
 
-    // Push open work-item problems automatically (work-items review Card 7), deduplicated by
-    // normalized digest + 30-minute cooldown (Q1132) so rapid internal wakes never spam identical
-    // Work items check reminders.
+    // Push open work-item problems automatically (work-items review Card 7), deduplicated per item
+    // with a 30-minute cooldown (WK-1):
+    // - `mine` and `idle` share the `unowned` family key so turning `mine -> idle` does not re-nag.
+    // - Fixing 1 item or a `mid_turn` skip never wipes cooldowns for untouched items.
+    // - Only items whose own cooldown elapsed (or that are brand-new) are included in the note.
     let now_ms = chrono::Utc::now().timestamp_millis();
-    if let Some(digest) = summary_digest {
-        record.problems_digest = Some(digest);
+    if summary_digest.is_some() || !summary_problem_keys.is_empty() {
+        record.problems_digest = summary_digest;
         record.problems_reminded_at_turn = Some(record.turns);
         record.problems_reminded_at_ms = Some(now_ms);
+        for item_key in summary_problem_keys {
+            record.problems_by_item.insert(item_key, now_ms);
+        }
         changed = true;
-    } else if let Some((digest, note)) = super::work::work_problems_note(db, key, !mid_turn) {
-        let digest_changed = record.problems_digest.as_deref() != Some(digest.as_str());
-        let turns_elapsed = record
-            .problems_reminded_at_turn
-            .is_none_or(|at| record.turns >= at + DRIFT_REMINDER_TURNS);
-        let cooldown_elapsed = record
-            .problems_reminded_at_ms
-            .is_none_or(|at| now_ms.saturating_sub(at) >= CHECK_REMINDER_COOLDOWN_MS);
-        if digest_changed || (turns_elapsed && cooldown_elapsed) {
-            notes.push(note);
-            record.problems_digest = Some(digest);
+    } else {
+        let problems = super::work::work_problems_list(db, key, !mid_turn);
+        let active_keys: HashSet<String> = problems
+            .iter()
+            .map(super::work::problem_cooldown_key)
+            .collect();
+        let due_problems: Vec<super::work::WorkProblem> = problems
+            .into_iter()
+            .filter(|problem| {
+                let item_key = super::work::problem_cooldown_key(problem);
+                record
+                    .problems_by_item
+                    .get(&item_key)
+                    .is_none_or(|at| now_ms.saturating_sub(*at) >= CHECK_REMINDER_COOLDOWN_MS)
+            })
+            .collect();
+        if !due_problems.is_empty() {
+            notes.push(super::work::format_work_problems_note(&due_problems));
+            for problem in &due_problems {
+                record
+                    .problems_by_item
+                    .insert(super::work::problem_cooldown_key(problem), now_ms);
+            }
             record.problems_reminded_at_turn = Some(record.turns);
             record.problems_reminded_at_ms = Some(now_ms);
             changed = true;
         }
-    } else if record.problems_digest.is_some()
-        || record.problems_reminded_at_turn.is_some()
-        || record.problems_reminded_at_ms.is_some()
-    {
-        record.problems_digest = None;
-        record.problems_reminded_at_turn = None;
-        record.problems_reminded_at_ms = None;
-        changed = true;
+        // Prune only entries whose 30-minute cooldown has already elapsed and that are no longer
+        // active; never wipe unexpired entries during `mid_turn` or brief status flickers.
+        let before_len = record.problems_by_item.len();
+        record.problems_by_item.retain(|item_key, at| {
+            active_keys.contains(item_key)
+                || now_ms.saturating_sub(*at) < CHECK_REMINDER_COOLDOWN_MS
+        });
+        if record.problems_by_item.len() != before_len {
+            changed = true;
+        }
     }
 
     let server_id = session
@@ -1412,4 +1583,43 @@ pub fn coordinator_drift_delivery(
         record,
         changed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_that_joins_the_users_turn_does_not_make_it_a_wake() {
+        let wake = |entries: &[(&str, &str)]| {
+            let rows: Vec<SessionChatMessage> = entries
+                .iter()
+                .enumerate()
+                .map(|(at, (role, text))| {
+                    serde_json::from_value(json!({
+                        "id": format!("row{at}"), "role": role, "source": "transcript",
+                        "timestamp": at as i64 * 1_000, "byteOffset": at * 100,
+                        "blocks": [{"type": "text", "text": text}],
+                    }))
+                    .expect("row")
+                })
+                .collect();
+            turn_was_an_internal_wake(&rows, &Value::Null)
+        };
+        let asked = ("user", "How far is the lake page?");
+        let answer = ("assistant", "The lake page is half done.");
+        let report = ("user", "Ghostex thread report: finished its turn.");
+        assert!(!wake(&[asked, answer]));
+        assert!(!wake(&[asked, report, answer]), "the user's own answer");
+        assert!(wake(&[asked, answer, report, answer]));
+
+        // Sent back to answer, its words are for the user.
+        let note = super::super::stop_guard::still_waits_note(asked.1);
+        assert!(!wake(&[
+            asked,
+            ("assistant", "ok"),
+            ("user", &note),
+            answer
+        ]));
+    }
 }

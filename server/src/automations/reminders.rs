@@ -187,8 +187,19 @@ pub(super) fn add_reminder(
         )));
     }
     // Number allocation and the pending limit must see the same committed queue.
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(sql_error)?;
+    crate::coordinators::in_write_transaction(db, |db| {
+        insert_reminder(db, repository, project_id, session_id, message, due_at)
+    })
+}
+
+fn insert_reminder(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    message: &str,
+    due_at: DateTime<Utc>,
+) -> Result<ReminderRecord, DomainStateError> {
     let session = repository
         .get_session(project_id, session_id)?
         .ok_or_else(|| DomainStateError::not_found("That session was not found."))?;
@@ -264,7 +275,6 @@ pub(super) fn add_reminder(
         ],
     )
     .map_err(sql_error)?;
-    tx.commit().map_err(sql_error)?;
     Ok(record)
 }
 
@@ -359,11 +369,7 @@ fn settle_reminder(
 /// The text the agent receives when its reminder fires.
 fn reminder_prompt(reminder: &ReminderRecord) -> String {
     let set_at = DateTime::parse_from_rfc3339(&reminder.created_at)
-        .map(|date| {
-            date.with_timezone(&Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        })
+        .map(|date| crate::clock_text::moment(&date.with_timezone(&Local), "%Y-%m-%d {time}"))
         .unwrap_or_else(|_| reminder.created_at.clone());
     format!(
         "Reminder {} (you set it on {set_at} with `ghostex reminder add`):\n\n{}",
@@ -393,6 +399,12 @@ impl AutomationRuntime {
             &[&now],
         )?;
         for reminder in due {
+            // It goes along with a coordinator that moves to another computer, or fires here once
+            // that move is off.
+            let key = (reminder.project_id.clone(), reminder.session_id.clone());
+            if crate::coordinator_move::on_its_way(db, &key).is_some() {
+                continue;
+            }
             match self.deliver_reminder(repository, db, &reminder) {
                 Ok((session_project_id, session_id)) => {
                     self.publish_chat_queue(&session_project_id, &session_id);
@@ -576,7 +588,7 @@ pub(super) fn parse_reminder_due(
     if due <= now {
         return Err(DomainStateError::bad_request(format!(
             "{} has already passed.",
-            due.format("%Y-%m-%d %H:%M")
+            crate::clock_text::moment(&due, "%Y-%m-%d {time}")
         )));
     }
     if due > now + Duration::days(REMINDER_MAX_DAYS) {
@@ -648,6 +660,7 @@ fn parse_reminder_time(
             .earliest()
             .ok_or_else(invalid)
     };
+    // machine-time: what `--at` and the app send; both ways of typing a time are read below.
     for format in [
         "%Y-%m-%d %H:%M",
         "%Y-%m-%dT%H:%M",
@@ -671,6 +684,7 @@ fn parse_reminder_time(
         ),
         _ => (None, lower.clone()),
     };
+    // machine-time: input.
     let time = ["%H:%M", "%H:%M:%S", "%I:%M%p", "%I%p", "%I:%M %p", "%I %p"]
         .iter()
         .find_map(|format| NaiveTime::parse_from_str(&time_text.to_ascii_uppercase(), format).ok())

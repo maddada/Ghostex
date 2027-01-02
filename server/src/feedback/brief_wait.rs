@@ -108,7 +108,7 @@ impl BriefWatch {
 /// The sentence for a screen that says the agent cannot start at all; `None` for a dialog.
 fn start_failure(agent: &str, notice: &SessionChatTerminalNotice) -> Option<String> {
     match notice.kind.as_str() {
-        SESSION_CHAT_NOTICE_LOGIN_EXPIRED => Some(format!(
+        SESSION_CHAT_NOTICE_LOGIN_EXPIRED if !notice.passive_account_removed => Some(format!(
             "{agent} needs you to sign in before it can start ({}). Sign in, then try again. {SEND_WITHOUT}",
             sentence(&notice.title)
         )),
@@ -238,7 +238,7 @@ fn close_feedback_session(state: &AppState, project_id: &str, session_id: &str) 
         &repository,
         "/api/killSession",
         &params,
-        &super::agent::zmx_context(state),
+        &crate::agents::started_chat::zmx_context(state),
         &agent_settings,
     ) {
         Ok(_) => "stopped",

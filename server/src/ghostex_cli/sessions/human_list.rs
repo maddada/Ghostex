@@ -251,6 +251,7 @@ mod tests {
         let presentation = json!({
             "title": "Pres",
             "displayTitle": "● Pres",
+            "sideChatParentSessionId": "G2",
             "activity": "Working",
             "agentIcon": "claude-icon",
             "zmxName": "g-1p",
@@ -288,6 +289,18 @@ mod tests {
         assert!(cli.get("actions").is_none());
         assert!(cli.get("attention").is_none());
         assert!(cli.get("groupId").is_none());
+        let mobile = to_mobile_session_list(
+            &json!({ "sessions": [cli] }),
+            &serde_json::Map::from_iter([("groupWorkingSessions".to_string(), json!(true))]),
+        );
+        let row = &mobile["sessions"][0];
+        assert_eq!(row["sideChatOf"]["parentSessionId"], "G2");
+        assert!(row.get("sideChatParentSessionId").is_none());
+        assert_eq!(mobile["groupWorkingSessions"], true);
+        let mut unprojected = session;
+        unprojected["runtimeSettings"]["sideChatParentSessionId"] = json!("G3");
+        let raw = to_cli_session(&unprojected, Some(&project), 0, None, None);
+        assert_eq!(raw["sideChatParentSessionId"], "G3");
     }
 
     #[test]
@@ -459,6 +472,7 @@ mod tests {
                 "capabilities": { "attentionNotificationId": true, "sessionSettlement": true },
                 "ok": true,
                 "product": "gxserver",
+                "sidebarSessionLinks": "off",
                 "revision": "r1",
                 "projects": [ { "name": "Alpha", "path": "/a", "projectId": "P1" } ],
                 "recentProjects": [],
@@ -805,6 +819,30 @@ mod tests {
     }
 
     #[test]
+    fn mobile_summary_says_autopilot_is_in_view_only_when_the_rail_shows_it() {
+        let result = json!({ "ok": true, "projects": [], "sessions": [] });
+        let said = |settings: Value| {
+            let summary = to_mobile_session_list(&result, settings.as_object().unwrap());
+            summary.get("sidebarAutopilotInView").cloned()
+        };
+        // Behind the rail's arrow until the user keeps it in view.
+        assert_eq!(said(json!({})), None);
+        let pins = json!(["search", "autopilot"]);
+        assert_eq!(
+            said(json!({ "sidebarRailPins": pins, "sidebarRailKept": ["search"] })),
+            None
+        );
+        assert_eq!(
+            said(json!({ "sidebarRailPins": ["search"], "sidebarRailKept": ["autopilot"] })),
+            None
+        );
+        let mut kept = json!({ "sidebarRailPins": pins, "sidebarRailKept": ["autopilot"] });
+        assert_eq!(said(kept.clone()), Some(json!(true)));
+        kept["sidebarRailOff"] = json!({ "autopilot": false });
+        assert_eq!(said(kept), None);
+    }
+
+    #[test]
     fn mobile_summary_carries_dim_sleeping_sessions_only_when_on() {
         let result = json!({ "ok": true, "projects": [], "sessions": [] });
         let off = to_mobile_session_list(&result, &serde_json::Map::new());
@@ -957,21 +995,21 @@ mod tests {
     }
 
     #[test]
-    fn mobile_summary_carries_sidebar_session_links_only_when_not_badge() {
+    fn mobile_summary_always_carries_sidebar_session_links() {
+        // A phone reads a missing value as Badge, the old default.
         let result = json!({ "ok": true, "projects": [], "sessions": [] });
-        let unset = to_mobile_session_list(&result, &serde_json::Map::new());
-        assert!(unset.get("sidebarSessionLinks").is_none());
         let mut settings = serde_json::Map::new();
-        settings.insert("sidebarSessionLinks".to_string(), json!("badge"));
-        assert!(to_mobile_session_list(&result, &settings)
-            .get("sidebarSessionLinks")
-            .is_none());
-        // A person who picked Always keeps it on the phone too.
-        settings.insert("sidebarSessionLinks".to_string(), json!("always"));
         assert_eq!(
             to_mobile_session_list(&result, &settings)["sidebarSessionLinks"],
-            json!("always")
+            json!("off")
         );
+        for picked in ["badge", "always"] {
+            settings.insert("sidebarSessionLinks".to_string(), json!(picked));
+            assert_eq!(
+                to_mobile_session_list(&result, &settings)["sidebarSessionLinks"],
+                json!(picked)
+            );
+        }
     }
 
     #[test]

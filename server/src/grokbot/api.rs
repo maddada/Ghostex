@@ -272,6 +272,14 @@ fn notify(
         _ => from.and_then(|from| text(from, "ref")),
     }
     .filter(|value| is_global_ref(value));
+    if super::filter::sender_is_muted(reply_to.as_deref()) {
+        return Ok(json!({
+            "queued": store::read_queue(paths).len(),
+            "sent": false,
+            "keptInGhostex": true,
+            "message": "The user muted this project, so the note stays in Ghostex. Don't send it again.",
+        }));
+    }
     let note = QueuedNote {
         at: now_ms(),
         kind,
@@ -317,7 +325,7 @@ pub(crate) fn notify_internal(
         return false;
     }
     let kind = if KINDS.contains(&kind) { kind } else { "info" };
-    if !super::filter::sends(paths).sends(kind) {
+    if !super::filter::sends(paths).sends(kind) || super::filter::sender_is_muted(reply_to) {
         return false;
     }
     let note = QueuedNote {

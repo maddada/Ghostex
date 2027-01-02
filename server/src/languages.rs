@@ -363,12 +363,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // Pre-14.4 valid strings.json without .ghostex-component-files.json stays usable.
+        // Pre-15.0 valid strings.json without .ghostex-component-files.json stays usable.
         let valid = br#"{"open":"Oeffnen"}"#;
         std::fs::write(dir.join(FILE_NAME), valid).unwrap();
         assert!(language_dir_intact(&dir));
 
-        // Pre-14.4 half-written or empty strings.json is caught as damaged.
+        // Pre-15.0 half-written or empty strings.json is caught as damaged.
         std::fs::write(dir.join(FILE_NAME), &valid[..valid.len() / 2]).unwrap();
         assert!(!language_dir_intact(&dir));
         std::fs::write(dir.join(FILE_NAME), b"").unwrap();

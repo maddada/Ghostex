@@ -10,6 +10,8 @@ DEB_ARCH="$(release_gpui_linux_deb_arch "$LINUX_ARCH")"
 OUTPUT="${2:-$(release_gpui_default_output "$REPO_ROOT" "$VERSION" "linux-deb-$LINUX_ARCH")}"
 release_gpui_require_version "$VERSION"
 release_gpui_require_command dpkg-deb
+release_gpui_require_command ar
+release_gpui_require_command xz
 release_gpui_prepare_output "$REPO_ROOT" "$OUTPUT"
 
 # CDXC:Release 2026-08-13: the release workflow stages the
@@ -43,9 +45,48 @@ DEB="$OUTPUT/ghostex_${VERSION}_${DEB_ARCH}.deb"
 # DEB was 92.0 MB, where xz -9e holds the same files in about 77.5 MB. xz is
 # also the member every dpkg reads (since 1.15.6), while zstd members need
 # dpkg 1.21.18 or an Ubuntu-patched dpkg, so Debian 11 could not install the
-# zstd package at all. Compressing takes about 674 MiB of memory per xz
-# thread; installing needs 65 MiB.
-dpkg-deb --build --root-owner-group -Zxz -z9 -Sextreme "$PACKAGE_ROOT" "$DEB"
+# zstd package at all.
+# CDXC:Release 2026-12-26 WHY:
+# dpkg-deb -Zxz -z9 -Sextreme caps the LZMA2 dictionary at 64 MiB and exposes
+# no BCJ filter, so LZMA2 cannot deduplicate shared Rust code across
+# opt/ghostex/ghostex-gpui-runtime (233 MB) and opt/ghostex/gxserver/bin/gxserver
+# (173 MB). Building an uncompressed .deb and compressing data.tar directly with
+# a 384 MiB dictionary (plus --x86 BCJ on x64; --arm64 BCJ is omitted because
+# ubuntu-22.04-arm builds with xz 5.2.5 and Ubuntu 22.04 / Debian 11 ARM64 hosts
+# cannot decode filter 0x0A) shrinks v14.2.0 .deb by 12.19 MB on x64 (112.61 ->
+# 100.42 MB) and 7.89 MB on arm64 (97.78 -> 89.90 MB). Packing needs ~4.0 GiB
+# RAM on the 16 GiB CI runners; dpkg-deb -x needs ~386 MiB RAM (~7.7s x64,
+# ~11.9s arm64).
+DEB_WORK="$(mktemp -d)"
+trap 'rm -rf "$DEB_WORK"' EXIT
+mkdir -p "$DEB_WORK/ar"
+dpkg-deb --build --root-owner-group -Znone "$PACKAGE_ROOT" "$DEB_WORK/uncompressed.deb"
+(
+	cd "$DEB_WORK/ar"
+	ar x "$DEB_WORK/uncompressed.deb"
+	if [[ -f control.tar ]]; then
+		xz -9e -T1 control.tar
+	elif [[ -f control.tar.zst ]]; then
+		zstd -dc control.tar.zst | xz -9e -T1 -c >control.tar.xz
+		rm -f control.tar.zst
+	elif [[ -f control.tar.gz ]]; then
+		gzip -dc control.tar.gz | xz -9e -T1 -c >control.tar.xz
+		rm -f control.tar.gz
+	fi
+	[[ -f debian-binary && -f control.tar.xz && -f data.tar ]] || {
+		echo "Unexpected dpkg-deb -Znone members in $DEB_WORK/ar: $(ls -1)" >&2
+		exit 1
+	}
+	if [[ "$LINUX_ARCH" == "x64" ]]; then
+		xz --x86 --lzma2=preset=9e,dict=384MiB -T1 data.tar
+	else
+		xz --lzma2=preset=9e,dict=384MiB -T1 data.tar
+	fi
+	rm -f "$DEB"
+	ar rcD "$DEB" debian-binary control.tar.xz data.tar.xz
+)
 dpkg-deb --info "$DEB" >/dev/null
+dpkg-deb --contents "$DEB" >/dev/null
+release_gpui_assert_size_budget "$DEB"
 release_gpui_write_manifest "$OUTPUT" "linux-deb-$LINUX_ARCH" "$VERSION" "$DEB"
 printf 'Built Debian/Ubuntu %s release payload in %s\n' "$LINUX_ARCH" "$OUTPUT"

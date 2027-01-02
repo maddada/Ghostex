@@ -15,34 +15,13 @@ use ghostex_gx_chat_core::menus::picker::model_picker::model_picker_provider;
 use serde_json::{json, Map, Value};
 
 use crate::agent_model_pins::{model_offers_effort, pin_family, resolve_launch_default};
-use crate::agents::read_agent_settings;
+use crate::agents::{read_agent_settings, started_chat::local_agents};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
-use crate::sidebar_hud::sidebar_agent_buttons_from_projects;
 use crate::storage::open_gxserver_database;
 
 pub(crate) const FEEDBACK_AGENT_OPTIONS_ENDPOINT: &str = "/api/feedbackAgentOptions";
-
-/// The agents Start Agent can run: the sidebar's agents that have a launch command.
-pub(super) fn feedback_agents(projects: &[Value]) -> Vec<Value> {
-    sidebar_agent_buttons_from_projects(projects)
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        // CDXC:Feedback 2026-12-16 DECISION: user, on the finished pill (Q1723): "remove claude cloud from being an option here". A bug report runs on this computer, reading its logs and settings, so Claude (cloud) is never offered or started for one.
-        .filter(|agent| {
-            field(agent, "agentId") != "claude-cloud" && field(agent, "icon") != "claude-cloud"
-        })
-        .filter(|agent| {
-            agent
-                .get("command")
-                .and_then(Value::as_str)
-                .is_some_and(|command| !command.trim().is_empty())
-        })
-        .collect()
-}
 
 /// The asked agent when it can run, else Default Prompt Agent, else the first agent.
 pub(super) fn resolve_feedback_agent<'a>(
@@ -149,7 +128,7 @@ fn feedback_agent_options(state: &AppState) -> Result<Value, DomainStateError> {
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let projects = DomainRepository::new(&db, &state.metadata.server_id).list_projects()?;
-    let agents = feedback_agents(&projects);
+    let agents = local_agents(&projects);
     let settings = read_agent_settings(&db)?;
     let default_agent_id = resolve_feedback_agent(&agents, &settings, "")
         .map(|agent| field(agent, "agentId").to_string());

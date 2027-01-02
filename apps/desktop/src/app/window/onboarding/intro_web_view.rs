@@ -8,7 +8,8 @@ use std::cell::Cell;
 
 pub(crate) struct IntroWebView {
     backend: backend::Backend,
-    frame: Cell<Option<Bounds<Pixels>>>,
+    /// And the app's zoom it was given at.
+    frame: Cell<Option<(Bounds<Pixels>, f32)>>,
 }
 
 impl IntroWebView {
@@ -25,15 +26,15 @@ impl IntroWebView {
 
     /// Moves the view onto `bounds` (window coordinates, logical pixels); unchanged bounds cost nothing.
     pub(crate) fn place(&self, bounds: Bounds<Pixels>) {
-        if self.frame.get() == Some(bounds) {
+        let frame = Some((bounds, crate::app::app_zoom::app_zoom()));
+        if self.frame.replace(frame) == frame {
             return;
         }
-        self.frame.set(Some(bounds));
         self.backend.set_frame(
-            f64::from(bounds.origin.x.as_f32()),
-            f64::from(bounds.origin.y.as_f32()),
-            f64::from(bounds.size.width.as_f32()),
-            f64::from(bounds.size.height.as_f32()),
+            crate::app::app_zoom::system_points(bounds.origin.x.as_f32()),
+            crate::app::app_zoom::system_points(bounds.origin.y.as_f32()),
+            crate::app::app_zoom::system_points(bounds.size.width.as_f32()),
+            crate::app::app_zoom::system_points(bounds.size.height.as_f32()),
         );
     }
 

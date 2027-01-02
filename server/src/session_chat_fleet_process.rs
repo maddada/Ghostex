@@ -136,11 +136,21 @@ fn native_host_child(session: &Value) -> Option<CurrentProcess> {
     }
     let project_id = session.get("projectId")?.as_str()?;
     let session_id = session.get("sessionId")?.as_str()?;
-    let pid = crate::acp::channel::channel_state(project_id, session_id)
-        .filter(|state| state.get("childExited").and_then(Value::as_bool) != Some(true))?
-        .get("childPid")
+    let state = crate::acp::channel::channel_state(project_id, session_id)
+        .filter(|state| state.get("childExited").and_then(Value::as_bool) != Some(true))?;
+    let pid = crate::acp::shared_codex_processes::agent_process(&state)?;
+    // A shared Codex holds every chat's rollouts; the roster follows only this conversation's
+    // subagents, and this chat's run began when its host joined, not when that Codex started.
+    if let Some(joined) = state
+        .pointer("/sharedAgent/linkedAtMs")
         .and_then(Value::as_i64)
-        .filter(|pid| *pid > 0)?;
+    {
+        return Some(CurrentProcess {
+            pid,
+            started_at: joined,
+            open_file_paths: None,
+        });
+    }
     let scope = format!("acp:{project_id}:{session_id}");
     Some(CurrentProcess {
         pid,

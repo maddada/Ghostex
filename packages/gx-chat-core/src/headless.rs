@@ -11,14 +11,12 @@
 use serde_json::{json, Value};
 
 use crate::effect::Effect;
-use crate::event::Event;
 use crate::extras::inbox_catch_up::items;
-use crate::state::{ChatContext, ReadKind};
+use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
-use crate::{ChatCore, UserAction};
+use crate::UserAction;
 
-/// How many effects may follow from one event, past which something loops.
-const MAX_STEPS: usize = 40;
+mod inbox_turn;
 
 /// A call a command makes, for the caller to carry out and [`HeadlessChat::settle`].
 #[derive(Clone, Debug)]
@@ -28,8 +26,27 @@ pub struct Call {
     pub params: Value,
 }
 
+/// The chat's state behind a pointer to its own destructor.
+///
+/// CDXC:Inbox 2026-12-26 WHY:
+/// gxserver hands a chat between tasks, and the compiler put a copy of the state's 100 KB
+/// destructor beside each of the six places that may drop one. Behind `dyn` there is one.
+trait Held: Send {
+    fn state(&self) -> &ChatState;
+    fn state_mut(&mut self) -> &mut ChatState;
+}
+
+impl Held for ChatState {
+    fn state(&self) -> &ChatState {
+        self
+    }
+    fn state_mut(&mut self) -> &mut ChatState {
+        self
+    }
+}
+
 pub struct HeadlessChat {
-    core: ChatCore,
+    chat: Box<dyn Held>,
     context: ChatContext,
     refusal: Option<String>,
 }
@@ -45,9 +62,8 @@ impl HeadlessChat {
         now_ms: f64,
         ids: [u128; 2],
     ) -> Option<Box<Self>> {
-        crate::session::reads::parse_read(result)?;
-        let mut core = ChatCore::new();
-        let state = core.state_mut();
+        let read = crate::session::reads::parse_read(result)?;
+        let mut state = Box::new(ChatState::default());
         state.identity.project_id = project_id.to_string();
         state.identity.session_id = session_id.to_string();
         state.identity.session_key = format!("inbox:{project_id}:{session_id}");
@@ -57,65 +73,56 @@ impl HeadlessChat {
             ..Default::default()
         }
         .with_random_ids(ids);
-        let Effect::SendRpc { request_id, .. } =
-            crate::session::reads::issue_read(state, &context, ReadKind::Seed, None)
-        else {
-            return None;
-        };
-        let mut chat = Box::new(Self {
-            core,
+        inbox_turn::read(&mut state, &read, &context);
+        state.questions.press_guard.card_was_read();
+        Some(Box::new(Self {
+            chat: state,
             context,
             refusal: None,
-        });
-        // What a chat with a window asks for next (its catalog, its menus) nobody needs here.
-        chat.drive(Event::RpcSettled {
-            request_id,
-            outcome: Box::new(RpcOutcome::Ok {
-                result: result.clone(),
-            }),
-        });
-        chat.refusal = None;
-        chat.core.state_mut().questions.press_guard.card_was_read();
-        Some(chat)
+        }))
+    }
+
+    /// Makes the ids its calls carry from `ids`, so the same command run again makes the same ones.
+    pub fn named_by(&mut self, ids: [u128; 2]) {
+        self.context = std::mem::take(&mut self.context).with_random_ids(ids);
     }
 
     /// `{pings, finished, snoozed}` (`extras/inbox_catch_up/items.rs`), or `None` with nothing open.
     pub fn items(&self) -> Option<Value> {
-        items::items(self.core.state(), &self.context)
+        items::items(self.chat.state(), &self.context)
     }
 
     /// What marks the seen item `id` unread again, while Recent still has it.
     pub fn restores(&self, id: &str) -> Option<Value> {
-        items::restores(self.core.state(), &self.context, id)
+        items::restores(self.chat.state(), &self.context, id)
     }
 
     /// Runs a row's command and gives the calls it makes. An empty list means it did nothing: what
     /// it answers is gone, or it was refused ([`Self::refusal`]).
     pub fn run(&mut self, command: &Value) -> Vec<Call> {
         self.refusal = None;
-        let replied;
         let command = if command["type"] == items::REPLY {
-            match items::reply_command(self.core.state(), &self.context, command) {
-                Some(own) => {
-                    replied = own;
-                    &replied
-                }
+            match items::reply_command(self.chat.state(), &self.context, command) {
+                Some(own) => own,
                 None => return Vec::new(),
             }
         } else {
-            command
+            items::with_note(command)
         };
-        match serde_json::from_value::<UserAction>(command.clone()) {
+        match serde_json::from_value::<UserAction>(command) {
+            // Only a press in the user's own app may loosen a chat, never a call gxserver makes.
+            Ok(action) if action.kind == crate::action::ActionKind::StopAsking => Vec::new(),
             Ok(action) => {
                 self.refusal = crate::extras::relayed_approvals::only_in_the_chat(
-                    self.core.state(),
+                    self.chat.state(),
                     &action,
                     &self.context,
                 );
                 if self.refusal.is_some() {
                     return Vec::new();
                 }
-                self.drive(Event::Action(Box::new(action)))
+                let effects = inbox_turn::press(self.chat.state_mut(), &action, &self.context);
+                self.calls(effects)
             }
             Err(_) => Vec::new(),
         }
@@ -124,10 +131,8 @@ impl HeadlessChat {
     /// Hands a call's answer back, and gives the calls that follow from it (a to-do's answer is
     /// recorded first and then sent to the agent).
     pub fn settle(&mut self, id: u64, outcome: RpcOutcome) -> Vec<Call> {
-        self.drive(Event::RpcSettled {
-            request_id: id,
-            outcome: Box::new(outcome),
-        })
+        let effects = inbox_turn::answered(self.chat.state_mut(), id, outcome, &self.context);
+        self.calls(effects)
     }
 
     /// Why the last command did not go through, in the words the chat would have shown.
@@ -135,48 +140,28 @@ impl HeadlessChat {
         self.refusal.as_deref()
     }
 
-    fn drive(&mut self, event: Event) -> Vec<Call> {
+    /// The calls among `effects`, with a refusal among them kept. The rest is for a window: nothing
+    /// is stored or drawn for this chat, and no row's flow waits on either.
+    fn calls(&mut self, effects: Vec<Effect>) -> Vec<Call> {
         let mut calls = Vec::new();
-        let mut effects = self.core.handle(event, self.context.clone());
-        for _ in 0..MAX_STEPS {
-            if effects.is_empty() {
-                break;
+        for effect in effects {
+            match effect {
+                Effect::SendRpc {
+                    request_id,
+                    method,
+                    params,
+                } => calls.push(Call {
+                    id: request_id,
+                    method: ChatRpcMethod::as_str(&method).to_string(),
+                    params: *params,
+                }),
+                Effect::Toast { level, message }
+                    if matches!(level.as_str(), "error" | "warning") =>
+                {
+                    self.refusal = Some(message);
+                }
+                _ => {}
             }
-            let mut next = Vec::new();
-            for effect in std::mem::take(&mut effects) {
-                let follow = match effect {
-                    Effect::SendRpc {
-                        request_id,
-                        method,
-                        params,
-                    } => {
-                        calls.push(Call {
-                            id: request_id,
-                            method: ChatRpcMethod::as_str(&method).to_string(),
-                            params: *params,
-                        });
-                        continue;
-                    }
-                    Effect::Toast { level, message } => {
-                        if matches!(level.as_str(), "error" | "warning") {
-                            self.refusal = Some(message);
-                        }
-                        continue;
-                    }
-                    // Nothing is stored for a chat with no window; its flow goes on as if it was.
-                    Effect::WriteStorage { key, .. } => Event::StorageWritten { key, error: None },
-                    Effect::FlushStorage { store } => Event::StorageWritten {
-                        key: crate::StorageKey {
-                            store,
-                            suffix: String::new(),
-                        },
-                        error: None,
-                    },
-                    _ => continue,
-                };
-                next.extend(self.core.handle(follow, self.context.clone()));
-            }
-            effects = next;
         }
         calls
     }
@@ -208,8 +193,9 @@ fn without(command: &Value, fields: &[&str]) -> Value {
     command
 }
 
-/// Whether `command` is one `item` offers: an answer, its Seen, its Approve, its Dismiss, its Mark
-/// answered, its Unsnooze, a Snooze of any length, or words or ticks sent through its Reply.
+/// Whether `command` is one `item` offers: an answer (with a note where it takes one), its Seen, its
+/// Merge or Seen under Review, its Dismiss, its Mark answered, its Unsnooze, a Snooze of any length, words or ticks
+/// sent through its Reply, or the words of its Comment + queue.
 pub fn offers(item: &Value, command: &Value) -> bool {
     const LENGTH: [&str; 3] = ["hours", "snoozeIndefinite", "snoozeUntil"];
     const SENT: [&str; 2] = ["text", "picks"];
@@ -224,8 +210,12 @@ pub fn offers(item: &Value, command: &Value) -> bool {
     command.is_object()
         && (rows(&item["answers"])
             .iter()
-            .any(|answer| answer["command"] == *command)
+            .any(|answer| match answer["takesNote"] == true {
+                true => answer["command"] == without(command, &["note"]),
+                false => answer["command"] == *command,
+            })
             || item["read"] == *command
+            || item["pause"]["command"] == *command
             || item["review"]["approve"]["command"] == *command
             || item["dismiss"]["command"] == *command
             || item["markAnswered"] == *command
@@ -236,5 +226,8 @@ pub fn offers(item: &Value, command: &Value) -> bool {
             })
             || (item["reply"]["command"].is_object()
                 && without(command, &SENT) == item["reply"]["command"]
-                && picks(command)))
+                && picks(command))
+            // Words that go with a suggestion into the queue.
+            || (item["comment"]["command"].is_object()
+                && without(command, &["text"]) == item["comment"]["command"]))
 }

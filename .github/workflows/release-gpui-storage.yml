@@ -73,7 +73,7 @@ jobs:
           NAMES="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' 2>/dev/null || true)"
           PUBLISHED=true
           for PLATFORM in $STORAGE_PLATFORMS; do
-            if ! printf '%s\n' "$NAMES" | grep -Fxq "storage-$VERSION-$PLATFORM.tar.gz.sha256"; then
+            if ! printf '%s\n' "$NAMES" | grep -Fxq "storage-$VERSION-$PLATFORM.tar.xz.sha256"; then
               PUBLISHED=false
             fi
           done
@@ -175,7 +175,7 @@ jobs:
         if: ${{ inputs.publish }}
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: ${{ env.OUTPUT_DIR }}/storage-${{ needs.identity.outputs.component_version }}-${{ matrix.platform }}.tar.gz
+          subject-path: ${{ env.OUTPUT_DIR }}/storage-${{ needs.identity.outputs.component_version }}-${{ matrix.platform }}.tar.xz
       - uses: actions/upload-artifact@v7
         with:
           name: storage-component-${{ matrix.platform }}
@@ -208,7 +208,7 @@ jobs:
             echo "::notice::Storage $VERSION is already published; nothing to build."
             for PLATFORM in $STORAGE_PLATFORMS; do
               tooling/release-gpui/retry.sh 4 2 -- node tooling/release-gpui/publish-component.mjs \
-                --reuse-published --metadata-only --require-sha256-sidecars \
+                --reuse-published --metadata-only --require-sha256-sidecars --extension tar.xz \
                 --component storage --version "$VERSION" --platform "$PLATFORM" \
                 --asset-dir "build/storage/reuse-$PLATFORM" \
                 --output "build/storage/components-$PLATFORM.json"

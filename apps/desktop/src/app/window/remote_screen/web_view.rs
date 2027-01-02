@@ -8,14 +8,16 @@
 //!
 //! CDXC:RemoteScreen 2026-11-27 WHY: not CEF. The viewer decodes H.264 with WebCodecs and
 //! Ghostex's CEF has no H.264 (VideoDecoder.isConfigSupported false for every avc1 profile in a
-//! test copy, 2026-11-27); WKWebView and WebView2 both decode it in hardware. The view stays on the
+//! test copy, 2026-11-27; it has since 2026-12-27, not yet tried here); WKWebView and WebView2 both
+//! decode it in hardware. The view stays on the
 //! viewer's own address and opens no other windows.
 use gpui::{Bounds, Pixels, Window};
 use std::cell::Cell;
 
 pub(crate) struct RemoteScreenWebView {
     backend: backend::Backend,
-    frame: Cell<Option<Bounds<Pixels>>>,
+    /// And the app's zoom it was given at.
+    frame: Cell<Option<(Bounds<Pixels>, f32)>>,
 }
 
 /// A page from before `clipboardHost` writes what was copied there on this computer's clipboard, and
@@ -95,15 +97,15 @@ impl RemoteScreenWebView {
 
     /// Moves the view onto `bounds` (window coordinates, logical pixels); unchanged bounds cost nothing.
     pub(crate) fn place(&self, bounds: Bounds<Pixels>) {
-        if self.frame.get() == Some(bounds) {
+        let frame = Some((bounds, crate::app::app_zoom::app_zoom()));
+        if self.frame.replace(frame) == frame {
             return;
         }
-        self.frame.set(Some(bounds));
         self.backend.set_frame(
-            f64::from(bounds.origin.x.as_f32()),
-            f64::from(bounds.origin.y.as_f32()),
-            f64::from(bounds.size.width.as_f32()),
-            f64::from(bounds.size.height.as_f32()),
+            crate::app::app_zoom::system_points(bounds.origin.x.as_f32()),
+            crate::app::app_zoom::system_points(bounds.origin.y.as_f32()),
+            crate::app::app_zoom::system_points(bounds.size.width.as_f32()),
+            crate::app::app_zoom::system_points(bounds.size.height.as_f32()),
         );
     }
 }

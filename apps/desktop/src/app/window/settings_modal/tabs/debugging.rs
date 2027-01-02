@@ -1,11 +1,10 @@
 //! The Debugging page (packages/core-ui/settings-modal/tabs/debugging.tsx (deleted 2026-10-01)), listed in the rail
 //! under its built-in extension: Show debug UI controls, then the diagnostic log areas. Use agent
 //! hooks moved to Settings > Agents (CDXC:AgentHooks 2026-11-19 in tabs/agents/config.rs). Both
-//! rows are Power User Flags (CDXC:Settings 2026-11-27 in packages/settings-catalog
-//! power_user_flags.rs): they sit in the page's Power User Flags fold.
+//! rows show without a fold (CDXC:Settings 2026-12-28 in packages/settings-catalog layout.rs).
 use super::super::fields::{
-    FieldStates, RowSpec, SettingsPage, diagnostic_logging_field, push_power_user_flags, reset_key,
-    settings_section, toggle_field,
+    FieldStates, RowSpec, SettingsPage, diagnostic_logging_field, reset_key, settings_section,
+    toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -51,7 +50,7 @@ impl SettingsPage for DebuggingTab {
 
 impl Render for DebuggingTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (p, values, search, matching, searching) = {
+        let (p, values, search, matching) = {
             let store = self.store.read(cx);
             let matching: Vec<SettingsTabId> = if store.is_searching() {
                 rail_pages(store).into_iter().map(|page| page.tab).collect()
@@ -63,7 +62,6 @@ impl Render for DebuggingTab {
                 store.values(),
                 store.tab_search(SettingsTabId::Debugging),
                 matching,
-                store.is_searching(),
             )
         };
         let debugging_mode = values.bool("debuggingMode");
@@ -99,22 +97,8 @@ impl Render for DebuggingTab {
         let mut blocks = Vec::new();
         if let Some(section) = settings_section(&p, "", None, None, rows) {
             let mut block = PageBlock::section("controls", section);
-            if searching {
-                block.margin_top += PAGE_TOP_PADDING;
-                blocks.push(block);
-            } else {
-                push_power_user_flags(
-                    &self.store,
-                    &p,
-                    SettingsTabId::Debugging,
-                    &mut blocks,
-                    vec![block],
-                    cx,
-                );
-                if let Some(first) = blocks.first_mut() {
-                    first.margin_top += PAGE_TOP_PADDING;
-                }
-            }
+            block.margin_top += PAGE_TOP_PADDING;
+            blocks.push(block);
         }
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();

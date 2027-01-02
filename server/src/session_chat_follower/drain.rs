@@ -1,4 +1,5 @@
 use super::*;
+use crate::session_chat_one_read::OneRead;
 
 pub(crate) struct FollowerFileState {
     pub(super) incremental: SessionChatIncrementalState,
@@ -42,6 +43,43 @@ pub(crate) enum FollowerDrainOutcome {
         /// appended window (CDXC:AgentScreenDetection), for the notice card.
         api_refusal: Option<String>,
     },
+}
+
+type DrainedWindow = (FollowerFileState, FollowerDrainOutcome);
+/// Project, chat, transcript and how many rows.
+type WindowKey = (String, String, PathBuf, usize);
+type WindowReads = OneRead<WindowKey, std::sync::Mutex<Option<DrainedWindow>>>;
+
+/// The window reads that run now.
+fn window_reads() -> &'static WindowReads {
+    static READS: std::sync::OnceLock<WindowReads> = std::sync::OnceLock::new();
+    READS.get_or_init(OneRead::new)
+}
+
+/// `drain` for a chat's whole window, or the answer of the one that an earlier follower of this
+/// chat left running (CDXC:SessionChat 2026-12-29 in session_chat_one_read.rs). The state it leaves
+/// goes on from the end of the rows it read, so an older start only means more rows to append.
+/// `None` when the read panicked, `Some(None)` when the earlier follower, on its way out, took the
+/// answer first: there is nothing left to join then, and the caller reads again.
+pub(crate) async fn drain_window_once(
+    config: &SessionChatFollowerConfig,
+    path: PathBuf,
+    heartbeat: &SessionChatFollowerHeartbeat,
+    drain: impl FnOnce() -> DrainedWindow + Send + 'static,
+) -> Option<Option<DrainedWindow>> {
+    let key = (
+        config.project_id.clone(),
+        config.session_id.clone(),
+        path,
+        config.limit,
+    );
+    let read = window_reads().join_or_start(key, move || std::sync::Mutex::new(Some(drain())));
+    heartbeat.reading(read.progress());
+    let drained = read.answer().await?;
+    let mut drained = drained
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Some(drained.take())
 }
 
 /// Authoritative window read: the tail, plus whatever landed while it was being
@@ -256,9 +294,14 @@ pub(crate) fn follower_drain_once(
                 }
             }
         }
-        let Ok(tail) =
-            read_pi_session_chat_transcript_tail_file(agent, file_path, limit, false, None)
-        else {
+        let Ok(tail) = read_pi_session_chat_transcript_tail_file_with_pictures(
+            agent,
+            file_path,
+            limit,
+            false,
+            None,
+            DecodePictures::Save,
+        ) else {
             return FollowerDrainOutcome::Missing;
         };
         state.pi_leaf_id = tail.newest_tree_row_id.clone();
@@ -425,16 +468,16 @@ fn try_read_pi_incremental_entries(
     file.seek(SeekFrom::Start(start_offset)).ok()?;
     let mut reader = BufReader::new(file);
     let (decode_entry, decode_lifecycle): (
-        fn(&Map<String, Value>, &str) -> Vec<SessionChatMessage>,
+        fn(&Map<String, Value>, &str, DecodePictures) -> Vec<SessionChatMessage>,
         fn(&Map<String, Value>, &str) -> Option<SessionChatTurnLifecycle>,
     ) = if agent == SessionChatTranscriptAgent::CommandCode {
         (
-            crate::session_chat_decode_commandcode::decode_commandcode_transcript_entry_record,
+            crate::session_chat_decode_commandcode::decode_commandcode_transcript_entry_record_with_pictures,
             crate::session_chat_decode_commandcode::decode_commandcode_turn_lifecycle_record,
         )
     } else {
         (
-            crate::session_chat_decode_pi::decode_pi_transcript_entry_record,
+            crate::session_chat_decode_pi::decode_pi_transcript_entry_record_with_pictures,
             crate::session_chat_decode_pi::decode_pi_turn_lifecycle_record,
         )
     };
@@ -481,7 +524,7 @@ fn try_read_pi_incremental_entries(
         if let Some(next) = decode_lifecycle(&record, &fallback_id) {
             lifecycle = Some(next);
         }
-        for mut message in decode_entry(&record, &fallback_id) {
+        for mut message in decode_entry(&record, &fallback_id, DecodePictures::Save) {
             message.byte_offset = Some(line_offset);
             messages.push(message);
         }

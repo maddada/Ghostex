@@ -1,7 +1,7 @@
 use gxserver_core::ghostex_cli::*;
 pub use gxserver_core::ghostex_cli::{
-    actions, args, automations, launchers, notify, output, rpc, run_computer_code, selector,
-    sessions, set_exit_code, settings, skills, tailcat_tunnel, usage, web,
+    actions, args, automations, computers, launchers, notify, output, rpc, run_computer_code,
+    selector, sessions, set_exit_code, settings, skills, tailcat_tunnel, usage, web,
 };
 mod accounts;
 mod accounts_hub;
@@ -56,7 +56,6 @@ mod gbots_team_cli;
 mod gbots_voice_cli;
 mod ghostex_app;
 mod ghostex_tools;
-mod ghostex_tools_mcp;
 mod grokbot_cli;
 pub mod guide;
 mod help_ask;
@@ -97,10 +96,10 @@ mod task_wait;
 mod team;
 mod team_slack;
 mod theme_cli;
+mod version;
 mod visual;
 mod visual_export;
 mod visual_guide;
-mod visual_page_build;
 mod voice;
 pub mod wait;
 mod work;
@@ -131,7 +130,11 @@ pub fn run() -> i32 {
         let _ = crate::acp::claude_session_start_hook::run();
         return 0;
     }
-    adopt_caller_session_from_process_tree();
+    // It serves many chats, so it must not take on the session of the one that starts it.
+    if argv.first().map(String::as_str) == Some(crate::acp::SHARE_COMMAND) {
+        return crate::acp::run_share_command(&argv[1..]);
+    }
+    adopt_caller_session_from_process_tree(&argv);
     if let Some(warning) = crate::paths::migrate_legacy_storage() {
         eprintln!("{warning}");
     }
@@ -183,8 +186,8 @@ fn reset_sigpipe() {}
 /// its session, as one from an ordinary pane does (agent_hooks/ancestor_session.rs). A plain
 /// terminal has no such pane above it and is left alone, on the token file.
 /// SEE-ALSO: server/src/ghostex_cli/rpc.rs `caller_session_from_env`, `read_local_gxserver_auth_token`.
-fn adopt_caller_session_from_process_tree() {
-    crate::agent_hooks::adopt_ancestor_session_for_cli();
+fn adopt_caller_session_from_process_tree(argv: &[String]) {
+    crate::agent_hooks::adopt_ancestor_session_for_cli(argv);
 }
 
 /// The command whose help `-h`/`--help` further along asks for, when that command reads the flag
@@ -229,8 +232,8 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
         return Ok(0);
     }
     if matches!(command_name, "version" | "--version" | "-v" | "-V") {
-        println!("ghostex {}", crate::constants::GXSERVER_VERSION);
-        return Ok(0);
+        version::run(&args)?;
+        return Ok(exit_code());
     }
     // A Linux desktop entry runs this CLI with the link a click opened (CDXC:OsIntegration
     // 2026-10-31 in apps/desktop/src/session_link_handoff.rs).
@@ -314,7 +317,87 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
     Ok(exit_code())
 }
 
+/// Commands that genuinely handle `--computer <name>` (or dispatch subcommands that check it
+/// themselves). Every other command refuses `--computer <other>` plainly before running so no
+/// command can ever silently act on this computer when another one was named.
+const SUPPORTS_COMPUTER_FLAG: &[&str] = &[
+    "settings",
+    "coordinator",
+    "orchestrator",
+    "sessions",
+    "s",
+    "list-sessions",
+    "ls",
+    "projects",
+    "project",
+    "agents",
+    "lead",
+    "leads",
+    "accounts",
+    "extensions",
+    "agent-hooks",
+    "chief",
+    "screen",
+    "show",
+    "page",
+    "role",
+    "cleanup",
+    "rename-project",
+    "project-icon",
+    "link",
+    "gbots",
+    "computers",
+    // Session and chat verbs whose endpoints are peer-allowed or routed for remote S:P:G refs.
+    "state",
+    "dump-state",
+    "create-session",
+    "create-agent",
+    "run-agent",
+    "run-action",
+    "kill",
+    "k",
+    "close-session",
+    "sleep",
+    "sleep-session",
+    "wake",
+    "reload-session",
+    "rename",
+    "rename-session",
+    "send-message",
+    "message",
+    "msg",
+    "send-text",
+    "send-enter",
+    "send-key",
+    "read-text",
+    "read-messages",
+    "read-thread",
+    "wait-for-text",
+    "read-session-chat",
+    "read-session-chat-queue",
+    "send-session-chat-message",
+    "send-session-chat-key",
+    "answer-session-chat-prompt",
+    "interrupt-session-chat",
+    "queue-session-chat-prompt",
+    "update-session-chat-queued-prompt",
+    "session-chat-rpc",
+];
+
 fn run_command(name: &str, args: &[String]) -> CliResult<()> {
+    // Commands that read local files/OS state or do not support `--computer` must refuse another
+    // computer plainly instead of silently acting on this one.
+    let asks_help = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| matches!(arg.as_str(), "help" | "-h" | "--help"));
+    if !asks_help {
+        if matches!(name, "ports" | "agent-sync" | "spaceo") {
+            computers::refuse_other_computer_or_server(args, &format!("ghostex {name}"))?;
+        } else if !SUPPORTS_COMPUTER_FLAG.contains(&name) {
+            computers::refuse_other_computer(args, &format!("ghostex {name}"))?;
+        }
+    }
     let routed = computers::args_for_session_on_another_computer(name, args);
     let args: &[String] = routed.as_deref().unwrap_or(args);
     use actions::{
@@ -666,7 +749,8 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         }
         "connectors" => {
             // Sessions start `connectors mcp` themselves; while Connectors is off it lists no tools.
-            if args.first().map(String::as_str) != Some("mcp") {
+            // One that started a connector's relay keeps it, whatever is switched off since.
+            if !matches!(args.first().map(String::as_str), Some("mcp" | "relay")) {
                 connectors::require_connectors()?;
             }
             connectors::connectors_command(args)
@@ -1106,5 +1190,44 @@ mod tests {
         assert!(help.contains("ghostex coordinator start-thread"));
         assert!(!help.contains("ghostex orchestrator start-thread"));
         assert!(help.contains("`ghostex orchestrator …` is an alias"));
+    }
+
+    #[test]
+    fn local_only_commands_are_not_in_computer_allowlist_and_refuse_other_computers() {
+        for local_only in [
+            "voice",
+            "image",
+            "debug",
+            "board",
+            "notify",
+            "secret",
+            "work",
+            "needs-you",
+            "theme",
+            "broadcast",
+            "lanes",
+            "autopilot",
+            "security",
+            "browser",
+            "docs",
+            "guide",
+            "agent-guide",
+            "help",
+            "install-cli-skill",
+            "quick-actions",
+        ] {
+            assert!(
+                !super::SUPPORTS_COMPUTER_FLAG.contains(&local_only),
+                "{local_only} should not be on SUPPORTS_COMPUTER_FLAG"
+            );
+            let args: Vec<String> = vec!["--computer".into(), "NoSuchComputer".into()];
+            let err = super::run_command(local_only, &args)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("only runs on this computer"),
+                "{local_only}: {err}"
+            );
+        }
     }
 }

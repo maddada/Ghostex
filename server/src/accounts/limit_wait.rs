@@ -75,10 +75,7 @@ fn write_pool_episodes(db: &Connection, episodes: &BTreeMap<String, PoolEpisode>
 }
 
 pub(super) fn provider_title_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 fn pool_notification_session_id(pool_key: &str) -> String {
@@ -253,7 +250,7 @@ fn describe_counting(
         .iter()
         .filter(|a| {
             a.provider == provider
-                && ((a.auto_switchable() && in_pool(&a.id)) || Some(a.id.as_str()) == current)
+                && ((a.takes_chats() && in_pool(&a.id)) || Some(a.id.as_str()) == current)
         })
         .filter_map(|a| {
             let windows = full(reading(&a.id)?);
@@ -551,6 +548,12 @@ pub(super) fn enter_in_pool(
     if let Some(ack) = episode.acknowledged_at.or(session_ack) {
         wait["acknowledgedAt"] = json!(ack);
     }
+    // Once per wait: a pass keeps what the one before saved.
+    if let Some(named) = wait["exactModel"].as_str() {
+        if recovery["accountWait"]["exactModel"].is_null() {
+            super::next_model::announce_exact(state, repo, session, named);
+        }
+    }
     recovery["accountWait"] = wait.clone();
     waits()
         .lock()
@@ -791,9 +794,12 @@ pub(crate) fn acknowledge(
 /// (CDXC:AgentProviders 2026-11-14 in recovery.rs, Q3229). No bell row or push: nothing is blocked,
 /// the session waits as its settings say. Returns whether `recovery` changed and needs saving.
 pub(super) fn enter_reset(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
     session: &Value,
     recovery: &mut Value,
     at: Option<DateTime<Utc>>,
+    next_model: &super::next_model::Next,
 ) -> bool {
     let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
@@ -812,8 +818,15 @@ pub(super) fn enter_reset(
         .and_then(|w| w["since"].as_str())
         .map(str::to_string)
         .unwrap_or_else(|| Utc::now().to_rfc3339());
-    let wait = json!({ "mode": "reset", "resetsAt": resets_at, "since": since });
+    let mut wait = json!({ "mode": "reset", "resetsAt": resets_at, "since": since });
+    super::next_model::add_card_facts(&mut wait, next_model);
     let changed = existing.as_ref() != Some(&wait);
+    // A thread that stays only because its model was asked for by name does say so.
+    if let super::next_model::Next::Exact { named, .. } = next_model {
+        if existing.is_none_or(|before| before["exactModel"].is_null()) {
+            super::next_model::announce_exact(state, repo, session, named);
+        }
+    }
     recovery["accountWait"] = wait.clone();
     waits()
         .lock()
@@ -932,7 +945,7 @@ pub(super) fn announce_blocked_chat(
             subtitle,
             body: reason.to_string(),
             agent_name: notification_agent_icon(session),
-            attention_event_id: None,
+            attention_event_id: Some(crate::notification_feed::blocks::BLOCKS_MARK.to_string()),
         },
     ) else {
         return;
@@ -1096,7 +1109,7 @@ fn pool_body(wait: &Value) -> String {
 fn local_clock_short(at: DateTime<Utc>) -> String {
     let local = at.with_timezone(&chrono::Local);
     let today = chrono::Local::now().date_naive();
-    let clock = local.format("%-I:%M %p");
+    let clock = crate::clock_text::moment(&local, "{time}");
     if local.date_naive() == today {
         format!("{clock}")
     } else if Some(local.date_naive()) == today.succ_opt() {

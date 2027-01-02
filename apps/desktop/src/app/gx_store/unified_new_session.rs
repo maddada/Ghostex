@@ -103,7 +103,7 @@ impl GhostexGpuiApp {
         let presentation = self.gx_store.core.presentation();
         let is_hidden_system_project =
             |project: &ProjectKey| self.gx_store_is_system_project(project);
-        if let Some(session) = self.gx_store.core.focus().focused_session.as_ref() {
+        if let Some(session) = self.gx_store.session_in_front() {
             let project = session.project_key();
             if (!local_only || project.machine.is_local()) && !is_hidden_system_project(&project) {
                 return Some(project.to_sidebar_group_id());

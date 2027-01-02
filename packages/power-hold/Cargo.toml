@@ -1,4 +1,4 @@
-# The operating system's own "don't sleep" and "don't lock" requests, for the desktop app's Always keep this computer awake and Keep the screen from locking. A crate of its own so each platform's code builds and runs (`cargo run --example hold`) without the whole desktop crate (CEF, GhosttyKit).
+# The operating system's own "don't sleep" and "don't lock" requests, for the desktop app's Always keep this computer awake and Keep the screen from locking. A crate of its own so each platform's code builds and runs (`cargo run --example hold`) without the whole desktop crate (CEF).
 [package]
 name = "ghostex-power-hold"
 version = "0.1.0"

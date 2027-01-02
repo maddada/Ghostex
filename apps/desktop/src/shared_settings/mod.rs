@@ -36,6 +36,7 @@ mod ghostty_themes;
 
 pub(crate) mod agents_in_terminal_default;
 pub(crate) mod cloud_boxes_default;
+pub(crate) mod connectors_when_used_default;
 pub(crate) mod dark_look_default;
 pub(crate) mod defaults;
 pub(crate) mod delayed_actions_default;
@@ -58,6 +59,9 @@ pub(crate) mod snapshot;
 pub(crate) mod startup_migrations;
 pub(crate) mod terminal_layout;
 pub(crate) mod types;
+pub(crate) mod working_line_default;
+#[cfg(target_os = "windows")]
+pub(crate) mod wsl_profile;
 
 pub use defaults::*;
 pub use ghostty_config_file::*;

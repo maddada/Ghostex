@@ -34,6 +34,17 @@ pub(crate) fn open_askers(state: &AppState, project_id: &str, session_id: &str) 
         .unwrap_or_default()
 }
 
+/// Refreshes a remote-backed transcript (OpenCode's mirror on disk) without writing to the
+/// database: for read-only callers such as dry-run imports that do not run [`index_only`] ahead
+/// of [`open_forms`]. Blocking.
+pub(crate) fn refresh_live_transcript(session: &Value) {
+    if resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())
+        == Some(SessionChatTranscriptAgent::OpenCode)
+    {
+        let _ = transcript_of(session, true);
+    }
+}
+
 /// Reads the session's transcript once into its resource index, without counting or announcing
 /// anything: the backfill of a thread that is not running. Blocking.
 pub(crate) fn index_only(state: &AppState, project_id: &str, session_id: &str) {
@@ -106,7 +117,10 @@ pub(super) fn refresh_with_session(
     let thread = crate::coordinators::read_thread(db, project_id, session_id)
         .ok()
         .flatten();
-    let is_active_thread = thread.as_ref().is_some_and(|t| !t.is_resolved());
+    // Autopilot's own chat asks nobody (`autopilot::never_asks`): like a running thread's, its
+    // questions are never the user's, and one recorded before is forgotten here.
+    let is_active_thread =
+        thread.as_ref().is_some_and(|t| !t.is_resolved()) || crate::autopilot::never_asks(session);
     let resolved_cutoff_ms = thread
         .as_ref()
         .filter(|t| t.is_resolved())
@@ -120,14 +134,6 @@ pub(super) fn refresh_with_session(
         .is_some();
     if is_coordinator {
         crate::session_chat_resources::backfill_threads(state, db, project_id, session_id);
-    }
-    if turn_end.is_some() {
-        crate::visual_pages::clear_stale_change_requests_for_session(
-            state,
-            project_id,
-            session_id,
-            Some(chrono::Utc::now().timestamp_millis()),
-        );
     }
     // Every form and page that still waits, before the ones that are only not counted (opened, asked
     // before the thread resolved) are left out of `open`: their For later marks are kept.
@@ -220,17 +226,25 @@ pub(super) fn refresh_with_session(
     removed.extend(retired);
     let (open, newly) = leave_out_removed(open, newly, &removed);
     // An opened page that waits only to be seen is still listed by every client, but not counted.
-    // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. A
-    // coordinator also keeps the opens of its threads' pages its Inbox still lists.
+    // One whose page no longer waits (answered, its own Mark as read, withdrawn) is forgotten. The
+    // session's index and, for a coordinator, its threads' pages its Inbox still lists are looked
+    // through only for an open or a For later the pages above do not account for.
     let opened = opened_ids(session);
-    // Its threads' pages are looked through only for an open its own pages do not account for.
-    let mut keep_opened = if is_coordinator
-        && opened_still_open(&opened, &open, &HashSet::new()).len() != opened.len()
-    {
-        crate::session_chat_resources::waiting_thread_page_ids(db, project_id, session_id)
-    } else {
-        HashSet::new()
-    };
+    let mut keep_opened: HashSet<String> = HashSet::new();
+    let unaccounted =
+        |keep: &HashSet<String>| opened_still_open(&opened, &open, keep).len() != opened.len();
+    let later_unaccounted = later_ids(session)
+        .iter()
+        .any(|id| !waiting_ids.contains(&id.to_ascii_lowercase()));
+    if !is_active_thread && (unaccounted(&keep_opened) || later_unaccounted) {
+        keep_opened =
+            crate::session_chat_resources::waiting_status_page_ids(db, project_id, session_id);
+    }
+    if is_coordinator && unaccounted(&keep_opened) {
+        keep_opened.extend(crate::session_chat_resources::waiting_thread_page_ids(
+            db, project_id, session_id,
+        ));
+    }
     // Retain opened/For later/reminded marks for any published page whose summary read failed
     // transiently, while continuing to prune settled pages whose reads succeeded.
     keep_opened.extend(read_flags.summary_read_failed_ids.iter().cloned());
@@ -244,6 +258,10 @@ pub(super) fn refresh_with_session(
     }
     let (open, newly) = leave_out_removed(open, newly, &still_opened);
     let until_value = session.pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"));
+    // Read before `later`, which leaves out what has ended: only an end that is in here is forgotten
+    // below. One that passes meanwhile keeps it until its own refresh, or its question would be put
+    // off with no end.
+    let ended = expired(until_value);
     let later = later_ids(session);
     // CDXC:SessionChat 2026-12-27 WHY:
     // For later on a page the reader had opened, or on a coordinator's thread's page, switched back by itself seconds after the click: opened pages were already out of `open` here and thread pages never are in it, so the mark read as settled and was forgotten. What keeps a mark is that its page still waits (`waiting_ids`, `keep_opened`), not that it is counted. A page just published waits too, before this reading (`deferred_by_grace`) or its thread's index lists it.
@@ -339,7 +357,6 @@ pub(super) fn refresh_with_session(
         // Prune expired snooze timestamps and clear their expired ids from LATER_KEY, even when
         // gxserver restarted after set_later spawned its in-memory timer, so connected clients get
         // a prompt-state frame as soon as the snooze ends.
-        let ended = expired(until_value);
         // A form or page whose snooze just ended is back as a reminder (`REMINDED_KEY`); one no
         // longer waiting, or put off again, stops being one.
         let reminded = session
@@ -397,20 +414,6 @@ pub(super) fn refresh_with_session(
                 retry_needed = true;
             }
         }
-        let expired_until = !ended.is_empty();
-        if expired_until {
-            let _guard = lock_later();
-            let mut next_until = read_until(db, project_id, session_id);
-            let now = now_ms();
-            if let Some(map) = next_until.as_object_mut() {
-                map.retain(|_, at| at.as_i64().is_some_and(|at| at > now));
-            }
-            if write_until(db, project_id, session_id, &next_until).is_ok() {
-                wrote_session = true;
-            } else {
-                retry_needed = true;
-            }
-        }
         let dropped: HashSet<String> = session
             .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
             .and_then(Value::as_array)
@@ -420,11 +423,11 @@ pub(super) fn refresh_with_session(
             .filter(|id| !still.iter().any(|kept| kept == id))
             .map(str::to_string)
             .collect();
-        if !dropped.is_empty() {
-            if forget_later(state, db, project_id, session_id, &dropped).is_ok() {
-                wrote_session = true;
-            } else {
-                retry_needed = true;
+        if !ended.is_empty() || !dropped.is_empty() {
+            match prune_later(state, db, project_id, session_id, &ended, &dropped) {
+                Ok(true) => wrote_session = true,
+                Ok(false) => {}
+                Err(_) => retry_needed = true,
             }
         }
     }

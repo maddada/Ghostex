@@ -10,21 +10,22 @@ use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
 use crate::agents::{
-    apply_created_session_identity, create_agent_session_params_for_project, read_agent_settings,
+    read_agent_settings,
+    started_chat::{local_agents, start_chat, NewChat},
 };
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
-use crate::server::{
-    domain_error_response, queue_session_chat_prompt, routed_json,
-    schedule_presentation_session_delta, AppState, RoutedResponse,
-};
+use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
-use crate::zmx::{dispatch_zmx_lifecycle_endpoint, ZmxEndpointError, ZmxServerContext};
 
-use super::agent_choice::{feedback_agents, requested_feedback_model, resolve_feedback_agent};
-use super::brief::{new_report_folder, report_steps, save_screenshots, screenshot_lines};
+use super::agent_choice::{requested_feedback_model, resolve_feedback_agent};
+use super::brief::{
+    addition_steps, new_report_folder, report_steps, save_screenshots, screenshot_lines,
+    FiledReport,
+};
 use super::brief_wait::wait_for_feedback_agent_brief;
 use super::draft::github_username;
+use super::follow_up::remember_follow_up_token;
 use super::relay::FeedbackImage;
 
 /// The new session's title in the sidebar.
@@ -34,6 +35,11 @@ const FEEDBACK_AGENT_SESSION_TITLE: &str = "Bug / Feedback";
 /// (no `agentId` runs Default Prompt Agent; `model` is one of the agent's `feedbackAgentOptions`)
 /// answers `{ projectId, sessionId, agentId, agentName, providerStarted }` once the agent has
 /// taken its brief, or `feedbackAgentNotReady` saying why it could not (brief_wait.rs).
+///
+/// With `issue: { number, url, version, followUpToken }` the report is on GitHub already and the
+/// agent adds to it what it finds (`addition_steps`). `githubUsername` may be missing then, and it
+/// answers as soon as the agent is started: its brief waits in the chat's queue, also when
+/// Ghostex restarts in between.
 pub(crate) async fn handle_start_feedback_agent_http(
     state: &AppState,
     endpoint_path: String,
@@ -44,10 +50,16 @@ pub(crate) async fn handle_start_feedback_agent_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    let already_filed = params.contains_key("issue");
     let worker_state = state.clone();
     let outcome =
         tokio::task::spawn_blocking(move || start_feedback_agent(&worker_state, &params)).await;
     match outcome {
+        Ok(Ok(result)) if already_filed => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, result),
+        ),
         Ok(Ok(result)) => {
             let agent_name = result["agentName"]
                 .as_str()
@@ -90,9 +102,12 @@ fn start_feedback_agent(
     if message.is_empty() {
         return Err(DomainStateError::bad_request("Write your feedback first."));
     }
-    let username = github_username(&text("githubUsername"))
-        .map_err(DomainStateError::bad_request)?
-        .ok_or_else(|| DomainStateError::bad_request("Add your GitHub username."))?;
+    let username =
+        github_username(&text("githubUsername")).map_err(DomainStateError::bad_request)?;
+    let filed = filed_report(params, &state.paths.app_state_dir)?;
+    if username.is_none() && filed.is_none() {
+        return Err(DomainStateError::bad_request("Add your GitHub username."));
+    }
     let images = FeedbackImage::from_params(params).map_err(DomainStateError::bad_request)?;
 
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -101,7 +116,7 @@ fn start_feedback_agent(
     })?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     let projects = repository.list_projects()?;
-    let agents = feedback_agents(&projects);
+    let agents = local_agents(&projects);
     let settings = read_agent_settings(&db)?;
     let agent = resolve_feedback_agent(&agents, &settings, &text("agentId"))
         .cloned()
@@ -109,76 +124,70 @@ fn start_feedback_agent(
             DomainStateError::bad_request("No agent is set up to start. Add one in the Agents Hub.")
         })?;
     let model = requested_feedback_model(&agent, &text("model"));
-    let agent_id = agent
-        .get("agentId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let agent_name = agent
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .unwrap_or("The agent")
-        .to_string();
-
     let report = start_report_folder(state, &repository, &db, params)?;
     let image_paths = save_screenshots(&report.folder, &images)?;
-    let project = report.project;
-    let project_id = text_of(&project, "projectId")?;
-
-    let mut launch_settings = Map::new();
-    for (key, field) in [("agentCommand", "command"), ("icon", "icon")] {
-        if let Some(value) = agent.get(field) {
-            launch_settings.insert(key.to_string(), value.clone());
+    let prompt = match (&filed, &username) {
+        (Some(filed), _) => {
+            let username = username.as_deref();
+            addition_prompt(&message, filed, username, &report.folder, &image_paths)
         }
-    }
-    let mut create_params = Map::new();
-    create_params.insert("agentId".to_string(), json!(agent_id));
-    create_params.insert("projectId".to_string(), json!(project_id));
-    create_params.insert("surface".to_string(), json!("workspace"));
-    create_params.insert("requireLaunchCommand".to_string(), json!(true));
-    create_params.insert("title".to_string(), json!(FEEDBACK_AGENT_SESSION_TITLE));
-    create_params.insert("launchSettings".to_string(), Value::Object(launch_settings));
-    if let Some(model) = model {
-        create_params.insert("agentModel".to_string(), json!(model));
-    }
-    let prompt = feedback_agent_prompt(&message, &username, &report.folder, &image_paths);
-    // `firstUserMessage` only names the session; the startup send below delivers the prompt.
-    create_params.insert(
-        "runtimeSettings".to_string(),
-        json!({ "firstUserMessage": prompt }),
-    );
-    let normalized = create_agent_session_params_for_project(&db, &project, &create_params)?;
-    let created = repository.create_session(&normalized, false)?;
-    let session = apply_created_session_identity(&repository, &created, &normalized)?;
-    let project_id = text_of(&session, "projectId")?;
-    let session_id = text_of(&session, "sessionId")?;
-    crate::session_chat_opencode::queue_start_model(&db, &project, &session);
-    schedule_presentation_session_delta(state, &db, &repository, &project_id, &session_id)?;
-
-    let mut result = json!({
-        "projectId": project_id,
-        "sessionId": session_id,
-        "agentId": agent_id,
-        "agentName": agent_name,
-    });
-    start_session_provider(
+        (None, username) => {
+            let username = username.as_deref().unwrap_or_default();
+            feedback_agent_prompt(&message, username, &report.folder, &image_paths)
+        }
+    };
+    start_chat(
         state,
         &db,
         &repository,
-        &project_id,
-        &session_id,
-        &mut result,
-    )?;
-    // CDXC:Feedback 2026-10-16 WHY: `runtimeSettings.firstUserMessage` is metadata nothing types, so the live check's Codex sat at an empty prompt. The brief goes through the session's chat queue as its startup send, the way orchestrator threads get their task: the queue holds it until the agent's input box is up, for every agent, and sends it once. A failed provider start still queues it, and the send wakes the session.
-    if let Err(error) = queue_session_chat_prompt(state, &project_id, &session_id, &prompt, true) {
-        result["promptQueued"] = json!(false);
-        result["promptQueueError"] = json!(error.message);
-    } else {
-        result["promptQueued"] = json!(true);
+        &NewChat {
+            project: &report.project,
+            agent: &agent,
+            title: FEEDBACK_AGENT_SESSION_TITLE,
+            model,
+            prompt: &prompt,
+            // CDXC:Feedback 2026-12-30 WHY: the agent of a report that comes before a downgrade has to live on through the restart, as the user picked it. A Native chat sleeps when the older version talks to its agent another way (`sleep_running_native_chats_best_effort` in apps/desktop/src/go_back/downgrade.rs); an agent in a terminal keeps running. Where agents in the terminal are hidden it stays Native, and goes on once somebody writes in it.
+            in_terminal: filed.is_some() && agents_in_terminal_shown(state),
+        },
+    )
+}
+
+fn agents_in_terminal_shown(state: &AppState) -> bool {
+    let settings = crate::shared_settings_file::read_shared_settings(&state.paths);
+    let settings = settings.as_ref().and_then(Value::as_object);
+    settings.is_none_or(ghostex_settings_catalog::agents_in_terminal::shown)
+}
+
+/// The request's `issue`, with its follow-up key saved for `ghostex feedback comment`.
+fn filed_report(
+    params: &Map<String, Value>,
+    state_dir: &Path,
+) -> Result<Option<FiledReport>, DomainStateError> {
+    let Some(issue) = params.get("issue") else {
+        return Ok(None);
+    };
+    let bad = || DomainStateError::bad_request("issue must be { number, url, version }.");
+    let number = issue["number"].as_u64().ok_or_else(bad)?;
+    let url = issue["url"]
+        .as_str()
+        .filter(|url| url.starts_with("https://github.com/"))
+        .filter(|url| !url.contains(|c: char| c.is_whitespace() || c.is_control()))
+        .ok_or_else(bad)?;
+    let version: String = issue["version"]
+        .as_str()
+        .ok_or_else(bad)?
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ".+-".contains(*c))
+        .take(40)
+        .collect();
+    if let Some(token) = issue["followUpToken"].as_str() {
+        remember_follow_up_token(state_dir, number, url, token);
     }
-    Ok(result)
+    Ok(Some(FiledReport {
+        number,
+        url: url.to_string(),
+        version,
+    }))
 }
 
 /// The project the feedback agent runs in and this report's own folder inside it.
@@ -226,64 +235,61 @@ What they wrote:
     )
 }
 
-/// Starts the new session's zmx provider, as `ghostex create-agent` does, so the first message
-/// reaches a live agent; a failed start is reported on `result`.
-fn start_session_provider(
-    state: &AppState,
-    db: &rusqlite::Connection,
-    repository: &DomainRepository<'_>,
-    project_id: &str,
-    session_id: &str,
-    result: &mut Value,
-) -> Result<(), DomainStateError> {
-    let context = zmx_context(state);
-    let agent_settings = read_agent_settings(db)?;
-    let mut provider_params = Map::new();
-    provider_params.insert("projectId".to_string(), json!(project_id));
-    provider_params.insert("sessionId".to_string(), json!(session_id));
-    match dispatch_zmx_lifecycle_endpoint(
-        repository,
-        "/api/startSessionProvider",
-        &provider_params,
-        &context,
-        &agent_settings,
-    ) {
-        Ok(_) => result["providerStarted"] = json!(true),
-        Err(error) => {
-            let message = match error {
-                ZmxEndpointError::DependencyUnavailable(message) => message,
-                ZmxEndpointError::Domain(error) => error.message,
-            };
-            result["providerStarted"] = json!(false);
-            result["providerStartError"] = json!(message);
-        }
-    }
-    let _ = schedule_presentation_session_delta(state, db, repository, project_id, session_id);
-    Ok(())
-}
+/// The first message of an agent whose report is on GitHub already.
+fn addition_prompt(
+    message: &str,
+    filed: &FiledReport,
+    username: Option<&str>,
+    report_folder: &Path,
+    images: &[PathBuf],
+) -> String {
+    let named = username.map_or(String::new(), |name| {
+        format!("\nTheir GitHub username: @{name}\n")
+    });
+    format!(
+        r#"A Ghostex user reported a bug that makes them go back to an older version, and asked you to collect the details that help the Ghostex team fix it. The report is sent; you add to it.
+{named}
+What they wrote:
+"""
+{message}
+"""
 
-/// How gxserver reaches itself for a zmx lifecycle call.
-pub(super) fn zmx_context(state: &AppState) -> ZmxServerContext {
-    ZmxServerContext {
-        auth_token_file: state.paths.auth_token_file.to_string_lossy().to_string(),
-        base_url: format!(
-            "http://{}:{}",
-            state.config.listeners.local.host, state.config.listeners.local.port
-        ),
-    }
-}
+{}
 
-fn text_of(value: &Value, key: &str) -> Result<String, DomainStateError> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| DomainStateError::corrupt_state(format!("Missing {key}.")))
+{}"#,
+        screenshot_lines(images),
+        addition_steps(filed, username, report_folder)
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_whose_report_is_sent_adds_to_it_and_files_no_other() {
+        let state = tempfile::tempdir().unwrap();
+        let params = json!({ "issue": {
+            "number": 4711,
+            "url": "https://github.com/maddada/Ghostex/issues/4711",
+            "version": "15.2.0",
+            "followUpToken": "key",
+        }});
+        let filed = filed_report(params.as_object().unwrap(), state.path())
+            .unwrap()
+            .unwrap();
+        let prompt = addition_prompt("It jumps.", &filed, None, Path::new("/tmp/report"), &[]);
+        assert!(prompt.contains("ghostex feedback comment --issue 4711 --body-file"));
+        assert!(!prompt.contains("ghostex feedback send"));
+        assert!(!prompt.contains("--github-user"));
+        let saved = std::fs::read_to_string(state.path().join("feedback-follow-ups.json")).unwrap();
+        assert!(saved.contains("\"key\""));
+
+        let elsewhere = json!({ "issue": {
+            "number": 1, "url": "https://example.com/1", "version": "15.2.0",
+        }});
+        assert!(filed_report(elsewhere.as_object().unwrap(), state.path()).is_err());
+    }
     use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
 
     #[test]

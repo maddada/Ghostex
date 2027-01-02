@@ -225,7 +225,7 @@ async function buildPackage({ config, outputDir, workRoot }) {
   await rm(stageDir, { force: true, recursive: true });
   await mkdir(binsDir, { recursive: true });
 
-  const { gxserverBin } = await buildGxserver(config);
+  const { agentToolsBin, gxserverBin } = await buildGxserver(config);
   /*
    * CDXC:PromptSearch 2026-08-20:
    * zehn used to be built here with its own pinned Zig 0.16 toolchain. It is now
@@ -243,6 +243,8 @@ async function buildPackage({ config, outputDir, workRoot }) {
 
   await copyExecutable(gxserverBin, path.join(binsDir, 'gxserver'), 'gxserver');
   await linkCli(binsDir);
+  // What every chat runs for Ghostex's own tools (server/agent-tools).
+  await copyExecutable(agentToolsBin, path.join(binsDir, 'ghostex-mcp'), 'ghostex-mcp');
   await copyStrippedExecutable(zmxBin, path.join(binsDir, 'zmx'), 'zmx');
   const tailcatBin = await buildTailcat({ arch: config.arch, localStart: config.localStart, workRoot });
   await copyExecutable(tailcatBin, path.join(binsDir, 'tailcat'), 'tailcat');
@@ -338,17 +340,43 @@ function localStartCargoArgs(config) {
   return args;
 }
 
+/*
+ * CDXC:Memory 2026-12-29 DECISION:
+ * User picked "Fixed addresses" (Q3505, W1374) over a second small program for carrying Native chats.
+ * Every Native chat keeps one or more copies of gxserver running (`ghostex acp-host`). Linked the usual way (PIE), each copy rewrites its address tables when it starts, so those pages are its own: 3.9 MB per chat in a release build and 10.5 MB in a local start, against 1.1 and 2.5 MB with fixed addresses. The package gets smaller too.
+ * The price: gxserver's own code addresses are no longer random (libraries, stack and heap still are). ghostex-mcp comes from the same cargo command, so it is linked the same way.
+ * SEE-ALSO: apps/desktop/scripts/build-windows-app-wsl.sh sets the same flag for the WSL runtime.
+ */
+const FIXED_ADDRESS_FLAGS = '-C relocation-model=static';
+
+function fixedAddressEnv(config) {
+  const name = `CARGO_TARGET_${config.rustTarget.toUpperCase().replaceAll('-', '_')}_RUSTFLAGS`;
+  // Added to what the caller set: build-remote-gxserver-linux-release.sh names its linker there.
+  return { [name]: [process.env[name], FIXED_ADDRESS_FLAGS].filter(Boolean).join(' ') };
+}
+
 async function buildGxserver(config) {
   await run(
     'cargo',
-    ['build', '--release', '--target', config.rustTarget, '--bin', 'gxserver', ...localStartCargoArgs(config)],
+    [
+      'build',
+      '--release',
+      '--target',
+      config.rustTarget,
+      '--bin',
+      'gxserver',
+      '--bin',
+      'ghostex-mcp',
+      ...localStartCargoArgs(config),
+    ],
     {
       cwd: gxserverRoot,
-      env: { GHOSTEX_GPUI_MARKETING_VERSION: await resolveMarketingVersion() },
+      env: { ...fixedAddressEnv(config), GHOSTEX_GPUI_MARKETING_VERSION: await resolveMarketingVersion() },
     }
   );
   const releaseDir = path.join(cargoTargetRoot(gxserverRoot), config.rustTarget, 'release');
   return {
+    agentToolsBin: path.join(releaseDir, 'ghostex-mcp'),
     gxserverBin: path.join(releaseDir, 'gxserver'),
   };
 }
@@ -492,6 +520,7 @@ async function validateLinuxPackage(packageDir, config) {
   const requiredFiles = [
     'bin/gxserver',
     'bin/ghostex',
+    'bin/ghostex-mcp',
     'bin/zmx',
     'bin/tailcat',
     'bin/ghostex-tray',
@@ -500,7 +529,14 @@ async function validateLinuxPackage(packageDir, config) {
   for (const relativePath of requiredFiles) {
     await assertFile(path.join(packageDir, relativePath), relativePath);
   }
-  for (const relativePath of ['bin/gxserver', 'bin/ghostex', 'bin/zmx', 'bin/tailcat', 'bin/ghostex-tray']) {
+  for (const relativePath of [
+    'bin/gxserver',
+    'bin/ghostex',
+    'bin/ghostex-mcp',
+    'bin/zmx',
+    'bin/tailcat',
+    'bin/ghostex-tray',
+  ]) {
     const fullPath = path.join(packageDir, relativePath);
     if (!(await isElf(fullPath))) {
       throw new Error(`Linux remote package expected an ELF binary at ${relativePath}.`);

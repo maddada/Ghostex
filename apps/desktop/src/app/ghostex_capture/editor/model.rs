@@ -75,31 +75,63 @@ pub(crate) struct Handle {
     pub(crate) y: i8,
 }
 
-pub(crate) const BOX_HANDLES: [Handle; 8] = [
+/// The dots on a box: the picture itself, a crop box, a drawn rectangle or Capture's area.
+///
+/// CDXC:GhostexCapture 2026-12-28 DECISION:
+/// User, about the round handles in the middle of the picture's four sides: "I want them to be at
+/// the corners, not on the sides. Everywhere we have this tool for editing photos, these should be
+/// at the corners". A side has no dot but can still be pulled. This replaces "4 dots on the 4 sides
+/// centered on the image" (2026-09-30). Still true from then: "i dont need crop to allow cropping
+/// outside", so a crop never reaches past the picture.
+pub(crate) const CORNERS: [Handle; 4] = [
     Handle { x: -1, y: -1 },
-    Handle { x: 0, y: -1 },
     Handle { x: 1, y: -1 },
-    Handle { x: 1, y: 0 },
     Handle { x: 1, y: 1 },
-    Handle { x: 0, y: 1 },
     Handle { x: -1, y: 1 },
-    Handle { x: -1, y: 0 },
 ];
 
-/// The handles at the middle of the picture's four sides that crop it from that side (top,
-/// right, bottom, left).
-///
-/// CDXC:GhostexCapture 2026-09-30 DECISION:
-/// User: "when i select the arrow i want to see 4 dots on the 4 sides centered on the image so i
-/// can drag from any side to crop that way", and "i dont need crop to allow cropping outside": a
-/// crop never reaches past the picture. This replaces the earlier decision that let the crop box
-/// grow past the picture's edges to add #161616 space around it.
-pub(crate) const EDGE_HANDLES: [Handle; 4] = [
-    Handle { x: 0, y: -1 },
-    Handle { x: 1, y: 0 },
-    Handle { x: 0, y: 1 },
-    Handle { x: -1, y: 0 },
-];
+/// Which end of `low..=high` is within `reach` of `at`. Inwards it takes at most a third, so a
+/// small box keeps room between its ends.
+fn end_at(low: f32, high: f32, at: f32, reach: f32) -> i8 {
+    let inward = reach.min((high - low) / 3.0);
+    if at >= low - reach && at <= low + inward {
+        -1
+    } else if at >= high - inward && at <= high + reach {
+        1
+    } else {
+        0
+    }
+}
+
+pub(crate) fn corner_at(area: &Area, at: P, reach: f32) -> Option<Handle> {
+    let handle = Handle {
+        x: end_at(area.left, area.right, at.x, reach),
+        y: end_at(area.top, area.bottom, at.y, reach),
+    };
+    (handle.x != 0 && handle.y != 0).then_some(handle)
+}
+
+/// The side under `at`, anywhere along it.
+pub(crate) fn side_at(area: &Area, at: P, reach: f32) -> Option<Handle> {
+    let x = end_at(area.left, area.right, at.x, reach);
+    let y = end_at(area.top, area.bottom, at.y, reach);
+    if x != 0 && at.y >= area.top && at.y <= area.bottom {
+        Some(Handle { x, y: 0 })
+    } else if y != 0 && at.x >= area.left && at.x <= area.right {
+        Some(Handle { x: 0, y })
+    } else {
+        None
+    }
+}
+
+/// The side whose middle is under `at`. A drawn rectangle is moved by its outline, so only the
+/// middle of a side resizes it.
+pub(crate) fn side_middle_at(area: &Area, at: P, reach: f32) -> Option<Handle> {
+    side_at(area, at, reach).filter(|side| {
+        let middle = handle_point(area, *side);
+        (middle.x - at.x).abs() <= reach && (middle.y - at.y).abs() <= reach
+    })
+}
 
 pub(crate) fn handle_point(area: &Area, handle: Handle) -> P {
     let x = match handle.x {
@@ -261,15 +293,18 @@ pub(crate) enum Drag {
     },
     CropHandle {
         handle: Handle,
+        /// From the press to the handle, so the box doesn't jump to the pointer.
+        offset: P,
         start: Area,
     },
     CropMove {
         from: P,
         start: Area,
     },
-    /// One of the Pointer's side handles, cropping the picture from that side on release.
+    /// A corner or side of the picture pulled with the Pointer, cropping it on release.
     EdgeCrop {
         handle: Handle,
+        offset: P,
     },
     /// Drawing a new arrow or rectangle; the mark is already in the list at `index`.
     Draw {
@@ -288,6 +323,7 @@ pub(crate) enum Drag {
     RectHandle {
         index: usize,
         handle: Handle,
+        offset: P,
         start: Area,
     },
 }

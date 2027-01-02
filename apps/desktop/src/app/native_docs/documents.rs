@@ -249,7 +249,7 @@ impl GhostexGpuiApp {
 }
 
 /// The picture format a Files image is drawn as, by its extension.
-fn docs_image_format(path: &str) -> gpui::ImageFormat {
+pub(super) fn docs_image_format(path: &str) -> gpui::ImageFormat {
     match path
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
@@ -391,7 +391,6 @@ impl GhostexGpuiApp {
             }
             let line_numbers = self.native_docs.line_numbers;
             let word_wrap = self.native_docs.word_wrap;
-            super::grammars::register();
             super::code_grammars::install(cx);
             crate::terminal_gpui_engine::register_gpui_terminal_engine_fonts(cx);
             let editor = cx.new(|cx| {

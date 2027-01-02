@@ -1,0 +1,19 @@
+/* "Clear picks" (kit/clear_picks.js): a quiet line under "Anything else?", and the last line of the list the bar's count opens. */
+.gx-clear{display:flex;align-items:center;gap:8px;min-height:28px;font:500 13px/18px var(--font-sans)}
+.gx-clear[hidden],.gx-clear-both[hidden]{display:none}
+.gx-notes>.gx-clear,gx-question>.gx-clear{margin:8px 0 -4px}
+.gx-clear button{box-sizing:border-box;height:28px;margin:0;border:0;border-radius:8px;font:inherit;white-space:nowrap;cursor:pointer;transition:background-color .14s ease,color .14s ease}
+.gx-clear button:disabled{opacity:.45;cursor:default}
+.gx-clear button:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
+.gx-clear-words{padding:0 8px;margin-left:-8px!important;background:none;color:var(--gx-muted)}
+.gx-clear-words:hover:not(:disabled),.gx-clear-words[aria-expanded=true]{color:var(--gx-fg)}
+.gx-clear-both{display:flex;gap:6px;animation:gx-clear-in .16s ease both}
+.gx-clear-go{padding:0 11px;background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-text)}
+.gx-clear-go:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 17%,transparent);color:var(--gx-fg)}
+@keyframes gx-clear-in{from{opacity:0;transform:translateX(-6px)}}
+.gx-clear-foot{position:sticky;z-index:1;bottom:-6px;flex:none;margin:5px -6px -6px;padding:8px 9px 8px 15px;border-top:1px solid var(--gx-line);background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg))}
+.gx-clear-label{flex:1;color:var(--gx-muted)}
+/* The marks' own list, which opens under the pointer, only shows the questions. */
+#gx-ql>.gx-ql-list>.gx-clear{display:none}
+@media (pointer:coarse){.gx-clear{min-height:40px;font-size:14px}.gx-clear button{height:40px;border-radius:11px}.gx-clear-go{padding:0 15px}}
+@media (prefers-reduced-motion:reduce){.gx-clear-both{animation:none}}

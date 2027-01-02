@@ -33,7 +33,7 @@ fn text(params: &Map<String, Value>, key: &str) -> Option<String> {
 
 /// Whether a create asks for a Claude cloud session: the Claude (cloud) agent, or Claude cloud
 /// picked as where it runs.
-fn is_cloud_create(params: &Map<String, Value>) -> bool {
+pub(super) fn is_cloud_create(params: &Map<String, Value>) -> bool {
     text(params, "agentId").as_deref() == Some(CLAUDE_CLOUD_AGENT_ID)
         || text(params, "runLocation").as_deref() == Some(CLAUDE_CLOUD_RUN_LOCATION)
 }
@@ -140,6 +140,7 @@ pub(crate) fn cloud_create_params(
 pub(crate) fn prepare_cloud_runtime(
     db: &Connection,
     project: &Value,
+    params: &Map<String, Value>,
     runtime_settings: &mut Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     let path = project
@@ -148,7 +149,7 @@ pub(crate) fn prepare_cloud_runtime(
         .ok_or_else(|| DomainStateError::bad_request("This project has no folder."))?;
     let repo = crate::work_mode::work_repo_of(path).ok_or_else(|| {
         DomainStateError::bad_request(
-            "Claude (cloud) gets the code from GitHub, and this project isn't there. Pick another agent, or change the Default agent in Settings > Agents.",
+            "Claude (cloud) gets the code from GitHub, and this project isn't there. Pick another agent, or change New chats start with in Settings > Agents.",
         )
     })?;
     let task = runtime_settings
@@ -174,6 +175,13 @@ pub(crate) fn prepare_cloud_runtime(
     }
     let mut record = CloudRecord::new(CloudState::Draft);
     record.repo = Some(repo);
+    // `agents create claude-cloud --model`: Claude Code takes an alias (`sonnet`) or a full name.
+    if let Some(model) = text(params, "agentModel") {
+        if model.starts_with('-') || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(DomainStateError::bad_request("That is not a Claude model."));
+        }
+        record.raw.insert("model".to_string(), json!(model));
+    }
     if let Some(task) = task {
         record.raw.insert("task".to_string(), json!(task));
     }

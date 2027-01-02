@@ -24,14 +24,19 @@ use super::model::*;
 use crate::GhostexGpuiApp;
 
 pub(crate) const TOOLBAR_HEIGHT: f32 = 46.0;
-/// Room around the picture, so its edges and the side handles on them stay easy to reach.
+/// Room around the picture, so its sides and the dots on its corners stay easy to reach.
 const CANVAS_PAD: f32 = 56.0;
 /// The box behind a label with a background (RGBA), drawn the same in the export.
 pub(crate) const TEXT_BACKGROUND: u32 = 0x000000b8;
 /// How near (in points) a press must be to grab a handle or a mark.
 const GRAB_SLOP: f32 = 8.0;
-/// How near (in points) a press must be to grab one of the side handles.
-const EDGE_DOT_REACH: f32 = 12.0;
+/// How near (in points) a press must be to grab one of the dots on the picture's corners.
+const CORNER_DOT_REACH: f32 = 12.0;
+/// How far (in points) a corner's dot stays from the window's edge when the picture is zoomed in or
+/// moved past it.
+const DOT_ROOM: f32 = 10.0;
+/// How far (in points) the pointer moves before a pressed handle follows it.
+const DRAG_START: f32 = 3.0;
 
 fn to_render_image(image: &RgbaImage) -> Arc<RenderImage> {
     let mut bgra = image.clone();
@@ -57,11 +62,56 @@ impl Layout {
         )
     }
 
+    /// `area` in window points.
+    fn area_in_window(&self, area: &Area) -> Area {
+        let a = self.to_window(P::new(area.left, area.top));
+        let b = self.to_window(P::new(area.right, area.bottom));
+        Area::from_points(window_p(a), window_p(b))
+    }
+
+    /// Where the corner dots of the picture or a crop box go, in window points: on its corners, or
+    /// at the edge of the visible part while a corner is out of sight.
+    fn dots_area(&self, area: &Area) -> Area {
+        let real = self.area_in_window(area);
+        let (left, top) = (DOT_ROOM, TOOLBAR_HEIGHT + DOT_ROOM);
+        let right = (f32::from(self.viewport.width) - DOT_ROOM).max(left);
+        let bottom = (f32::from(self.viewport.height) - DOT_ROOM).max(top);
+        if real.right < left || real.left > right || real.bottom < top || real.top > bottom {
+            return real;
+        }
+        Area {
+            left: real.left.clamp(left, right),
+            top: real.top.clamp(top, bottom),
+            right: real.right.clamp(left, right),
+            bottom: real.bottom.clamp(top, bottom),
+        }
+    }
+
     fn to_picture(&self, position: Point<Pixels>) -> P {
         P::new(
             f32::from(position.x - self.origin.x) / self.scale,
             f32::from(position.y - self.origin.y) / self.scale,
         )
+    }
+}
+
+fn window_p(position: Point<Pixels>) -> P {
+    P::new(f32::from(position.x), f32::from(position.y))
+}
+
+/// A resize handle under the pointer, and what it resizes.
+#[derive(Clone, Copy, PartialEq)]
+enum Grab {
+    Crop(Handle),
+    Picture(Handle),
+    Rect(usize, Handle),
+}
+
+impl Grab {
+    fn handle(self) -> Handle {
+        match self {
+            Grab::Crop(handle) | Grab::Picture(handle) | Grab::Rect(_, handle) => handle,
+        }
     }
 }
 
@@ -75,8 +125,11 @@ pub(crate) struct EditorView {
     /// paste work as in any text box.
     text_field: Option<TextField>,
     view: ViewState,
-    /// The side handle under the pointer, for its resize cursor.
-    hovered_edge: Option<Handle>,
+    /// Where the pointer was last seen, and the handle under it, for its resize cursor.
+    pointer: Option<Point<Pixels>>,
+    hovered: Option<Grab>,
+    /// Where the button went down, until the pointer has moved far enough to drag a handle.
+    pressed_at: Option<Point<Pixels>>,
     /// The commit button's words ("Add to prompt", or the chat box's "Save").
     commit: &'static str,
 }
@@ -107,7 +160,7 @@ struct TextField {
 
 impl EditorView {
     /// `reopened`: a picture from the prompt box edited again, which starts on the Pointer with
-    /// its side handles instead of a new crop.
+    /// its corner dots instead of a new crop.
     pub(crate) fn new(
         app: WeakEntity<GhostexGpuiApp>,
         source: EditSource,
@@ -127,7 +180,9 @@ impl EditorView {
             doc,
             shown: None,
             text_field: None,
-            hovered_edge: None,
+            pointer: None,
+            hovered: None,
+            pressed_at: None,
             commit,
             view: ViewState {
                 zoom: 1.0,
@@ -229,17 +284,90 @@ impl EditorView {
         P::new(raw.x.clamp(0.0, width), raw.y.clamp(0.0, height))
     }
 
-    /// The Pointer's side handle under `position` (window space), if any.
-    fn edge_handle_at(&self, position: Point<Pixels>) -> Option<Handle> {
-        if self.doc.tool != Tool::Pointer {
+    /// The resize handle under `position` (window space), if any.
+    fn grab_at(&self, position: Point<Pixels>) -> Option<Grab> {
+        let at = window_p(position);
+        if at.y < TOOLBAR_HEIGHT {
             return None;
         }
-        let full = self.doc.full();
-        EDGE_HANDLES.into_iter().find(|handle| {
-            let at = self.layout.to_window(handle_point(&full, *handle));
-            f32::from((at.x - position.x).abs()) <= EDGE_DOT_REACH
-                && f32::from((at.y - position.y).abs()) <= EDGE_DOT_REACH
-        })
+        match self.doc.tool {
+            Tool::Crop => {
+                let crop = self.doc.crop?;
+                corner_at(&self.layout.dots_area(&crop), at, GRAB_SLOP)
+                    .or_else(|| side_at(&self.layout.area_in_window(&crop), at, GRAB_SLOP))
+                    .map(Grab::Crop)
+            }
+            Tool::Pointer => {
+                let p = self.clamp_point(self.layout.to_picture(position));
+                let selected = self.doc.selected;
+                match selected.and_then(|index| self.doc.marks.get(index)) {
+                    Some(Mark::Rect { area, .. }) => {
+                        let area = self.layout.area_in_window(area);
+                        if let Some(handle) = corner_at(&area, at, GRAB_SLOP)
+                            .or_else(|| side_middle_at(&area, at, GRAB_SLOP))
+                        {
+                            return selected.map(|index| Grab::Rect(index, handle));
+                        }
+                    }
+                    Some(Mark::Arrow { from, to, .. })
+                        if self.near(*from, p) || self.near(*to, p) =>
+                    {
+                        return None;
+                    }
+                    _ => {}
+                }
+                let full = self.doc.full();
+                if let Some(corner) = corner_at(&self.layout.dots_area(&full), at, CORNER_DOT_REACH)
+                {
+                    return Some(Grab::Picture(corner));
+                }
+                // A mark on the picture's side is picked before the side itself.
+                if hit_mark(&self.doc.marks, self.doc.metrics, p, self.slop()).is_some() {
+                    return None;
+                }
+                side_at(&self.layout.area_in_window(&full), at, GRAB_SLOP).map(Grab::Picture)
+            }
+            _ => None,
+        }
+    }
+
+    /// From a press at `position` to the handle it grabbed, in picture pixels. `shown` is the box
+    /// in window points as its handles are drawn.
+    fn grab_offset(&self, position: Point<Pixels>, shown: &Area, handle: Handle) -> P {
+        let spot = handle_point(shown, handle);
+        let at = window_p(position);
+        P::new(
+            (spot.x - at.x) / self.layout.scale,
+            (spot.y - at.y) / self.layout.scale,
+        )
+    }
+
+    /// The box whose handles `grab_offset` measures to: a side is where it really is, a corner
+    /// where its dot is.
+    fn shown_for(&self, area: &Area, handle: Handle) -> Area {
+        if handle.x != 0 && handle.y != 0 {
+            self.layout.dots_area(area)
+        } else {
+            self.layout.area_in_window(area)
+        }
+    }
+
+    /// The resize pointer to show: the dragged handle's, or the hovered one's.
+    fn resize_handle(&self) -> Option<Handle> {
+        match &self.doc.drag {
+            Some(
+                Drag::CropHandle { handle, .. }
+                | Drag::EdgeCrop { handle, .. }
+                | Drag::RectHandle { handle, .. },
+            ) => Some(*handle),
+            Some(_) => None,
+            None => self.hovered.map(Grab::handle),
+        }
+    }
+
+    fn near(&self, a: P, b: P) -> bool {
+        let slop = self.slop();
+        (a.x - b.x).abs() <= slop && (a.y - b.y).abs() <= slop
     }
 
     fn slop(&self) -> f32 {
@@ -466,15 +594,15 @@ impl EditorView {
         let p = self.layout.to_picture(position);
         let p = self.clamp_point(p);
         let slop = self.slop();
+        self.pressed_at = Some(position);
         match self.doc.tool {
             Tool::Crop => {
                 if let Some(crop) = self.doc.crop {
-                    if let Some(handle) = BOX_HANDLES.iter().copied().find(|handle| {
-                        let at = handle_point(&crop, *handle);
-                        (at.x - p.x).abs() <= slop && (at.y - p.y).abs() <= slop
-                    }) {
+                    if let Some(Grab::Crop(handle)) = self.grab_at(position) {
+                        let shown = self.shown_for(&crop, handle);
                         self.doc.drag = Some(Drag::CropHandle {
                             handle,
+                            offset: self.grab_offset(position, &shown, handle),
                             start: crop,
                         });
                     } else if crop.contains(p) {
@@ -538,46 +666,49 @@ impl EditorView {
             Tool::Pointer => {
                 self.doc.finish_text();
                 if let Some(index) = self.doc.selected
-                    && let Some(mark) = self.doc.marks.get(index).cloned()
+                    && let Some(Mark::Arrow { from, to, .. }) = self.doc.marks.get(index)
                 {
-                    match mark {
-                        Mark::Arrow { from, to, .. } => {
-                            let near =
-                                |q: P| (q.x - p.x).abs() <= slop && (q.y - p.y).abs() <= slop;
-                            if near(to) || near(from) {
-                                self.doc.checkpoint();
-                                self.doc.drag = Some(Drag::ArrowEnd {
-                                    index,
-                                    head: near(to),
-                                });
-                                cx.notify();
-                                return;
-                            }
-                        }
-                        Mark::Rect { area, .. } => {
-                            if let Some(handle) = BOX_HANDLES.iter().copied().find(|handle| {
-                                let at = handle_point(&area, *handle);
-                                (at.x - p.x).abs() <= slop && (at.y - p.y).abs() <= slop
-                            }) {
-                                self.doc.checkpoint();
-                                self.doc.drag = Some(Drag::RectHandle {
-                                    index,
-                                    handle,
-                                    start: area,
-                                });
-                                cx.notify();
-                                return;
-                            }
-                        }
-                        Mark::Text { .. } => {}
+                    let (from, to) = (*from, *to);
+                    if self.near(to, p) || self.near(from, p) {
+                        self.doc.checkpoint();
+                        self.doc.drag = Some(Drag::ArrowEnd {
+                            index,
+                            head: self.near(to, p),
+                        });
+                        cx.notify();
+                        return;
                     }
                 }
-                if let Some(handle) = self.edge_handle_at(position) {
-                    self.doc.selected = None;
-                    self.doc.crop = Some(self.doc.full());
-                    self.doc.drag = Some(Drag::EdgeCrop { handle });
-                    cx.notify();
-                    return;
+                match self.grab_at(position) {
+                    Some(Grab::Rect(index, handle)) => {
+                        if let Some(Mark::Rect { area, .. }) = self.doc.marks.get(index) {
+                            let start = *area;
+                            let shown = self.layout.area_in_window(&start);
+                            let offset = self.grab_offset(position, &shown, handle);
+                            self.doc.checkpoint();
+                            self.doc.drag = Some(Drag::RectHandle {
+                                index,
+                                handle,
+                                offset,
+                                start,
+                            });
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    Some(Grab::Picture(handle)) => {
+                        let full = self.doc.full();
+                        let shown = self.shown_for(&full, handle);
+                        self.doc.selected = None;
+                        self.doc.crop = Some(full);
+                        self.doc.drag = Some(Drag::EdgeCrop {
+                            handle,
+                            offset: self.grab_offset(position, &shown, handle),
+                        });
+                        cx.notify();
+                        return;
+                    }
+                    Some(Grab::Crop(_)) | None => {}
                 }
                 match hit_mark(&self.doc.marks, self.doc.metrics, p, slop) {
                     Some(index) => {
@@ -611,10 +742,26 @@ impl EditorView {
         };
         let raw = self.layout.to_picture(position);
         let p = self.clamp_point(raw);
+        if let Some(start) = self.pressed_at {
+            let moved = position - start;
+            let resizing = self.resize_handle().is_some();
+            if resizing
+                && f32::from(moved.x.abs()) < DRAG_START
+                && f32::from(moved.y.abs()) < DRAG_START
+            {
+                return;
+            }
+            self.pressed_at = None;
+        }
+        let pulled = |offset: P| self.clamp_point(P::new(raw.x + offset.x, raw.y + offset.y));
         match drag {
             Drag::CropNew { from } => self.doc.crop = Some(Area::from_points(from, p)),
-            Drag::CropHandle { handle, start } => {
-                self.doc.crop = Some(drag_handle(&start, handle, p));
+            Drag::CropHandle {
+                handle,
+                offset,
+                start,
+            } => {
+                self.doc.crop = Some(drag_handle(&start, handle, pulled(offset)));
             }
             Drag::CropMove { from, start } => {
                 let (width, height) = self.doc.size();
@@ -622,8 +769,8 @@ impl EditorView {
                 let dy = (p.y - from.y).clamp(-start.top, height - start.bottom);
                 self.doc.crop = Some(start.translated(dx, dy));
             }
-            Drag::EdgeCrop { handle } => {
-                self.doc.crop = Some(drag_handle(&self.doc.full(), handle, p));
+            Drag::EdgeCrop { handle, offset } => {
+                self.doc.crop = Some(drag_handle(&self.doc.full(), handle, pulled(offset)));
             }
             Drag::Draw { index, from } => match self.doc.marks.get_mut(index) {
                 Some(Mark::Arrow { to, .. }) => *to = p,
@@ -649,14 +796,23 @@ impl EditorView {
             Drag::RectHandle {
                 index,
                 handle,
+                offset,
                 start,
             } => {
+                let to = pulled(offset);
                 if let Some(Mark::Rect { area, .. }) = self.doc.marks.get_mut(index) {
-                    *area = drag_handle(&start, handle, p);
+                    *area = drag_handle(&start, handle, to);
                 }
             }
         }
         cx.notify();
+    }
+
+    fn hover(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.pointer = Some(position);
+        if self.grab_at(position) != self.hovered {
+            cx.notify();
+        }
     }
 
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
@@ -768,8 +924,8 @@ fn text_button(id: &'static str, label: &'static str, primary: bool) -> gpui::St
         .child(label)
 }
 
-/// One of the Pointer's side handles: a round dot on the middle of a side of the picture.
-fn edge_dot(center: Point<Pixels>) -> AnyElement {
+/// The Pointer's round dot on a corner of the picture.
+fn corner_dot(center: Point<Pixels>) -> AnyElement {
     div()
         .absolute()
         .left(center.x - px(6.0))
@@ -782,10 +938,12 @@ fn edge_dot(center: Point<Pixels>) -> AnyElement {
         .into_any_element()
 }
 
-fn edge_cursor(edge: Option<Handle>) -> CursorStyle {
-    match edge {
-        Some(Handle { x: 0, .. }) => CursorStyle::ResizeUpDown,
-        _ => CursorStyle::ResizeLeftRight,
+pub(crate) fn resize_cursor(handle: Handle) -> CursorStyle {
+    match (handle.x, handle.y) {
+        (0, _) => CursorStyle::ResizeUpDown,
+        (_, 0) => CursorStyle::ResizeLeftRight,
+        (x, y) if x == y => CursorStyle::ResizeUpLeftDownRight,
+        _ => CursorStyle::ResizeUpRightDownLeft,
     }
 }
 
@@ -1067,6 +1225,9 @@ impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_text_field(window, cx);
         self.compute_layout(window.viewport_size());
+        // Here and not only on a move: a crop, a zoom or another tool changes what lies under a
+        // pointer that stays still.
+        self.hovered = self.pointer.and_then(|pointer| self.grab_at(pointer));
         let layout = self.layout;
         let image = self.render_image();
         let (width, height) = self.doc.size();
@@ -1080,15 +1241,12 @@ impl Render for EditorView {
             .bottom(px(0.0))
             .overflow_hidden()
             .bg(rgb(0x121212))
-            .cursor(match self.doc.tool {
+            .cursor(match (self.doc.tool, self.resize_handle()) {
                 _ if self.view.panning.is_some() => CursorStyle::ClosedHand,
                 _ if self.view.space_held => CursorStyle::OpenHand,
-                _ if matches!(self.doc.drag, Some(Drag::EdgeCrop { .. })) => {
-                    edge_cursor(self.hovered_edge)
-                }
-                Tool::Pointer if self.hovered_edge.is_some() => edge_cursor(self.hovered_edge),
-                Tool::Pointer => CursorStyle::Arrow,
-                Tool::Text => CursorStyle::IBeam,
+                (_, Some(handle)) => resize_cursor(handle),
+                (Tool::Pointer, _) => CursorStyle::Arrow,
+                (Tool::Text, _) => CursorStyle::IBeam,
                 _ => CursorStyle::Crosshair,
             });
         stage = stage.child(
@@ -1125,20 +1283,22 @@ impl Render for EditorView {
                 if event.pressed_button == Some(MouseButton::Left) {
                     this.mouse_moved(event.position, cx);
                 } else {
-                    let edge = this.edge_handle_at(event.position);
-                    if edge != this.hovered_edge {
-                        this.hovered_edge = edge;
-                        cx.notify();
-                    }
+                    this.hover(event.position, cx);
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| this.mouse_up(cx)),
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.mouse_up(cx);
+                    this.hover(event.position, cx);
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| this.mouse_up(cx)),
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.mouse_up(cx);
+                    this.hover(event.position, cx);
+                }),
             )
             .size_full()
             .relative()
@@ -1220,7 +1380,7 @@ impl Render for EditorView {
                         .child(handle_square(layout.to_window(*to)));
                 }
                 Some(Mark::Rect { area, .. }) => {
-                    for handle in BOX_HANDLES {
+                    for handle in CORNERS {
                         root =
                             root.child(handle_square(layout.to_window(handle_point(area, handle))));
                     }
@@ -1231,20 +1391,24 @@ impl Render for EditorView {
         if self.doc.tool == Tool::Crop
             && let Some(crop) = self.doc.crop
         {
-            for handle in BOX_HANDLES {
-                root = root.child(handle_square(layout.to_window(handle_point(&crop, handle))));
+            let dots = layout.dots_area(&crop);
+            for handle in CORNERS {
+                let spot = handle_point(&dots, handle);
+                root = root.child(handle_square(point(px(spot.x), px(spot.y))));
             }
         }
         if self.doc.tool == Tool::Pointer {
             let area = self.doc.crop.unwrap_or_else(|| self.doc.full());
-            for handle in EDGE_HANDLES {
-                root = root.child(edge_dot(layout.to_window(handle_point(&area, handle))));
+            let dots = layout.dots_area(&area);
+            for handle in CORNERS {
+                let spot = handle_point(&dots, handle);
+                root = root.child(corner_dot(point(px(spot.x), px(spot.y))));
             }
         }
         let hint = match (self.doc.tool, self.doc.crop.is_some()) {
             (Tool::Crop, false) => Some("Drag over the picture to crop · Enter to skip cropping"),
             (Tool::Crop, true) => {
-                Some("Drag the edges to resize · Enter crops · Esc removes the box")
+                Some("Drag a corner or side to resize · Enter crops · Esc removes the box")
             }
             (Tool::Text, _) if self.doc.editing_text.is_some() => {
                 Some("Type the label · Enter to finish · {newline} for a new line")

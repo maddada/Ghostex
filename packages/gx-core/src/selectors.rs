@@ -60,6 +60,15 @@ pub const QUICK_AUTOMATIONS_PROJECT_ID: &str = "quick-automations";
 /// project (gxserver `no_project/`), shown on the sidebar group, the draft pill and the phone.
 /// One constant so a rename is one line (the user is choosing a name, 2026-11-27).
 pub const NO_PROJECT_NAME: &str = "No project";
+/// What the list of the chats without a project is called: in the sidebar, in Flow, in the Inbox and
+/// on the phone. A choice of project (the draft's pill, the settings) still reads
+/// [`NO_PROJECT_NAME`], because there it means "use no project".
+///
+/// CDXC:Projects 2026-12-28 DECISION:
+/// User (Q3449): "Chats", with the note "remove "without a project" show it when hovering". So the heading has no grey words beside it and its tooltip reads [`CHATS_TOOLTIP`]. Supersedes the "No project" heading of 2026-11-27.
+pub const CHATS_NAME: &str = "Chats";
+/// The tooltip of the [`CHATS_NAME`] heading.
+pub const CHATS_TOOLTIP: &str = "Chats without a project";
 /// Title of a session that has none.
 pub const DEFAULT_TERMINAL_SESSION_TITLE: &str = "Terminal Session";
 /// Upper bound of a tab title, in UTF-16 code units like the JavaScript it replaces.
@@ -436,6 +445,7 @@ impl PresentationStore {
                 }
                 let subgroups = self.user_groups_of_project(project);
                 push_project_tab_refs(machine, loaded, &project.project_id, subgroups, &mut refs);
+                push_kept_pending_refs(machine, &project.project_id, &mut refs);
             }
             ActiveGroup::Subgroup { project, group_id } => {
                 let subgroup = self
@@ -449,6 +459,7 @@ impl PresentationStore {
                 for session_id in &subgroup.session_ids {
                     push_tab_ref(machine, loaded, &project.project_id, session_id, &mut refs);
                 }
+                push_kept_pending_refs(machine, &project.project_id, &mut refs);
             }
         }
         Loadable::Loaded(refs)
@@ -560,6 +571,21 @@ fn push_project_tab_refs<'a>(
 /// The tab strip shows terminals and agents; any other kind a newer daemon adds is not a tab.
 fn is_tab_kind(session: &PresentationSession) -> bool {
     matches!(session.kind, SessionKind::Terminal | SessionKind::Agent)
+}
+
+/// A chat or terminal that could not be started keeps its tab, which shows why, until the user closes
+/// it or it starts after all. gxserver has no session for it.
+fn push_kept_pending_refs<'a>(
+    machine: &'a MachinePresentation,
+    project_id: &'a str,
+    refs: &mut Vec<(&'a str, &'a str)>,
+) {
+    let pending = machine.pending_project_sessions(project_id);
+    let kept = pending
+        .into_iter()
+        .flatten()
+        .filter(|(_, pending)| pending.is_kept());
+    refs.extend(kept.map(|(session_id, _)| (project_id, session_id.as_str())));
 }
 
 /// A member of a user-made group: listed when it still has a row, with no sidebar filter.

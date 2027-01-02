@@ -51,6 +51,9 @@ fn usage_contains_expected_sections_and_tab_indented_usage_lines() {
     assert!(full.contains("automation-mark-run-read --run-id id --path path"));
     assert!(command_usage("client-hello").contains("client-hello --client mobile"));
     assert!(command_usage("hold-sessions-awake").contains("hold-sessions-awake --sessions-json"));
+    let projects_help = command_usage("projects");
+    assert!(projects_help.contains("projects close <project> [--dry-run]"));
+    assert!(projects_help.contains("projects reopen <project> [--dry-run]"));
 }
 
 #[test]

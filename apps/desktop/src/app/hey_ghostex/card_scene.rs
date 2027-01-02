@@ -83,7 +83,6 @@ pub(super) enum Beside {
 pub(super) enum Main {
     Send,
     SendNow,
-    PickNow,
     SendIt,
     TryAgain,
 }
@@ -93,7 +92,6 @@ impl Main {
         match self {
             Self::Send => "Send",
             Self::SendNow => "Send now",
-            Self::PickNow => "Pick now",
             Self::SendIt => "Send it",
             Self::TryAgain => "Try again",
         }
@@ -139,6 +137,8 @@ pub(super) struct Scene {
     pub(super) mark: Mark,
     /// When the message goes out, and how long the whole countdown is.
     pub(super) count: Option<(Instant, Duration)>,
+    /// When the main button presses itself, while its last seconds are counted in it.
+    pub(super) sends: Option<Instant>,
     /// Above the title.
     pub(super) label: Option<String>,
     pub(super) title: Title,
@@ -186,6 +186,7 @@ impl Scene {
             list: None,
             mark: Mark::Ghostex,
             count: None,
+            sends: None,
             label: None,
             title: Title::Finding,
             beside: None,
@@ -195,25 +196,23 @@ impl Scene {
             Stage::Talking => {
                 let over = matches!(talk.ending(), Ending::Over(_)) && talk.stroke.is_none();
                 let said = Self::saying(talk, quiet);
-                if over {
-                    let now = Instant::now();
-                    let due = now + talk.wait.saturating_sub(talk.quiet(now));
-                    said.counting(talk, talk.goes_at(due))
-                } else {
-                    said
-                }
+                if over { said.finding(talk) } else { said }
             }
-            Stage::Finishing { .. } => {
-                let due = talk.due.unwrap_or_else(Instant::now);
-                Self::saying(talk, quiet).counting(talk, talk.goes_at(due))
-            }
+            Stage::Finishing { .. } => Self::saying(talk, quiet).finding(talk),
             Stage::Choosing {
                 targets,
                 picked,
                 why,
                 ..
             } => {
-                let how = if talk.recording.is_some() {
+                let sends = talk.by_itself.and_then(|wait| wait.at());
+                let how = if sends.is_some() && talk.recording.is_some() {
+                    "Say \u{201c}no\u{201d} to stop it, or another chat\u{2019}s name."
+                } else if sends.is_some() && app.hey_ghostex.card.keyboard {
+                    "Click another one, or press Esc to stop it."
+                } else if sends.is_some() {
+                    "Click another one to change it."
+                } else if talk.recording.is_some() {
                     "Say a name or a number, or click one."
                 } else if app.hey_ghostex.card.keyboard {
                     "Click one, or press Enter."
@@ -225,7 +224,13 @@ impl Scene {
                         "{} will be told to drop it. {how}",
                         masked_string(from.title.clone())
                     ),
-                    Why::Back => format!("Nothing was sent. {how}"),
+                    Why::Held { went_on: true } => {
+                        format!(
+                            "Nothing was sent. What you said since is only in Past recordings. {how}"
+                        )
+                    }
+                    Why::Back | Why::Held { .. } => format!("Nothing was sent. {how}"),
+                    Why::Unsure if sends.is_some() => format!("This is my guess. {how}"),
                     Why::Unsure => format!("Who is this for? {how}"),
                     Why::Again => how.to_string(),
                 };
@@ -255,15 +260,17 @@ impl Scene {
                     title: target.map_or(Title::Finding, |target| {
                         chat(talk, &target.id, &target.title)
                     }),
+                    sends,
                     main: Some(Main::SendIt),
                     ..quiet
                 }
             }
             Stage::Going { message, at } => Self {
                 mark: Mark::Countdown,
-                count: Some((*at, talk.wait)),
+                count: Some((*at, talk.count_of_going())),
                 label: Some("Going to".to_string()),
                 title: chat(talk, &message.target, &message.title),
+                // CDXC:HeyGhostex 2026-12-26 DECISION: User: "the word is not undo. You need another word, not undo, when I'm at the stage of it's already at the stage of sending it." Nothing was sent yet, so this is Change; "undo" is for a message a chat has.
                 beside: Some(Beside::Change),
                 main: Some(Main::SendNow),
                 ..quiet
@@ -299,15 +306,26 @@ impl Scene {
     }
 
     fn saying(talk: &Talk, quiet: Self) -> Self {
-        let hint = if talk.no_pen {
+        // The microphone is on, and the pause is about to end the message.
+        let sends = talk.by_itself.and_then(|pause| pause.at());
+        let sends = sends.filter(|_| talk.recording.is_some());
+        let pauses = talk.by_itself.is_some();
+        let hint = if sends.is_some() {
+            "Keep talking to add more"
+        } else if pauses && talk.no_pen {
+            "Say \u{201c}over\u{201d} or stop talking to send. No drawing on this screen"
+        } else if pauses {
+            "Say \u{201c}over\u{201d} or stop talking to send"
+        } else if talk.no_pen {
             "Say \u{201c}over\u{201d} to send. No drawing on this screen"
         } else {
             "Say \u{201c}over\u{201d} to send"
         };
         // Without the "over", which would fill a line and go again.
-        let said = match talk.ending() {
-            Ending::Over(before) => before,
-            _ => &talk.words,
+        let said = match (&talk.finished, talk.ending()) {
+            (Some(finished), _) => finished,
+            (None, Ending::Over(before)) => before,
+            (None, _) => &talk.words,
         };
         let types = talk.types();
         let hint = match &talk.deaf {
@@ -345,51 +363,27 @@ impl Scene {
                 Some(_) => Mark::Talks,
                 None => Mark::Voice,
             },
-            // Where it would go so far, so a wrong chat shows before anything is sent.
-            label: talk.likely.as_ref().map(|_| hint.to_string()),
-            title: match &talk.likely {
-                Some(target) => chat(talk, &target.id, &target.title),
-                None => Title::Hint(hint.to_string()),
-            },
+            // CDXC:HeyGhostex 2026-12-28 DECISION: User: "It's guessing wrong and keep showing that below the words "say over to send". Don't show me who you're gonna send to until the end. When I say over, then you can show me who you're gonna send to. Because right now you're showing me something and then it changes at the last minute to something else and then you send it." So no guess is on the card while the user talks or types. The chat shows once the message has ended and is final then: only the user changes it, and the seconds before it is sent begin with its name on the card (`send_hey_ghostex_to`). Supersedes that the chat of the words so far showed under them, and that the seconds after "over" counted from the last word (2026-12-26).
+            title: Title::Hint(hint.to_string()),
             beside: talk.has_open_picture().then_some(Beside::NextPicture),
+            sends,
             main: Some(Main::Send),
             ..quiet
         }
     }
 
-    /// The user is done talking: which chat it goes to, and in how long.
-    fn counting(self, talk: &Talk, at: Instant) -> Self {
-        let answer = talk.pick.as_ref().and_then(|pick| pick.answer.as_ref());
-        let counting = Self {
+    /// The user is done talking, and it isn't sure yet which chat it goes to. The ring turns.
+    fn finding(self, talk: &Talk) -> Self {
+        Self {
             mark: Mark::Countdown,
-            count: Some((at, talk.wait)),
+            count: Some((talk.began, talk.wait)),
             tools: None,
+            sends: None,
             beside: None,
+            label: Some("Going to".to_string()),
+            title: Title::Finding,
             main: Some(Main::SendNow),
             ..self
-        };
-        match answer {
-            Some(Picked::One(target)) => Self {
-                label: Some("Going to".to_string()),
-                title: chat(talk, &target.id, &target.title),
-                // CDXC:HeyGhostex 2026-12-26 DECISION: User: "the word is not undo. You need another word, not undo, when I'm at the stage of it's already at the stage of sending it." Nothing was sent yet, so this is Change; "undo" is for a message a chat has.
-                beside: Some(Beside::Change),
-                ..counting
-            },
-            // The list comes next.
-            Some(Picked::Ask(_)) => Self {
-                title: Title::Note {
-                    title: "Then you pick a chat".to_string(),
-                    detail: "Keep talking to add more".to_string(),
-                },
-                main: Some(Main::PickNow),
-                ..counting
-            },
-            None => Self {
-                label: Some("Going to".to_string()),
-                title: Title::Finding,
-                ..counting
-            },
         }
     }
 }

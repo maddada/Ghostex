@@ -143,20 +143,69 @@ impl QuickAccessController {
         let Some(history_id) = key.strip_prefix("closed:") else {
             return;
         };
+        let title = self.closed_title(history_id);
         self.leave_list(history_id);
-        self.sessions.remove_closed(history_id);
-        if let Some(session) = parse_history_id(history_id) {
-            if let Some(names) = self.search.names.get_mut(&machine_of(&session)) {
-                names.forget_chat(&session);
-            }
-        }
+        self.set_chat_unlisted(history_id, true);
         effects.push(QuickAccessEffect::Post(json!({
             "historyId": history_id,
+            "title": title,
             "type": "deletePreviousSession",
         })));
     }
 
-    /// Enter on a page, Inbox item, GBot, automation or setting.
+    fn closed_title(&self, history_id: &str) -> String {
+        if let Some(row) = self.sessions.closed_row(history_id) {
+            return super::sessions::card_title(row);
+        }
+        parse_history_id(history_id)
+            .and_then(|session| {
+                let names = self.search.names.get(&machine_of(&session))?;
+                Some(
+                    names
+                        .chat(&session.project_id, &session.session_id)?
+                        .title
+                        .text
+                        .clone(),
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    fn set_chat_unlisted(&mut self, history_id: &str, unlisted: bool) {
+        if let Some(session) = parse_history_id(history_id) {
+            if let Some(names) = self.search.names.get_mut(&machine_of(&session)) {
+                names.set_unlisted(&session, unlisted);
+            }
+        }
+    }
+
+    /// A deleted chat is back, by Undo or because it could not be deleted: its row returns to its
+    /// place.
+    pub(crate) fn chat_is_back(
+        &mut self,
+        history_id: &str,
+        context: &QuickAccessContext<'_>,
+        effects: &mut Vec<QuickAccessEffect>,
+    ) {
+        if !self.search.gone.remove(history_id) {
+            return;
+        }
+        if let Some(row) = self.sessions.closed_row(history_id).cloned() {
+            self.sessions.unmark_restored(&row);
+        }
+        self.set_chat_unlisted(history_id, false);
+        // The list named while it was deleted doesn't have it.
+        self.request_names(context, effects);
+    }
+
+    /// Whether the computer of a closed chat can bring a deleted one back
+    /// (gx-protocol `delete_session`). Search offers no Delete where it can't.
+    fn can_delete(&self, key: &str, context: &QuickAccessContext<'_>) -> bool {
+        (key.strip_prefix("closed:").and_then(parse_history_id))
+            .is_some_and(|session| context.data.deletes_chats.contains(&machine_of(&session)))
+    }
+
+    /// Enter on a page, Inbox item, work item, Space, GBot, automation or setting.
     pub(crate) fn activate_other(
         &mut self,
         found: &str,
@@ -174,23 +223,28 @@ impl QuickAccessController {
                 QuickAccessEffect::Post(json!({ "itemId": id, "type": "openSearchInboxItem" }))
             }
             "page" => {
-                let Some(names) = self.search.names.get(first) else {
+                let Some((url, session_ref)) = self.page_link(first, second) else {
                     return;
                 };
-                let session_ref = names
-                    .pages
-                    .iter()
-                    .find(|page| page.id == second)
-                    .map_or("", |page| page.session_ref.as_str());
                 QuickAccessEffect::Post(for_machine(
                     json!({
                         "sessionRef": session_ref,
                         "type": "openSearchPage",
-                        "url": format!("{}{second}", names.visual_base),
+                        "url": url,
                     }),
                     first,
                 ))
             }
+            // The chat that worked on it, or the one that asked.
+            "work" | "answered" => QuickAccessEffect::Post(for_machine(
+                json!({
+                    "projectId": second,
+                    "sessionId": parts.next().unwrap_or(""),
+                    "type": "openSearchChat",
+                }),
+                first,
+            )),
+            "space" => QuickAccessEffect::Post(json!({ "spaceId": id, "type": "openSearchSpace" })),
             "bot" => QuickAccessEffect::Post(for_machine(
                 json!({ "botId": second, "type": "openSearchBot" }),
                 first,
@@ -275,7 +329,7 @@ impl QuickAccessController {
             false,
             platform,
         ));
-        if closed {
+        if closed && self.can_delete(key, context) {
             menu.push(separator());
             menu.push(action_item(
                 "remove",
@@ -298,6 +352,9 @@ impl QuickAccessController {
         let (label, icon) = match found.split_once(':').map_or("", |(kind, _)| kind) {
             "page" => ("Open Page", "file-type-html"),
             "inbox" => ("Open", "inbox"),
+            "work" => ("Open Its Chat", "message"),
+            "answered" => ("Open the Chat That Asked", "message"),
+            "space" => ("Go to Space", "stack"),
             "bot" => ("Open GBot", "robot"),
             "automation" => ("Open Automation", "settings-automation"),
             "setting" => ("Open Settings", "settings"),

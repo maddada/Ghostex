@@ -127,6 +127,7 @@ pub(super) fn take_authorized_prompt() -> Option<super::tools::ShownPrompt> {
 /// POSTs `params` to `path` and answers the response's `result`, or the server's error message.
 /// Inside a tool call ([`with_caller`]) it sends that call's token, and an `approvalRequired`
 /// answer is kept for `approvals.rs`.
+#[crate::one_copy]
 pub(super) async fn call(
     state: &Arc<AppState>,
     path: &str,

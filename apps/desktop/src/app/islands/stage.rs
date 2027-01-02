@@ -5,13 +5,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ghostex_islands_core::metrics::HEADER_H;
 use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{
-    Action, Content, ContentId, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row, Scene, Size,
-    TileId, Was,
+    Action, Content, ContentId, ContentKind, Focus, Frame, IslandFrame, LaneId, Lanes, Rect, Row,
+    Scene, Size, TileId, Was,
 };
 use gpui::{
     Bounds, Context, EventEmitter, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -22,7 +22,9 @@ use super::bar_buttons::DrawnBar;
 use super::body::Body;
 use super::driver::Driver;
 use super::element::StageElement;
+use super::empty_project::EmptyProjects;
 use super::from_sidebar::Carried;
+use super::new_pane_menu::PinnedView;
 use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
@@ -32,6 +34,7 @@ use crate::GhostexGpuiApp;
 use crate::app::element::GroundCards;
 use crate::app::model::{BrowserFaviconFetchSource, BrowserFaviconImage};
 use crate::app::native_chat::zoom::chat_scale;
+use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::panel_motion::{panel_motion_duration, panel_motion_pace};
 
 /// What an island's bar says about its session, page or view, and the live view of it once there is one.
@@ -45,6 +48,8 @@ pub(crate) struct Face {
     pub(super) terminal: bool,
     /// What only a page has.
     pub(super) page: Option<PageFace>,
+    /// A sound of this chat plays (`sound_player/`).
+    pub(super) heard: bool,
     /// What the menu can do with a view, besides what it can with any island.
     pub(super) view_rows: Vec<ViewRow>,
     pub(super) dot: Option<Hsla>,
@@ -93,7 +98,7 @@ pub(crate) struct OtherViewAsked(pub(super) ContentId);
 /// A menu row wants the session in a window of its own.
 pub(crate) struct PopOutAsked(pub(super) ContentId);
 
-/// The `+` button in a view island's bar wants a new tab added inside that same island.
+/// The `+` behind an island's tabs wants a new tab added inside that same island.
 pub(crate) struct AddTabAsked(pub(super) TileId);
 
 /// Where the window is among its lanes, as `StageChanged` last said.
@@ -142,6 +147,7 @@ pub(crate) struct IslandsStage {
     faces: HashMap<ContentId, Face>,
     /// With nothing open: a chat is being started.
     pub(super) chat_comes: bool,
+    pub(super) empty: EmptyProjects,
     /// The page whose address is being typed.
     pub(super) address: Option<Address>,
     /// The page the last swipe began over.
@@ -156,17 +162,25 @@ pub(crate) struct IslandsStage {
     on_screen: BTreeSet<ContentId>,
     /// The chats are kept from putting anything up while they slide.
     pub(super) hushed: bool,
+    /// The chats know that the overview shows pictures of them.
+    pub(super) pictured: bool,
     /// The islands move or something of them is held, so the app puts off what it can.
     pub(super) under_way: bool,
     /// The islands slide or change their size, so a terminal keeps the size it has.
     pub(super) busy: Rc<Cell<bool>>,
     pub(super) pictures: RefCell<Pictures>,
     pub(super) bars: RefCell<HashMap<TileId, DrawnBar>>,
+    /// The views in the bar of the pane the user is in (new_pane_menu.rs).
+    pub(super) pinned_views: Vec<PinnedView>,
+    /// Where New pane is while nothing is open, for its menu.
+    pub(super) first_pane: MenuOwner,
     /// Where the islands are, for the ground's tint to leave out.
     pub(super) ground_cards: GroundCards,
     /// The trigger id of the currently open native menu, so a chat island's bar keeps its buttons
     /// visible while its menu is open.
     pub(super) open_menu_trigger: Option<String>,
+    /// The pane whose row in the sidebar is under the pointer (open_rows.rs).
+    pub(super) pointed_at: Option<ContentId>,
 }
 
 /// The islands stopped sliding, so what waited for that can go on.
@@ -207,7 +221,10 @@ impl IslandsStage {
             closed_hand: Cell::new(false),
             pinched: None,
             faces: HashMap::new(),
+            pinned_views: Vec::new(),
+            first_pane: MenuOwner::default(),
             chat_comes: true,
+            empty: EmptyProjects::default(),
             address: None,
             asked: None,
             coasted: false,
@@ -216,17 +233,25 @@ impl IslandsStage {
             due: None,
             on_screen: BTreeSet::new(),
             hushed: false,
+            pictured: false,
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
             bars: RefCell::default(),
             ground_cards: GroundCards::default(),
             open_menu_trigger: None,
+            pointed_at: None,
         }
     }
 
     /// The app says what the sessions look like now. A closing island keeps its last look.
-    pub(super) fn show(&mut self, faces: HashMap<ContentId, Face>, place: Place) {
+    pub(super) fn show(
+        &mut self,
+        faces: HashMap<ContentId, Face>,
+        pinned_views: Vec<PinnedView>,
+        place: Place,
+    ) {
+        self.pinned_views = pinned_views;
         let mut last = std::mem::replace(&mut self.faces, faces);
         for tile in &self.scene.frame().closed {
             let id = tile.content().id;
@@ -411,6 +436,17 @@ impl IslandsStage {
         self.announce(cx);
     }
 
+    /// Opens it right of `by` and goes there, with both whole in view when there is room.
+    pub(super) fn open_with(&mut self, content: Content, by: ContentId, cx: &mut Context<Self>) {
+        self.held = None;
+        self.catch_up();
+        self.scene.open_beside(content, Some(by), true);
+        self.scene.show_with(content.id, by);
+        self.note_change();
+        self.nudge(cx);
+        self.announce(cx);
+    }
+
     /// Puts it in a tab right behind the one of `by`.
     pub(super) fn open_tab_behind(
         &mut self,
@@ -540,6 +576,18 @@ impl IslandsStage {
         self.announce(cx);
     }
 
+    /// The island of `id` stays as wide as it is, or as one with a `kind` (`Scene::as_wide_as`).
+    pub(super) fn as_wide_as(
+        &mut self,
+        id: ContentId,
+        kind: Option<ContentKind>,
+        cx: &mut Context<Self>,
+    ) {
+        self.catch_up();
+        self.scene.as_wide_as(id, kind);
+        self.nudge(cx);
+    }
+
     /// The same island shows another session from now on.
     pub(super) fn replace_content(&mut self, old: ContentId, new: Content, cx: &mut Context<Self>) {
         if self.scene.replace_content(old, new) {
@@ -604,6 +652,25 @@ impl IslandsStage {
         if std::mem::take(&mut self.changed) {
             cx.emit(StageChanged);
         }
+    }
+}
+
+impl IslandsStage {
+    /// Draws the strip again after `wait` although nothing moves, for its pictures, unless it will
+    /// be sooner already.
+    pub(super) fn draw_again_in(&self, wait: Duration, cx: &mut Context<Self>) {
+        let mut pictures = self.pictures.borrow_mut();
+        if pictures.again.is_some() {
+            return;
+        }
+        let timer = cx.background_executor().timer(wait);
+        pictures.again = Some(cx.spawn(async move |stage, cx| {
+            timer.await;
+            let _ = stage.update(cx, |stage, cx| {
+                stage.pictures.borrow_mut().again = None;
+                cx.notify();
+            });
+        }));
     }
 }
 

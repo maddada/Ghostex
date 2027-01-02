@@ -35,9 +35,16 @@ pub fn require_connectors() -> CliResult<()> {
 /// guide | [status] | list | add <service|url> [--name <name>] [--no-open] |
 /// reconnect <name> | remove <name> | sign-in [--no-open] | sign-out | refresh | connect <app>
 /// [--no-open] | disconnect <app> | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
-/// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` that agent sessions
-/// start.
+/// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` and `relay` that agent
+/// sessions start.
 pub fn connectors_command(args: &[String]) -> CliResult<()> {
+    // Before the usual flags are read: its words are an agent's, and may name anything.
+    if let Some(("relay", words)) = args
+        .split_first()
+        .map(|(first, words)| (first.as_str(), words))
+    {
+        return crate::connectors::run_connector_relay(words).map_err(CliError::Other);
+    }
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let subcommand = parsed.rest.first().map(String::as_str).unwrap_or("status");
@@ -243,7 +250,11 @@ pub fn connectors_command(args: &[String]) -> CliResult<()> {
         "remove" | "rm" => super::connectors_servers::remove(rest, params, flags),
         "gh" | "gws" => cli_command(subcommand, rest, params, flags, open),
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
-        "mcp" => super::connectors_mcp::run(),
+        "mcp" => {
+            super::launchers::become_agent_tools(&["connectors".as_ref(), "mcp".as_ref()]);
+            ghostex_agent_tools::connectors::run();
+            Ok(())
+        }
         other => Err(CliError::Other(format!(
             "Unknown connectors command \"{other}\". Use how, setup, check, open, guide, status, list, map, check-login, reload, main, add, reconnect, remove, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
         ))),

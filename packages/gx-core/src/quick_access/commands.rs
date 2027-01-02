@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 use super::data::QuickAccessData;
+use super::feedback_command;
 use super::hotkeys::normalize_hotkey_settings;
 use super::text::{
     format_hotkey_label, is_format_character, is_letter_or_number, js_lower, locale_compare,
@@ -17,13 +18,18 @@ use super::text::{
 };
 use super::wire::{QuickAccessGroup, QuickAccessIcon, QuickAccessRow};
 use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE};
-use crate::sidebar_rail::{rail_item, rail_item_ready, EXTENSION_PLACES};
+use crate::sidebar_menu::CHECK_OUT_FLOW_LABEL;
+use crate::sidebar_rail::{
+    rail_item, rail_item_ready, EXTENSION_PLACES, GBOTS_PLACE, GBOTS_PLACE_LABEL,
+};
 use crate::sidebar_view::text::js_trim;
 use ghostex_settings_catalog::{
     agents_in_terminal, built_in_extensions, hotkey_definitions, HotkeyDefinition, J,
 };
 
 const GHOSTEX_CHANGELOG_URL: &str = "https://github.com/maddada/Ghostex/releases";
+const CHECK_OUT_FLOW_SEARCH_TEXT: &str =
+    "Check out Flow mode Ghostex Flow switch from Classic try side by side panes swipe new window layout";
 const DEFAULT_SIDEBAR_COMMAND_ICON: &str = "playerPlay";
 
 const PANE_ACTION_COMMAND_IDS: &[&str] = &[
@@ -50,6 +56,12 @@ const PANE_ACTION_COMMAND_IDS: &[&str] = &[
 
 /// `(commandId, modal, searchText, title)`.
 const APP_MODAL_COMMANDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "connectApp",
+        "connectApp",
+        "Use Ghostex in Another App connect MCP Claude ChatGPT Grok Bot Poke Muse Instinct OpenClaw Hermes",
+        "Use Ghostex in Another App",
+    ),
     (
         "previousSessions",
         "previousSessions",
@@ -172,6 +184,10 @@ pub(crate) enum PaletteCommand {
         search_text: &'static str,
         title: &'static str,
     },
+    /// Send Bug / Feedback with AI, by the name closest to what is typed.
+    Feedback,
+    /// From Classic to Ghostex Flow, by way of the window that shows it.
+    CheckOutFlow,
     /// New Window, Check for Updates, Restart and the two Quits, where the host is the desktop app.
     AppLifecycle(&'static AppLifecycleAction),
     Project {
@@ -192,6 +208,8 @@ impl PaletteCommand {
             Self::AppModal { search_text, .. }
             | Self::SidebarMessage { search_text, .. }
             | Self::Page { search_text, .. } => search_text,
+            Self::Feedback => feedback_command::SEARCH_TEXT,
+            Self::CheckOutFlow => CHECK_OUT_FLOW_SEARCH_TEXT,
             Self::AppLifecycle(action) => action.search_text,
         }
     }
@@ -206,6 +224,8 @@ impl PaletteCommand {
             Self::Extension { extension_id, .. } => format!("extension:{extension_id}"),
             Self::RemoteScreen { machine_id, .. } => format!("remoteScreen:{machine_id}"),
             Self::Page { key, .. } => format!("page:{key}"),
+            Self::Feedback => feedback_command::KEY.to_string(),
+            Self::CheckOutFlow => "checkOutFlow".to_string(),
             Self::AppLifecycle(action) => format!("appLifecycle:{}", action.id),
             Self::Project { command, .. } => {
                 format!("project:{}", text(&command["commandId"]))
@@ -349,11 +369,14 @@ fn page_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
         .iter()
         .filter(|place| !place.search_words.is_empty() && built_in_on(data, place.owner))
         .filter_map(|place| {
-            let item = rail_item(place.key)?;
+            let title = match place.key {
+                GBOTS_PLACE => GBOTS_PLACE_LABEL,
+                key => rail_item(key)?.label,
+            };
             Some(PaletteCommand::Page {
-                key: item.key,
+                key: place.key,
                 search_text: place.search_words,
-                title: item.label,
+                title,
             })
         })
         .collect()
@@ -451,6 +474,11 @@ impl Populations {
             .chain(&self.pane_actions)
             .chain(&self.project_actions)
     }
+
+    fn feedback(&self) -> Option<&PaletteCommand> {
+        self.all()
+            .find(|command| matches!(command, PaletteCommand::Feedback))
+    }
 }
 
 /// CDXC:Hotkeys 2026-12-03 DECISION:
@@ -470,6 +498,7 @@ const QUESTION_COMMAND_IDS: &[&str] = &[
     "inboxSnooze",
     "inboxReply",
     "inboxOpenLink",
+    "inboxOpenChat",
     "inboxMarkRead",
 ];
 
@@ -540,6 +569,8 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
             .filter(|(command_id, ..)| match *command_id {
                 "actions" => actions_on,
                 "openTargets" => open_in_on,
+                // A window of the desktop app only.
+                "connectApp" => data.app_lifecycle,
                 _ => true,
             })
             .map(
@@ -566,6 +597,10 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
                 },
             ),
     );
+    built_in.push(PaletteCommand::Feedback);
+    if data.flow_offered {
+        built_in.push(PaletteCommand::CheckOutFlow);
+    }
     if open_in_on {
         built_in.extend(open_target_commands(data));
     }
@@ -664,6 +699,7 @@ pub(crate) fn confirms_in_place(key: &str) -> bool {
 
 fn command_row(
     command: &PaletteCommand,
+    query: &str,
     data: &QuickAccessData,
     armed_key: Option<&str>,
 ) -> QuickAccessRow {
@@ -710,6 +746,16 @@ fn command_row(
         PaletteCommand::Page { key, title, .. } => (
             (*title).to_string(),
             page_icon(key).to_string(),
+            String::new(),
+        ),
+        PaletteCommand::Feedback => (
+            feedback_command::title(query).to_string(),
+            "messageCircle".to_string(),
+            String::new(),
+        ),
+        PaletteCommand::CheckOutFlow => (
+            CHECK_OUT_FLOW_LABEL.to_string(),
+            "islands".to_string(),
             String::new(),
         ),
         PaletteCommand::AppLifecycle(action) => (
@@ -807,7 +853,7 @@ fn app_modal_icon(modal: &str) -> &'static str {
         "previousSessions" => "history",
         "agentsHub" | "configureAgents" => "settings-automation",
         "configureActions" => "list-details",
-        "openTargets" => "external-link",
+        "openTargets" | "connectApp" => "external-link",
         "addProject" => "folder-plus",
         _ => "keyboard",
     }
@@ -818,6 +864,8 @@ fn page_icon(key: &str) -> &'static str {
         "storage" => "database",
         "mediaGen" => "photo",
         "achievements" => "trophy",
+        "livePages" => "file-type-html",
+        "library" => "folders",
         _ => "ghost",
     }
 }
@@ -845,7 +893,11 @@ pub(crate) fn command_groups(
     let trimmed = js_trim(query);
     if !trimmed.is_empty() {
         let all: Vec<&PaletteCommand> = populations.all().collect();
-        let results = filter_palette_items(&all, trimmed, |command| command.search_text());
+        let mut results = filter_palette_items(&all, trimmed, |command| command.search_text());
+        if feedback_command::asks(trimmed) {
+            results.retain(|command| !matches!(command, PaletteCommand::Feedback));
+            results.splice(0..0, populations.feedback());
+        }
         if results.is_empty() {
             return Vec::new();
         }
@@ -857,7 +909,7 @@ pub(crate) fn command_groups(
             more_tab: "",
             rows: results
                 .into_iter()
-                .map(|command| command_row(command, data, armed_key))
+                .map(|command| command_row(command, trimmed, data, armed_key))
                 .collect(),
         }];
     }
@@ -899,7 +951,7 @@ pub(crate) fn command_groups(
             more_tab: "",
             rows: commands
                 .iter()
-                .map(|command| command_row(command, data, armed_key))
+                .map(|command| command_row(command, "", data, armed_key))
                 .collect(),
         });
     }
@@ -909,6 +961,7 @@ pub(crate) fn command_groups(
 /// The commands `score` keeps, each with its score and its row. `score` is given a command's title
 /// and its search words.
 pub(crate) fn found_commands(
+    query: &str,
     data: &QuickAccessData,
     armed_key: Option<&str>,
     score: impl Fn(&str, &str) -> Option<f64>,
@@ -916,11 +969,16 @@ pub(crate) fn found_commands(
     populations(data)
         .all()
         .filter_map(|command| {
-            let row = command_row(command, data, None);
+            let row = command_row(command, query, data, None);
             let QuickAccessRow::Command { title, key, .. } = &row else {
                 return None;
             };
-            let mut score = score(title, command.search_text())?;
+            let mut score =
+                if matches!(command, PaletteCommand::Feedback) && feedback_command::asks(query) {
+                    f64::INFINITY
+                } else {
+                    score(title, command.search_text())?
+                };
             // The page itself before the Settings page of the same name, whose own lead
             // (`setting_block`) is a little smaller.
             if matches!(command, PaletteCommand::Page { .. }) {
@@ -930,7 +988,7 @@ pub(crate) fn found_commands(
             Some((
                 score,
                 if armed {
-                    command_row(command, data, armed_key)
+                    command_row(command, query, data, armed_key)
                 } else {
                     row
                 },
@@ -981,6 +1039,15 @@ pub(crate) fn run_command_row(key: &str, data: &QuickAccessData) -> Vec<CommandR
         PaletteCommand::Page { key, .. } => vec![
             CommandRun::Close,
             CommandRun::Post(json!({ "key": key, "type": "openExtensionPlace" })),
+        ],
+        // What the ☰ menu's row opens (`feedback` in sidebar_actions/open.rs).
+        PaletteCommand::Feedback => vec![
+            CommandRun::Close,
+            CommandRun::OpenModal(json!({ "modal": "feedback", "type": "open" })),
+        ],
+        PaletteCommand::CheckOutFlow => vec![
+            CommandRun::Close,
+            CommandRun::OpenModal(json!({ "modal": "flowHello", "type": "open" })),
         ],
         PaletteCommand::AppLifecycle(action) => vec![
             CommandRun::Close,

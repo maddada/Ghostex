@@ -1,6 +1,7 @@
-//! What each service in Settings > Cloud Boxes says behind its (i): what is special about it, what
-//! is free to try, what a normal box costs, and what our own runs showed. The prices come from
-//! `prices.rs`, so a new price there changes these lines and which service is called the cheapest.
+//! What each service in Settings > Cloud Boxes says: its price and offer in its row, and behind its
+//! (i) what is special about it, what is free to try, what a normal box costs, and what our own runs
+//! showed. The prices come from `prices.rs`, so a new price there changes these lines and which
+//! service is called the cheapest.
 //!
 //! CDXC:CloudBoxes 2026-12-26 DECISION:
 //! User: "let's put an "i" icon next to each one, and the "i" icon needs to explain what each one's special thing is. Agent 37, for example, is like $5 free, things like that. Which one is cheapest? Things like "we found through our runs" or something like this". So at most four short lines each, only facts, and a finding only for a service we really ran.
@@ -15,7 +16,7 @@
 //! - Agent 37: https://www.agent37.com/pricing
 //! - AgentBox: https://agent-box.sh/docs, a page per cloud (the user's own account and key; a
 //!   stopped Hetzner or DigitalOcean box still bills)
-//! - Its clouds' list prices ([`AGENTBOX_CLOUDS`]): https://www.hetzner.com/cloud/cost-optimized
+//! - Its clouds' list prices ([`HETZNER`], [`OTHER_CLOUDS`]): https://www.hetzner.com/cloud/cost-optimized
 //!   (CX33, in euros without VAT), https://www.digitalocean.com/pricing/droplets (Basic),
 //!   https://www.daytona.io/pricing and https://e2b.dev/pricing (both $0.0504 a CPU and $0.0162 a GB
 //!   an hour). Vercel (https://vercel.com/docs/sandbox/pricing) bills the processor time really
@@ -40,8 +41,10 @@ const PAID: [CloudProviderId; 3] = [
     CloudProviderId::Agent37,
 ];
 
-/// The clouds AgentBox reaches that have a price for [`NORMAL`], per hour.
-const AGENTBOX_CLOUDS: &str = "Hetzner €0.014, DigitalOcean $0.071, Daytona and E2B $0.331";
+/// The clouds AgentBox reaches that have a price for [`NORMAL`], per hour: the cheapest, then the
+/// others.
+const HETZNER: &str = "€0.014";
+const OTHER_CLOUDS: &str = "DigitalOcean $0.071, Daytona and E2B $0.331";
 
 /// The box the services are compared by: all three have this size.
 const NORMAL: (u64, u64) = (4, 8);
@@ -114,7 +117,7 @@ fn about(provider: &CloudProviderId) -> Vec<String> {
             return vec![
                 "Hetzner, DigitalOcean, Daytona, Vercel and E2B.".to_string(),
                 format!(
-                    "{} CPU · {} GB an hour: {AGENTBOX_CLOUDS}.{agent37}",
+                    "{} CPU · {} GB an hour: Hetzner {HETZNER}, {OTHER_CLOUDS}.{agent37}",
                     NORMAL.0, NORMAL.1
                 ),
                 "$200 free on Daytona without a card. Hetzner bills stopped boxes too.".to_string(),
@@ -141,15 +144,54 @@ fn about(provider: &CloudProviderId) -> Vec<String> {
     lines
 }
 
-/// The lines of every service the page lists.
+/// One line for someone who hasn't connected the service: what is free, and what it takes then.
+fn offer(provider: &CloudProviderId) -> &'static str {
+    match provider {
+        CloudProviderId::Instabox => {
+            "Free plan with one box and a card, which isn't charged. Then from $20 a month."
+        }
+        CloudProviderId::Boat => "Free for 7 days with a card. Then from $20 a month.",
+        CloudProviderId::Agent37 => "$5 free with a card, which isn't charged. No plan needed.",
+        CloudProviderId::Other(id) if id == crate::agentbox::PROVIDER => {
+            "Free tool for your own server or five more clouds."
+        }
+        _ => "",
+    }
+}
+
+/// The price beside the service's name, and which box it is for.
+fn price(provider: &CloudProviderId) -> (String, String) {
+    let normal = format!("{} CPU · {} GB", NORMAL.0, NORMAL.1);
+    match provider {
+        CloudProviderId::Other(id) if id == crate::agentbox::PROVIDER => (
+            format!("from {HETZNER} an hour"),
+            format!("{normal} at Hetzner"),
+        ),
+        _ => match normal_price(provider) {
+            Some(usd) if is_cheapest(provider, normal_price) => {
+                (format!("${usd:.3} an hour"), format!("{normal}, cheapest"))
+            }
+            Some(usd) => (format!("${usd:.3} an hour"), normal),
+            None => Default::default(),
+        },
+    }
+}
+
+/// Every service the page lists.
 pub fn all() -> Vec<ServiceAbout> {
     (PAID.into_iter())
         .chain([CloudProviderId::Other(
             crate::agentbox::PROVIDER.to_string(),
         )])
-        .map(|provider| ServiceAbout {
-            lines: about(&provider),
-            provider,
+        .map(|provider| {
+            let (price, price_of) = price(&provider);
+            ServiceAbout {
+                lines: about(&provider),
+                offer: offer(&provider).to_string(),
+                price,
+                price_of,
+                provider,
+            }
         })
         .collect()
 }

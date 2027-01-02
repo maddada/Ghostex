@@ -51,7 +51,7 @@ pub(super) fn check_cap(state: &AppState) -> Result<CloudSpend, DomainStateError
         return Err(DomainStateError {
             code: error_codes::CAP_REACHED,
             message: format!(
-                "This month's Cloud Box spend (${:.2}) reached your ${:.2} cap. Raise the cap in Settings › Cloud Boxes to start new boxes; running boxes keep running.",
+                "This month's Cloud Boxes costs (${:.2}) are at the ${:.2} limit you set. Raise it in Settings › Cloud Boxes to start new boxes; running boxes keep running.",
                 spend.total_usd,
                 spend.cap_usd.unwrap_or_default()
             ),

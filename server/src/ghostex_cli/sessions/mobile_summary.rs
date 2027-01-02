@@ -180,14 +180,12 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("sessionLinkOpenTarget".to_string(), json!("external"));
     }
-    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs; the phone's session list draws its rows by the computer's "Session links in the sidebar" (apps/mobile/app/src/chat/native/sessionLinks.ts). Sent only when it is not the default (`badge`, since 2026-10-27).
-    if let Some(display) = settings
+    // CDXC:SessionLinks 2026-10-27 SEE-ALSO: `SessionLinksDisplay` in packages/gx-core/src/sidebar_view/links.rs; the phone's session list draws its rows by the computer's "Session links in the sidebar" (apps/mobile/app/src/chat/native/sessionLinks.ts). Always sent, also when nobody chose: a phone reads a missing value as `badge`, the default until 2026-12-28.
+    let session_links = settings
         .get("sidebarSessionLinks")
         .and_then(Value::as_str)
-        .filter(|display| *display != "badge")
-    {
-        map.insert("sidebarSessionLinks".to_string(), json!(display));
-    }
+        .unwrap_or("off");
+    map.insert("sidebarSessionLinks".to_string(), json!(session_links));
     // Like sidebarSessionLinks, this is the computer's choice. Older phones ignore it.
     if settings
         .get("showCoordinatorLinks")
@@ -282,6 +280,10 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("sidebarActiveProjects".to_string(), json!(false));
     }
+    // CDXC:Autopilot 2026-12-31 DECISION: User, of Autopilot in the phone's Spaces: "Autopilot is hidden on my PC, so I need to hide it". On the computer it is an icon of the rail (gx-core sidebar_rail_off.rs), tucked away behind the arrow unless the user keeps it in view; the phone lists it only while it is in view there, else under its Show hidden. An older computer sends nothing, which reads as tucked away, the default there too.
+    if ghostex_gx_core::sidebar_rail_off::rail_item_in_view(settings, "autopilot") {
+        map.insert("sidebarAutopilotInView".to_string(), json!(true));
+    }
     // CDXC:GxAir 2026-12-26 SEE-ALSO: apps/desktop/src/app/gx_air/list.rs and switch.rs; the phone's Gx Air list follows the computer's big picture and Archive quiet projects (apps/mobile/app/src/contract/airList.ts). Sent only when picked; older phones ignore them.
     for key in ["gxAirShowBig", "gxAirArchiveAfter"] {
         insert_present(&mut map, key, settings.get(key));
@@ -318,6 +320,9 @@ pub(crate) fn mobile_session_list_with_preview(
         .filter(|order| matches!(*order, "alphabetical" | "created" | "manual"))
     {
         map.insert("projectSessionOrder".to_string(), json!(order));
+    }
+    if settings.get("groupWorkingSessions") == Some(&Value::Bool(true)) {
+        map.insert("groupWorkingSessions".to_string(), Value::Bool(true));
     }
     // CDXC:Worktrees 2026-11-06 SEE-ALSO: packages/gx-core/src/sidebar_view/worktree_fold.rs; the phone's Project list follows the computer's Worktree sessions show in their project (apps/mobile/app/src/contract/grouping.ts). Sent only when off (the default is on).
     if settings
@@ -368,9 +373,21 @@ pub(crate) fn mobile_session_list_with_preview(
                             project.get("extraFolders"),
                         );
                         insert_present(&mut project_map, "projectId", project.get("projectId"));
+                        // Muted by itself or with its Space (inbox_list/mutes.rs); an older phone
+                        // ignores both.
+                        insert_present(&mut project_map, "muted", project.get("muted"));
+                        insert_present(
+                            &mut project_map,
+                            "mutedBySpace",
+                            project.get("mutedBySpace"),
+                        );
                         // The project whose header is Main Hub's row (server/src/chief/home.rs `presents_as_home`).
                         if crate::chief::presents_as_home(project) {
                             project_map.insert("isHome".to_string(), json!(true));
+                        }
+                        // Where the help chats are, which the phone lists under Chats; an older phone ignores it.
+                        if crate::chief::is_help_home_project(project) {
+                            project_map.insert("isHelpHome".to_string(), json!(true));
                         }
                         // The No project project (server/src/no_project/project.rs): additive, so an
                         // older phone lists it as a plain project named "No project".
@@ -379,8 +396,16 @@ pub(crate) fn mobile_session_list_with_preview(
                         {
                             project_map.insert("isNoProject".to_string(), json!(true));
                         }
+                        // A folder only an agent's worker made a project (server/src/agents/worker_folders.rs): additive too.
+                        if crate::agents::worker_folders::is_worker_folder(project) {
+                            project_map.insert("addedByAgent".to_string(), json!(true));
+                        }
                         // A GBot's project: its look while GBots are on, and always the mark that keeps it out of the projects list (server/src/gbots/presentation.rs).
                         insert_present(&mut project_map, "gbotsBot", project.get("gbotsBot"));
+                        // The newest bot nobody has placed leads Home (gx-core `among_projects`).
+                        if project.get("gbotsBot").is_some() {
+                            insert_present(&mut project_map, "createdAt", project.get("createdAt"));
+                        }
                         insert_present(
                             &mut project_map,
                             "gbotsProject",
@@ -836,6 +861,9 @@ fn to_mobile_sidebar_spaces(spaces_state: Option<&Value>) -> Option<Value> {
             if space.get("hidden").and_then(Value::as_bool) == Some(true) {
                 row["hidden"] = json!(true);
             }
+            if space.get("muted").and_then(Value::as_bool) == Some(true) {
+                row["muted"] = json!(true);
+            }
             // The Space's uploaded logo (CDXC:Spaces 2026-12-07 in gx-protocol side_state.rs
             // `is_space_logo`); a phone older than it ignores the field and keeps the icon. With
             // `--icon-refs` it travels as `logoRef` (icon_refs.rs).
@@ -979,6 +1007,15 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     // CDXC:Drafts 2026-11-02 SEE-ALSO: apps/mobile/app/src/contract/sessionDrafts.ts and draftArrivals.ts need the draft marker and creation clock to put every unsent session into Drafts and to open Drafts when a new one lands there (packages/gx-core/src/sidebar_view/draft_arrivals.rs); the composer-text flag draws the row's draft dot.
     insert_js(&mut map, "createdAt", &[s("createdAt")]);
     insert_js(&mut map, "forkedFromSessionId", &[s("forkedFromSessionId")]);
+    // CDXC:SideChats 2027-01-01 WHY:
+    // Use the live chat's sideChatOf shape. Older phones hide sideChatParentSessionId rows
+    // without moving their approval and question dots to the parent in the Project list.
+    if let Some(parent) = s(crate::side_chats::PARENT_KEY).and_then(Value::as_str) {
+        map.insert(
+            "sideChatOf".to_string(),
+            json!({ "parentSessionId": parent }),
+        );
+    }
     insert_js(&mut map, "isDraft", &[s("isDraft")]);
     insert_js(&mut map, "hasComposerDraft", &[s("hasComposerDraft")]);
     insert_js(&mut map, "activity", &[s("activity")]);
@@ -1054,11 +1091,12 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_non_null(&mut map, "cloudBox", s("cloudBox"));
     /*
      * CDXC:SessionChat 2026-08-21-b:
-     * The phone's session-row queue badge reads these two. This compactor is a
+     * The dot of waiting messages on the phone's session row reads the first. This compactor is a
      * SECOND whitelist after `to_cli_session`'s: forwarding them there only is
      * not enough, because everything not named here is dropped again before the
-     * summary reaches the phone. `queuedPromptCount` includes `failed` rows and
-     * `queuedPromptFailedCount` turns the badge red; both absent means no badge.
+     * summary reaches the phone. `queuedPromptCount` includes `failed` rows; absent
+     * means no dot. Phones before 2026-12-28 draw a badge with the number, which
+     * `queuedPromptFailedCount` turns red.
      */
     insert_js(
         &mut map,
@@ -1089,6 +1127,12 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "coordinatorRole", &[s("coordinatorRole")]);
     // Its project's main coordinator (coordinators/main_coordinator.rs): the phone's "Main" tag.
     insert_js(&mut map, "isMainCoordinator", &[s("isMainCoordinator")]);
+    // When the user picked it: the phone's one crown per project goes by it (apps/mobile/app/src/contract/oneMainCoordinator.ts).
+    insert_js(
+        &mut map,
+        "mainCoordinatorPickedAt",
+        &[s("mainCoordinatorPickedAt")],
+    );
     // The phone's session search leaves a coordinator's thread out, also one a coordinator on
     // another computer started here (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs).
     insert_js(
@@ -1117,6 +1161,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
         "coordinatorSessionId",
         &[s("coordinatorSessionId")],
     );
+    // That coordinator only stands in for the worker's own, closed one (coordinators/left_workers.rs).
+    insert_js(&mut map, "coordinatorStandsIn", &[s("coordinatorStandsIn")]);
     insert_js(
         &mut map,
         "coordinatorThreadState",
@@ -1194,6 +1240,7 @@ fn to_mobile_session_summary(session: &Value) -> Value {
         "backgroundWorkDetectedAt",
         &[s("backgroundWorkDetectedAt")],
     );
+    insert_js(&mut map, "unseenNewsAt", &[s("unseenNewsAt")]);
     insert_js(&mut map, "awaitingApproval", &[s("awaitingApproval")]);
     insert_js(&mut map, "awaitingAnswer", &[s("awaitingAnswer")]);
     // The red not-moving dot (server/src/coordinators/stall.rs), which the phone's Unified list

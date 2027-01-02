@@ -72,6 +72,12 @@ pub(crate) struct UnifiedGroupView {
     /// Its own Working, Snoozed and Parked; an empty shelf is left out.
     pub(crate) shelves: Vec<UnifiedShelfView>,
     pub(crate) count: usize,
+    /// The user swiped to it in Ghostex Flow, which brings no cards into the list.
+    pub(crate) swiped_to: bool,
+    /// It is only its folded header, listed while they are there.
+    pub(crate) passing: bool,
+    /// Its icon, which its first card has otherwise.
+    pub(crate) icon: Option<ProjectMark>,
     /// The computers that have the project, as `(name, machine id)`, for the header's tooltip
     /// (groups.rs): only when it is on more than one, or only on another one.
     pub(crate) machines: Vec<(String, String)>,

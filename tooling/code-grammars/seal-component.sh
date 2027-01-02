@@ -16,7 +16,7 @@ manifest="$2"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 version="$(node "$root/tooling/code-grammars/component-identity.mjs")"
 tag="code-grammars-$version"
-asset="code-grammars-$version-$platform.tar.gz"
+asset="code-grammars-$version-$platform.tar.xz"
 repo="$(node "$root/tooling/release-gpui/components-repo.mjs")"
 # CDXC:Release 2026-12-27 WHY:
 # A build-only run passes publish: false and sets GHOSTEX_CODE_GRAMMARS_OPTIONAL=1, so
@@ -47,6 +47,7 @@ node "$root/tooling/release-gpui/publish-component.mjs" \
   --reuse-published \
   --metadata-only \
   --require-sha256-sidecars \
+  --extension tar.xz \
   --component code-grammars \
   --version "$version" \
   --platform "$platform" \

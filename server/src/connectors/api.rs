@@ -231,7 +231,50 @@ pub(crate) fn call_composio_tool(
         )));
     }
     let output = composio::call_tool(&state.paths, &workspace, tool, &arguments).map_err(failed)?;
+    let output = clip_cli_composio_output(&output);
     Ok(json!({ "workspaceId": workspace, "tool": tool, "output": output }))
+}
+
+/// Bounds `/api/callComposioTool` output (`ghostex connectors call` and pre-checks) at 30,000
+/// characters, stating the full length when cut.
+fn clip_cli_composio_output(text: &str) -> String {
+    const LIMIT: usize = super::agent::CONNECTOR_INLINE_LIMIT_CHARS;
+    let (prefix, body) = match text.strip_prefix("Error: ") {
+        Some(body) => ("Error: ", body),
+        None => ("", text),
+    };
+    let total = body.chars().count();
+    if total <= LIMIT {
+        return text.to_string();
+    }
+    let end = body
+        .char_indices()
+        .nth(LIMIT)
+        .map_or(body.len(), |(i, _)| i);
+    format!(
+        "{prefix}{}…[truncated: showed {LIMIT} of {total} characters. Ask for fewer items or a smaller range.]",
+        &body[..end]
+    )
+}
+
+#[cfg(test)]
+mod cli_clip_tests {
+    use super::*;
+
+    #[test]
+    fn cli_composio_output_clips_past_30000_with_full_length() {
+        let short = "ok".repeat(100);
+        assert_eq!(clip_cli_composio_output(&short), short);
+
+        let long = "a".repeat(35_000);
+        let clipped = clip_cli_composio_output(&long);
+        assert!(clipped.contains("showed 30000 of 35000 characters"));
+
+        let long_err = format!("Error: {}", "e".repeat(35_000));
+        let clipped_err = clip_cli_composio_output(&long_err);
+        assert!(clipped_err.starts_with("Error: "));
+        assert!(clipped_err.contains("showed 30000 of 35000 characters"));
+    }
 }
 
 /// The apps (Composio slugs) connected in `workspace`, as Connectors last saw them; none while it

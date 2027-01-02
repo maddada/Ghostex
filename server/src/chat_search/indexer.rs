@@ -1057,7 +1057,7 @@ fn indexed_text(message: &SessionChatMessage) -> Option<(i64, String)> {
 
 /// Puts this thread in the background band: macOS throttles its CPU and disk use while anything
 /// else wants them; Linux gives it the lowest nice value.
-fn lower_thread_priority() {
+pub(crate) fn lower_thread_priority() {
     #[cfg(target_os = "macos")]
     unsafe {
         libc::setpriority(libc::PRIO_DARWIN_THREAD, 0, libc::PRIO_DARWIN_BG);

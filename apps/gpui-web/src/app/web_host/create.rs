@@ -79,12 +79,14 @@ impl GhostexGpuiApp {
     pub(crate) fn claim_agent_launch_placeholder(
         &mut self,
         _created: &ghostex_gx_core::SessionKey,
+        _row: Option<&ghostex_gx_core::SessionKey>,
         _cx: &mut Context<Self>,
     ) {
     }
 
     pub(crate) fn cancel_agent_launch_placeholder_for_group(
         &mut self,
+        _row: Option<&ghostex_gx_core::SessionKey>,
         _group_id: Option<&str>,
         _cx: &mut Context<Self>,
     ) {
@@ -95,6 +97,7 @@ impl GhostexGpuiApp {
         _remote_machine_id: Option<&str>,
         _project_id: &str,
         _session_id: &str,
+        _row: Option<&ghostex_gx_core::SessionKey>,
         _cx: &mut Context<Self>,
     ) -> bool {
         false

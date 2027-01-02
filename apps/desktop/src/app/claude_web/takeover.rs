@@ -432,8 +432,10 @@ impl GhostexGpuiApp {
             | TakeoverPage::AllAutomations
             | TakeoverPage::Usage
             | TakeoverPage::Storage
+            | TakeoverPage::Library
             | TakeoverPage::MediaGen
             | TakeoverPage::Achievements
+            | TakeoverPage::LivePages
             | TakeoverPage::Inbox => {
                 if self.takeover_page_on() == Some(page) {
                     self.turn_claude_off(cx);
@@ -457,6 +459,8 @@ impl GhostexGpuiApp {
         {
             return false;
         }
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         if page == TakeoverPage::Achievements
             && self.takeover_page_on() != Some(TakeoverPage::Achievements)
         {
@@ -477,11 +481,14 @@ impl GhostexGpuiApp {
         if page != TakeoverPage::Storage {
             self.storage_takeover = None;
         }
-        if page != TakeoverPage::MediaGen {
-            self.media_gen_takeover = None;
+        if !page.is_library() {
+            self.library_takeover = None;
         }
         if page != TakeoverPage::Achievements {
             self.achievements_takeover = None;
+        }
+        if page != TakeoverPage::LivePages {
+            self.live_pages_takeover = None;
         }
         if page != TakeoverPage::Inbox {
             self.inbox_takeover = None;
@@ -570,8 +577,9 @@ impl GhostexGpuiApp {
         self.usage_takeover = None;
         // And Storage, which reads each computer's last scan again (native_storage/).
         self.storage_takeover = None;
-        self.media_gen_takeover = None;
+        self.library_takeover = None;
         self.achievements_takeover = None;
+        self.live_pages_takeover = None;
         self.inbox_takeover = None;
         self.focus_default_surface_for_active_mode(cx);
         self.reconcile_agents_pane_surfaces(cx);

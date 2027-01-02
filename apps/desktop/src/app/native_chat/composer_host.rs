@@ -4,18 +4,19 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, WeakEntity, Window, div, px,
+    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    Styled as _, WeakEntity, Window, div, px,
 };
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
+use super::transcript_stage::StagePart;
 
 /// CDXC:SessionChat 2026-10-01 WHY:
 /// The transcript is drawn again whenever the chat itself is notified (transcript_host.rs), and every keystroke notified the chat to repaint the composer, so typing laid out the visible rows on every keystroke (twice, with the unchanged snapshot the chat core also sent then, gx-chat-core core.rs): with an expanded "Worked for" group that was about 20 redraws and 100ms of main-thread time a second in the GPUI web build. The composer is drawn in this view instead, and what only the composer shows (the draft, its pills, the caret's picture, the box's height) notifies this view; the chat still renders around it as its ancestor, and the transcript is drawn again only if the box's height moved its end. Its state stays on `NativeChatView`, like the transcript's; this view only draws. The maximized composer is drawn by its own window, which follows the chat, so there `notify_composer` notifies the chat.
 ///
 /// When overlaid over a fixed-height `TranscriptHost`, this view fills the transcript stage's
-/// bounds via `.cached(absolute().inset_0())` and bottom-aligns the composer band with
+/// bounds (transcript_stage.rs) and bottom-aligns the composer band with
 /// `justify_end()`. The empty area above the band has no hitbox so clicks and wheels pass through
 /// to the transcript, while the band itself can grow/shrink naturally without 1-frame lag and
 /// replays from cache on transcript-only scroll ticks and scrollbar fades.
@@ -68,8 +69,15 @@ impl Render for ComposerHost {
                             }
                             outer_height.set(height);
                             let chat_weak = chat_weak.clone();
+                            // Drawn on its own (a keystroke), the box grew without the rows.
                             window.defer(cx, move |_, cx| {
-                                let _ = chat_weak.update(cx, |_, cx| cx.notify());
+                                let _ = chat_weak.update(cx, |chat, cx| {
+                                    if chat.composer_overlay_active
+                                        && (chat.rows_end.get() - height).abs() >= 0.5
+                                    {
+                                        cx.notify();
+                                    }
+                                });
                             });
                         },
                         |_, _, _, _| {},
@@ -79,7 +87,10 @@ impl Render for ComposerHost {
                     let composer_band = div()
                         .relative()
                         .w_full()
-                        .flex_shrink_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .justify_end()
                         .child(measure)
                         .child(content);
                     if !overlay {
@@ -106,11 +117,15 @@ impl Render for ComposerHost {
                         .flex_col()
                         .justify_end()
                         .items_stretch()
+                        // The box's stack ends under the header the rows pass beneath, however low
+                        // the pane (low_pane.rs).
+                        .pt(px(chat.header_over_chat()))
                         .child(
                             div()
                                 .relative()
                                 .w_full()
                                 .h(px(0.0))
+                                .flex_shrink_0()
                                 .children(bottom_fade)
                                 .child(chat.scroll_bottom_button(cx))
                                 .child(chat.render_jump_down_host()),
@@ -119,7 +134,10 @@ impl Render for ComposerHost {
                             div()
                                 .relative()
                                 .w_full()
-                                .flex_shrink_0()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .justify_end()
                                 .overflow_hidden()
                                 // CDXC:Clipboard 2026-12-12 WHY:
                                 // This band occludes the chat's hitbox along with the rows behind it. GPUI only delivers drops to hovered hitboxes, so the band needs the same handlers as the chat: files, and session rows dragged from the sidebar (the pane's own handler never saw those, so the ring stayed and nothing was typed).
@@ -180,7 +198,7 @@ impl NativeChatView {
         glass: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> StagePart {
         let chat = cx.weak_entity();
         let host = self
             .composer_host
@@ -201,11 +219,19 @@ impl NativeChatView {
             if self.composer_host_needs_render(animation_only, p, glass, window, cx) {
                 window.render_view_this_frame(host.entity_id());
             }
-            gpui::AnyView::from(host)
-                .cached(gpui::StyleRefinement::default().absolute().inset_0())
-                .into_any_element()
+            Box::new(move || {
+                gpui::AnyView::from(host.clone())
+                    .cached(
+                        gpui::StyleRefinement::default()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                    )
+                    .into_any_element()
+            })
         } else {
-            gpui::AnyView::from(host).into_any_element()
+            Box::new(move || gpui::AnyView::from(host.clone()).into_any_element())
         }
     }
 

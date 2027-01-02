@@ -2,6 +2,7 @@
 //! Linux RAM `/tmp` inspection, session RAM lookups, and safe one-click actions.
 
 mod actions;
+mod connectors;
 pub(crate) mod model;
 #[cfg(target_os = "linux")]
 #[path = "platform_linux.rs"]

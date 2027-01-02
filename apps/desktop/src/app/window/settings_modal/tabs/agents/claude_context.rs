@@ -1,17 +1,17 @@
-//! The Context group of Claude Code's row panel in Settings > Agents: Compact idle chats
-//! automatically, Claude Code's own Compact chats above (Inherit follows the shared size
-//! under Defaults), Compact workers before giving them more work and Use a 1-hour prompt
+//! The rows only Claude has on its own page in Settings > Agents (own_page.rs): Compact idle chats, Claude Code's own Compact chats above (Inherit follows the shared size
+//! under For every agent), Compact workers before giving them more work and Use a 1-hour prompt
 //! cache.
 //! gxserver hands them to each Claude launch and resume (server/src/agents/claude_idle_compaction.rs,
 //! where the user's decision is).
 //!
-//! CDXC:AgentProviders 2026-11-14 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open this panel when a search finds one of them (`search_opens_claude`).
+//! CDXC:AgentProviders 2026-11-14 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open that page when a search finds one of them (`search_opens_claude`).
 
 use super::super::super::fields::{RowSpec, reset_key, text_field_with_save, toggle_field};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::AgentsTab;
-use gpui::{AnyElement, Context, Window};
+use super::groups::{AgentGroups, Group};
+use gpui::{Context, Window};
 
 const IDLE_COMPACTION: &str = "claudeIdleCompaction";
 /// Claude Code's own Compact chats above (idle_compaction.rs `agent_compact_above_row`).
@@ -64,14 +64,15 @@ impl AgentsTab {
             .contains(&key)
     }
 
-    /// The Chat group's rows: Suggested prompts, Claude in Chrome, and (with Power User Flags and Chat Status Line
+    /// The rows for chats: Suggested prompts, Claude in Chrome, and (with Power User Flags and Chat Status Line
     /// on) Run a status line command with its Status line command while it is on.
     pub(super) fn claude_chat_rows(
         &mut self,
         p: &SettingsPalette,
+        groups: &mut AgentGroups,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) {
         let (values, status_command_hidden) = {
             let store = self.store.read(cx);
             (
@@ -82,12 +83,11 @@ impl AgentsTab {
                     .contains(&STATUS_LINE_COMMAND_RUN),
             )
         };
-        let mut rows = Vec::new();
         // Power User Flags since CDXC:Settings 2026-12-10 (packages/settings-catalog/src/power_user_flags.rs):
-        // Suggested prompts and Compact workers stay in this panel and show only with the page's
+        // Suggested prompts and Compact workers stay on this page and show only with the page's
         // flags, as the 1-hour cache does.
         if !self.panel_flag_hidden(PROMPT_SUGGESTIONS, cx) {
-            rows.push(toggle_field(
+            groups.push(Group::InTheChat, toggle_field(
             self,
             p,
             PROMPT_SUGGESTIONS,
@@ -101,7 +101,7 @@ impl AgentsTab {
         ));
         }
         if !self.panel_flag_hidden(CLAUDE_IN_CHROME, cx) {
-            rows.push(toggle_field(
+            groups.push(Group::InTheChat, toggle_field(
                 self,
                 p,
                 CLAUDE_IN_CHROME,
@@ -114,7 +114,7 @@ impl AgentsTab {
         }
         if !status_command_hidden {
             let run = values.bool(STATUS_LINE_COMMAND_RUN);
-            rows.push(toggle_field(
+            groups.push(Group::Terminal, toggle_field(
                 self,
                 p,
                 STATUS_LINE_COMMAND_RUN,
@@ -128,7 +128,7 @@ impl AgentsTab {
             ));
             if run {
                 let value = values.string(STATUS_LINE_COMMAND);
-                rows.push(text_field_with_save(
+                groups.push(Group::Terminal, text_field_with_save(
                     self,
                     p,
                     STATUS_LINE_COMMAND,
@@ -146,50 +146,53 @@ impl AgentsTab {
                 ));
             }
         }
-        rows
     }
 
-    /// The group's rows, each in the panel's own row shape (`panel_child`).
+    /// The rows for long chats: Compact idle chats and its size, and for power users Compact workers
+    /// and the 1-hour cache.
     pub(super) fn claude_context_rows(
         &mut self,
         p: &SettingsPalette,
+        groups: &mut AgentGroups,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) {
         let values = self.store.read(cx).values();
         let idle_compaction = values.bool(IDLE_COMPACTION);
-        let mut rows = vec![toggle_field(
+        let idle = toggle_field(
             self,
             p,
             IDLE_COMPACTION,
-            RowSpec::new("Compact idle chats automatically")
+            RowSpec::new("Compact idle chats")
                 .description(
                     "A long Claude chat that has sat idle for almost an hour is compacted automatically, just before it drops out of Claude's cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. It needs a 1-hour cache, and Auto Sleep waits for it. Native chats follow a change at once, Terminal-based ones when you start or reopen them.",
                 )
                 .keyed(&values, IDLE_COMPACTION),
             idle_compaction,
             cx,
-        )];
-        // Claude Code's own size, Inherit by default; the shared one moved to the Defaults card
+        );
+        groups.push(Group::LongChats, idle);
+        // Claude Code's own size, Inherit by default; the shared one moved to the For every agent card
         // (CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs, superseding Q3239's row
         // here). Hidden while the switch is off, as every dependent row is.
         if idle_compaction {
-            rows.push(self.agent_compact_above_row(
+            let own_size = self.agent_compact_above_row(
                 p,
                 CLAUDE_AGENT_ID,
                 OWN_MIN_TOKENS,
-                "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under Defaults. Applies to Claude sessions started or resumed after you change it.",
+                "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under For every agent. Applies to Claude sessions started or resumed after you change it.",
                 window,
                 cx,
-            ));
+            );
+            groups.push(Group::LongChats, own_size);
         }
         if !self.panel_flag_hidden(COMPACT_WORKERS, cx) {
-            rows.push(toggle_field(
+            groups.push(Group::Flags, toggle_field(
             self,
             p,
             COMPACT_WORKERS,
             RowSpec::new("Compact workers before giving them more work")
-                .description("When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.")
+                .description("When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under For every agent, are compacted.")
                 .keyed(&values, COMPACT_WORKERS),
             values.bool(COMPACT_WORKERS),
             cx,
@@ -204,9 +207,9 @@ impl AgentsTab {
             .hidden_keys
             .contains(&ONE_HOUR_CACHE);
         if one_hour_hidden {
-            return rows;
+            return;
         }
-        rows.push(toggle_field(
+        groups.push(Group::Flags, toggle_field(
             self,
             p,
             ONE_HOUR_CACHE,
@@ -218,6 +221,5 @@ impl AgentsTab {
             values.bool(ONE_HOUR_CACHE),
             cx,
         ));
-        rows
     }
 }

@@ -40,7 +40,7 @@
 //! - [`computer`]: where a GBot's chats run (this computer, a connected computer or a Cloud Box)
 //!   and computer use there.
 //! - [`main_computer`]: the one computer every GBot lives on, and moving GBots there.
-//! - [`retire`]: the one-time removal of the previous GBots; [`trash`]: folders to the Trash.
+//! - [`retire`]: the one-time removal of the previous GBots; [`trash`]: folders and files to the Trash.
 //!
 //! CDXC:GBots 2026-11-08 DECISION:
 //! User: remove the previous GBots fully, "we are doing our own bots thing." The previous GBots, a downloaded runtime gxserver ran beside itself, is gone with its runtime download, transcript mirror, chat agent, Bots space source and settings; its bots and chats are not imported. Native GBots keep the name, the extension switch (`gbotsEnabled`), the `ghostex gbots` command and the `/api/gbots` route. Existing computers lose the old bots once, in retire.rs.
@@ -77,14 +77,14 @@ mod session;
 mod skill;
 mod sweep;
 mod team_file;
-mod trash;
+pub(crate) mod trash;
 mod user_start;
 
 /// The GBot playbook, which `ghostex gbots guide` prints.
 ///
 /// CDXC:AgentSkills 2026-11-20 DECISION:
 /// User (Q4262 "B", on the skills-vs-CLI page): Ghostex's own skills are retired for CLI help, keeping one tiny `ghostex` skill that points at the CLI. The GBot playbook was the `ghostex-gbots` skill's body; it now lives here, built into the CLI with the verbs it names, so a GBot always reads the playbook of the Ghostex it runs on. Local Claude gets the same playbook in CLAUDE.md (folder.rs).
-pub const GBOT_PLAYBOOK_MD: &str = include_str!("playbook.md");
+pub static GBOT_PLAYBOOK_MD: &str = include_str!("playbook.md");
 
 pub(crate) use api::{is_api_chat, is_api_chat_session, serve_bot_api, BOT_API_ROUTE_PREFIX};
 pub(crate) use apps_access::{project_reads_apps_only, read_only_refusal};
@@ -109,6 +109,7 @@ pub use feature::{gbots_off_message, gbots_on, gbots_shown};
 pub(crate) use folder::gbots_dir as gbots_folder;
 pub(crate) use folder::write_atomic as write_private_file;
 pub(crate) use level::{chat_follows, FOLLOW as FOLLOWS_COMPUTER};
+pub(crate) use main_computer::picked as main_computer_picked;
 pub(crate) use markers::keep_gbot_marks;
 pub(crate) use memory::{
     coordinator_remember as gbot_coordinator_remember, observe_activity as observe_gbot_activity,

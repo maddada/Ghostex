@@ -21,16 +21,22 @@ pub(super) struct Projects {
 }
 
 pub(super) fn read(paths: &GxserverPaths) -> Projects {
-    std::fs::read_to_string(paths.app_state_dir.join(FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    try_read(paths).unwrap_or_default()
+}
+
+/// Fails when the file is there and can't be read, which says nothing about what is in it.
+pub(super) fn try_read(paths: &GxserverPaths) -> std::io::Result<Projects> {
+    match std::fs::read_to_string(paths.app_state_dir.join(FILE)) {
+        Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Projects::default()),
+        Err(error) => Err(error),
+    }
 }
 
 fn change(paths: &GxserverPaths, change: impl FnOnce(&mut Projects)) -> std::io::Result<()> {
     static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(|held| held.into_inner());
-    let before = read(paths);
+    let before = try_read(paths)?;
     let mut after = before.clone();
     change(&mut after);
     if after == before {

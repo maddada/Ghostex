@@ -38,7 +38,7 @@ impl GhostexGpuiApp {
         self.start_new_agent_session_target(Some(group_id), cx);
     }
 
-    fn start_new_agent_session_target(
+    pub(crate) fn start_new_agent_session_target(
         &mut self,
         target_group_id: Option<String>,
         cx: &mut Context<Self>,

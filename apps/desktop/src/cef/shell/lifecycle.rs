@@ -358,7 +358,7 @@ pub(crate) fn run_pump_step() {
 /// Whether the last step may have left work behind (`run_pump_step`).
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn pump_may_have_leftover_work() -> bool {
-    PUMP_STEP_WAS_FULL.get()
+    PUMP_STEP_WAS_FULL.get() || has_pending_download_closes()
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -670,6 +670,25 @@ wrap_app! {
                 Chromium draws a page's one-tap sign-in (the Federated Credential Management API, which sign-in pages such as Trello's use for Google One Tap) on a Chrome browser window. Every Ghostex page is an embedded (Alloy-style) view with no such window, so CEF 158 has nowhere to put the account chooser (GitHub issues 870 and 871). With the feature off on every OS a page is not offered the API at all and uses its ordinary sign-in button, whose window opens as a sign-in popup (sign_in_popup.rs). Keep it off until embedded pages can show that chooser.
                 */
                 append_chromium_feature(command_line, "disable-features", "FedCm");
+                /*
+                CDXC:Browser 2026-12-30 WHY:
+                Chromium's `FileChooserMinWindowSize` rejects Save As dialogs and `<input type="file">`
+                choosers when `WebContentsBasedCanceller::GetTopLevelWindowSize` is smaller than
+                400x300 DIPs. Every Ghostex page is an embedded Alloy view with no Chrome browser
+                window, so Chromium reads the child view's own size instead of Ghostex's window. That
+                silently cancelled downloads in new tabs (created at 1x1 until GPUI lays them out and
+                X11 delivers `ConfigureNotify`) and in any narrow split Browser or Files pane (< 400 px
+                wide). Ghostex never lets a page open tiny popup windows (`on_before_popup` opens tabs
+                or fixed-size sign-in windows) and guards hidden/unasked pages itself
+                (`GhostexHiddenPageDialogHandler`, `hold_hidden_page_download`, `press_allows_download`,
+                `tab_downloads`). Disabling this feature sets only the minimum size to 0x0; visibility,
+                active-frame and destruction checks in `WebContentsBasedCanceller` remain on.
+                */
+                append_chromium_feature(
+                    command_line,
+                    "disable-features",
+                    "FileChooserMinWindowSize",
+                );
                 /*
                 CDXC:CefRuntime 2026-12-25 DECISION:
                 User (Q6/Q7): keep Widevine and Chromium's Component Updater enabled in normal
@@ -983,9 +1002,9 @@ wrap_keyboard_handler! {
                 return 1;
             }
             // CDXC:FocusRouting 2026-12-28 WHY:
-            // A windowed page that was clicked holds the keyboard natively, so GPUI never hears a key it leaves alone: Escape did nothing in Catch up until the reader clicked beside its Live page. Taken here and not in `on_pre_key_event`, so the page's own use of Escape comes first.
-            if !self.windowless
-                && let Some(event) = event
+            // A windowed page that was clicked holds the keyboard natively, so GPUI never hears a key it leaves alone: Escape did nothing in Catch up until the reader clicked beside its Live page. Taken here and not in `on_pre_key_event`, so the page's own use of Escape comes first. A windowless page's Escape goes back to GPUI below, which can't tell that it came from a text field and closed the whole Catch up or page window from one, so that one is taken here too.
+            if let Some(event) = event
+                && (!self.windowless || event.focus_on_editable_field != 0)
                 && event.type_ == KeyEventType::RAWKEYDOWN
                 && event.windows_key_code == 0x1B
                 && event.modifiers & key_modifiers() == 0
@@ -1335,6 +1354,7 @@ pub fn shutdown() {
     }
 
     CEF_SHUTDOWN_IN_PROGRESS.store(true, Ordering::Release);
+    flush_pending_download_closes();
     flush_macos_deferred_closes();
     flush_linux_deferred_closes();
     cef::shutdown();

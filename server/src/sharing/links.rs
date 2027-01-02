@@ -41,6 +41,9 @@ pub(super) struct SavedShare {
     /// The user was told this link can't come back.
     #[serde(default)]
     pub(super) told_lost: bool,
+    /// The copy on GitHub Pages behind this link (online/mod.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) copy: Option<super::online::SavedCopy>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -111,9 +114,68 @@ impl SavedShare {
         format!("https://{}.{}", self.route_name, self.hostname)
     }
 
+    /// Lets the page's copy online send its answers to this link.
+    pub(super) fn answer_key(&self) -> Option<super::proxy::AnswerKey> {
+        let copy = self.copy.as_ref()?;
+        Some(super::proxy::AnswerKey {
+            key: copy.answer_key.clone(),
+            origin: copy.origin.clone(),
+        })
+    }
+
     pub(super) fn is_over(&self, now_ms: i64) -> bool {
         self.expires_at_ms.is_some_and(|expires| now_ms >= expires)
     }
+}
+
+/// Makes `dir` for the user alone.
+pub(super) fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut folder = fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.create(dir)?;
+    crate::platform::owner_only::restrict_dir(dir);
+    Ok(())
+}
+
+/// Writes `dir/name` for the user alone, on disk once this returns. BLOCKING.
+pub(super) fn write_private(
+    dir: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    private_dir(dir)?;
+    let path = dir.join(name);
+    let temp = path.with_extension("tmp");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(&temp)
+        .and_then(|mut file| {
+            crate::platform::owner_only::restrict_file(&temp);
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, &path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })?;
+    sync_folder(dir);
+    Ok(())
+}
+
+/// A deleted or renamed file is only certain to stay so after a power cut once its folder is
+/// written too.
+fn sync_folder(dir: &std::path::Path) {
+    #[cfg(unix)]
+    if let Ok(folder) = fs::File::open(dir) {
+        let _ = folder.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// The folder of saved links.
@@ -148,36 +210,13 @@ impl LinkFiles {
     }
 
     fn write(&self, share: &SavedShare) -> Result<(), String> {
-        let failed = |error: std::io::Error| format!("Could not save the share link: {error}");
-        let path = self
-            .path(&share.share_id)
-            .ok_or_else(|| "Could not save the share link.".to_string())?;
-        let mut folder = fs::DirBuilder::new();
-        folder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-        folder.create(&self.dir).map_err(failed)?;
-        crate::platform::owner_only::restrict_dir(&self.dir);
+        if self.path(&share.share_id).is_none() {
+            return Err("Could not save the share link.".to_string());
+        }
         let bytes = serde_json::to_vec(share)
             .map_err(|error| format!("Could not save the share link: {error}"))?;
-        let temp = path.with_extension("tmp");
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let written = options.open(&temp).and_then(|mut file| {
-            crate::platform::owner_only::restrict_file(&temp);
-            file.write_all(&bytes)?;
-            file.sync_all()
-        });
-        written
-            .and_then(|()| fs::rename(&temp, &path))
-            .inspect_err(|_| {
-                let _ = fs::remove_file(&temp);
-            })
-            .map_err(failed)?;
-        self.sync_folder();
-        Ok(())
+        write_private(&self.dir, &format!("{}.json", share.share_id), &bytes)
+            .map_err(|error| format!("Could not save the share link: {error}"))
     }
 
     /// BLOCKING. Ends the link for good: without its file nothing brings it back.
@@ -198,13 +237,8 @@ impl LinkFiles {
         }
     }
 
-    /// A deleted or renamed file is only certain to stay so after a power cut once its folder is
-    /// written too.
     fn sync_folder(&self) {
-        #[cfg(unix)]
-        if let Ok(folder) = fs::File::open(&self.dir) {
-            let _ = folder.sync_all();
-        }
+        sync_folder(&self.dir);
     }
 
     /// BLOCKING. Every saved link, and the ids of files that hold no link any more.

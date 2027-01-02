@@ -49,8 +49,11 @@ fn watch_pointer_presses() {
 ///
 /// CDXC:SessionChat 2026-10-30 WHY:
 /// User: "the pop up that appears when i click on reply goes away right away i cant type in it". GPUI's `activate_window` only queues `makeKeyAndOrderFront`, so the main window took key status from the Reply popover a moment after it opened, and a popover closes on key loss. Only macOS queues it that way, which is why the GPUI web build never showed this.
+/// CDXC:SessionChat 2026-12-30 WHY:
+/// Closing the chat's ⋯ menu also queued `activate_window` on the main window before running `maximizeComposer` (async `SetActiveWindow`/`SetFocus` on Windows, `makeKeyAndOrderFront` on macOS, `_NET_ACTIVE_WINDOW` on Linux X11), which took keyboard focus back from `MaximizedComposer` after it opened so typing was lost until a click.
 fn row_opens_key_window(command: &Value) -> bool {
     command["type"] == "replyToSelection"
+        || (command["type"] == "composerHost" && command["action"] == "maximizeComposer")
 }
 
 /// How far (unscaled) a small button reaches above and below a press on it.
@@ -183,6 +186,10 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     pub(super) model_effort: Option<String>,
     /// Keeps the source window's tooltips hidden while the menu is up (`Root::suppress_tooltips`).
     tooltips: Option<gpui::TooltipSuppression>,
+    /// Keeps the text selected in the source window's focused box highlighted while the menu is up.
+    ///
+    /// CDXC:SessionChat 2026-12-28 WHY: User: "when i select text in the chat box in ghostex and then right click the selection looks like its gone". The menu is a window of its own and takes the keyboard, and a text box paints no selection in a window that isn't active. The selection itself was never lost.
+    selection_highlight: Option<gpui_base::SelectionHighlightHold>,
     /// The working-row pill this menu belongs to (`chat_pills.rs`), told when the menu goes away.
     pill: Option<&'static str>,
     /// Whether the text box may still be getting the user's typing; see [`typing_belongs_to_message`].
@@ -230,8 +237,6 @@ pub(super) struct ChatOptionMenuPanel {
     was_active: bool,
     _activation: Subscription,
     _press: Subscription,
-    /// Keeps the Chat Resources modal open across an app switch (`keeps_open_in_other_apps`).
-    _app_switch: Vec<Subscription>,
     _chat_subscription: Option<Subscription>,
 }
 
@@ -265,31 +270,6 @@ impl ChatOptionMenu {
     /// The working-row pill (or Files and links) this menu belongs to.
     pub(in crate::app::native_chat) fn pill(&self) -> Option<&'static str> {
         self.pill
-    }
-
-    /// Puts the keyboard in the deepest panel's window: in `input`, a text box drawn there (the
-    /// Resources modal's form boxes), or back on the panel itself with `None`. A box focused in
-    /// the chat's window instead would take the keyboard from the panel, which closes it.
-    pub(in crate::app::native_chat) fn focus_in_panel(
-        &self,
-        input: Option<FocusHandle>,
-        cx: &mut gpui::App,
-    ) {
-        let Some(handle) = self.windows.last().copied() else {
-            return;
-        };
-        let _ = handle.update(cx, |root, window, cx| {
-            let focus = input.or_else(|| {
-                root.view()
-                    .clone()
-                    .downcast::<ChatOptionMenuPanel>()
-                    .ok()
-                    .map(|panel| panel.read(cx).focus.clone())
-            });
-            if let Some(focus) = focus {
-                focus.focus(window, cx);
-            }
-        });
     }
 
     /// Whether the panel at `depth`, now at `panel`, hangs above the trigger it opened from, so a
@@ -423,6 +403,7 @@ impl ChatOptionMenu {
         }
         self.closed = true;
         self.tooltips = None;
+        self.selection_highlight = None;
         let restore_focus = restore_focus && !command.as_ref().is_some_and(row_opens_key_window);
         let windows = std::mem::take(&mut self.windows);
         let source = self.source;
@@ -436,6 +417,9 @@ impl ChatOptionMenu {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
             let _ = source.update(cx, |_, window, cx| {
+                // The window may stay inactive (a click into another app), which draws nothing by
+                // itself, and its box shows no selection then.
+                window.refresh();
                 if restore_focus {
                     crate::app::window_activation::activate_window_if_allowed(
                         window,
@@ -501,50 +485,14 @@ impl ChatOptionMenu {
         if self.opening || self.closed || self.any_window_active(cx) {
             return;
         }
-        if self.keeps_open_in_other_apps() {
-            // Who took focus is only known once the platform's activation events settled.
-            cx.spawn(async move |menu, cx| {
-                cx.background_executor()
-                    .timer(crate::app::window::popup_dismissal::APP_SWITCH_SETTLE)
-                    .await;
-                let _ = menu.update(cx, |menu, cx| menu.check_active_settled(cx));
-            })
-            .detach();
-            return;
-        }
-        self.check_active_settled(cx);
-    }
-
-    fn check_active_settled(&mut self, cx: &mut Context<Self>) {
-        if self.opening || self.closed || self.any_window_active(cx) {
-            return;
-        }
-        if self.keeps_open_in_other_apps()
-            && crate::app::window::popup_dismissal::focus_went_to_another_app(cx)
-        {
-            return;
-        }
         if self.retake_key(cx) {
             return;
         }
         self.dismiss(cx);
     }
 
-    /// The Chat Resources modal (a question form floating over the chat) stays open while the
-    /// user is in another app, and takes the keyboard back when they return without a click in
-    /// Ghostex; a click in Ghostex still closes it.
-    ///
-    /// CDXC:AppModal 2026-11-13 DECISION: User: "please let's not close the settings or the inline
-    /// html or the ghostex form pop up when i open another app's window like we do now. it should
-    /// stay on screen so i can paste from my clipboard app's window." (window/popup_dismissal.rs
-    /// `close_app_modal_on_click_in_ghostex`). The other chat menus keep closing when the app
-    /// loses focus, as native menus do.
-    fn keeps_open_in_other_apps(&self) -> bool {
-        self.pill == Some(super::super::resource_modal::RESOURCE_MODAL_TRIGGER)
-    }
-
     /// Closes the menu the user clicked away from, leaving focus where the click put it.
-    fn dismiss(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app::native_chat) fn dismiss(&mut self, cx: &mut Context<Self>) {
         if self.closed {
             return;
         }
@@ -1129,20 +1077,6 @@ impl ChatOptionMenu {
                                     }
                                 },
                             );
-                            let app_switch = if menu.read(cx).keeps_open_in_other_apps() {
-                                crate::app::window::popup_dismissal::keep_open_across_app_switch(
-                                    window,
-                                    cx,
-                                    |panel: &mut ChatOptionMenuPanel, _, cx| {
-                                        let menu = panel.menu.clone();
-                                        cx.defer(move |cx| {
-                                            menu.update(cx, |menu, cx| menu.dismiss(cx))
-                                        });
-                                    },
-                                )
-                            } else {
-                                Vec::new()
-                            };
                             let press =
                                 crate::app::window::popup_dismissal::observe_main_window_press(
                                     window,
@@ -1322,7 +1256,6 @@ impl ChatOptionMenu {
                                 was_active: window.is_window_active(),
                                 _activation: activation,
                                 _press: press,
-                                _app_switch: app_switch,
                                 _chat_subscription: chat_subscription,
                             }
                         });
@@ -1373,10 +1306,12 @@ impl ChatOptionMenuPanel {
     ) {
         let snapshot = chat.read(cx).snapshot.clone();
         let next = if mode_section::is_mode_list(&self.rows) {
-            mode_section::mode_view(&snapshot)["rows"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+            // The list under the mode's own button closes on a pick (`show_option_menu`).
+            let rows = match self.rows.iter().any(|row| row["keepOpen"] == true) {
+                true => mode_section::mode_view(&snapshot)["rows"].clone(),
+                false => Value::Array(mode_section::mode_button_rows(&snapshot)),
+            };
+            rows.as_array().cloned().unwrap_or_default()
         } else {
             mode_section::model_rows_with_mode(&snapshot)
         };
@@ -1437,6 +1372,9 @@ impl NativeChatView {
     ) {
         let rows = if kind == "model" {
             mode_section::model_rows_with_mode(&self.snapshot)
+        } else if kind == "mode" {
+            // One pick closes this list, unlike the one beside the model list (`keepOpen`).
+            mode_section::mode_button_rows(&self.snapshot)
         } else {
             self.snapshot["optionMenus"][kind]
                 .as_array()
@@ -1451,13 +1389,12 @@ impl NativeChatView {
             return;
         }
         self.menu_side = Some(MenuSide::Left);
-        self.show_chat_menu(
-            rows,
-            trigger,
-            if kind == "model" { 256.0 } else { 240.0 },
-            window,
-            cx,
-        );
+        let width = match kind {
+            "model" => 256.0,
+            "mode" => mode_section::mode_list_width(&rows),
+            _ => 240.0,
+        };
+        self.show_chat_menu(rows, trigger, width, window, cx);
     }
 
     /// A menu opened at the pointer instead of under a trigger.
@@ -1592,8 +1529,16 @@ impl NativeChatView {
         let (anchor, side) = on_screen(trigger, side, content_bounds.origin);
         // Menus are kept inside the chat itself. On the desktop it fills its own window, so this is
         // that window's content; in a page it is one pane beside the sidebar, and clamping to the
-        // page let a menu opened from the model pill cover the sidebar.
-        let view = self.bounds.get();
+        // page let a menu opened from the model pill cover the sidebar. A button in a panel beside
+        // the chat (Work, Session details) has the whole pane.
+        let chat_only = self.bounds.get();
+        let pane = self.session_details_pane_bounds().get();
+        let at = trigger.center();
+        let view = if !chat_only.contains(&at) && pane.contains(&at) {
+            pane
+        } else {
+            chat_only
+        };
         let source_bounds =
             if !within_window && view.size.width > px(0.0) && view.size.height > px(0.0) {
                 Bounds::new(content_bounds.origin + view.origin, view.size)
@@ -1613,6 +1558,8 @@ impl NativeChatView {
             message_started: !self.draft.trim().is_empty(),
         };
         let tooltips = Some(Root::suppress_tooltips(window, cx));
+        let selection_highlight =
+            Some(gpui_base::GlobalState::hold_selection_highlight(window, cx));
         let owner = crate::app::window::popup_frame::PopupOwner::of(window, cx);
         let menu = cx.new(|_| ChatOptionMenu {
             chat,
@@ -1637,6 +1584,7 @@ impl NativeChatView {
             outside_pane,
             model_effort: None,
             tooltips,
+            selection_highlight,
             pill: None,
             typing,
             side,
@@ -1682,6 +1630,18 @@ mod tests {
     fn reply_row_leaves_key_status_for_its_popover() {
         assert!(row_opens_key_window(
             &json!({"type":"replyToSelection","quote":"> words\n\n"})
+        ));
+    }
+
+    /// Maximize chat box opens `MaximizedComposer`, so closing the menu must not re-activate the
+    /// main window over it.
+    #[test]
+    fn maximize_composer_row_leaves_key_status_for_its_window() {
+        assert!(row_opens_key_window(
+            &json!({"type":"composerHost","action":"maximizeComposer"})
+        ));
+        assert!(!row_opens_key_window(
+            &json!({"type":"composerHost","action":"filesLinks"})
         ));
     }
 

@@ -27,13 +27,7 @@ pub(crate) struct ClaudeSlot {
 /// as cswap does), `~/.claude-swap-backup` elsewhere.
 pub(crate) fn swap_root(home: &Path) -> PathBuf {
     if cfg!(target_os = "linux") {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .map(|p| match p.strip_prefix("~") {
-                Ok(rest) => home.join(rest),
-                Err(_) => p,
-            })
-            .filter(|p| p.is_absolute())
+        ghostex_paths::env_dir_for_home_expanding_tilde(home, "XDG_DATA_HOME")
             .unwrap_or_else(|| home.join(".local/share"))
             .join("claude-swap")
     } else {
@@ -86,7 +80,7 @@ impl ClaudeSlot {
         &self.email
     }
 
-    /// Whether the default login's `~/.claude.json` names this slot's account, which is when `cswap run` starts plain `claude` on it.
+    /// Whether the default login's `~/.claude.json` names this slot. Claude Swap 1.9 also checks the live credential.
     pub(crate) fn names_default_login(&self, home: &Path) -> bool {
         default_login_matches(home, &self.email, &self.organization)
     }
@@ -383,6 +377,38 @@ fn request<B>(
         .build()
 }
 
+pub(super) enum Whose {
+    This,
+    Another,
+    /// Claude doesn't take the login any more.
+    Refused,
+    NoAnswer,
+}
+
+/// Asks Claude whether `login` is one of the account `email` of `organization`.
+pub(super) fn whose(login: &str, email: &str, organization: &str) -> Whose {
+    let login: Value = serde_json::from_str(login).unwrap_or_default();
+    let token = login["claudeAiOauth"]["accessToken"]
+        .as_str()
+        .unwrap_or_default();
+    let answer = request(ureq::Agent::get, "/api/oauth/profile", token).call();
+    let profile: Value = match answer {
+        Ok(response) => crate::http_agent::read_json(response).unwrap_or_default(),
+        Err(ureq::Error::StatusCode(401)) => return Whose::Refused,
+        Err(_) => return Whose::NoAnswer,
+    };
+    let Some(told) = profile["account"]["email"].as_str() else {
+        return Whose::NoAnswer;
+    };
+    let same_organization =
+        profile["organization"]["uuid"].as_str().unwrap_or_default() == organization;
+    if told.eq_ignore_ascii_case(email) && same_organization {
+        Whose::This
+    } else {
+        Whose::Another
+    }
+}
+
 /// What the reset panel shows for one Claude account: `None` when Anthropic reports no reset program for the plan.
 type Status = Option<Vec<ResetCredit>>;
 
@@ -491,14 +517,9 @@ fn parse(block: &Value, now: chrono::DateTime<chrono::Utc>) -> Status {
 /// CDXC:AgentProviders 2026-12-15 DECISION:
 /// GitHub #1656: Claude offers resets that clear every limit and resets that clear only Fable's weekly limit, and Ghostex listed both the same way, so a Fable-only reset was offered to unblock an account at its all-usage weekly limit. User: a reset that only covers Fable shows just "Fable", and a reset that covers all usage shows nothing at all, in Settings > Accounts, the CLI and the reset confirmation, on the desktop and the phone. A reset is a model's own when every limit it clears is that model's weekly limit (`seven_day_overage_included` is Fable's, `seven_day_<model>` another model's); anything else, or a grant that names nothing, counts as all usage.
 pub(crate) fn scope(clears: &[String]) -> Option<String> {
-    let mut models = clears.iter().map(|limit| match limit.as_str() {
-        "seven_day_overage_included" => Some("Fable".to_string()),
-        "five_hour" | "seven_day" => None,
-        other => other
-            .strip_prefix("seven_day_")
-            .filter(|model| !model.is_empty() && model.bytes().all(|b| b.is_ascii_lowercase()))
-            .map(|model| model[..1].to_ascii_uppercase() + &model[1..]),
-    });
+    let mut models = clears
+        .iter()
+        .map(|limit| ghostex_gx_protocol::limit_resets::model_of_limit(limit));
     let first = models.next()??;
     models
         .all(|model| model.as_deref() == Some(first.as_str()))

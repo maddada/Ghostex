@@ -2,6 +2,7 @@
 //! all of it: what its page or session has for it, the header's controls that are not in its bar
 //! (`bar_buttons`) and where it goes in its strip. Drawn by the sidebar's menu builder.
 
+use ghostex_gx_chat_core::extras::page_menu::{FIND_HOTKEY, PageAction};
 use ghostex_islands_core::{Action, ContentId, ContentKind, DragSource, TileId};
 use gpui::{App, Bounds, ClickEvent, Context, Pixels, Point, Window};
 use serde_json::{Value, json};
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 use super::bar::{FILL_KEYS, menu_trigger};
 use super::chats::shell_id;
 use super::page_bar::PageAsked;
-use super::page_menu::{page_rows, wish_of_row};
+use super::page_menu::{DUPLICATE, HISTORY, REOPEN_AT, REOPEN_CLOSED, page_rows, wish_of_row};
 use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
@@ -22,7 +23,7 @@ use crate::hotkey_label::terminal_overlay_hotkey_chord_label;
 /// What a picked row says it is for (native_sidebar/actions.rs).
 pub(super) const TYPE: &str = "islandsMenu";
 
-fn pin_command(slot: HeaderSlot, pinned: bool) -> Value {
+pub(super) fn pin_command(slot: HeaderSlot, pinned: bool) -> Value {
     json!({ "type": TYPE, "do": "pin", "slot": slot.key(), "pinned": pinned })
 }
 
@@ -62,11 +63,24 @@ impl IslandsStage {
         let app = app.read(cx);
         let pinned = app.header_slot_pinned(slot);
         let in_use = app.island_slot_state(tile.content().id, slot, cx).in_use;
-        let mut items = vec![json!({
+        let unpin = json!({
             "label": header_pin_label(pinned, in_use),
             "icon": "pin-outline",
             "command": pin_command(slot, !pinned),
-        })];
+        });
+        self.show_menu_with(id, unpin, position, window, cx);
+    }
+
+    /// The pane's menu with `first` over its rows.
+    pub(super) fn show_menu_with(
+        &mut self,
+        id: TileId,
+        first: Value,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut items = vec![first];
         if let Some(Value::Array(rest)) = self.menu_items(DragSource::Tile(id), cx) {
             items.push(json!({ "separator": true }));
             items.extend(rest);
@@ -108,6 +122,42 @@ impl IslandsStage {
             .toggled_by(menu_trigger(id), press_position(press));
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
+        // Commit's row shows the last numbers; the new ones follow (`refresh_button_menu`).
+        let commit = |item: &Value| item["command"]["slot"] == HeaderSlot::Commit.key();
+        if items
+            .as_array()
+            .is_some_and(|items| items.iter().any(commit))
+        {
+            let _ = self
+                .app
+                .update(cx, |app, cx| app.git_refresh_for_header_menu(cx));
+        }
+    }
+
+    /// New Git numbers came: the open menu of a pane's three dots takes them where it stands.
+    fn refresh_button_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tiles: Vec<TileId> = self.bars.borrow().keys().copied().collect();
+        let open = app.read(cx).native_sidebar.menu.as_ref().and_then(|menu| {
+            tiles
+                .into_iter()
+                .find(|id| menu.opened_by(&menu_trigger(*id)))
+        });
+        let Some(Value::Array(rows)) =
+            open.and_then(|id| self.menu_items(DragSource::Tile(id), cx))
+        else {
+            return;
+        };
+        app.update(cx, |app, cx| {
+            // The same rows again would close a submenu and undo an armed x.
+            let menu = app.native_sidebar.menu.as_ref();
+            let shown = menu.and_then(|menu| menu.panels.first());
+            if shown.is_some_and(|panel| panel.items != rows) {
+                app.replace_native_sidebar_menu_rows(rows, cx);
+            }
+        });
     }
 
     fn outside_notice_meets_menu(&self, press: Option<Point<Pixels>>, cx: &mut Context<Self>) {
@@ -169,7 +219,34 @@ impl IslandsStage {
             let bars = self.bars.borrow();
             let button = !bare && in_front && bars.get(&tile).is_some_and(|bar| bar.outside);
             let web = face.is_some_and(|page| page.web);
-            groups.push(page_rows(page.id, muted, web && !button, row));
+            let first = match tab {
+                Some(_) => face.is_some_and(|page| !page.empty).then_some(DUPLICATE),
+                None => Some(HISTORY),
+            };
+            let mut rows = page_rows(page.id, first, muted, web && !button, row);
+            if tab.is_some()
+                && let Some(app) = self.app.upgrade()
+            {
+                let app = app.read(cx);
+                let project = app.islands.contents.page(page.id);
+                let any =
+                    project.is_some_and(|page| app.browser_closed_tabs.any(Some(&page.project)));
+                let does = json!({ "do": REOPEN_CLOSED, "content": page.id.0 });
+                let mut reopen = row("Reopen tab", "history", does);
+                reopen["disabled"] = json!(!any);
+                rows.insert(rows.len().min(REOPEN_AT), reopen);
+            }
+            // The page on screen, from its pane's own three dots.
+            if tab.is_none() && !bare && face.is_some_and(|page| page.live_page) {
+                let find = PageAction::Find;
+                let does = json!({ "do": find.name(), "content": page.id.0 });
+                let mut find = row(find.label(), "search", does);
+                find["keyLabel"] = json!(crate::app::hotkeys::gpui_configured_hotkey_label(
+                    FIND_HOTKEY
+                ));
+                rows.insert(0, find);
+            }
+            groups.push(rows);
         }
         if let Some(content) = content
             && let Some(face) = self.face(content.id)
@@ -191,6 +268,7 @@ impl IslandsStage {
         let buttons = !bare && tab.is_none();
         if buttons && let Some(content) = content {
             groups.extend(self.slot_rows(tile, content.id, row, cx));
+            groups.push(self.view_rows_without_room(tile));
         } else if let Some(content) =
             content.filter(|content| !matches!(content.kind, ContentKind::Page | ContentKind::View))
             && let Some(popout) = ghostex_gx_core::session_menu_layout::entry("popout")
@@ -328,6 +406,18 @@ impl IslandsStage {
 }
 
 impl GhostexGpuiApp {
+    /// New Git numbers came (`IslandsStage::refresh_button_menu`). Once this update is over: the
+    /// menu's rows are read out of the app.
+    pub(crate) fn refresh_island_button_menu(&mut self, cx: &mut Context<Self>) {
+        if self.native_sidebar.menu.is_none() {
+            return;
+        }
+        let Some(stage) = self.islands.stage.clone() else {
+            return;
+        };
+        cx.defer(move |cx| stage.update(cx, |stage, cx| stage.refresh_button_menu(cx)));
+    }
+
     /// A row of an island's menu was picked.
     pub(crate) fn run_islands_menu_command(
         &mut self,
@@ -339,7 +429,9 @@ impl GhostexGpuiApp {
             Some("slot") => {
                 self.run_island_slot(command, window, cx);
             }
-            Some("newPane") => self.run_new_pane_menu(command, cx),
+            Some("newPane") => self.run_new_pane_menu(command, window, cx),
+            Some("views") => self.open_gpui_settings_views(Some(window), cx),
+            Some("pinView") => _ = self.run_new_pane_menu_part(command, cx),
             // Unpin, the first row of a control's right-click menu.
             Some("pin") => _ = self.run_islands_menu_pin(command, cx),
             Some("customize") => self.open_gpui_settings_header_buttons(Some(window), cx),
@@ -352,10 +444,17 @@ impl GhostexGpuiApp {
     }
 
     /// The pin of a row was pressed, or a control's Unpin: it goes to the bar or to the three dots,
-    /// as Classic's goes to its header or menu.
+    /// as Classic's goes to its header or menu. Or the pin or the x of a row of New pane's menu.
     /// Returns whether `command` was that.
     pub(crate) fn run_islands_menu_pin(&mut self, command: &Value, cx: &mut Context<Self>) -> bool {
-        if command["type"] != TYPE || command["do"] != "pin" {
+        if command["type"] != TYPE {
+            return false;
+        }
+        // The menu of New pane stays open for more.
+        if self.run_new_pane_menu_part(command, cx) {
+            return true;
+        }
+        if command["do"] != "pin" {
             return false;
         }
         if let Some(slot) = command["slot"].as_str().and_then(HeaderSlot::from_key) {

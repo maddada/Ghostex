@@ -42,19 +42,7 @@ impl AccountsTab {
         }) else {
             return;
         };
-        let name = account.name();
-        let mut draft = EditorDraft {
-            name: name.clone(),
-            saved_name: name,
-            indicator: account.indicator(),
-            remove: false,
-            advanced: false,
-            editing: false,
-            confirm_reset: None,
-            reset_busy: false,
-            reset_notice: None,
-            swap_target: String::new(),
-        };
+        let mut draft = EditorDraft::new(&account);
         apply(&mut draft);
         self.editors.insert(id.to_string(), draft);
     }
@@ -74,6 +62,12 @@ impl AccountsTab {
             "accounts-editor" | "accounts-fable-reset" => {
                 self.pane = Some(Pane::Account("claude-1".into()))
             }
+            "accounts-editor-personal" => self.pane = Some(Pane::Account("claude-2".into())),
+            // Keep its chats apart was pressed while chats run on the account.
+            "accounts-apart-waits" => {
+                self.pane = Some(Pane::Account("claude-1".into()));
+                self.preview_draft("claude-1", |draft| draft.apart_waits = Some((true, 2)), cx);
+            }
             // GitHub #1656: the Fable-only reset's "Use one Fable reset for Work?".
             "accounts-fable-reset-confirm" => {
                 self.pane = Some(Pane::Account("claude-1".into()));
@@ -86,7 +80,12 @@ impl AccountsTab {
             state
                 if state.starts_with("accounts-token") && state != "accounts-token-cover-list" =>
             {
-                self.pane = Some(Pane::Account("claude-1".into()));
+                // Its rows are on their own page; `accounts-token-row` is the account's line to it.
+                self.pane = Some(if state == "accounts-token-row" {
+                    Pane::Account("claude-1".into())
+                } else {
+                    Pane::Token("claude-1".into())
+                });
                 match state {
                     "accounts-token-ending" => self.preview_token_ending("claude-1"),
                     "accounts-token-paste" => {
@@ -138,6 +137,16 @@ impl AccountsTab {
                         failed,
                     ));
             }
+            "accounts-bot-login" | "accounts-bot-login-remove" => {
+                self.pane = Some(Pane::GrokLogin("work".into()));
+                self.grok_login_remove = state == "accounts-bot-login-remove";
+            }
+            "accounts-several-grok-add" => self.pane = Some(Pane::Add("grok")),
+            "accounts-several-grok-account" => self.pane = Some(Pane::Account("grok_2".into())),
+            "accounts-several-grok-rules" => {
+                self.view = AccountsView::Rules;
+                self.rules_provider = "grok";
+            }
             "accounts-hubs" => self.pane = Some(Pane::Hub("hub-preview".into())),
             "accounts-hub-add-account" => {
                 self.pane = Some(Pane::Hub("hub-preview".into()));
@@ -173,13 +182,44 @@ impl AccountsTab {
             "accounts-cliproxy-guide" => self.open_cliproxy_guide(window, cx),
             "accounts-hub-account" => self.pane = Some(Pane::HubAccount("hub-preview:a1".into())),
             "accounts-hub-add" => self.pane = Some(Pane::AddHub),
-            // The Hubs tab with no hub yet: the CLIProxyAPI card folded, or open.
+            // The Hubs page with no hub yet: the CLIProxyAPI card folded, or open.
             "accounts-cliproxy-setup" => self.view = AccountsView::Hubs,
             "accounts-cliproxy-setup-open" => {
                 self.view = AccountsView::Hubs;
                 self.cliproxy_card_collapsed = false;
             }
             // Set up a hub's wizard: step 1 with each answer picked, then each step 2.
+            // Sign in to Claude once a year: the card, then the wizard's screens. What they say
+            // comes from the preview's gxserver answer (native_modal_demo/settings_year.rs).
+            state if state.starts_with("accounts-year") => {
+                use super::year_state::Step;
+                let step = match state {
+                    "accounts-year-offer"
+                    | "accounts-year-on"
+                    | "accounts-year-ends"
+                    | "accounts-year-paused" => None,
+                    "accounts-year-added" => {
+                        self.pane = Some(Pane::Added("claude-1".into()));
+                        None
+                    }
+                    "accounts-year-choose" | "accounts-year-choose-one" => Some(Step::Choose),
+                    "accounts-year-back" => Some(Step::GoBack),
+                    "accounts-year-lost" | "accounts-year-lost-checked" => Some(Step::Lost),
+                    state if state.starts_with("accounts-year-done") => Some(Step::Done),
+                    _ => Some(Step::Approve),
+                };
+                if let Some(step) = step {
+                    self.year.show(step);
+                    self.pane = Some(Pane::YearSignIn);
+                    if state == "accounts-year-done-open" {
+                        self.year.open = Some("claude-1".into());
+                    }
+                    if state == "accounts-year-lost-checked" {
+                        self.year.lost = Some("macbook".into());
+                        self.year.taken_out.insert("macbook".into());
+                    }
+                }
+            }
             "accounts-hub-wizard" => self.pane = Some(Pane::HubWizard),
             "accounts-hub-wizard-have" => {
                 self.pane = Some(Pane::HubWizard);
@@ -242,9 +282,9 @@ impl AccountsTab {
             }
             "accounts-guide" => self.open_guide("claude".into(), window, cx),
             "accounts-uninstall" => {
+                self.view = AccountsView::Tools;
                 self.helpers.confirm_uninstall = Some("claude".into());
             }
-            "accounts-menu" => self.helpers.menu = Some("claude".into()),
             "accounts-needs-sign-in" => self.pane = Some(Pane::Account("codex-1".into())),
             "accounts-disabled" => self.pane = Some(Pane::Account("claude-5".into())),
             "accounts-reconnect" => {

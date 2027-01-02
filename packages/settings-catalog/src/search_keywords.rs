@@ -236,6 +236,54 @@ const MACOS_CONTROL: &[&str] = &[
 /// Settings > Updates > Release notes on GitHub (CDXC:Updates 2026-12-04).
 const RELEASE_NOTES: &[&str] = &["changelog", "release notes", "releases", "what's new"];
 
+/// The names a Settings row had before, which still open its page when typed whole (Settings
+/// search's `pages_with_row_named`): the user looked for "default agent" and could not find it
+/// (CDXC:AgentLauncher 2026-12-20 in packages/gx-core/src/sidebar_menu/agent_choice.rs).
+pub fn earlier_names(key: &str) -> &'static [&'static str] {
+    match key {
+        "defaultAgentId" => &["default agent"],
+        "agentPermissionModes" => &["permission mode"],
+        "preferredAgentInterface" => &["default view for compatible agents"],
+        "agentSessionMode" => &["session mode"],
+        "preferredAgentInterfaceOverrides" => &["default view per agent", "default interface"],
+        "agentResumeHooks" => &["session resume hooks"],
+        // The pages rebuilt on 2026-12-28 and 29. Each of these is in `search_keywords` too, which
+        // is what finds the row. Not here: "openrouter api key" (Media Gen), a row of Freefall now.
+        "addCustomAgent" => &["add custom agent"],
+        "worktreeCommand" => &["worktree command"],
+        "globalWorktreeCommand" => &["global worktree command"],
+        "globalWorktreesFolder" => &["worktrees folder"],
+        "docsDirectory" => &["docs directory"],
+        "globalDocsDirectory" => &["global docs directory"],
+        "docsFolders" => &["docs folders"],
+        "defaultProjectsFolder" => &["default projects folder"],
+        "noProjectChatsFolder" => &["no project chats start in"],
+        "agentsFolder" => &["agents folder"],
+        "projectLinearApiKey" => &["project linear api key"],
+        "beadsDirectory" => &["beads directory"],
+        "projectCloudBoxDefaults" => &["cloud box provider and size"],
+        "projectCloudBoxSnapshots" => &["cloud box snapshots"],
+        "projectCloudBoxSecrets" => &["send to the box"],
+        "cloudBoxesPrices" => &["prices"],
+        "cloudBoxesMonthlyCapUsd" => &["monthly cap"],
+        "permissionsConnectors" => &["connectors rules"],
+        "autopilotHardLimits" => &["hard limits"],
+        "stillAsks" => &["what still asks"],
+        "mediaGenMainComputer" => &["main computer for media gen"],
+        "mediaGenGeminiKey" => &["google ai studio api key"],
+        "mediaGenFalKey" => &["fal.ai api key"],
+        "mediaGenAntigravityWorker" => &["antigravity worker"],
+        "mediaGenCodexWorker" => &["codex worker"],
+        "mediaGenImageModels" => &["image generation"],
+        "mediaGenEditModels" => &["image editing"],
+        "mediaGenVideoModels" => &["video generation"],
+        "mediaGenConfirmAbove" => &["confirm paid calls"],
+        "mediaGenDailyCap" => &["daily spending cap"],
+        "mediaGenOutputDir" => &["gallery save folder"],
+        _ => &[],
+    }
+}
+
 /// The extra search words of a row key or hotkey id; empty for most.
 pub fn search_keywords(key: &str) -> &'static [&'static str] {
     match key {
@@ -246,6 +294,11 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "codeServerNewWindowsAsTabs"
         | "switchSourceView" => CODE_EDITOR,
         "agentSignIns" => SIGN_INS,
+        "agentPermissionModes" => &["permission mode", "full permissions", "auto mode"],
+        "preferredAgentInterface" => &["default view for compatible agents", "default agent view"],
+        "agentSessionMode" => &["session mode", "native", "terminal-based"],
+        "preferredAgentInterfaceOverrides" => &["default interface", "default view"],
+        "agentResumeHooks" => &["session resume hooks", "resume hook"],
         "computerUsePermissions" | "macPermissionNotifications" | "macPermissionsAskedLater" => {
             MACOS_PERMISSIONS
         }
@@ -300,6 +353,16 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         ],
         // CDXC:Sidebar 2026-12-07 (#1353): what people call the two new-session buttons.
         "sidebarShowNewSessionButton" => &["new chat", "new thread", "hide new session", "plus"],
+        "sidebarProjectClickOpens" => &[
+            "first click",
+            "second click",
+            "expand",
+            "collapse",
+            "fold",
+            "unfold",
+            "chevron",
+            "project header",
+        ],
         "sidebarHeaderNewSessionAlwaysShown" => &[
             "new chat",
             "new thread",
@@ -343,8 +406,19 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "polish",
             "turkish",
         ],
+        "timeFormat" => &[
+            "am",
+            "pm",
+            "am/pm",
+            "clock",
+            "12-hour",
+            "12 hour",
+            "24-hour",
+            "24 hour",
+            "military time",
+        ],
         "readChatsOutsideGhostex" => OUTSIDE_CHATS,
-        // The Size & Zoom page (the Interface page's UI Scale group until 2026-11-18).
+        // General's size rows (the Size & Zoom page until 2026-12-28).
         "interfaceScalePercent"
         | "interfaceScaleAreasSeparately"
         | "agentManagerZoomPercent"
@@ -375,6 +449,13 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "cef",
         ],
         "agentboxBoxes" => &["your boxes"],
+        // Its row's title until 2026-12-28.
+        "autopilotHardLimits" => &["hard limits", "guardrails"],
+        "permissionsConnectors" => &["connectors rules"],
+        "stillAsks" => &["what still asks"],
+        "addCustomAgent" => &["add custom agent"],
+        "cloudBoxesPrices" => &["prices"],
+        "cloudBoxesMonthlyCapUsd" => &["monthly cap"],
         // The log was the security log until 2026-12-08 (CDXC:Security in pages/security.rs).
         "securityLog" | "securityLogCheck" => &["security", "security log", "audit log"],
         // CDXC:HelperNames 2026-11-21: what people see in a macOS or Windows prompt and search for.
@@ -412,6 +493,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         // until the user renamed them (Q4207, Q4208); a search for the old names still finds them.
         // CDXC:AgentLauncher 2026-12-20 in default_agent.rs: the user searched for it and found nothing.
         "defaultAgentId" => &[
+            "default agent",
             "default",
             "new chat agent",
             "new session agent",
@@ -429,6 +511,8 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "connectorsHidden"
         | "connectorsMap"
         | "connectorsConnectService"
+        | "connectorsStartWhenUsed"
+        | "connectorsStartWithEveryChat"
         | "connectorsFoundInAgents" => CONNECTORS,
         "kanban" | "kanbanViewTabHidden" | "beadsViewLayout" | "switchKanbanView" => BEADS,
         "quickActions" | "actionsHidden" | "actionShortcuts" | "terminalAction" => ACTIONS,
@@ -445,7 +529,46 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "closeAfterDone" | "closeAfterDoneEnabled" => CLOSE_AFTER_DONE,
         "sessionTags" | "sessionTagsEnabled" | "sidebarSessionTagListItems" => SESSION_TAGS,
         "sessionNotes" | "sessionNotesHidden" | "sessionNote" => SESSION_NOTES,
-        "worktreeCommand" | "globalWorktreeCommand" | "worktreeSessionsInProject" => WORKTREES,
+        "worktreeSessionsInProject" => WORKTREES,
+        // Settings > Projects until 2026-12-28 (CDXC:Projects in tabs/projects/mod.rs): the names
+        // its rows and groups had.
+        "worktreeCommand" | "globalWorktreeCommand" => &[
+            "git",
+            "branch",
+            "git worktree",
+            "checkout",
+            "setup script",
+            "worktree command",
+            "global worktree command",
+            "global defaults",
+            "project settings",
+            "install dependencies",
+        ],
+        "globalWorktreesFolder" => &["worktrees folder", "worktree location", "global defaults"],
+        "docsDirectory" | "globalDocsDirectory" => &[
+            "docs directory",
+            "global docs directory",
+            "global defaults",
+            "notes",
+        ],
+        "docsFolders" => &["docs folders", "scan folders"],
+        "defaultProjectsFolder" => &["default projects folder", "projects folder"],
+        "noProjectChatsFolder" => &["no project chats start in", "no project"],
+        "agentsFolder" => &[
+            "agents folder",
+            "library",
+            "downloads",
+            "files made by agents",
+        ],
+        "projectLinearApiKey" => &[
+            "project linear api key",
+            "linear api key",
+            "issues workflow",
+        ],
+        "beadsDirectory" => &["beads directory"],
+        "projectCloudBoxDefaults" => &["cloud box provider and size", "box size"],
+        "projectCloudBoxSnapshots" => &["cloud box snapshots", "default snapshot"],
+        "projectCloudBoxSecrets" => &["send to the box", ".env", "secrets"],
         "voiceAgent" | "voiceAgentHidden" | "voiceAgentProvider" | "toggleVoiceAgent" => &[
             "voice call",
             "voice mode",
@@ -476,6 +599,18 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "personas",
             "autonomous bots",
             "departments",
+        ],
+        // Its first name, and that of the full window beside it (CDXC:GxAir 2026-12-30 in the desktop app's gx_air/mod.rs).
+        "gxAir" | "gxAirEnabled" | "gxAirShowBig" | "gxAirOpenPages" | "gxAirArchiveAfter" => {
+            &["gx air", "gx max", "simple mode"]
+        }
+        "coordinatorControlPanel" | "coordinatorControlPanelEnabled" => &[
+            "control panel",
+            "coordinator",
+            "playbook",
+            "thread rules",
+            "experimental",
+            "beta",
         ],
         "ghostexApps" | "ghostexAppsEnabled" => &[
             "html apps",
@@ -524,6 +659,26 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "hermesWeb" | "hermesWebHidden" => &["hermes", "hermes desktop", "hermes gateway"],
         "grokWeb" | "grokWebHidden" | "grokWebStartPage" => &["grok.com", "grok web", "xai"],
         "grokBot" | "grokBotHidden" => &["grok bot", "xai", "phone bot", "webhook"],
+        "mediaGenDailyCap" => &["daily spending cap", "spending limit", "budget", "money"],
+        "mediaGenConfirmAbove" => &["confirm paid calls", "spending limit", "budget", "money"],
+        "mediaGenImageModels" => &["image generation", "main model", "secondary", "fallback"],
+        "mediaGenEditModels" => &["image editing", "main model", "secondary", "fallback"],
+        "mediaGenVideoModels" => &["video generation", "ask which video model", "fallback"],
+        "mediaGenAudioModels" => &[
+            "audio generation",
+            "voice",
+            "text to speech",
+            "elevenlabs",
+            "main model",
+            "fallback",
+        ],
+        "mediaGenAntigravityWorker" => &["antigravity worker", "agy", "nano banana"],
+        "mediaGenCodexWorker" => &["codex worker", "gpt image"],
+        "mediaGenOpenrouterKey" => &["openrouter api key"],
+        "mediaGenFalKey" => &["fal.ai api key"],
+        "mediaGenGeminiKey" => &["google ai studio api key", "gemini api key"],
+        "mediaGenMainComputer" => &["main computer for media gen"],
+        "mediaGenOutputDir" => &["gallery save folder"],
         "debugging" | "debuggingHidden" | "debuggingMode" => &[
             "debug",
             "logs",
@@ -542,6 +697,21 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "title command",
             "background command",
             "background model",
+        ],
+        "popUpSeconds" => &[
+            "popup duration",
+            "toast duration",
+            "notification timeout",
+            "how long pop-up messages stay",
+            "dismiss messages faster",
+        ],
+        "chatSkipUnsendKey" => &[
+            "cmd+enter",
+            "ctrl+shift+enter",
+            "skip unsend",
+            "send now",
+            "send immediately",
+            "no delay",
         ],
         "chatUnsend" | "chatUnsendSeconds" => &[
             "undo",
@@ -578,6 +748,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "todo",
             "reply form",
         ],
+        "chatAnswerTap" => &[
+            "one-click answers",
+            "question card",
+            "send answers",
+            "answer pill",
+            "collect answers",
+            "tap",
+            "click",
+        ],
         "chatEnterSends" => &[
             "enter sends",
             "return sends",
@@ -604,6 +783,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         | "trustProjectFoldersAutomatically"
         | "agentApprovePlanExit"
         | "agentCheckDeletesWithSupervisor" => AUTO_APPROVE_PERMISSIONS,
+        "sidebarSessionLinks" => &[
+            "github links",
+            "pr number",
+            "pull request number",
+            "hide links",
+        ],
         "analyticsEnabled" => &[
             "privacy",
             "telemetry",
@@ -714,6 +899,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "zcode",
         ],
         "remoteScreenApprovedDevices" => &["remote screen", "trusted devices"],
+        crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE => &[
+            "confirm close",
+            "quit",
+            "exit",
+            "by mistake",
+            "close button",
+            "x button",
+        ],
         crate::pages::FLOW_BACK_FORWARD => &[
             "navigation",
             "history",
@@ -792,6 +985,12 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
 pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
     match section_id {
         "sidebarTags" => &["sidebar tags"],
+        // The one page left of the Interface group, which a search for the group still finds.
+        "theming" => &["interface"],
+        // Pages of their own until 2026-12-28 (CDXC:Settings in layout.rs).
+        "textFonts" => &["text & fonts", "text and fonts"],
+        "sizeZoom" => &["size & zoom", "size and zoom"],
+        "windowLayout" => &["window and layout"],
         // Terminal's Colors and Text and cursor were Terminal colours (Themes) and Terminal text
         // (Text & Fonts) until 2026-12-27.
         "terminalColours" => &["terminal colours", "terminal colors"],
@@ -809,6 +1008,11 @@ pub fn section_search_keywords(section_id: &str) -> &'static [&'static str] {
             "microphone icon",
             "hide",
             "close",
+            "over",
+            "send it",
+            "send automatically",
+            "countdown",
+            "stop talking",
         ],
         _ => &[],
     }

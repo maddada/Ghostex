@@ -212,10 +212,27 @@ fn mise_shims_need_an_installed_version() {
     );
     // Not installed yet: no probe.
     assert_eq!(probe_target_with(&text(&shim), home, || None), None);
-    // Installed: the shim runs as today.
+    // Installed: the shim runs as today for real-home probes; direct probes run the real binary.
     assert_eq!(
         probe_target_with(&text(&shim), home, || Some(text(&installed))),
         Some(text(&shim))
+    );
+    assert_eq!(
+        direct_probe_target_with(
+            &text(&shim),
+            home,
+            || Some(text(&installed)),
+            || panic!("asked asdf for a mise shim")
+        ),
+        Some(text(&installed))
+    );
+    assert_eq!(
+        direct_probe_target_with(&text(&shim), home, || Some(text(&shim)), || None),
+        None
+    );
+    assert_eq!(
+        direct_probe_target_with(&text(&shim), home, || None, || None),
+        None
     );
 }
 
@@ -274,8 +291,32 @@ fn asdf_shims_need_an_installed_version() {
         kind(&home.join(".asdf/shims"), "gemini", shim),
         Kind::AsdfShimMissing
     );
-    fs::create_dir_all(home.join(".asdf/installs/gemini-cli/0.9.0")).unwrap();
-    assert_eq!(classify(&home.join(".asdf/shims/gemini"), home), Kind::Real);
+    let installed = write(
+        home,
+        ".asdf/installs/gemini-cli/0.9.0/bin/gemini",
+        b"\x7fELF",
+    );
+    let shim_path = home.join(".asdf/shims/gemini");
+    assert_eq!(classify(&shim_path, home), Kind::AsdfShim);
+    assert_eq!(
+        probe_target_with(&text(&shim_path), home, || panic!(
+            "asked mise for an asdf shim"
+        )),
+        Some(text(&shim_path))
+    );
+    assert_eq!(
+        direct_probe_target_with(
+            &text(&shim_path),
+            home,
+            || panic!("asked mise for an asdf shim"),
+            || Some(text(&installed))
+        ),
+        Some(text(&installed))
+    );
+    assert_eq!(
+        direct_probe_target_with(&text(&shim_path), home, || None, || None),
+        None
+    );
 }
 
 #[test]

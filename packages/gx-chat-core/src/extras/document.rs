@@ -113,7 +113,10 @@ pub fn document_with_board(
     into.chat_extension_slots = crate::extras::chat_extensions::slots(state);
     into.chat_extension_busy = crate::extras::chat_extensions::busy(state);
     into.chat_extension_undo = crate::extras::chat_extensions::undo(state, context);
-    let side_chats_panel = side_chats::project(state.session.side_chats.as_ref());
+    let side_chats_panel = side_chats::project(
+        state.session.side_chats.as_ref(),
+        (state.extras.panels.side_chat_request.as_ref()).map(|(_, call)| call),
+    );
     if let Some(pill) = side_chats::pill(&side_chats_panel) {
         into.chat_pills.insert(0, pill);
     }
@@ -144,8 +147,6 @@ pub fn document_with_board(
     } else {
         Vec::new()
     };
-    into.view_chips
-        .extend(crate::transcript::quiet_view::view_chip(state));
     into.working_card = working_card::working_card(state, &into.working_strip, &into.chat_pills);
     into.agent_fleet_strip = Tri::Value(fleet_strip);
     into.agent_tasks_panel = Tri::Value(tasks_panel);
@@ -173,6 +174,8 @@ pub fn document_with_board(
     // settle in the dock too (`dock_approvals`).
     into.approval_in_dock = crate::extras::dock_approvals::in_dock(state);
     into.inbox_reply_in_chat = state.core.inbox_reply_in_chat;
+    into.answers_go_in_chat = crate::questions::box_answers::label_says_so(state);
+    into.answers_in_box = (*state.composer.in_box).clone();
     into.agent_message_bubbles = crate::extras::agent_message_bubbles::is_worker_thread(
         &state.transcript_view.session_directory,
         &state.identity.project_id,

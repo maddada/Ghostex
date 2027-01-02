@@ -147,6 +147,16 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("inboxOpenLink")), ("kind", J::Str("chatAction"))]),
     },
     HotkeyDefinition {
+        id: "inboxOpenChat",
+        title: "Inbox: Open the Chat",
+        description: "While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent.",
+        default_key: "c",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("inboxOpenChat")), ("kind", J::Str("chatAction"))]),
+    },
+    HotkeyDefinition {
         id: "inboxMarkRead",
         title: "Inbox: Mark Seen",
         description: "While the Session Inbox has keyboard focus, mark the highlighted item seen.",
@@ -170,8 +180,8 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpLater",
-        title: "Catch up: Later",
-        description: "While Catch up is open, keep the current item in your Inbox for later and go on.",
+        title: "Catch up: Skip",
+        description: "While Catch up is open, leave the current item in your Inbox and go on.",
         default_key: "left",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -180,7 +190,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     },
     HotkeyDefinition {
         id: "catchUpRead",
-        title: "Catch up: Seen or Next",
+        title: "Catch up: Seen or Skip",
         description: "While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers.",
         default_key: "right",
         windows_linux_default_key: None,
@@ -197,6 +207,18 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         alternate_default_keys: &[],
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("catchUpOpenLink")), ("kind", J::Str("chatAction"))]),
+    },
+    // CDXC:Hotkeys 2026-12-28 DECISION:
+    // User, on the page "Catch up: more height for the page": "yes" to "Full page: ⤢ or F gives the page the whole window" (Q3485).
+    HotkeyDefinition {
+        id: "catchUpFullPage",
+        title: "Catch up: Full Page",
+        description: "While Catch up is open in the Inbox, give the current item's Live page the whole window, or go back.",
+        default_key: "f",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("catchUpFullPage")), ("kind", J::Str("chatAction"))]),
     },
     HotkeyDefinition {
         id: "catchUpReply",
@@ -835,7 +857,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "openBrowserPane",
         title: "Open Browser Pane",
-        description: "Open a browser tab beside the focused tab.",
+        description: "Open a browser tab beside the focused tab. In Ghostex Flow it adds an empty tab where the pane has a +, and opens a web page in a new pane beside a chat.",
         default_key: "cmd+t",
         windows_linux_default_key: None,
         alternate_default_keys: &[],
@@ -2024,7 +2046,7 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
     HotkeyDefinition {
         id: "findInFocusedView",
         title: "Find",
-        description: "Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
+        description: "Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
         default_key: "cmd+f",
         windows_linux_default_key: None,
         alternate_default_keys: &[],

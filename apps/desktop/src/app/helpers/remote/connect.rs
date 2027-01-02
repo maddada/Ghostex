@@ -904,6 +904,8 @@ pub(crate) const GPUI_REMOTE_PACKAGE_INCOMPLETE_MARKER: &str =
     "__ghostex_remote_package_incomplete__";
 pub(crate) const GPUI_REMOTE_PACKAGE_INCOMPLETE_MESSAGE: &str = "The gxserver package for that machine is incomplete: zmx, ghostex or gxserver is missing or does not run, so the machine was left as it was. Update or reinstall Ghostex on this computer, then reconnect.";
 pub(crate) const GPUI_REMOTE_NO_SAVED_PASSWORD_MESSAGE: &str = "The machine refused the login: no SSH password is saved for it, and it accepted no SSH key from this computer. Enter its SSH password in Settings > Devices > this machine. On Windows, that is the account password, not the Windows Hello PIN.";
+/// CDXC:RemoteMachines 2026-12-28 WHY: on the user's MacBook, Keychain refused every saved password because the app had been signed again after it started: Reconnect failed twice, and only an app started after the signing can read them. So starting it again comes first.
+pub(crate) const GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE: &str = "Ghostex couldn't read the saved SSH password. Quit Ghostex and open it again; if that doesn't help, save the password again in Settings › Devices › Saved computers.";
 pub(crate) const GPUI_REMOTE_RUNTIME_BROKEN_MESSAGE: &str = "Ghostex on that machine answers, but it can't find its session program (zmx), so new sessions there can't start.";
 
 /// What the saved-password helper prints when ssh runs it after its sign-in window ended
@@ -951,6 +953,35 @@ pub(crate) fn gpui_remote_stderr_is_unreachable(stderr: &str) -> bool {
         .any(|needle| stderr.contains(needle))
 }
 
+/// The words for a computer in the home network that this Mac got "no route to host" for.
+///
+/// CDXC:RemoteMachines 2026-12-29 DECISION:
+/// PM: name the setting instead of Tailscale and the VPN, without a button. macOS refuses an app
+/// that may not use the local network with the same error a computer that is off gives, and
+/// nothing tells the two apart, so the text says to check the computer first. SEE-ALSO:
+/// NSLocalNetworkUsageDescription in scripts/build-macos-app.sh, the words of macOS's question.
+fn gpui_remote_home_network_message() -> String {
+    ghostex_i18n::tr("Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.").to_string()
+}
+
+/// ssh said "no route to host" for an address in the home network, e.g. "ssh: connect to host
+/// 192.168.1.20 port 22: No route to host".
+fn gpui_remote_no_route_in_home_network(stderr: &str) -> bool {
+    stderr.to_ascii_lowercase().lines().any(|line| {
+        let Some((_, rest)) = line.split_once("connect to host ") else {
+            return false;
+        };
+        let Some((host, rest)) = rest.split_once(' ') else {
+            return false;
+        };
+        rest.contains("no route to host")
+            && match host.parse::<std::net::Ipv4Addr>() {
+                Ok(address) => address.is_private(),
+                Err(_) => host.trim_end_matches('.').ends_with(".local"),
+            }
+    })
+}
+
 pub(crate) fn gpui_remote_sanitized_process_failure(
     default_message: &str,
     result: &GpuiRemoteProcessResult,
@@ -983,7 +1014,7 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
         return "SSH took more than a minute to ask for the password, so Ghostex no longer answered it. The saved password is fine; connect again.".to_string();
     }
     if stderr.contains("saved ssh password") || stderr.contains("ssh password helper") {
-        return "Ghostex could not read the saved SSH password from secure system storage. Open Settings › Devices and save the password again.".to_string();
+        return GPUI_REMOTE_PASSWORD_UNREADABLE_MESSAGE.to_string();
     }
     if stderr.is_empty() {
         if result.exit_code == 124 {
@@ -996,6 +1027,9 @@ pub(crate) fn gpui_remote_sanitized_process_failure(
     }
     if stderr.contains("could not resolve hostname") {
         return "SSH could not resolve the remote host.".to_string();
+    }
+    if cfg!(target_os = "macos") && gpui_remote_no_route_in_home_network(&stderr) {
+        return gpui_remote_home_network_message();
     }
     if gpui_remote_stderr_is_unreachable(&stderr) {
         return GPUI_REMOTE_UNREACHABLE_MESSAGE.to_string();
@@ -1864,6 +1898,52 @@ pub(crate) fn gpui_sanitized_remote_gxserver_version(raw: &str) -> Option<String
             character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_' | '+')
         })
         .then_some(version)
+}
+
+#[cfg(test)]
+mod home_network_tests {
+    use super::*;
+
+    fn words(stderr: &str) -> String {
+        gpui_remote_sanitized_process_failure(
+            "Remote gxserver connect failed.",
+            &GpuiRemoteProcessResult {
+                exit_code: 255,
+                stderr: stderr.to_string(),
+                stdout: String::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn a_mac_names_the_local_network_setting_for_a_home_address_only() {
+        let at_home = [
+            "ssh: connect to host 192.168.1.20 port 22: No route to host\r\n",
+            "ssh: connect to host 10.0.0.7 port 2222: No route to host",
+            "Warning: something else\nssh: connect to host kitchen.local port 22: No route to host",
+        ];
+        for stderr in at_home {
+            assert!(gpui_remote_no_route_in_home_network(stderr), "{stderr}");
+            let expected = if cfg!(target_os = "macos") {
+                gpui_remote_home_network_message()
+            } else {
+                GPUI_REMOTE_UNREACHABLE_MESSAGE.to_string()
+            };
+            assert_eq!(words(stderr), expected);
+        }
+        let elsewhere = [
+            // Tailscale, a public address and a plain name keep the text about both computers.
+            "ssh: connect to host 100.101.102.103 port 22: No route to host",
+            "ssh: connect to host 203.0.113.9 port 22: No route to host",
+            "ssh: connect to host kitchen port 22: No route to host",
+            "ssh: connect to host 192.168.1.20 port 22: Connection refused",
+            "ssh: connect to host 192.168.1.20 port 22: Operation timed out",
+        ];
+        for stderr in elsewhere {
+            assert!(!gpui_remote_no_route_in_home_network(stderr), "{stderr}");
+            assert_eq!(words(stderr), GPUI_REMOTE_UNREACHABLE_MESSAGE);
+        }
+    }
 }
 
 #[cfg(test)]

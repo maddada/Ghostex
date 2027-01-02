@@ -43,9 +43,15 @@ pub(crate) fn hey_ghostex() -> Section {
         "heyGhostex",
         "Hey Ghostex",
         vec![
-            row("heyGhostexEnabled", "Listen for \u{201c}Hey Ghostex\u{201d}", "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with \u{201c}over\u{201d}. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens."),
+            row("heyGhostexEnabled", "Listen for \u{201c}Hey Ghostex\u{201d}", "Say the name in any app, talk, point at things on the screen with arrows and boxes, and end with \u{201c}over\u{201d} or just stop talking. It goes to the right coordinator, with your pictures. Your microphone stays on, and only this computer listens."),
             row("heyGhostexShortcutOn", "Open with a shortcut", "Press it in any app and type what you want. Enter sends it, and nothing you say goes into it until you press the microphone button. Works without listening for the name."),
             row("heyGhostexShortcut", "Shortcut", "Click it and press the keys you want."),
+            row("heyGhostexSendAfterPause", "Send after a pause", "When you stop talking for this long, your message is done, as if you had said \u{201c}over\u{201d}. Every word starts the time again, and so does typing, drawing or a click on the card. The Send button counts down the last three seconds. Off: only \u{201c}over\u{201d} or the Send button ends it.").options(&[
+                opt("Off", "off"), opt("5 s", "5"), opt("7 s", "7"), opt("10 s", "10"),
+            ]),
+            row("heyGhostexSendToPicked", "Send to the picked chat", "Ghostex picks the chat, and without a word from you the message goes there after this long. Say \u{201c}send it\u{201d} to send it at once, \u{201c}no\u{201d} or \u{201c}wait\u{201d} to stop it, or another chat\u{2019}s name. It never goes by itself when nothing you said points to a chat. Off: it waits for \u{201c}send it\u{201d}, unless you said \u{201c}over\u{201d} and the chat is clear.").options(&[
+                opt("Off", "off"), opt("5 s", "5"),
+            ]),
             row("heyGhostexSetup", "Your voice", "Say the name three times again, for example when it often misses you."),
         ],
     )

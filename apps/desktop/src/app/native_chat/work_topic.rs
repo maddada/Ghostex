@@ -64,14 +64,16 @@ pub(super) fn topics_shown() -> bool {
 
 impl NativeChatView {
     /// The Work panel's top: "Add a topic" (a button) at the left, or the "Topic" heading with its
-    /// words (or the field rewriting them) under it, and `trailing` (the ×, and List View in the
-    /// columns) at the right end. `None` when there is neither a Topic nor anything at the right.
+    /// words (or the field rewriting them) under it, and `trailing` (the Inbox's buttons
+    /// and the ×) at the right end. `None` when there is neither a Topic nor anything at the right.
+    /// Without a Topic, `label` stands at the left (the docked panel's Inbox).
     ///
     /// CDXC:Coordinators 2026-12-07 DECISION:
     /// User: "make the add a topic thingy a button left aligned there when he clicks on it turns into a \"Topic\" heading and below it there's text area to type the topic in", and a close button at the panel's top right. Enter or a click elsewhere saves, Escape cancels, as before; a set Topic shows under its heading and a click rewrites it.
     pub(super) fn work_topic_row(
         &self,
         board: &Value,
+        label: Option<AnyElement>,
         trailing: Vec<AnyElement>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
@@ -97,7 +99,7 @@ impl NativeChatView {
             .flatten();
         let heading = editable && (editing.is_some() || !words.is_empty());
         let lead = if !editable {
-            None
+            label
         } else if heading {
             Some(
                 div()
@@ -223,7 +225,7 @@ impl NativeChatView {
         )
     }
 
-    /// The × at a side panel's top right (the Work panel, the columns, Session details): a ghost
+    /// The × at a side panel's top right (the Work panel, Session details): a ghost
     /// icon button that runs `close`.
     pub(super) fn panel_close_button(
         &self,
@@ -380,23 +382,19 @@ impl NativeChatView {
         }
     }
 
-    /// The Work panel is shown, or its floating card or columns were dismissed by the press now
+    /// The Work panel is shown, or its floating card was dismissed by the press now
     /// landing on the header's Work button: that press closes it, so Session details stays.
     pub(crate) fn work_panel_shown_or_closing(&self) -> bool {
         self.work_panel_shown()
             || self
                 .menu_toggle
                 .just_dismissed(super::coordinator_board::BOARD_TRIGGER)
-            || self
-                .menu_toggle
-                .just_dismissed(super::coordinator_board::BOARD_COLUMNS_TRIGGER)
     }
 
-    /// The Work panel is on screen: docked, floating, or as columns.
+    /// The Work panel is on screen, docked or floating.
     pub(crate) fn work_panel_shown(&self) -> bool {
         self.coordinator_board_docked()
             || self.chat_menu_is_open(super::coordinator_board::BOARD_TRIGGER)
-            || self.chat_menu_is_open(super::coordinator_board::BOARD_COLUMNS_TRIGGER)
             || (self.board.open && self.work_panel_available())
     }
 
@@ -438,7 +436,7 @@ impl NativeChatView {
             .cell(super::coordinator_board::BOARD_MENU)
             .set(anchor);
         let p = ChatAppearance::current(&self.snapshot);
-        if self.board_view() == super::coordinator_board::COLUMNS_VIEW || self.board_fits(&p) {
+        if self.board_fits(&p) {
             self.toggle_coordinator_board(anchor, window, cx);
             return;
         }
@@ -523,8 +521,8 @@ impl NativeChatView {
         }
     }
 
-    /// One docked panel takes the other's place: both have the same width (session_details/mod.rs
-    /// `PANEL_WIDTH`), so the next frame snaps them instead of sliding one out while the other
+    /// One docked panel takes the other's place: both have the same width (`board_width`),
+    /// so the next frame snaps them instead of sliding one out while the other
     /// slides in, and the chat beside them keeps its width.
     fn swap_side_panels_in_place(&mut self) {
         self.board.motion.reset();
@@ -540,9 +538,7 @@ impl NativeChatView {
             self.board.open = false;
             cx.notify();
         }
-        if self.chat_menu_is_open(super::coordinator_board::BOARD_TRIGGER)
-            || self.chat_menu_is_open(super::coordinator_board::BOARD_COLUMNS_TRIGGER)
-        {
+        if self.chat_menu_is_open(super::coordinator_board::BOARD_TRIGGER) {
             self.close_pill_menu(cx);
         }
     }

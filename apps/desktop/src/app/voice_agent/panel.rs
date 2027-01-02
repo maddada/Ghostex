@@ -302,7 +302,7 @@ fn read_panel_size() -> Option<gpui::Size<Pixels>> {
             .get(key)
             .and_then(serde_json::Value::as_f64)
             .filter(|value| value.is_finite() && *value > 0.0)
-            .map(|value| px(value as f32))
+            .map(|value| px(crate::app::app_zoom::from_system_points(value)))
     };
     Some(size(number("width")?, number("height")?))
 }
@@ -329,8 +329,8 @@ fn save_panel_size() {
     let _ = std::fs::write(
         panel_size_path(),
         serde_json::json!({
-            "width": kept.width.as_f32(),
-            "height": kept.height.as_f32(),
+            "width": crate::app::app_zoom::system_points(kept.width.as_f32()).round(),
+            "height": crate::app::app_zoom::system_points(kept.height.as_f32()).round(),
         })
         .to_string(),
     );

@@ -70,7 +70,7 @@ const GUIDE: [Lesson; 5] = [
     Lesson {
         title: "Answer on the page",
         prompt: Some("Search first, please."),
-        explanation: "Pick one, add a note and send. The coordinator passes it to the right agent.",
+        explanation: "Pick one, add a note and send. Your answer goes straight to the agent that made the page.",
         picture: Picture::Designs,
     },
     Lesson {
@@ -387,46 +387,41 @@ impl GpuiGhostexWayModalWindow {
             .relative()
             .rounded(px(12.))
             .overflow_hidden()
-            .shadow_lg();
+            .shadow_lg()
+            .bg(hsla(self.colors.card));
         // Frame the answer and its controls at a readable scale. Coordinates are in the
         // original README screenshots, including the single report in gx-hero-9.webp.
         let desktop = (1600., 1047.);
-        let (path, (w, h), (x, y, crop_w, crop_h)) = match picture {
-            Picture::Threads => (
-                "onboarding/way-delegate.webp",
-                desktop,
-                (580., 185., 780., 375.),
-            ),
-            Picture::Designs => (
-                "onboarding/way-page-bank.webp",
-                desktop,
-                (224., 164., 1152., 748.),
-            ),
-            Picture::Inbox => (
-                "onboarding/way-inbox.webp",
-                desktop,
-                (580., 410., 780., 464.),
-            ),
+        // The first three are gxserver's too, for the page it shows, so they come from there.
+        let (picture, (w, h), (x, y, crop_w, crop_h)) = match picture {
+            Picture::Threads => (Err("delegate"), desktop, (580., 185., 780., 375.)),
+            Picture::Designs => (Err("page-bank"), desktop, (224., 164., 1152., 748.)),
+            Picture::Inbox => (Err("inbox"), desktop, (580., 410., 780., 464.)),
             Picture::Ask => (
-                "onboarding/way-page-card.webp",
+                Ok("onboarding/way-page-card.webp"),
                 (1432., 492.),
                 (0., 0., 1432., 492.),
             ),
             Picture::Review => (
-                "onboarding/way-page-review.webp",
+                Ok("onboarding/way-page-review.webp"),
                 (1560., 1320.),
                 (0., 0., 1560., 1320.),
             ),
         };
         let scale = width / crop_w;
-        frame.w(px(width)).h(px(crop_h * scale)).child(
-            img(path)
+        let frame = frame.w(px(width)).h(px(crop_h * scale));
+        let image = match picture {
+            Ok(path) => Some(img(path)),
+            Err(name) => self.pictures.get(name).cloned().map(img),
+        };
+        frame.children(image.map(|image| {
+            image
                 .absolute()
                 .left(px(-x * scale))
                 .top(px(-y * scale))
                 .w(px(w * scale))
-                .h(px(h * scale)),
-        )
+                .h(px(h * scale))
+        }))
     }
 
     pub(super) fn render_finish(&self, cx: &mut Context<Self>) -> Div {
@@ -467,7 +462,7 @@ impl GpuiGhostexWayModalWindow {
             .text_size(px(16.))
             .line_height(px(24.))
             .child(tr_text(
-                "Open Ask Ghostex AI in the sidebar. Ask how something works or have it change a setting for you.",
+                "Open Ghostex AI in the sidebar. Ask how something works or have it change a setting for you.",
             ));
         div()
             .w_full()

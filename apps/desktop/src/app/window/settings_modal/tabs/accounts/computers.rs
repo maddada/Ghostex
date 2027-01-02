@@ -1,23 +1,26 @@
-//! An account's Computers list (Settings > Accounts > the account): how it stands on each
-//! computer, with "Use here again" for a computer it was marked "Not used" on and "Don't use
-//! there" for one it is signed out on.
+//! How an account stands on each computer, as rows of its Sign-ins (Settings > Accounts > the
+//! account, sign_ins.rs): "Use here again" on a computer it was marked "Not used" on, "Don't use
+//! there" on one it is signed out on, and Sign in again on the one the page shows.
 //!
 //! CDXC:AgentProviders 2026-12-13 DECISION:
 //! User, of the usage pop-up's "Not used on <computer> · Undo" rows: "i hate how these stay here all the time". Built the recommended answer from the design page (Q1482 E): a "Not used" computer leaves the pop-up once it closes, and its Undo lives here, as "Use here again" on that computer's row. The page reads the account on every connected computer (each computer keeps its own "Not used" flag, `SavedAccount::sign_in_ignored`), and the shown computer's from the page's own read.
 //! 2026-12-14: the pop-up's "Don't use" x was removed at the user's word (CDXC:AgentProviders 2026-12-14 in the pop-up's computers.rs), so "Don't use there" lives here too, on a signed-out computer's row.
 //! SEE-ALSO: apps/desktop/src/app/window/account_usage/computers.rs (the pop-up's Computers card).
+use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_icon, settings_list_item, settings_section,
+    SizedButtonSize, SizedButtonVariant, keep_answer, last_answer, settings_list_item,
     settings_sized_button,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_host_message, store_machine_gxserver_rpc};
 use super::super::machine_picker::store_choices;
 use super::AccountsTab;
+use super::client::{LIST, PAGE};
 use super::data::{Account, AccountsState};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, SharedString, div};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Another computer's accounts, as last read for this list.
 #[derive(Clone)]
@@ -38,7 +41,8 @@ enum Standing {
     NotUsed,
     TurnedOff,
     CantReach,
-    Checking,
+    Reading,
+    NotAdded,
 }
 
 impl Standing {
@@ -58,16 +62,17 @@ impl Standing {
         match self {
             Standing::SignedIn => "Signed in",
             Standing::SignedOut => "Signed out",
-            Standing::NotUsed => "Not used",
-            Standing::TurnedOff => "Turned off",
+            Standing::NotUsed => "Not used, so nothing asks you to sign in",
+            Standing::TurnedOff => "Paused",
             Standing::CantReach => "Can't reach it right now",
-            Standing::Checking => "Checking…",
+            Standing::Reading => "Reading…",
+            Standing::NotAdded => "Not added",
         }
     }
 }
 
 /// A laptop's icon for a name that says so, else a desktop's (as the usage pop-up draws them).
-fn device_icon(name: &str) -> &'static str {
+pub(super) fn device_icon(name: &str) -> &'static str {
     let name = name.to_lowercase();
     if ["book", "laptop", "notebook", "thinkpad"]
         .iter()
@@ -80,14 +85,15 @@ fn device_icon(name: &str) -> &'static str {
 }
 
 impl AccountsTab {
-    /// The account's Computers section: shown once it is saved on more than one computer, or
-    /// while it is "Not used" on one.
-    pub(super) fn render_computers_section(
+    /// A row for the shown computer, then one for each other computer the account is saved on. One
+    /// that hasn't answered yet has its row too, and a row that was drawn stays until the page is
+    /// opened again, so nothing under it moves.
+    pub(super) fn computer_rows(
         &mut self,
         p: &SettingsPalette,
         account: &Account,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Vec<AnyElement> {
         let id = account.id();
         let shown = self.client.read(cx).machine().map(str::to_string);
         let mut rows: Vec<(Option<String>, String, Standing)> = Vec::new();
@@ -97,7 +103,7 @@ impl AccountsTab {
                 Some(_) => choice.name.clone(),
             };
             if choice.machine_id == shown {
-                rows.push((choice.machine_id, name, Standing::of(account)));
+                rows.insert(0, (choice.machine_id, name, Standing::of(account)));
                 continue;
             }
             // Only connected computers, as the page's machine picker lists them (CDXC:RemoteMachines
@@ -106,46 +112,69 @@ impl AccountsTab {
                 continue;
             }
             let standing = match self.computer_read(choice.machine_id.as_deref(), cx) {
-                ComputerRead::Reading => Standing::Checking,
+                ComputerRead::Reading => Standing::Reading,
                 ComputerRead::Failed => Standing::CantReach,
-                ComputerRead::Read(state) => {
-                    match state
-                        .accounts()
-                        .into_iter()
-                        .find(|other| other.id() == id && other.registered())
-                    {
-                        Some(other) => Standing::of(&other),
-                        // Not saved on that computer: nothing to say about it.
-                        None => continue,
-                    }
-                }
+                ComputerRead::Read(state) => state
+                    .accounts()
+                    .into_iter()
+                    .find(|other| other.id() == id && other.registered())
+                    .map_or(Standing::NotAdded, |other| Standing::of(&other)),
             };
             rows.push((choice.machine_id, name, standing));
         }
-        // A computer still being read, or whose read failed, says nothing unless the account is
-        // known on another.
+        // Whatever the list of computers says, the one shown has its row.
+        if !rows.iter().any(|(machine, _, _)| *machine == shown) {
+            let name = self
+                .shown_machine_name(cx)
+                .unwrap_or_else(|| "This computer".to_string());
+            rows.insert(0, (shown.clone(), name, Standing::of(account)));
+        }
+        // A computer whose read failed says nothing unless the account is known on another, and one
+        // without the account says nothing at all.
         let saved = rows
             .iter()
             .filter(|(_, _, standing)| {
-                !matches!(standing, Standing::CantReach | Standing::Checking)
+                !matches!(
+                    standing,
+                    Standing::CantReach | Standing::Reading | Standing::NotAdded
+                )
             })
             .count();
         let not_used = rows
             .iter()
             .any(|(_, _, standing)| *standing == Standing::NotUsed);
-        if saved < 2 && !not_used {
-            return None;
+        let told = saved >= 2 || not_used;
+        let drawn =
+            |machine: &Option<String>| format!("{id}:{}", machine.as_deref().unwrap_or("local"));
+        rows.retain(|(machine, _, standing)| {
+            *machine == shown
+                || *standing == Standing::Reading
+                || self.sign_in_rows.contains(&drawn(machine))
+                || (told && *standing != Standing::NotAdded)
+        });
+        self.sign_in_rows
+            .extend(rows.iter().map(|(machine, _, _)| drawn(machine)));
+        // Paused, the page says so already.
+        if account.user_disabled() && rows.len() == 1 {
+            return Vec::new();
         }
-        let busy = self.client.read(cx).busy;
-        let items = rows
-            .into_iter()
+        let busy = self.client.read(cx).off(cx);
+        rows.into_iter()
             .map(|(machine, name, standing)| {
                 let key = machine.clone().unwrap_or_else(|| "local".into());
+                let here = machine == shown;
                 // "Use here again" on a Not used computer, "Don't use there" on a signed-out one.
                 let flag = match standing {
                     Standing::NotUsed => Some(("use-again", "Use here again", false)),
+                    Standing::SignedOut if here && machine.is_none() => {
+                        Some(("not-used", "Don't use here", true))
+                    }
                     Standing::SignedOut => Some(("not-used", "Don't use there", true)),
                     _ => None,
+                };
+                let words = match account.sign_in_ends().filter(|_| here) {
+                    Some(ends) => format!("{}. {ends}.", tr_text(standing.words())),
+                    None => tr_text(standing.words()).to_string(),
                 };
                 let button = flag.map(|(name, words, ignored)| {
                     let (id, machine) = (id.clone(), machine.clone());
@@ -165,24 +194,54 @@ impl AccountsTab {
                         cx,
                     )
                 });
+                let button = button.or_else(|| {
+                    if here {
+                        return self.sign_in_again_button(p, account, cx);
+                    }
+                    (standing == Standing::CantReach)
+                        .then(|| self.read_again_button(p, machine.clone(), cx))
+                });
                 settings_list_item(
                     p,
                     None,
-                    Some(settings_icon(device_icon(&name), 16.0, p.muted).into_any_element()),
+                    None,
                     name,
-                    Some(div().child(standing.words()).into_any_element()),
+                    Some(div().child(words).into_any_element()),
                     button,
                 )
             })
-            .collect();
-        settings_section(
+            .collect()
+    }
+
+    fn read_again_button(
+        &self,
+        p: &SettingsPalette,
+        machine: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = machine.clone().unwrap_or_else(|| "local".into());
+        settings_sized_button(
             p,
-            "Computers",
-            Some("A computer marked Not used doesn't warn you when this account is signed out there.".into()),
+            SharedString::from(format!("account-read-{key}-again")),
+            "Try again",
             None,
-            items,
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            move |page: &mut Self, _window, cx| {
+                page.computer_reads
+                    .insert(key.clone(), (ComputerRead::Reading, Instant::now()));
+                page.read_computer(
+                    machine.clone(),
+                    json!({ "operation": "list", "cachedOnly": true }),
+                    cx,
+                );
+                cx.notify();
+            },
+            cx,
         )
-        .map(IntoElement::into_any_element)
     }
 
     /// `machine`'s accounts as last read, starting a read when there is none or it is old.
@@ -196,7 +255,15 @@ impl AccountsTab {
             let previous = self.computer_reads.get(&key).map(|(read, _)| read.clone());
             self.computer_reads.insert(
                 key.clone(),
-                (previous.unwrap_or(ComputerRead::Reading), Instant::now()),
+                (
+                    previous
+                        .or_else(|| {
+                            let raw = last_answer(PAGE, machine, LIST)?;
+                            Some(ComputerRead::Read(AccountsState { raw }))
+                        })
+                        .unwrap_or(ComputerRead::Reading),
+                    Instant::now(),
+                ),
             );
             self.read_computer(
                 machine.map(str::to_string),
@@ -217,14 +284,17 @@ impl AccountsTab {
         let key = machine.clone().unwrap_or_else(|| "local".into());
         store_machine_gxserver_rpc(
             &self.store.clone(),
-            machine.as_deref(),
+            machine.clone().as_deref(),
             "/api/agentAccounts",
             params,
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     let read = match result {
-                        Ok(state) => ComputerRead::Read(AccountsState { raw: state }),
+                        Ok(state) => {
+                            keep_answer(PAGE, machine.as_deref(), LIST, state.clone());
+                            ComputerRead::Read(AccountsState { raw: state })
+                        }
                         Err(_) => ComputerRead::Failed,
                     };
                     page.computer_reads.insert(key, (read, Instant::now()));

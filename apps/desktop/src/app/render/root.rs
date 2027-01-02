@@ -7,16 +7,12 @@ use gpui::MouseDownEvent;
 use gpui::MouseMoveEvent;
 use gpui::MouseUpEvent;
 use gpui::ParentElement as _;
-#[cfg(target_os = "linux")]
-use gpui::Pixels;
 use gpui::Render;
 use gpui::Styled as _;
 use gpui::Window;
 use gpui::div;
 use gpui::prelude::FluentBuilder as _;
 use gpui::px;
-#[cfg(target_os = "linux")]
-use gpui::{CursorStyle, Decorations, ResizeEdge};
 use gpui_component::h_flex;
 use gpui_component::v_flex;
 
@@ -29,151 +25,6 @@ use crate::app::hotkeys::*;
 use crate::app::model::*;
 use crate::app::window::*;
 use crate::*;
-
-#[cfg(target_os = "linux")]
-const GPUI_LINUX_CLIENT_FRAME_WIDTH: Pixels = px(4.0);
-
-#[cfg(target_os = "linux")]
-#[derive(Clone, Copy)]
-enum GpuiLinuxResizeRegionShape {
-    Horizontal,
-    Vertical,
-    Corner,
-}
-
-#[cfg(target_os = "linux")]
-fn gpui_linux_resize_region(
-    edge: ResizeEdge,
-    shape: GpuiLinuxResizeRegionShape,
-) -> gpui::AnyElement {
-    let cursor = match edge {
-        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
-        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
-        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
-        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
-    };
-    div()
-        .flex()
-        .flex_shrink_0()
-        // The window's own edge, so it takes the frame's one line colour.
-        .bg(work_area_frame_border_color())
-        .cursor(cursor)
-        .when(
-            matches!(shape, GpuiLinuxResizeRegionShape::Horizontal),
-            |this| this.h(GPUI_LINUX_CLIENT_FRAME_WIDTH).flex_1(),
-        )
-        .when(
-            matches!(shape, GpuiLinuxResizeRegionShape::Vertical),
-            |this| this.w(GPUI_LINUX_CLIENT_FRAME_WIDTH).h_full(),
-        )
-        .when(
-            matches!(shape, GpuiLinuxResizeRegionShape::Corner),
-            |this| this.size(GPUI_LINUX_CLIENT_FRAME_WIDTH),
-        )
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            window.start_window_resize(edge);
-        })
-        .into_any_element()
-}
-
-#[cfg(target_os = "linux")]
-fn gpui_linux_client_window_frame(
-    content: gpui::AnyElement,
-    window: &mut Window,
-) -> gpui::AnyElement {
-    let Decorations::Client { tiling } = window.window_decorations() else {
-        return content;
-    };
-
-    /*
-    Keep resize ownership in eight exact, non-overlapping layout regions. The
-    visible four-pixel frame is itself the grab target; no transparent view or
-    full-window hit-test layer extends across app or CEF content. Tiled edges
-    leave the layout entirely, matching the compositor's edge constraints.
-    */
-    window.set_client_inset(GPUI_LINUX_CLIENT_FRAME_WIDTH);
-    v_flex()
-        .size_full()
-        .min_w_0()
-        .min_h_0()
-        .when(!tiling.top, |this| {
-            this.child(
-                h_flex()
-                    .w_full()
-                    .h(GPUI_LINUX_CLIENT_FRAME_WIDTH)
-                    .when(!tiling.left, |this| {
-                        this.child(gpui_linux_resize_region(
-                            ResizeEdge::TopLeft,
-                            GpuiLinuxResizeRegionShape::Corner,
-                        ))
-                    })
-                    .child(gpui_linux_resize_region(
-                        ResizeEdge::Top,
-                        GpuiLinuxResizeRegionShape::Horizontal,
-                    ))
-                    .when(!tiling.right, |this| {
-                        this.child(gpui_linux_resize_region(
-                            ResizeEdge::TopRight,
-                            GpuiLinuxResizeRegionShape::Corner,
-                        ))
-                    }),
-            )
-        })
-        .child(
-            h_flex()
-                .w_full()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .when(!tiling.left, |this| {
-                    this.child(gpui_linux_resize_region(
-                        ResizeEdge::Left,
-                        GpuiLinuxResizeRegionShape::Vertical,
-                    ))
-                })
-                .child(
-                    div()
-                        .h_full()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .overflow_hidden()
-                        .child(content),
-                )
-                .when(!tiling.right, |this| {
-                    this.child(gpui_linux_resize_region(
-                        ResizeEdge::Right,
-                        GpuiLinuxResizeRegionShape::Vertical,
-                    ))
-                }),
-        )
-        .when(!tiling.bottom, |this| {
-            this.child(
-                h_flex()
-                    .w_full()
-                    .h(GPUI_LINUX_CLIENT_FRAME_WIDTH)
-                    .when(!tiling.left, |this| {
-                        this.child(gpui_linux_resize_region(
-                            ResizeEdge::BottomLeft,
-                            GpuiLinuxResizeRegionShape::Corner,
-                        ))
-                    })
-                    .child(gpui_linux_resize_region(
-                        ResizeEdge::Bottom,
-                        GpuiLinuxResizeRegionShape::Horizontal,
-                    ))
-                    .when(!tiling.right, |this| {
-                        this.child(gpui_linux_resize_region(
-                            ResizeEdge::BottomRight,
-                            GpuiLinuxResizeRegionShape::Corner,
-                        ))
-                    }),
-            )
-        })
-        .into_any_element()
-}
 
 impl GhostexGpuiApp {
     /// What a crash report says was on screen (crash_report/context.rs): the view and where the
@@ -250,6 +101,7 @@ impl Render for GhostexGpuiApp {
             self.native_docs_drop_unseen_notes_windows(cx);
         }
         self.main_window_display_id = window.display(cx).map(|display| display.id());
+        crate::app::app_zoom::set_display_scale(window);
         self.background_page_frame = Some((
             self.background_browser_page_bounds(window),
             window.scale_factor(),
@@ -297,6 +149,18 @@ impl Render for GhostexGpuiApp {
         self.sync_session_chat_pane_focus(window, cx);
         self.refresh_zmx_persistence_focused_terminal_if_changed(cx);
         let sidebar_chrome_visible = gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed());
+        // Collapsing or expanding, the sidebar and its divider slide at their full width inside a
+        // clip that tweens (panel_motion.rs).
+        // Where the lights are, before the rail, the card's step and the header lay out from it.
+        #[cfg(target_os = "macos")]
+        self.refresh_window_lights_span();
+        let mut sidebar_frame = self.panel_motion.sidebar.frame();
+        // A Live page of the Inbox can have the whole window (native_inbox/in_window.rs).
+        self.main_window_fullscreen = window.is_fullscreen();
+        let in_window = self.render_inbox_in_window(window, cx);
+        let alone = in_window.is_some();
+        sidebar_frame.animating &= !alone;
+        let sidebar_chrome_visible = sidebar_chrome_visible && !alone;
         // The sidebar's peeking usage strip draws in a frosted window of its own, which outlives a
         // docked sidebar that is no longer drawn unless it is taken down here.
         if !sidebar_chrome_visible {
@@ -306,21 +170,15 @@ impl Render for GhostexGpuiApp {
                 cx,
             );
         }
-        // Collapsing or expanding, the sidebar and its divider slide at their full width inside a
-        // clip that tweens (panel_motion.rs).
-        // Where the lights are, before the rail, the card's step and the header lay out from it.
-        #[cfg(target_os = "macos")]
-        self.refresh_window_lights_span();
-        let sidebar_frame = self.panel_motion.sidebar.frame();
         self.note_sidebar_leaves_column(cx);
-        let sidebar_in_column =
-            self.sidebar_closes_to_column() && (sidebar_frame.animating || !sidebar_chrome_visible);
-        let rail = (!self.gx_air_on()).then(|| self.render_sidebar_rail(window, cx));
+        let sidebar_in_column = !alone
+            && self.sidebar_closes_to_column()
+            && (sidebar_frame.animating || !sidebar_chrome_visible);
+        let rail = (!alone && !self.gx_air_on()).then(|| self.render_sidebar_rail(window, cx));
         let card_left_gutter = self.work_area_gutter_now();
         // The card steps around the macOS lights while its edge is left of theirs.
         let card_notch = self.work_area_card_notch();
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
-        self.main_window_fullscreen = window.is_fullscreen();
         #[cfg(target_os = "macos")]
         self.sync_window_controls_visibility();
         let titlebar_popup_dismissal_active =
@@ -490,8 +348,9 @@ impl Render for GhostexGpuiApp {
                     cx.stop_propagation();
                     return;
                 }
-                // A focused sidebar control takes Enter and Space as its click (native_sidebar/focus_order.rs); nothing here may also type them into a terminal or the chat.
-                if this.native_sidebar_input_owns_focus(window, cx)
+                // A focused sidebar control takes Enter and Space as its click (native_sidebar/focus_order.rs), and so does the mark of a part that loads on first use; nothing here may also type them into a terminal or the chat.
+                if crate::app::window::native_modal_kit::part_mark_has_keyboard(window)
+                    || this.native_sidebar_input_owns_focus(window, cx)
                     || this.native_sidebar_stop_focused(window)
                     || this.terminal_search_input_owns_keyboard_focus(window, cx)
                     || this.browser_find_input_owns_keyboard_focus(window, cx)
@@ -506,7 +365,11 @@ impl Render for GhostexGpuiApp {
                 // Ghostex Flow is in place of every pane: a session asleep in one behind it would wake
                 // and take the letter typed in an island.
                 let panes_hear = !this.islands_on();
+                // A field of a page in the sessions column's place, such as the Agents Hub's search,
+                // keeps its letters too.
                 if panes_hear
+                    && (this.takeover_page_on().is_none()
+                        || this.root_or_nothing_focused(window, cx))
                     && this.wake_focused_sleeping_command_placeholder_from_keystroke(
                         &event.keystroke,
                         cx,
@@ -516,7 +379,7 @@ impl Render for GhostexGpuiApp {
                     cx.stop_propagation();
                     return;
                 }
-                // So is a page in the sessions column's place, such as the Agents Hub's search.
+                // Such a page is in place of the chats as well.
                 if panes_hear
                     && this.takeover_page_on().is_none()
                     && this.wake_focused_sleeping_agents_placeholder_from_keystroke(
@@ -598,22 +461,28 @@ impl Render for GhostexGpuiApp {
                 let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
                     return;
                 };
-                // A focused terminal deliberately lets composition keys reach the platform
-                // text input handler. Forwarding them again here would commit the accent early.
-                if terminal.read(cx).focus_handle(cx).is_focused(window)
-                    && !this.island_terminal_hears_no_letters(cx)
-                {
+                if !this.root_letter_is_for_terminal(&terminal, window, cx) {
                     return;
                 }
-                let Some(text) = committed_terminal_text_from_key_down_event(event) else {
-                    return;
+                let text = committed_terminal_text_from_key_down_event(event)
+                    .filter(|text| !text.contains(char::is_control));
+                let sent = match text {
+                    Some(text) => this.send_text_to_focused_terminal_surface(text, cx),
+                    // Enter, the arrows, Ctrl+C.
+                    None if crate::terminal_element::may_be_typed_later(event) => {
+                        let caps_lock = window.capslock().on;
+                        terminal.update(cx, |view, cx| view.type_key(event, caps_lock, cx));
+                        true
+                    }
+                    None => false,
                 };
-                if this.send_text_to_focused_terminal_surface(text, cx) {
+                if sent {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                crate::app::render::window_drag_region::handle_window_drag_move(event, window);
                 this.handle_sidebar_root_mouse_move(event, window, cx);
                 this.handle_command_pane_resize_drag_move(event, window, cx);
                 this.handle_workspace_split_resize_drag_move(event, window, cx);
@@ -624,6 +493,7 @@ impl Render for GhostexGpuiApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    crate::app::render::window_drag_region::clear_window_drag_press();
                     this.handle_sidebar_drag_mouse_up(event, window, cx);
                     this.handle_command_pane_resize_mouse_up(event, window, cx);
                     this.handle_workspace_split_resize_mouse_up(event, window, cx);
@@ -669,7 +539,18 @@ impl Render for GhostexGpuiApp {
                     })
                     // The work area frame's gutter runs above the sidebar too, so the sidebar's
                     // top row stays level with the card's header (helpers/work_area_frame.rs).
-                    .pt(px(WORK_AREA_FRAME_MARGIN))
+                    .pt(px(if alone { 0.0 } else { WORK_AREA_FRAME_MARGIN }))
+                    .when(!alone, |row| {
+                        row.child(crate::app::render::window_drag_region::window_drag_region(
+                            div()
+                                .id("window-top-gutter-drag")
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(WORK_AREA_FRAME_MARGIN)),
+                        ))
+                    })
                     /*
                     CDXC:FocusRouting 2026-09-28 WHY:
                     GPUI focuses a `track_focus` element on every mouse-down no child claims, so tracking the context menus' fallback handle on the whole body row took keyboard focus from a terminal on any click beside or around it (its margins, the agent bar). Keys then went through the root fallback, which forwards only committed text: Backspace did nothing and Pinyin never composed (reported on 10.5.0). The handle only has to be drawn inside the root that owns the app's `on_action` listeners, so it sits on a zero-size child that can never be hovered or clicked.
@@ -678,7 +559,12 @@ impl Render for GhostexGpuiApp {
                         div()
                             .absolute()
                             .size_0()
-                            .track_focus(&self.root_action_focus_handle),
+                            .track_focus(&self.root_action_focus_handle)
+                            // The keyboard waits here for a terminal that wakes up: Paste and the
+                            // rest have the keys they have in a terminal, and Ctrl+W is its own.
+                            .when(self.waking_island_terminal().is_some(), |this| {
+                                this.key_context(crate::terminal_element::TERMINAL_KEY_CONTEXT)
+                            }),
                     )
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).
@@ -687,6 +573,12 @@ impl Render for GhostexGpuiApp {
                         this.child(self.render_sidebar_with_column(sidebar_frame, window, cx))
                     })
                     .when(sidebar_frame.animating && !sidebar_in_column, |this| {
+                        // Its rows move while it is pinned (floating_reveal/pin.rs).
+                        if self.floating_sidebar_drawn_docked()
+                            && let Some(host) = &self.native_sidebar.host
+                        {
+                            window.render_view_this_frame(host.entity_id());
+                        }
                         this.child(crate::app::panel_motion::clip_panel_horizontally(
                             sidebar_frame,
                             false,
@@ -754,13 +646,19 @@ impl Render for GhostexGpuiApp {
                         this.child(self.render_sidebar_resize_divider(cx))
                     })
                     // Under glass the frame's gutter is a ring the card sits in, painted before it.
-                    .when(window_glass_active() && !self.islands_on(), |this| {
-                        this.child(crate::app::element::work_area_frame_glass_gutter(
-                            card_left_gutter == 0.0,
-                            card_notch,
-                        ))
-                    })
+                    .when(
+                        window_glass_active() && !self.islands_on() && !alone,
+                        |this| {
+                            this.child(crate::app::element::work_area_frame_glass_gutter(
+                                card_left_gutter == 0.0,
+                                card_notch,
+                            ))
+                        },
+                    )
                     .map(|row| {
+                        if let Some(page) = in_window {
+                            return row.child(page);
+                        }
                         // Islands has no card and no header (app/islands/): the strip has the
                         // whole of the card's place, and starts past the macOS lights.
                         if self.islands_on() {
@@ -901,6 +799,9 @@ impl Render for GhostexGpuiApp {
             .children(self.render_outside_notice(window, cx))
             // Toasts beside a sidebar row or above the chat's controls (window/toast/placement.rs).
             .children(self.render_in_window_app_toasts(cx))
+            // With the sidebar hidden, the notice that someone answered a shared page comes out
+            // beside the rail and then waits as a button there.
+            .children(self.render_page_answers_beside_rail(window, cx))
             // Freefall's panel while it is on (freefall/panel.rs), under the work area header.
             .children(self.render_freefall_panel(window, cx))
             // Last child, so a resize drag in progress sees each mouse move
@@ -909,7 +810,7 @@ impl Render for GhostexGpuiApp {
             .into_any_element();
 
         #[cfg(target_os = "linux")]
-        let content = gpui_linux_client_window_frame(content, window);
+        let content = crate::app::render::linux_window_edges::main_window_frame(content, window);
 
         content
     }

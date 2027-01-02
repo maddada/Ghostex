@@ -54,14 +54,11 @@ if [[ "$CARGO_OUTPUT_ROOT" != /* ]]; then
 fi
 
 # Same CEF cache location contract as build-macos-app.sh / the Windows
-# script: cef-dll-sys's build script downloads the CEF binary distribution
-# into CEF_PATH. Honor an explicit location so WSL builds can keep the CEF
+# script. Honor an explicit CEF_PATH so WSL builds can keep the CEF
 # archive on the Linux filesystem, where unpacking can preserve timestamps.
-export CEF_PATH="${CEF_PATH:-$GPUI_DIR/build/cef-cache}"
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_PATH" >/dev/null
-CEF_RUST_TARGET="$(uname -m)-unknown-linux-gnu"
+ghostex_prepare_cef "${CEF_PATH:-$GPUI_DIR/build/cef-cache}" "$(uname -m)-unknown-linux-gnu"
 
 # 1) Sidebar bundle (same steps as the macOS script).
 (
@@ -83,32 +80,17 @@ else
 		"$SCRIPT_DIR/build-linux-rust.sh"
 fi
 
-# 3) Locate the extracted CEF distribution. Unlike the macOS bundle layout,
-# download-cef extracts the Linux minimal distribution FLAT (verified on
-# device 2026-07-05): binaries, .pak/.dat/.bin resources, and locales/ all
-# sit directly in $CEF_PATH/<cef-version>/cef_linux_<arch>/ with no Release/
-# or Resources/ subdirectories, alongside SDK-only build support
-# (CMakeLists.txt, cmake/, include/, libcef_dll/, archive.json).
-CEF_PAYLOAD="$(ghostex_cef_distribution_dir "$CEF_PATH" "$CEF_RUST_TARGET")"
-if [[ ! -f "$CEF_PAYLOAD/libcef.so" ]]; then
-	echo "cef-rs did not produce libcef.so under $CEF_PAYLOAD" >&2
-	exit 1
-fi
-if [[ ! -f "$CEF_PAYLOAD/icudtl.dat" ]]; then
-	echo "CEF payload directory $CEF_PAYLOAD is missing icudtl.dat" >&2
-	exit 1
-fi
-
-CEF_COMPONENT_VERSION="$(sed -n 's/^#define CEF_VERSION "\([^"]*\)"$/\1/p' "$CEF_PAYLOAD/include/cef_version.h" | head -n 1 | sed 's/[^A-Za-z0-9._-]/-/g')"
-if [[ -z "$CEF_COMPONENT_VERSION" ]]; then
-	echo "Could not resolve the CEF component version from $CEF_PAYLOAD/include/cef_version.h" >&2
-	exit 1
-fi
-# The stripped Linux archive (strip_cef_component_elf_files) has its own
-# component identity; apps/desktop/build.rs appends the same suffix to the
-# version the app accepts. SEE-ALSO: LINUX_CEF_COMPONENT_SUFFIX in build.rs.
-LINUX_CEF_COMPONENT_SUFFIX="-stripped"
-CEF_COMPONENT_VERSION="$CEF_COMPONENT_VERSION$LINUX_CEF_COMPONENT_SUFFIX"
+# 3) The CEF distribution is flat: binaries, .pak/.dat/.bin resources and locales/ all sit
+# directly in it, alongside SDK-only build support (CMakeLists.txt, cmake/, include/, libcef_dll/,
+# archive.json).
+CEF_PAYLOAD="$CEF_DISTRIBUTION_DIR"
+for required in libcef.so icudtl.dat; do
+	if [[ ! -f "$CEF_PAYLOAD/$required" ]]; then
+		echo "CEF payload directory $CEF_PAYLOAD is missing $required" >&2
+		exit 1
+	fi
+done
+CEF_COMPONENT_VERSION="$(ghostex_cef_component_version)"
 CEF_COMPONENT_ARCH="x64"
 if [[ "$(uname -m)" == "aarch64" ]]; then
 	CEF_COMPONENT_ARCH="arm64"
@@ -141,7 +123,8 @@ prepare_cef_component() {
 	asset_dir="${GHOSTEX_ON_DEMAND_COMPONENT_ASSET_DIR:-$component_root/assets}"
 	component_manifest="${GHOSTEX_ON_DEMAND_COMPONENTS_MANIFEST:-$component_root/components.json}"
 	stage_root="$(mktemp -d "$GPUI_DIR/build/cef-linux-component-XXXXXX")"
-	archive_path="$asset_dir/cef-$CEF_COMPONENT_VERSION-linux-$CEF_COMPONENT_ARCH.tar.gz"
+	archive_path="$asset_dir/$(node "$REPO_ROOT/tooling/release-gpui/component-archive-name.mjs" \
+		cef "$CEF_COMPONENT_VERSION" "linux-$CEF_COMPONENT_ARCH")"
 	mkdir -p "$asset_dir"
 	printf '{"components":{}}\n' >"$component_manifest"
 	cp -R "$CEF_PAYLOAD/." "$stage_root/"
@@ -199,6 +182,8 @@ prepare_cef_component() {
 	"$REPO_ROOT/tooling/i18n/seal-languages.sh" "$component_manifest"
 	# The grammars of the ten heaviest languages, downloaded on first use (apps/desktop/src/app/native_docs/code_grammars.rs); release builds only.
 	"$REPO_ROOT/tooling/code-grammars/seal-component.sh" "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
+	# The parts that download on first use (packages/first-use/parts.json); release builds only.
+	node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" seal "linux-$CEF_COMPONENT_ARCH" "$component_manifest"
 	# The Easy Connect helper, which this package leaves out and gxserver downloads the first time
 	# Easy Connect needs it (CDXC:RemotePairing 2026-12-03 in server/src/tailcat/install.rs). It is
 	# the gxserver package's own prebuilt tailcat; linux-publish-components.sh publishes it.
@@ -235,7 +220,7 @@ if [[ "$ON_DEMAND_COMPONENTS" == "1" ]]; then
 	# The app refuses a sealed CEF component whose version differs from the one
 	# build.rs compiled in, which no release job would notice before users.
 	grep -a -q -F -- "$CEF_COMPONENT_VERSION" "$APP_DIR/ghostex-gpui-runtime" || {
-		echo "The app does not expect CEF component $CEF_COMPONENT_VERSION; apps/desktop/build.rs and this script disagree on LINUX_CEF_COMPONENT_SUFFIX" >&2
+		echo "The app does not expect CEF component $CEF_COMPONENT_VERSION; apps/desktop/build.rs and apps/desktop/cef-distribution.json disagree" >&2
 		exit 1
 	}
 else
@@ -285,7 +270,23 @@ cp -R "$GPUI_DIR/dist/sidebar" "$APP_DIR/dist/sidebar"
 # executable. Keep in step with build-windows-app.ps1, build-windows-app-wsl.sh
 # and the macOS asset list in build-macos-app.sh.
 mkdir -p "$APP_DIR/resources/sounds"
-cp "$REPO_ROOT"/media/sounds/*.mp3 "$APP_DIR/resources/sounds/"
+node "$REPO_ROOT/tooling/first-use-parts/sounds.mjs" app "linux-$CEF_COMPONENT_ARCH" "$APP_DIR/resources/sounds"
+# The code-colouring languages the app used to build in: a release downloads them the first time one
+# is needed (packages/first-use/parts.json), any other build carries the library.
+rm -rf "$APP_DIR/resources/code-grammars-common"
+if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]] &&
+	! node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out code-grammars-common "linux-$CEF_COMPONENT_ARCH"; then
+	mkdir -p "$APP_DIR/resources/code-grammars-common"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/code-grammars-common.sh" "linux-$CEF_COMPONENT_ARCH" \
+		"$APP_DIR/resources/code-grammars-common" local >&2
+fi
+# What draws Mermaid diagrams and maths formulas, the same way.
+rm -rf "$APP_DIR/resources/diagrams-maths"
+if ! node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out diagrams-maths "linux-$CEF_COMPONENT_ARCH"; then
+	mkdir -p "$APP_DIR/resources/diagrams-maths"
+	"$REPO_ROOT/tooling/first-use-parts/recipes/diagrams-maths.sh" "linux-$CEF_COMPONENT_ARCH" \
+		"$APP_DIR/resources/diagrams-maths" local >&2
+fi
 # The licence notices of the bundled third-party parts (the theme preset palettes among them).
 cp "$REPO_ROOT/THIRD_PARTY_NOTICES.md" "$APP_DIR/resources/"
 

@@ -35,6 +35,7 @@ fn what_syncs() -> Section {
             row("syncKeybindings", "Keybindings", "Keep keyboard shortcuts the same on your computers of the same system (a Mac with a Mac, Windows with Windows). On for new installs."),
             row("syncCoordinator", "Coordinator", "Keep coordinator settings and your playbook overrides the same on your computers. On for new installs."),
             row("syncAutopilot", "Autopilot", "Keep Autopilot's settings the same on your computers: what it answers and after how long, its hard limits, GitHub commands and the supervisor model. Turning Autopilot on, which projects and sessions it covers, its allowed folders and using limit resets stay on each computer. On for new installs."),
+            row("syncEverythingElse", "Everything else", "Keep the settings no switch above covers the same on your computers: how chats look and behave, the sidebar's look, sessions, the terminal, the browser, the voice agent and which extensions are on. Agent permissions, power and startup, storage clean-up, folders, programs, the microphone and other things of one computer stay on each. On for new installs, and once you have a main computer Ghostex shows what would change on the others before turning it on."),
         ],
     )
 }

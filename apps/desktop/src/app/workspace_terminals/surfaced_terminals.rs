@@ -506,6 +506,7 @@ impl GhostexGpuiApp {
             })
             .filter_map(|(pane_id, session_id)| {
                 self.agents_chat_remote_key_for_session(session_id)
+                    .filter(|key| !ghostex_gx_core::is_pending_session_id(&key.session_id))
                     .map(|key| (pane_id, session_id, key))
             })
             .collect::<Vec<_>>();

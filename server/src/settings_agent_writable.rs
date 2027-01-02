@@ -13,9 +13,11 @@ use serde_json::{Map, Value};
 /// `ghostex settings hotkeys` saves whole (ghostex_cli/settings_hotkeys.rs), theme roles, saved
 /// themes, per-agent session mode (`agentSessionMode` for the "Use Native for new chats" checkbox
 /// and phone announcement sheet), per-agent "Switch to Native" offer dismissals
-/// (`nativeSwitchOfferDismissedAgents`, Q4767/Q4769/Q4770), and the compact card's last pick
-/// (`compactBeforeSendingChoice`), which the web build and the phone save.
-fn api_writable_json_keys() -> [&'static str; 7] {
+/// (`nativeSwitchOfferDismissedAgents`, Q4767/Q4769/Q4770), the compact card's last pick
+/// (`compactBeforeSendingChoice`), which the web build and the phone save, and the connectors that
+/// start with every chat (`connectorsStartWithEveryChat`): a list of connector names, which allows
+/// no more than the switch beside it already does.
+fn api_writable_json_keys() -> [&'static str; 8] {
     [
         "hotkeys",
         ghostex_settings_catalog::TERMINAL_HOTKEYS_SETTING_KEY,
@@ -26,6 +28,7 @@ fn api_writable_json_keys() -> [&'static str; 7] {
         crate::acp::SESSION_MODE_SETTING_KEY,
         crate::acp::NATIVE_SWITCH_OFFER_DISMISSED_KEY,
         "compactBeforeSendingChoice",
+        crate::connectors::CONNECTORS_WITH_EVERY_CHAT_SETTING,
     ]
 }
 
@@ -95,6 +98,13 @@ pub(crate) fn refused_keys_for_caller(
                 || key == TRUST_PROJECT_FOLDERS_SETTING
                 || key == TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING)
     };
+    // CDXC:Permissions 2026-12-29 WHY: Ask for everything clears the time folder trust was confirmed. That key is not
+    // agent-writable, so its empty value got the whole request refused, and a phone added with SSH details or another
+    // computer's Settings could not make this computer stricter. Only clearing passes; a time still needs a paired phone.
+    let clears_trust_time = |key: &str, value: &Value| {
+        key == TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING
+            && value.as_str().is_some_and(|at| at.trim().is_empty())
+    };
     let current = std::cell::OnceCell::new();
     let current = || {
         current.get_or_init(|| {
@@ -114,7 +124,8 @@ pub(crate) fn refused_keys_for_caller(
             let key_allowed = allowed.contains(key.as_str())
                 || (caller_is_owner_device && OWNER_DEVICE_ONLY_API_KEYS.contains(&key.as_str()))
                 || never_stop_key
-                || phone_level_key;
+                || phone_level_key
+                || clears_trust_time(key, value);
             // The legacy switch migrates to a confirmed Skip on a fresh headless
             // file. Treat it like the level, even when the caller holds a CLI token.
             !key_allowed
@@ -173,6 +184,19 @@ pub(crate) fn with_nothing_saved(message: &str, carried_more: bool) -> String {
     }
 }
 
+/// The Sync switches of `patch` that only the user turns on: while a main computer is set, one of
+/// them changes settings on every computer (settings_sync/for_the_user.rs).
+pub(crate) fn sync_switches_refused(
+    state: &crate::server::AppState,
+    patch: &Map<String, Value>,
+    caller_is_user: bool,
+) -> Vec<String> {
+    if caller_is_user {
+        return Vec::new();
+    }
+    crate::settings_sync::switches_turned_on(state, patch)
+}
+
 /// The refusal's words for a settings patch of `sent` keys of which `keys` were refused: what
 /// wasn't changed and where the user changes it.
 pub(crate) fn refusal_message(keys: &[String], sent: usize) -> String {
@@ -180,6 +204,19 @@ pub(crate) fn refusal_message(keys: &[String], sent: usize) -> String {
 }
 
 fn refused_words(keys: &[String]) -> String {
+    let (sync, others): (Vec<String>, Vec<String>) = keys.iter().cloned().partition(|key| {
+        ghostex_gx_core::settings_sync::SYNC_CATEGORIES
+            .iter()
+            .any(|category| category.setting_key == key)
+    });
+    if !sync.is_empty() {
+        let refusal = crate::settings_sync::SWITCH_REFUSAL;
+        return if others.is_empty() {
+            refusal.to_string()
+        } else {
+            format!("{refusal} {}", refused_words(&others))
+        };
+    }
     if !keys.is_empty()
         && keys.iter().all(|key| {
             ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS.contains(&key.as_str())
@@ -267,4 +304,36 @@ fn refused_words(keys: &[String]) -> String {
         )),
     }
     sentences.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ghostex_settings_catalog::folder_trust::{
+        TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING, TRUST_PROJECT_FOLDERS_SETTING,
+    };
+    use serde_json::json;
+
+    fn refused(key: &str, value: Value, paired_phone: bool) -> bool {
+        let patch = Map::from_iter([(key.to_string(), value)]);
+        !refused_keys_for_caller(&patch, true, paired_phone).is_empty()
+    }
+
+    #[test]
+    fn folder_trust_is_cleared_from_anywhere_but_confirmed_only_by_a_paired_phone() {
+        let time = TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING;
+        assert!(!refused(time, json!(""), false));
+        assert!(!refused(TRUST_PROJECT_FOLDERS_SETTING, json!(false), false));
+        for value in [
+            json!("2026-12-29T06:00:00Z"),
+            json!(true),
+            json!(1),
+            Value::Null,
+        ] {
+            assert!(refused(time, value.clone(), false), "{value}");
+        }
+        assert!(refused(TRUST_PROJECT_FOLDERS_SETTING, json!(true), false));
+        assert!(!refused(time, json!("2026-12-29T06:00:00Z"), true));
+        assert!(!refused(TRUST_PROJECT_FOLDERS_SETTING, json!(true), true));
+    }
 }

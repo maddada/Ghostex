@@ -33,13 +33,15 @@ stage_session_host_app() {
 
 	if [[ "${GHOSTEX_GPUI_SIGN_IDENTITY:--}" == "-" ]]; then
 		rm -rf "$session_host_app"
-		return 0
-	fi
-
-	mkdir -p "$build_dir" "$session_host_app/Contents"
-	printf 'int main(void) { return 0; }\n' |
-		xcrun clang -x c -Os -arch "$GHOSTEX_MACOS_ARCH" -mmacosx-version-min=15.0 -o "$build_dir/program.new" -
-	python3 - "$APP_PATH" "$build_dir" <<'PY_SESSION_HOST'
+		# Ad-hoc builds carry no session host app, so keep GhostexSessions.app under Web/gxserver.
+		stage_tree_if_changed "$sessions_source" "$WEB_DIR/gxserver/GhostexSessions.app"
+		ensure_symlink "../GhostexSessions.app/Contents/MacOS/zmx" "$WEB_DIR/gxserver/bin/zmx"
+		ensure_symlink "../gxserver/GhostexSessions.app/Contents/MacOS/zmx" "$WEB_DIR/bin/zmx"
+	else
+		mkdir -p "$build_dir" "$session_host_app/Contents"
+		printf 'int main(void) { return 0; }\n' |
+			xcrun clang -x c -Os -arch "$GHOSTEX_MACOS_ARCH" -mmacosx-version-min=15.0 -o "$build_dir/program.new" -
+		python3 - "$APP_PATH" "$build_dir" <<'PY_SESSION_HOST'
 import os
 import plistlib
 import struct
@@ -95,8 +97,25 @@ info.update(CFBundleExecutable="GhostexSessionHost", CFBundleVersion="0", LSUIEl
 replace_if_changed(os.path.join(build_dir, "Info.plist"), plistlib.dumps(info))
 PY_SESSION_HOST
 
-	stage_file_if_changed "$build_dir/program" "$session_host_app/Contents/MacOS/GhostexSessionHost" 0755
-	stage_file_if_changed "$build_dir/Info.plist" "$session_host_app/Contents/Info.plist" 0644
-	stage_file_if_changed "$sessions_source/Contents/Resources/AppIcon.icns" "$session_host_app/Contents/Resources/AppIcon.icns" 0644
-	stage_tree_if_changed "$sessions_source" "$session_host_app/Contents/Resources/Web/gxserver/GhostexSessions.app"
+		stage_file_if_changed "$build_dir/program" "$session_host_app/Contents/MacOS/GhostexSessionHost" 0755
+		stage_file_if_changed "$build_dir/Info.plist" "$session_host_app/Contents/Info.plist" 0644
+		stage_file_if_changed "$sessions_source/Contents/Resources/AppIcon.icns" "$session_host_app/Contents/Resources/AppIcon.icns" 0644
+		stage_tree_if_changed "$sessions_source" "$session_host_app/Contents/Resources/Web/gxserver/GhostexSessions.app"
+
+		# Ship zmx once inside GhostexSessionHost.app so GhostexSessionHost.app stays a complete,
+		# self-contained signed bundle (zero outward symlinks for clonefile/TCC/Sparkle updates),
+		# and point Web/gxserver/bin/zmx and Web/bin/zmx into it via bundle-internal symlinks.
+		rm -rf "$WEB_DIR/gxserver/GhostexSessions.app"
+		ensure_symlink "../../../../Helpers/GhostexSessionHost.app/Contents/Resources/Web/gxserver/GhostexSessions.app/Contents/MacOS/zmx" "$WEB_DIR/gxserver/bin/zmx"
+		ensure_symlink "../../../Helpers/GhostexSessionHost.app/Contents/Resources/Web/gxserver/GhostexSessions.app/Contents/MacOS/zmx" "$WEB_DIR/bin/zmx"
+	fi
+
+	if [[ ! -x "$WEB_DIR/gxserver/bin/zmx" ]]; then
+		echo "The gxserver package's bin/zmx link does not resolve inside the bundle." >&2
+		exit 1
+	fi
+	if [[ ! -x "$WEB_DIR/bin/zmx" ]]; then
+		echo "Web/bin/zmx does not resolve to a zmx binary inside the bundle." >&2
+		exit 1
+	fi
 }

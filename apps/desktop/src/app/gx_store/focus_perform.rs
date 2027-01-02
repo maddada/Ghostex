@@ -270,8 +270,7 @@ impl GhostexGpuiApp {
         }
         // A row click's reaction already selected the session with the exact rendered set; the
         // focus is only moved here when nothing has selected it yet.
-        if self.gx_store.core.focus().focused_session.as_ref() != Some(&session) || changes_project
-        {
+        if self.gx_store.session_in_front() != Some(&session) || changes_project {
             self.gx_store_select_opened_session(&session, cx);
         }
         self.gx_store_persist_remembered_sessions(cx);

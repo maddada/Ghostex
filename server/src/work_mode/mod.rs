@@ -26,7 +26,7 @@ mod feeds;
 mod github;
 pub(crate) use github::checks_state;
 mod github_batch;
-mod github_projects;
+pub(crate) mod github_projects;
 mod github_tickets;
 mod item_details;
 mod items;

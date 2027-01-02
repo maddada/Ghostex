@@ -19,9 +19,22 @@ pub(crate) enum HostRequest {
 /// BLOCKING (up to the channel's pickup timeout). The request this chat's Native host answers
 /// first, as a card built the way its activity report stores it.
 pub(crate) fn host_front_request(project_id: &str, session_id: &str) -> HostRequest {
+    host_front_request_and_plan(project_id, session_id).0
+}
+
+/// BLOCKING. [`host_front_request`], and whether that chat is in Plan, from the same answer.
+pub(crate) fn host_front_request_and_plan(
+    project_id: &str,
+    session_id: &str,
+) -> (HostRequest, bool) {
     let Some(state) = super::channel::channel_state_fresh(project_id, session_id) else {
-        return HostRequest::NoAnswer;
+        return (HostRequest::NoAnswer, false);
     };
+    let in_plan = super::is_plan(state.get("nativeMode").and_then(Value::as_str));
+    (front_request_of(&state), in_plan)
+}
+
+fn front_request_of(state: &Value) -> HostRequest {
     match state
         .get("pendingPermission")
         .filter(|request| !request.is_null())

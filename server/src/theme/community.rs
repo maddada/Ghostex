@@ -1,6 +1,7 @@
 //! Community themes for Settings > Themes' Community tab and `ghostex theme community`: the
 //! catalog's themes as cards (`communityList`), applying one (`communityApply`), which one is on
-//! (`applied`), and one picture or artwork (`communityPreview`, `communityArt`).
+//! (`applied`), and one picture or artwork (`communityPreview`, `communityArt`, and
+//! `communityThumbnail`, the artwork small).
 //!
 //! CDXC:Theming 2026-11-29 DECISION:
 //! User, on the community themes page: "i want the ui for themes to be like the library ... in the same themes page and include the built in themes and community themes as 2 tabs", each card with its picture, name, "by <author>" and Apply or Applied, and "the applied theme shows as Applied on its card in its tab", with the existing Undo line kept. Applying is one `set`, like a built-in theme, so it lands in the theme history and Undo puts back what it replaced. A community theme is applied when its colours are the ones saved now, the way a built-in theme is, and only one theme of the two tabs is applied at a time. Its artwork, checked against the catalog, is kept as the computer's Your image picture (`windowArt: yourImage`), so the window paints it with the code that paints any picture and no artwork has to be built into the app; like any Your image picture it stays on this computer.
@@ -221,6 +222,24 @@ pub(crate) async fn file(
         answer["bytesBase64"] = json!(base64(&bytes));
     }
     Ok(answer)
+}
+
+/// `communityThumbnail`: a small JPEG of one theme's artwork, for the card that draws the theme as a
+/// little Ghostex window over it. A client asks for the cards on screen only, because the artwork
+/// itself is downloaded for it the first time.
+pub(crate) async fn thumbnail(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let catalog = load_catalog(state, false).await?;
+    let theme = find(&catalog, text(params, "theme"))?.clone();
+    let url = catalog.url.clone();
+    let bytes =
+        tokio::task::spawn_blocking(move || community_fetch::artwork_thumbnail(&url, &theme))
+            .await
+            .map_err(|join| error("internalError", join.to_string()))?
+            .map_err(fetch_error)?;
+    Ok(json!({ "bytesBase64": base64(&bytes) }))
 }
 
 /// `communityApply`: community theme `theme` (its id) as one `set`. Its artwork is

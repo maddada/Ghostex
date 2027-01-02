@@ -1,5 +1,5 @@
 //! The rows this view draws on Settings > Terminal: the Monospace font and its size in front, and in
-//! Customize the terminal the colours, how the text is drawn, and where the Commands pane docks.
+//! Power User Flags the colours, how the text is drawn, and where the Commands pane docks.
 //! The Terminal page (tabs/general/terminal.rs) holds a [`ThemeTab`] made for it and asks for them,
 //! so each row has one drawing whatever page it is on (CDXC:Settings 2026-12-27 in the settings
 //! catalog's general/terminal.rs).
@@ -29,19 +29,19 @@ fn section_of(key: &str) -> &'static str {
     match key {
         "terminalFontFamily" | "terminalFontSize" => "terminal",
         "commandsPanelSide" | "commandsPanelDefaultHeightPx" => "terminalCommandsPane",
-        "terminalShadersEnabled" => "terminalColours",
         key if TERMINAL_THEME_KEYS.contains(&key) => "terminalColours",
         _ => "terminalText",
     }
 }
 
-/// The view the Terminal page asks for its rows.
-pub(crate) fn terminal_rows_view(
+/// The view Terminal and General ask for the rows drawn here.
+pub(crate) fn look_rows_view(
     store: &Entity<SettingsStore>,
+    page: SettingsTabId,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ThemeTab> {
-    cx.new(|cx| ThemeTab::new(store.clone(), SettingsTabId::Terminal, window, cx))
+    cx.new(|cx| ThemeTab::new(store.clone(), page, window, cx))
 }
 
 impl ThemeTab {
@@ -71,7 +71,7 @@ impl ThemeTab {
                 searching && twin != key && search.setting_visible(section, twin)
             }),
             flags_pass,
-            on_terminal_page: true,
+            plain_rows: true,
             shown_above_fold: Vec::new(),
             glass_blocked: false,
             native_picker: true,

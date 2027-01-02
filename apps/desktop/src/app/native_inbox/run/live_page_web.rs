@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::v_flex;
 use serde_json::Value;
 
+use super::page_bar::PageBar;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::PageAsk;
 use crate::app::native_chat::card_deck::CardDeck as _;
@@ -73,6 +74,8 @@ impl GhostexGpuiApp {
             while let Some(said) = said.next().await {
                 let ask = match said["phase"].as_str() {
                     Some("pending") => PageAsk::OnItsWay,
+                    // Some of its questions still wait for the reader, so it stays with those.
+                    Some("settled") if said["leftOpen"] == true => PageAsk::NotSent,
                     Some("settled") => PageAsk::Taken,
                     Some("failed") => PageAsk::NotSent,
                     _ => continue,
@@ -207,6 +210,18 @@ impl InboxPage {
         crate::app::page_change_box::take_page_message(self, page, &asks, cx);
     }
 
+    /// The page draws its count and its buttons itself.
+    pub(super) fn page_bar(&self) -> Option<PageBar> {
+        None
+    }
+
+    pub(super) fn press_page(&mut self, _: &'static str, _: &mut Context<Self>) {}
+
+    /// Never: the browser's own finds in it.
+    pub(super) fn live_page_finds(&self) -> bool {
+        false
+    }
+
     pub(super) fn live_page_failed(&self) -> bool {
         false
     }
@@ -228,6 +243,15 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> Option<bool> {
         self.live_page_types(window, cx).then_some(false)
+    }
+
+    /// A page in a frame shows nothing large (page_script.js runs only in a page of its own).
+    pub(super) fn leave_past_preview(
+        &mut self,
+        cx: &mut Context<Self>,
+        leave: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        leave(self, cx);
     }
 
     pub(super) fn live_page_types(&self, window: &Window, cx: &gpui::App) -> bool {

@@ -344,6 +344,9 @@ impl Element for CachedTextView {
                 .prepare_cached(&self.id, &self.content, self.row)
         {
             let _guard = LayoutGuard::enter(handle.in_layout);
+            if super::glide::text_settles() {
+                window.render_view_this_frame(handle.state.entity_id());
+            }
             // If this state was just captured from a frame-1 synchronous `Seeded` parse,
             // `state.parse_synchronously` is still `true` until `TextView::new(&state)
             // .parse_synchronously(false)` runs `request_layout`. Defer a large non-prefix
@@ -418,7 +421,7 @@ impl Element for CachedTextView {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        match request_layout {
+        super::glide::placing_text(&self.id, || match request_layout {
             CachedTextViewLayout::Cached(el) => {
                 el.prepaint(window, cx);
                 CachedTextViewPrepaint::Cached
@@ -426,7 +429,7 @@ impl Element for CachedTextView {
             CachedTextViewLayout::Seeded { view, layout } => CachedTextViewPrepaint::Seeded(
                 Element::prepaint(view, None, None, bounds, layout, window, cx),
             ),
-        }
+        })
     }
 
     fn paint(
@@ -1667,6 +1670,7 @@ impl NativeChatView {
             // React's fences scroll sideways until the reader asks for wrapping
             // (session-chat-code-wrap.ts (deleted 2026-10-01)); the native ones follow the same choice.
             .code_block_wrap(wraps)
+            .block_frame(super::glide::text_block)
             // A long block's code scrolls under its header until the reader shows it whole.
             .code_block_max_height(move |block| {
                 let key = super::code_block::wrap_key(&cap_id, block);
@@ -2223,7 +2227,12 @@ impl NativeChatView {
             .gap(px(super::markdown_style::paragraph_gap(p)))
             .children(segments.iter().enumerate().map(|(index, segment)| {
                 let real = real.map(|real| &real[index]);
-                self.segment(&id, index, segment, real, references, p, projected, cx)
+                let drawn = self.segment(&id, index, segment, real, references, p, projected, cx);
+                match segment {
+                    // Its paragraphs glide by themselves.
+                    Segment::Markdown(_) => drawn,
+                    _ => super::glide::part(&format!("{id}:{index}"), drawn),
+                }
             }))
             .into_any_element()
     }

@@ -243,13 +243,6 @@ fn save_color<V: SettingsPage>(
     }
     let value = json!(value);
     store.update(cx, |store, cx| {
-        // A picker or text event can arrive after the shader switch changed.
-        if cfg!(target_os = "macos")
-            && key == "workspaceBackgroundColor"
-            && store.bool("terminalShadersEnabled")
-        {
-            return;
-        }
         if commit {
             store.update_setting(key, value, cx);
         } else {
@@ -570,7 +563,7 @@ fn picker_input(state: &Entity<InputState>, width: f32, label: &'static str) -> 
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(gpui::rgb(0xd4d4d4))
                 .text_center()
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         )
         .into_any_element()
 }

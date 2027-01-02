@@ -301,7 +301,7 @@ impl GpuiGbotSettingsModalWindow {
                 wanted,
                 ComputerDropdownLook {
                     placeholder: Some("A Cloud Box".into()),
-                    disabled: self.computer.busy,
+                    disabled: self.computer.busy.into(),
                     ..ComputerDropdownLook::fill()
                 },
                 |this: &mut Self, id, window, cx| {
@@ -356,9 +356,9 @@ impl GpuiGbotSettingsModalWindow {
                     .text_size(px(12.5))
                     .line_height(px(17.5))
                     .text_color(hsla(p.muted))
-                    .child(format!(
-                        "On a Cloud Box each chat gets its own worktree of that project, and the box runs (and bills) while it works. A chat Ghostex AI or another GBot starts there asks for your approval first."
-                    )),
+                    .child(
+                        "On a Cloud Box each chat gets its own worktree of that project, and the box runs (and bills) while it works. A box that Ghostex AI or another GBot starts for a chat counts toward your daily limit, and past it Ghostex asks you first.",
+                    ),
             );
         }
         let on_box = text(current, "kind") == "cloudBox";

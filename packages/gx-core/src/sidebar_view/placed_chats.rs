@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use super::groups::{FocusKey, GroupKind, GroupPlan, ProjectContextInput};
 use super::lanes::LanePlan;
+use super::machines::is_out_of_reach;
 use super::thread_fold::thread_project_label;
 use super::view::{OrderItem, OrderKind};
 use crate::flow_lanes::classic::{first_lane_of, ClassicOwnLane, ClassicPlace};
@@ -119,6 +120,7 @@ pub(super) fn place_chats(
                 let lead = places.iter().find(|(lead, own)| {
                     **own == ClassicPlace::Own(lane) && is_chat(store, lead, of)
                 });
+                let is_stale = lead.is_some_and(|(lead, _)| is_out_of_reach(store, &lead.machine));
                 let lead = lead.and_then(|(lead, _)| {
                     plans.iter().enumerate().find_map(|(at, plan)| {
                         let mut rows = plan.rows.iter().filter(|_| takes_part(plan));
@@ -140,7 +142,7 @@ pub(super) fn place_chats(
                         is,
                     });
                     let own = placed.own.last().expect("just added");
-                    let plan = own_plan(own, lead, from, expanded);
+                    let plan = own_plan(own, lead, from, is_stale, expanded);
                     plans.push(plan);
                     placed.own.len() - 1
                 }))
@@ -289,6 +291,7 @@ fn own_plan(
     own: &OwnLine,
     lead: String,
     from: &GroupPlan,
+    is_stale: bool,
     expanded: &std::collections::BTreeSet<String>,
 ) -> GroupPlan {
     // Folded like any coordinator until the user opens it.
@@ -301,7 +304,7 @@ fn own_plan(
         rows: Vec::new(),
         project: None,
         remote_machine: from.remote_machine.clone(),
-        is_stale: from.is_stale,
+        is_stale,
         machine_names: Vec::new(),
         action_target: None,
         folded_worktrees: Vec::new(),
@@ -388,11 +391,6 @@ fn move_rows(
         let project = thread_project_label(own_project.as_deref(), there.as_deref());
         if row.row.thread_project != project {
             Arc::make_mut(&mut row.row).thread_project = project;
-        }
-        let is_stale = plans[from].is_stale;
-        let out_of_reach = (plans[to].is_stale != is_stale).then_some(is_stale);
-        if row.row.is_out_of_reach != out_of_reach {
-            Arc::make_mut(&mut row.row).is_out_of_reach = out_of_reach;
         }
         plans[to].rows.push(row);
     }

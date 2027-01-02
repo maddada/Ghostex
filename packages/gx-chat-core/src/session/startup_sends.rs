@@ -10,7 +10,7 @@ use crate::session::constants::{
     DELIVERY_UNCONFIRMED, LEFT_QUEUE_RETENTION_MS, LEFT_QUEUE_UNCONFIRMED_WORDS,
 };
 use crate::session::text::normalize_pending_text;
-use crate::state::PendingSend;
+use crate::state::{CardSend, PendingSend};
 
 fn queue_field<'a>(prompt: &'a Value, key: &str) -> Option<&'a str> {
     prompt.get(key)?.as_str()
@@ -45,6 +45,10 @@ fn agent_text(text: &str) -> String {
     crate::composer::quote_pills::expand_quote_pills(
         &crate::composer::review_comments::expand_held_pills(text),
     )
+}
+
+fn same_words(echo: &str, row: &str) -> bool {
+    normalize_pending_text(echo) == normalize_pending_text(row)
 }
 
 /// Reconstructs accepted sends and reconciles each receipt with the immediate local echo.
@@ -91,7 +95,14 @@ pub fn pending_with_startup_sends(
             queue_field(prompt, "text").unwrap_or_default(),
         )
         .is_empty();
-        if !startup_send && !answers && by_receipt.is_none() {
+        // An answer from a card goes through the queue, whose broadcast can beat its receipt.
+        let from_card = by_receipt.is_none()
+            && (entries.iter()).any(|entry| {
+                entry.card == Some(CardSend::OnItsWay)
+                    && !matched.contains(&entry.id)
+                    && same_words(&entry.text, queue_field(prompt, "text").unwrap_or_default())
+            });
+        if !startup_send && !answers && by_receipt.is_none() && !from_card {
             continue;
         }
         // Ghostex's own `/compact`, waiting for a waking agent (`transcript/compaction.rs`).
@@ -186,6 +197,7 @@ pub fn pending_with_startup_sends(
                 shell_command: false,
                 left_queue_at_ms: None,
                 awaiting_attachments: false,
+                card: None,
             }),
         }
     }

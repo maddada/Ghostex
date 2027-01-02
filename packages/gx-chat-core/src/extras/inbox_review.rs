@@ -17,6 +17,12 @@
 //! CDXC:Coordinators 2026-12-25 DECISION:
 //! User, of the label on every Review row: "can we please not say "pictures" on each of the ones that have pictures in review? also what other labels we have there? i wanna see if we need to keep any because feels like no need". So Pictures, Page and To check are gone, and only "Not merged" is left, because an Approve means something else there: the work isn't in the app yet. The icon still says which it is.
 //!
+//! CDXC:Inbox 2026-12-28 DECISION:
+//! User: "pls tell me which ask me to merge and which dont need my ok". A status whose pull request is ready waits for a yes: it stands first in Review with the mark Merge? (`row_asks`), and its button says Merge, since that is what pressing it does. Everything else there shows only its time.
+//!
+//! CDXC:Inbox 2026-12-30 DECISION:
+//! Issue #3467, and of the options the user picked "merges move to pings" (Q3967): what is ready to merge asks under Pings with Merge and Not yet, and Review is only for looking, so its button says Seen, which tells the agent nothing at once and is no yes to anything; its ⋯ has Mark all seen (Q3968). Supersedes "approving means go ahead" and Approve all (Q2485) above, and that a merge stands first in Review (2026-12-28). gxserver files the question (server/src/session_needs_you/merge_asks.rs); a status that still says `awaitsMerge` here comes from one before that, or from a chat full of questions, and keeps its Merge.
+//!
 //! gxserver says it keeps the section with `needsYou.review` ({opened, clearedPages}); against one
 //! that does not, nothing is for review and the Inbox reads as it did before.
 //! SEE-ALSO: server/src/session_needs_you/review.rs (why an item is for review, the message),
@@ -32,6 +38,7 @@ use crate::state::{ChatContext, ChatState};
 
 /// The section's id and name (`inbox_statuses::KINDS`).
 pub const REVIEW: (&str, &str) = ("review", "Review");
+pub const MARK_ALL_SEEN: &str = "Mark all seen";
 
 /// The items this chat opened in Review before gxserver's frame says so, by lower-case id (a
 /// page's, or a status's `s3`).
@@ -96,8 +103,20 @@ pub fn keeps_opened_page(state: &ChatState, id: &str) -> bool {
     available(state) && is_opened(state, id) && !listed(state, "clearedPages", id)
 }
 
-/// Approves `rows`: they leave Review at once, with one Undo, and the agent is told to go ahead.
-pub fn approve_command(rows: &[&Value]) -> Value {
+/// Whether a row of Review is a yes to merge instead of something to look at.
+pub fn merges(row: &Value) -> bool {
+    is_review(row) && row["asksMerge"] == true
+}
+
+/// Merges `row`: it leaves Review at once, with an Undo, and the agent is told to go ahead.
+fn merge_command(row: &Value) -> Value {
+    let mut command = seen_command(&[row]);
+    command["approve"] = json!(true);
+    command
+}
+
+/// Marks `rows` seen: they leave Review with one Undo, and no agent starts anything.
+fn seen_command(rows: &[&Value]) -> Value {
     let ids = |key: &str| -> Vec<String> {
         rows.iter()
             .map(|row| text(row, key).to_string())
@@ -109,15 +128,28 @@ pub fn approve_command(rows: &[&Value]) -> Value {
         "pageIds": ids("pageId"),
         "todoTags": [],
         "statusIds": ids("statusId"),
-        "approve": true,
         "undo": true,
+    })
+}
+
+/// Mark all seen in the header's ⋯, `null` when only merges are left there.
+pub(super) fn mark_all_seen(rows: &[Value]) -> Value {
+    let to_see: Vec<&Value> = rows.iter().filter(|row| !merges(row)).collect();
+    if to_see.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "label": MARK_ALL_SEEN,
+        "hint": super::inbox_hints::REVIEW_SEEN,
+        "command": seen_command(&to_see),
     })
 }
 
 /// Puts what Review shows on a row that belongs there: `review: {why, pill, icon, what, opened,
 /// button: {label, command}, open, onOpen, approve}`. `pill` is empty on all but work
 /// that is not merged. `button` is the row's one button:
-/// Open first (`command` is `null` when opening means showing the row's own card), then Approve.
+/// Open first (`command` is `null` when opening means showing the row's own card), then `approve`,
+/// which says Seen on all but a merge (its name is what older clients read).
 /// `onOpen` goes out along with any opening of the row.
 pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
     if !available(state) {
@@ -146,7 +178,11 @@ pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
         row["open"].clone()
     };
     let on_open = json!({ "type": "inboxReview", "op": "opened", "id": id });
-    let approve = json!({ "label": "Approve", "command": approve_command(&[&*row]) });
+    let asks_merge = note.is_some_and(|note| note["awaitsMerge"] == true);
+    let approve = json!({
+        "label": if asks_merge { "Merge" } else { "Seen" },
+        "command": if asks_merge { merge_command(row) } else { seen_command(&[&*row]) },
+    });
     row["review"] = json!({
         "why": why,
         "pill": pill,
@@ -159,10 +195,13 @@ pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
         "onOpen": if opened { Value::Null } else { on_open },
         "approve": approve,
     });
+    if asks_merge {
+        row["asksMerge"] = json!(true);
+    }
     // An opened one stays, dimmed, until its button is pressed.
     row["opened"] = json!(opened);
     row["unread"] = json!(!opened);
-    // A card whose foot is Seen gets Approve there instead.
+    // A card's foot has the same button.
     if note.is_some() {
         row["buttons"] = json!([row["review"]["approve"]]);
     }

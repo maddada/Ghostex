@@ -87,7 +87,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     env:
-      CEF_PATH: ${{ github.workspace }}\apps\desktop\build\cef-cache
+      CEF_PATH: ${{ github.workspace }}\apps\desktop\build\cef-cache\codecs
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}\build\zig-global-cache
     steps:
       - uses: actions/checkout@v6
@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -133,7 +133,7 @@ jobs:
           restore-keys: cargo-check-windows-${{ hashFiles('apps/desktop/Cargo.lock') }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Install pinned Zig
         shell: pwsh
         run: tooling/release-gpui/prepare-zig.ps1 -Arch x64

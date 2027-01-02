@@ -92,7 +92,7 @@ pub fn document_with(
     kept: &mut Option<KeptTranscript>,
 ) {
     let view = &state.transcript_view;
-    into.summary_mode = view.summary_mode;
+    into.summary_mode = crate::transcript::view_level::is_summary(view);
     into.view_level = crate::transcript::view_level::view_level(view).to_string();
     into.collapse_page_cards = crate::transcript::view_level::collapse_page_cards(view);
     into.verbose_override = view.verbose_override;
@@ -294,9 +294,7 @@ pub fn document_with(
         state.session.is_native(),
     );
     into.fork_from_message_available =
-        crate::transcript::presentation::agent_supports_fork_from_message(
-            state.session.agent.as_deref(),
-        );
+        crate::transcript::presentation::fork_from_message_available(state);
     // `rewindEnabled: sendBlockedReason(state) === null`. That is family d's rule, and
     // `document::assemble` runs family b first, so it is read off the state family d's settle
     // cached it on rather than out of a half-built document.

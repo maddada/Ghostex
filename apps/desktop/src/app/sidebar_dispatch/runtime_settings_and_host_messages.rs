@@ -57,6 +57,7 @@ impl GhostexGpuiApp {
         }
         let changed = self.refresh_sidebar_runtime_settings_from_shared_settings(&settings, cx);
         if changed {
+            crate::app::interface_scale_zoom::sync_app_zoom(cx);
             self.notify_native_chat_views(cx);
         }
         let appearance_settings_changed = changed && {
@@ -134,6 +135,7 @@ impl GhostexGpuiApp {
             cx.notify();
         }
         self.refresh_workarea_page_themes(settings, cx);
+        crate::app::helpers::clock::redraw_when_changed(cx);
         // Not part of the runtime snapshot below, and not a code-server launch option: turning it
         // on or off rebuilds the Code pages only (`apply_code_windows_setting`).
         let code_windows_on = settings
@@ -506,7 +508,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(message) = result {
-                    this.dispatch_gpui_app_modal_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Couldn't show the saved chat",
                         &message,

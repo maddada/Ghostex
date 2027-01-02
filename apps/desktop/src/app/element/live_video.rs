@@ -220,10 +220,12 @@ impl CefSurface {
                 let Some((_, bounds)) = self.video_bounds.get() else {
                     return;
                 };
-                let edge = f64::from(f32::from(bounds.origin.x));
-                let top = f64::from(f32::from(bounds.origin.y));
-                let right = edge + f64::from(f32::from(bounds.size.width));
-                let bottom = top + f64::from(f32::from(bounds.size.height));
+                let edge = crate::app::app_zoom::system_points(f32::from(bounds.origin.x));
+                let top = crate::app::app_zoom::system_points(f32::from(bounds.origin.y));
+                let right =
+                    edge + crate::app::app_zoom::system_points(f32::from(bounds.size.width));
+                let bottom =
+                    top + crate::app::app_zoom::system_points(f32::from(bounds.size.height));
                 let sx = (right - edge) / vw;
                 let sy = (bottom - top) / vh;
                 if op == "start" {

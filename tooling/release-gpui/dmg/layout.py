@@ -3,8 +3,8 @@ size, the icon size and places, and the drag-to-Applications background.
 
 Usage: python3 layout.py <mounted volume>
 
-The volume must already hold `Ghostex.app`, the `Applications` link and
-`.background/background.tiff` (macos.sh stages them). Uses the `ds_store` and `mac_alias`
+The volume must already hold `.background/background.tiff` and either `Ghostex.app` with the
+`Applications` link, or the small installer, `Install Ghostex.app` (macos-dmg.sh stages them). Uses the `ds_store` and `mac_alias`
 packages (the ones dmgbuild uses), vendored unchanged in `vendor/` so the release needs no network.
 macos.sh runs it with `python3 -I` and treats any failure as "no background" (best effort).
 
@@ -21,6 +21,9 @@ clashed with the labels). background.tiff is now ghostex.dev's light homepage lo
 glass arcs, grain, Geist, accent #2858b8): the title and an arrow between the two icon places, no logo
 (user: "remove the ghostex logo from the top"); the icon
 places and window size did not change.
+
+The installer's window is the same picture (installer-background.tiff) with "Double-click to install
+Ghostex" and one icon in the middle: nothing is dragged there.
 """
 
 import sys
@@ -36,13 +39,16 @@ WINDOW_HEIGHT = 400
 ICON_SIZE = 88
 WINDOW_ORIGIN = (200, 160)
 ICONS = {"Ghostex.app": (180, 200), "Applications": (480, 200)}
+INSTALLER = "Install Ghostex.app"
+INSTALLER_ICONS = {INSTALLER: (330, 215)}
 
 
 def main(volume: Path) -> None:
     background = volume / ".background" / "background.tiff"
     if not background.is_file():
         raise SystemExit(f"Missing DMG background: {background}")
-    for name in ICONS:
+    icons = INSTALLER_ICONS if (volume / INSTALLER).exists() else ICONS
+    for name in icons:
         if not (volume / name).exists():
             raise SystemExit(f"Missing DMG item: {volume / name}")
     alias = Alias.for_file(str(background))
@@ -81,7 +87,7 @@ def main(volume: Path) -> None:
         }
         store["."]["icvl"] = ("type", b"icnv")
         store["."]["vstl"] = ("type", b"icnv")
-        for name, place in ICONS.items():
+        for name, place in icons.items():
             store[name]["Iloc"] = place
 
 

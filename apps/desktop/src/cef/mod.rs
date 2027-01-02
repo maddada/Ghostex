@@ -28,6 +28,9 @@ pub(crate) mod offscreen_slot_bridge;
 // Which frames of a Browser page play media: the renderer half, also in the helper binary.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod page_sound_bridge;
+// Renderer-side WebRTC lockdown for sandboxed extension web pages; also in the helper binary.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod extension_sandbox_bridge;
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod shell;
@@ -63,6 +66,7 @@ pub(crate) use platform::x11_input_focus_belongs_to_ghostex;
 #[cfg(target_os = "macos")]
 pub(crate) use platform::{
     current_scroll_age, current_scroll_wheel_phases, main_menu_takes_current_function_key,
+    text_is_stray_key_character,
 };
 
 /// Seconds since the scroll being handled now happened; 0 where that is not known.

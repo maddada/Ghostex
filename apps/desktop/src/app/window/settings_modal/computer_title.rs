@@ -7,20 +7,25 @@
 //! A picked computer that disconnects stays picked and the page is locked until it is back; it no longer falls back to this computer (2026-11-10, Q2108), which put a button meant for the other computer under the pointer for this one. The list still shows only connected computers.
 //! SEE-ALSO: tabs/machine_picker.rs, apps/mobile/app/src/settings/settingsComputer.ts.
 use super::super::native_modal_kit::*;
+use super::fields::primary_line::main_computer;
 use super::fields::{
     ComputerDropdownLook, SizedButtonSize, SizedButtonVariant, computer_dropdown, settings_icon,
     settings_list_item, settings_section, settings_sized_button, title_badge,
 };
 use super::model::SettingsTabId;
 use super::off_page::page_is_off;
-use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
+use super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH, TITLE_ROW_HEIGHT};
 use super::palette::SettingsPalette;
 use super::shell::{BODY_PADDING, GpuiSettingsModalWindow};
 use super::store::SettingsStore;
 use super::tabs::machine_picker::{
     MachineChoice, THIS_COMPUTER, machine_status, states_known, store_choices,
 };
-use ghostex_gx_core::settings_sync::{ALWAYS_CATEGORY, SYNC_CATEGORIES, category_setting_keys};
+use crate::app::gx_chat::session_directory::this_computer_icon;
+use ghostex_gx_core::computer_icons::{COMPUTER_ICONS, ComputerIcon, computer_icon};
+use ghostex_gx_core::settings_sync::{
+    ALWAYS_CATEGORY, EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES, category_setting_keys,
+};
 use ghostex_settings_catalog::{
     Platform, defaults, extra_pages, general_sections, layout::general_group,
 };
@@ -30,7 +35,11 @@ use gpui::{
     div, px,
 };
 use gpui_component::{h_flex, v_flex};
+use serde_json::Value;
 use std::collections::HashSet;
+
+/// Space above the title row, below the search field.
+pub(crate) const TITLE_TOP: f32 = 8.0;
 
 const PICKER_ID: &str = "settings-machine-picker";
 
@@ -63,14 +72,36 @@ fn reach(store: &SettingsStore, tab: SettingsTabId) -> Reach {
         | "voiceAgent" => Reach::Picked,
         // Each lists its computers itself, or is one setting for all of them.
         "broadcastMode" | "cloudBoxes" | "mediaGen" | "sync" => Reach::AllComputers,
-        "theme" | "textFonts" | "windowLayout" => synced("syncAppearance"),
+        "theme" => synced("syncAppearance"),
         "sidebar" => synced("syncSpaces"),
         "boosts" => synced("syncBoosts"),
         "hotkeys" => synced("syncKeybindings"),
         "backgroundModel" => synced("syncAgentDefaults"),
         "notifications" => synced("syncSoundsAndNotifications"),
+        "browser" | "chat" | "chatBox" | "chatTranscript" | "experience" | "sessions"
+        | "sidebarLook" | "terminal" | "tools" => synced("syncEverythingElse"),
         _ => Reach::ThisComputer,
     }
+}
+
+/// [`reach`], with Everything else on only while a main computer is set.
+fn reach_now(store: &SettingsStore, tab: SettingsTabId, has_main: bool) -> Reach {
+    let everything_else = matches!(
+        tab.id(),
+        "browser"
+            | "chat"
+            | "chatBox"
+            | "chatTranscript"
+            | "experience"
+            | "sessions"
+            | "sidebarLook"
+            | "terminal"
+            | "tools"
+    );
+    if everything_else && !has_main {
+        return Reach::ThisComputer;
+    }
+    reach(store, tab)
 }
 
 /// Whether the window draws `tab`'s title, with its computer, so the page leaves its own out.
@@ -80,9 +111,12 @@ pub(crate) fn draws_title(store: &SettingsStore, tab: SettingsTabId) -> bool {
     if store.request().air {
         return super::air::page_title(tab).is_none() && other_computer(store, tab).is_some();
     }
-    true && !tab.is_devices_page()
-        && tab != SettingsTabId::MacPermissions
-        && store_choices(store).len() > 1
+    !tab.is_devices_page() && tab != SettingsTabId::MacPermissions && names_computers(store)
+}
+
+/// Whether the pages' titles name a computer: there is more than one.
+pub(crate) fn names_computers(store: &SettingsStore) -> bool {
+    !store.request().air && store_choices(store).len() > 1
 }
 
 /// The name of the other computer `tab` changes; `None` while it changes this one.
@@ -165,13 +199,18 @@ fn own_page_settings(tab: SettingsTabId) -> Vec<&'static str> {
 }
 
 fn read_rows_elsewhere(store: &Entity<SettingsStore>, tab: SettingsTabId, cx: &mut App) {
+    let has_main = main_computer(cx).is_some();
     let (reach, switches) = {
         let store = store.read(cx);
         (
-            draws_title(store, tab).then(|| reach(store, tab)),
+            draws_title(store, tab).then(|| reach_now(store, tab, has_main)),
             SYNC_CATEGORIES
                 .iter()
-                .map(|category| category.available && store.bool(category.setting_key))
+                .map(|category| {
+                    category.available
+                        && store.bool(category.setting_key)
+                        && (has_main || category.prefix != EVERYTHING_ELSE_CATEGORY)
+                })
                 .collect::<Vec<bool>>(),
         )
     };
@@ -258,7 +297,7 @@ pub(crate) fn title_line(
     };
     h_flex()
         .w_full()
-        .min_h(px(34.0))
+        .min_h(px(TITLE_ROW_HEIGHT))
         .px(px(2.0))
         .gap_x(px(9.0))
         .gap_y(px(6.0))
@@ -383,19 +422,22 @@ impl GpuiSettingsModalWindow {
                 return None;
             }
             (
-                reach(store, tab),
+                reach_now(store, tab, main_computer(cx).is_some()),
                 store.picked_machine().map(str::to_string),
             )
         };
         let (word, computer) = match reach {
             Reach::Picked => ("on", self.computer_list(p, picked.as_deref(), window, cx)),
-            Reach::ThisComputer => ("on", this_computer(p, no_row_elsewhere(cx))),
+            Reach::ThisComputer => (
+                "on",
+                this_computer(p, icon_here(store.read(cx)), no_row_elsewhere(cx)),
+            ),
             Reach::AllComputers => ("for", all_computers(p)),
         };
         let back = (reach == Reach::Picked && picked.is_some())
             .then(|| back_to_this_computer(p, &store, cx));
         let line = title_line(p, tab, word, computer, back);
-        Some(self.title_column(line.mt(px(8.0)).into_any_element()))
+        Some(self.title_column(line.mt(px(TITLE_TOP)).into_any_element()))
     }
 
     fn computer_list(
@@ -406,6 +448,7 @@ impl GpuiSettingsModalWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let known = states_known(self.store.read(cx));
+        let icon = icon_here(self.store.read(cx));
         // Until the states arrive every computer reads as not connected, so the picked one says
         // nothing about it yet.
         let options = store_choices(self.store.read(cx))
@@ -415,7 +458,13 @@ impl GpuiSettingsModalWindow {
                 unavailable: choice.unavailable.filter(|_| known),
                 ..choice
             })
-            .map(|choice| choice.option())
+            .map(|choice| {
+                let mut option = choice.option();
+                if option.this_computer {
+                    option.icon = Some(icon);
+                }
+                option
+            })
             .collect();
         // An `open_select` deep link naming the picker opens it (the preview binary's open state).
         let open_now = self.store.update(cx, |store, _| {
@@ -467,12 +516,40 @@ fn no_row_elsewhere(cx: &App) -> bool {
         .is_none_or(|shown| shown.rows.is_empty())
 }
 
+/// The icon that stood beside this computer's name the last time, by its id in gx-core
+/// computer_icons.rs (`computerIcon` in `settingsModalNavigation`, without its letters).
+fn kept_icon(navigation: &Value) -> Option<&'static ComputerIcon> {
+    computer_icon(navigation["computerIcon"].as_str()?)
+}
+
+/// The id of this computer's icon for the next start, as its gxserver said it, else as it was kept.
+pub(super) fn icon_to_keep(navigation: &Value) -> Option<&'static str> {
+    icon_after(this_computer_icon(), navigation)
+}
+
+fn icon_after(answered: Option<ComputerGlyph>, navigation: &Value) -> Option<&'static str> {
+    let icon = match answered {
+        Some(glyph) => COMPUTER_ICONS.iter().find(|icon| icon.asset == glyph.asset),
+        None => kept_icon(navigation),
+    };
+    icon.map(|icon| icon.id)
+}
+
+/// This computer's icon beside its name: until its gxserver answers, the one it had the last time.
+pub(crate) fn icon_here(store: &SettingsStore) -> ComputerGlyph {
+    this_computer_icon()
+        .unwrap_or_else(|| icon_before_an_answer(&store.value("settingsModalNavigation")))
+}
+
+fn icon_before_an_answer(navigation: &Value) -> ComputerGlyph {
+    kept_icon(navigation).map_or(ComputerGlyph::PLAIN, |icon| ComputerGlyph::bare(icon.asset))
+}
+
 /// `only`: no row of the page reaches further, so the title says Only here.
-fn this_computer(p: &SettingsPalette, only: bool) -> AnyElement {
-    let icon =
-        crate::app::gx_chat::session_directory::machine_icon(ghostex_gx_core::LOCAL_MACHINE_ID)
-            .element(16.0, 1.0, hsla(p.foreground))
-            .into_any_element();
+fn this_computer(p: &SettingsPalette, icon: ComputerGlyph, only: bool) -> AnyElement {
+    let icon = icon
+        .element(16.0, 1.0, hsla(p.foreground))
+        .into_any_element();
     fixed_computer(p, icon, crate::host_name::local_computer_name())
         .when(only, |line| {
             line.child(
@@ -498,4 +575,27 @@ pub(crate) fn away_body(card: AnyElement) -> AnyElement {
         .pt(px(16.0))
         .child(card)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_icon_beside_the_name_is_known_before_an_answer() {
+        let arch = computer_icon("arch").expect("an icon Settings offers");
+        let answered = Some(ComputerGlyph::new(arch.asset, Some("MB")));
+        let kept = icon_after(answered, &json!({ "computerIcon": "apple" }));
+        assert_eq!(kept, Some("arch"), "the answer wins");
+
+        // The app's next start, before anybody answered.
+        let memory = json!({ "computerIcon": kept });
+        assert_eq!(icon_before_an_answer(&memory).asset, arch.asset);
+        assert_eq!(icon_after(None, &memory), Some("arch"), "it stays kept");
+        for unknown in [json!({}), json!({ "computerIcon": "no such icon" })] {
+            assert_eq!(icon_before_an_answer(&unknown), ComputerGlyph::PLAIN);
+            assert_eq!(icon_after(None, &unknown), None);
+        }
+    }
 }

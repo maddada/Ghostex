@@ -13,8 +13,8 @@ use gpui_component::ElementExt as _;
 use gpui_component::v_flex;
 
 use ghostex_gx_core::sidebar_rail::{
-    RAIL_ALL_PANES_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection, is_rail_foot_item,
-    is_rail_window_item, rail_item,
+    RAIL_ALL_PANES_ITEM, RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RailKept, RailSection,
+    is_rail_foot_item, is_rail_window_item, rail_item,
 };
 
 use super::fold::{rail_attention_dot, rail_fold_clip};
@@ -120,7 +120,7 @@ pub(crate) fn window_lights_tab(left: f32, top: f32) -> crate::app::element::Wor
     }
 }
 
-/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drag.rs::drop_line`).
+/// The straight 2px horizontal drop-reorder line (matching `native_sidebar/drop_lines.rs`).
 const RAIL_DROP_LINE_HEIGHT: f32 = 2.0;
 const RAIL_DROP_LINE_COLOR: u32 = 0x60a5fa;
 /// Padding above and below each rail slot so `pb + border_t + pt == RAIL_GAP` and the 2px drop
@@ -146,7 +146,7 @@ const RAIL_DASHED_LINE: f32 = 7.0;
 /// CDXC:Sidebar 2026-11-22 DECISION:
 /// User: the curved drop-position line (from `border_t_2` on a rounded rail button) looked wrong;
 /// use a plain straight horizontal line between icons (and separators), matching the sidebar's
-/// drag-reorder line (`native_sidebar/drag.rs::drop_line`).
+/// drag-reorder line (`native_sidebar/drop_lines.rs`).
 pub(super) fn rail_drop_slot(
     child: AnyElement,
     drop_target: Option<RailDropTarget>,
@@ -363,6 +363,51 @@ impl GhostexGpuiApp {
         entries
     }
 
+    /// A button that stands at the rail's foot while there is something to tell, with the dot.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn sidebar_rail_notice_button(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        words: String,
+        appearance: &SidebarAppearance,
+        press: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hover = appearance.hover;
+        let words = crate::app::screenshot_mode::masked_string(words).to_string();
+        div()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(words.clone())
+            .relative()
+            .flex_shrink_0()
+            .size(px(RAIL_BUTTON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RAIL_BUTTON_RADIUS))
+            .cursor_default()
+            .hover(move |button| button.bg(hover))
+            .child(titlebar_svg_icon(icon, RAIL_ICON, appearance.chrome_icon))
+            .child(rail_attention_dot())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                cx.stop_propagation();
+                press(app, cx);
+            }))
+            .rail_tooltip(
+                move |window, cx| {
+                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                        words.clone(),
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            )
+            .into_any_element()
+    }
+
     /// The rail's foot, top to bottom, each in its slot: the Account usage switch and the Settings
     /// gear, always there (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`).
     fn render_sidebar_rail_foot(
@@ -393,6 +438,10 @@ impl GhostexGpuiApp {
                     cx,
                 );
             foot.push(rail_drop_slot(ring.into_any_element(), None, cx));
+        }
+        #[cfg(not(ghostex_web))]
+        if let Some(button) = self.render_page_answers_rail_button(appearance, cx) {
+            foot.push(rail_drop_slot(button, None, cx));
         }
         let switch = self.render_sidebar_rail_usage_toggle(appearance, cx);
         foot.push(rail_drop_slot(switch, None, cx));
@@ -447,6 +496,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.settle_sidebar_rail_fold(window, cx);
         let key = SidebarRailKey {
             settings_rev: crate::shared_settings::shared_sidebar_settings_snapshot().revision(),
             theme_roles_rev: crate::app::helpers::theme_roles_revision(),
@@ -710,7 +760,6 @@ impl GhostexGpuiApp {
                 icons_top + top_kept_height + RAIL_SLOT + showing_height,
                 rail_height,
                 window,
-                cx,
             );
             if !bottom_tucked.is_empty() {
                 let buttons = bottom_tucked
@@ -726,8 +775,7 @@ impl GhostexGpuiApp {
             }
         }
         if spill.is_none() {
-            // A column that goes away under the pointer never reports its leave.
-            self.sidebar_rail.fold.spill_hovered = false;
+            self.sidebar_rail.fold.spill_frame.set(None);
         }
         let foot_target = end_target(RailSection::Bottom, true);
         // The foot's buttons are in their slots already, so this adds only the drop line, over the
@@ -943,6 +991,7 @@ impl GhostexGpuiApp {
                 )
             })
             .child(foot_slot)
+            .child(self.render_sidebar_rail_pointer_watch(cx))
             .children(spill)
             .children(menu)
             .into_any_element()
@@ -966,6 +1015,14 @@ impl GhostexGpuiApp {
         // The chord goes last, where the tooltip draws a trailing "(⌘P)" as its key icons.
         let tooltip = match rail_item_hotkey(&key) {
             Some(hotkey) => titlebar_tooltip_label(&name, hotkey).to_string(),
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_FLOW_ITEM && self.flow_button_goes_to_classic() => {
+                ghostex_i18n::tr("Switch to Classic").to_string()
+            }
+            #[cfg(not(ghostex_web))]
+            None if key == RAIL_FLOW_ITEM && !self.islands_on() => {
+                ghostex_i18n::tr("Switch to Flow").to_string()
+            }
             // The web build has no Flow, so no overview.
             #[cfg(not(ghostex_web))]
             None if key == RAIL_ALL_PANES_ITEM => {
@@ -1000,11 +1057,17 @@ impl GhostexGpuiApp {
             .when(key == "remote", |button| {
                 // Preserve Remote's keyboard focus stop and visible ring when moved.
                 let ring = appearance.ring;
-                button.focusable().tab_stop(true).focus_visible(move |v| {
-                    v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
-                        ring, 1., true,
-                    ))
-                })
+                button
+                    .track_focus(&self.sidebar_rail.focus_handle("remote", cx))
+                    .focus_visible(move |v| {
+                        v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
+                            ring, 1., true,
+                        ))
+                    })
+                    // A press leaves the keyboard where it is, as `rail_plain_button` does.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                        window.prevent_default();
+                    })
             })
             .relative()
             .flex_shrink_0()
@@ -1054,10 +1117,6 @@ impl GhostexGpuiApp {
                         ghostex_gx_core::sidebar_rail::rail_extension_pin_id(&key)
                     {
                         app.run_sidebar_rail_extension(id, window, cx);
-                    }
-                    // Remote screen opens a menu beside itself, which is where the pick is made.
-                    if key != "remoteScreen" {
-                        app.sidebar_rail_picked(cx);
                     }
                 })
             })
@@ -1354,7 +1413,6 @@ impl GhostexGpuiApp {
                 } else {
                     app.open_gpui_settings_accounts_page(Some(window), cx);
                 }
-                app.sidebar_rail_picked(cx);
             }))
             // Always there, so it has no menu of its own.
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -1382,6 +1440,9 @@ impl GhostexGpuiApp {
             .id("ghostex-gpui-sidebar-rail-sidebar-toggle")
             .role(gpui::Role::Button)
             .aria_label("Toggle sidebar")
+            // In the rail's drag band: see the CDXC:Sidebar 2026-09-23 WHY in
+            // native_sidebar/navigation.rs.
+            .when(cfg!(target_os = "windows"), |button| button.occlude())
             .flex_shrink_0()
             .w(px(RAIL_BUTTON))
             .h(px(

@@ -203,6 +203,7 @@ pub(super) fn begin_job(
 }
 
 /// Runs the queued jobs of `entries`, one password prompt for each package manager's packages.
+#[crate::one_copy]
 async fn run(
     paths: &GxserverPaths,
     entries: Vec<(&'static Definition, Plan)>,

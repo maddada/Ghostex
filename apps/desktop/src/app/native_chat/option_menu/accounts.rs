@@ -490,17 +490,23 @@ impl Block {
                     + 36.0 * fixes.len() as f32
             }
             Current { message, usage, .. } => {
-                let message = measure.account_message(message.as_deref(), width)?;
+                let message = message.as_deref().map(ghostex_i18n::tr);
+                let message = measure.account_message(message, width)?;
                 account_box_height(message, usage.len())
             }
             Heading(_) => 16.0,
             Account { row, .. } => {
-                let error = row["usageError"].as_str();
-                let usage = match error {
+                let use_own_login = row["useOwnLogin"] == true;
+                let subtitle = row["usageError"].as_str().or_else(|| {
+                    use_own_login
+                        .then(|| row["detail"].as_str().map(ghostex_i18n::tr))
+                        .flatten()
+                });
+                let usage = match subtitle {
                     Some(_) => 0,
                     None => row["usage"].as_array().map_or(0, Vec::len),
                 };
-                account_box_height(measure.account_message(error, width)?, usage)
+                account_box_height(measure.account_message(subtitle, width)?, usage)
             }
             Divider => 1.0,
             Toggle { .. } => 20.0,
@@ -1199,6 +1205,12 @@ impl ChatOptionMenuPanel {
                 usage,
             } => {
                 let is_active = active.is_some();
+                let name = if name == "Removed account" {
+                    ghostex_i18n::tr(&name).to_owned()
+                } else {
+                    name
+                };
+                let message = message.map(|m| ghostex_i18n::tr(&m).to_owned());
                 let line = name_line(
                     account.is_object().then_some(&account),
                     name,
@@ -1254,8 +1266,13 @@ impl ChatOptionMenuPanel {
                 .child(heading)
                 .into_any_element(),
             Block::Account { row, busy } => {
+                let use_own_login = row["useOwnLogin"] == true;
                 let ready = row["ready"] == true;
-                let action = if ready {
+                let action = if use_own_login {
+                    Action::Close(
+                        json!({"type":"accounts","request":{"operation":"select","useOwnLogin":true}}),
+                    )
+                } else if ready {
                     Action::Close(
                         json!({"type":"accounts","request":{"operation":"select","accountId":row["id"]}}),
                     )
@@ -1263,16 +1280,35 @@ impl ChatOptionMenuPanel {
                     Action::Close(reconnect_command(row["id"].as_str()))
                 };
                 let usage = usage_columns(&row["usage"]);
-                let usage_error = row["usageError"].as_str().map(str::to_owned);
+                let subtitle = row["usageError"]
+                    .as_str()
+                    .or_else(|| {
+                        use_own_login
+                            .then(|| row["detail"].as_str().map(ghostex_i18n::tr))
+                            .flatten()
+                    })
+                    .map(str::to_owned);
+                let row_name = text(&row, "name");
+                let row_name = if use_own_login {
+                    ghostex_i18n::tr(&row_name).to_owned()
+                } else {
+                    row_name
+                };
+                let row_action = text(&row, "action");
+                let row_action = if use_own_login {
+                    ghostex_i18n::tr(&row_action).to_owned()
+                } else {
+                    row_action
+                };
                 let action_label = div()
                     .flex_shrink_0()
                     .pl(px(8.0 * s))
                     .whitespace_nowrap()
-                    .child(text(&row, "action"))
+                    .child(row_action.clone())
                     .into_any_element();
                 let line = name_line(
                     Some(&row),
-                    text(&row, "name"),
+                    row_name.clone(),
                     None,
                     row["email"].as_str().map(str::to_owned),
                     appearance,
@@ -1280,19 +1316,19 @@ impl ChatOptionMenuPanel {
                 )
                 .child(div().flex_1())
                 .child(action_label);
-                let usage = (usage_error.is_none() && !usage.is_empty())
+                let usage = (subtitle.is_none() && !usage.is_empty())
                     .then(|| usage_row(("account-usage-row", index), usage, colors, s));
                 account_box(
                     ("account-row", index),
                     false,
                     line,
-                    usage_error,
+                    subtitle,
                     usage,
                     colors,
                     s,
                 )
                 .role(gpui::Role::Button)
-                .aria_label(format!("{} {}", text(&row, "name"), text(&row, "action")))
+                .aria_label(format!("{row_name} {row_action}"))
                 .when(busy, |this| this.opacity(0.45))
                 .when(!busy, |this| {
                     this.chat_cursor_pointer()

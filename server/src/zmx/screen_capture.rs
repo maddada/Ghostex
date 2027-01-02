@@ -53,6 +53,9 @@ const ZMX_IPC_CAPTURE_BYTES: usize = 8;
 /// `util.HistoryFormat.plain`.
 #[cfg(unix)]
 pub(super) const ZMX_IPC_HISTORY_FORMAT_PLAIN: u8 = 0;
+/// `util.HistoryFormat.vt`.
+#[cfg(unix)]
+pub(super) const ZMX_IPC_HISTORY_FORMAT_VT: u8 = 1;
 /// Matches the 5s poll `zmx history` uses before it gives up on the daemon.
 #[cfg(unix)]
 pub(super) const ZMX_SCREEN_CAPTURE_TIMEOUT: Duration = Duration::from_millis(5_000);
@@ -240,7 +243,11 @@ pub(crate) fn read_zmx_session_screen_capture(zmx_name: &str) -> Result<ZmxHisto
 pub(crate) fn read_zmx_session_screen_capture_vt(
     zmx_name: &str,
 ) -> Result<ZmxHistoryCapture, String> {
-    read_zmx_session_screen_capture_format(zmx_name, 1, ZMX_SCREEN_CAPTURE_SCROLLBACK_ROWS)
+    read_zmx_session_screen_capture_format(
+        zmx_name,
+        ZMX_IPC_HISTORY_FORMAT_VT,
+        ZMX_SCREEN_CAPTURE_SCROLLBACK_ROWS,
+    )
 }
 
 /// The live grid alone, as plain text: no scrollback rows, so the daemon
@@ -249,6 +256,14 @@ pub(crate) fn read_zmx_session_screen_capture_vt(
 #[cfg(unix)]
 pub(crate) fn read_zmx_session_grid_capture(zmx_name: &str) -> Result<ZmxHistoryCapture, String> {
     read_zmx_session_screen_capture_format(zmx_name, ZMX_IPC_HISTORY_FORMAT_PLAIN, 0)
+}
+
+/// The same with its styles, which ends with the cursor's place.
+#[cfg(unix)]
+pub(crate) fn read_zmx_session_grid_capture_vt(
+    zmx_name: &str,
+) -> Result<ZmxHistoryCapture, String> {
+    read_zmx_session_screen_capture_format(zmx_name, ZMX_IPC_HISTORY_FORMAT_VT, 0)
 }
 
 #[cfg(unix)]

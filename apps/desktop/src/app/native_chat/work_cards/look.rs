@@ -92,16 +92,14 @@ pub(in crate::app::native_chat) fn answers_divider(p: &ChatAppearance) -> AnyEle
 }
 
 /// The hairline across the Inbox drawer along an open Snoozed or Recent group header's top edge
-/// (Q4969 C), in the open header's divider colour and reaching the drawer's sides past the rows'
-/// inset. Drawn over the header, it takes no room: the headers sit as close as any two rows, and
+/// (Q4969 C), in the open header's divider colour. Drawn over the header, it takes no room: the headers sit as close as any two rows, and
 /// opening or closing a group never moves its header.
 pub(in crate::app::native_chat) fn dock_group_line(p: &ChatAppearance) -> AnyElement {
-    let s = p.scale;
     div()
         .absolute()
         .top_0()
-        .left(px(-DOCK_LIST_PAD * s))
-        .right(px(-DOCK_LIST_PAD * s))
+        .left_0()
+        .right_0()
         .h(px(1.0))
         .bg(p.composer_border)
         .into_any_element()
@@ -241,10 +239,7 @@ pub(in crate::app::native_chat) fn row_mark(
 /// User (Q1606), after the Finished card's gray checkbox was made green: "do same for pink and red
 /// etc icons inside the floating cards of the other statuses". A row and its card take their mark
 /// from here.
-pub(in crate::app::native_chat) fn dock_row_mark(
-    row: &Value,
-    p: &ChatAppearance,
-) -> (gpui::SharedString, gpui::Hsla) {
+pub(crate) fn dock_row_mark(row: &Value, p: &ChatAppearance) -> (gpui::SharedString, gpui::Hsla) {
     let (icon, color) = row_mark(row, p);
     // A thread (only a Work panel card, `BoardRow::dock`) is marked by its agent's logo, as
     // the panel's agent button and the Moving list's Who are.

@@ -30,6 +30,12 @@ pub(crate) struct DocsDrawerHost {
     placed: Bounds<Pixels>,
 }
 
+impl DocsDrawerHost {
+    pub(super) fn forget_place(&mut self) {
+        self.placed = Bounds::default();
+    }
+}
+
 /// The drawer window's root. It borrows the app entity and draws the same files list the docked
 /// layout draws.
 pub(crate) struct DocsDrawerWindow {
@@ -538,10 +544,10 @@ fn show_drawer_window(
         GhostexGpuiDocsDrawerShow(
             native_view,
             parent,
-            f64::from(frame.origin.x.as_f32()),
-            f64::from(frame.origin.y.as_f32()),
-            f64::from(frame.size.width.as_f32()),
-            f64::from(frame.size.height.as_f32()),
+            crate::app::app_zoom::system_points(frame.origin.x.as_f32()),
+            crate::app::app_zoom::system_points(frame.origin.y.as_f32()),
+            crate::app::app_zoom::system_points(frame.size.width.as_f32()),
+            crate::app::app_zoom::system_points(frame.size.height.as_f32()),
             slide_seconds,
         );
     }
@@ -565,42 +571,25 @@ fn slide_frame(frame: Bounds<Pixels>, offset: f32) -> Bounds<Pixels> {
 /// GPUI's resize callback needs the app free (CDXC:ContextMenus 2026-10-02 in frosted_host.rs).
 #[cfg(target_os = "windows")]
 fn place_drawer_window(
-    handle: gpui::WindowHandle<gpui_component::Root>,
+    _: gpui::WindowHandle<gpui_component::Root>,
     hwnd: *mut std::ffi::c_void,
     main: Option<gpui::AnyWindowHandle>,
     _: *mut std::ffi::c_void,
     placed: Bounds<Pixels>,
     cx: &mut gpui::App,
 ) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
-    };
+    use crate::app::native_chat::child_window::{content_bounds, place_child_hwnd};
     let Some(main) = main else {
         return;
     };
     let hwnd = hwnd as usize;
     cx.spawn(async move |cx| {
-        let Ok(origin) = main.update(cx, |_, window, _| {
-            crate::app::native_chat::child_window::content_bounds(window).origin
+        let Ok((origin, scale)) = main.update(cx, |_, window, _| {
+            (content_bounds(window).origin, window.scale_factor())
         }) else {
             return;
         };
-        let Ok(scale) = handle.update(cx, |_, window, _| window.scale_factor()) else {
-            return;
-        };
-        let screen = Bounds::new(origin + placed.origin, placed.size);
-        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
-        unsafe {
-            SetWindowPos(
-                hwnd as *mut std::ffi::c_void,
-                std::ptr::null_mut(),
-                device(screen.origin.x),
-                device(screen.origin.y),
-                device(screen.size.width),
-                device(screen.size.height),
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
-            );
-        }
+        place_child_hwnd(hwnd as *mut std::ffi::c_void, origin, scale, placed);
     })
     .detach();
 }
@@ -651,7 +640,12 @@ pub(crate) fn round_floating_panel(native_view: *mut std::ffi::c_void) {
     unsafe extern "C" {
         fn GhostexGpuiRoundFloatingPanel(view: *mut std::ffi::c_void, radius: f64);
     }
-    unsafe { GhostexGpuiRoundFloatingPanel(native_view, f64::from(FLOATING_PANEL_CORNER_RADIUS)) };
+    unsafe {
+        GhostexGpuiRoundFloatingPanel(
+            native_view,
+            crate::app::app_zoom::system_points(FLOATING_PANEL_CORNER_RADIUS),
+        )
+    };
 }
 
 #[cfg(not(target_os = "macos"))]

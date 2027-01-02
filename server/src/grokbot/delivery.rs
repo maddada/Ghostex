@@ -237,7 +237,10 @@ fn run(paths: &GxserverPaths) {
             let mut queue = store::read_queue(paths);
             let oldest = now_ms() - MAX_AGE_MS;
             let before = queue.len();
-            queue.retain(|note| note.at >= oldest);
+            // A project muted after its agent sent a note keeps the note in Ghostex too.
+            queue.retain(|note| {
+                note.at >= oldest && !super::filter::sender_is_muted(note.reply_to.as_deref())
+            });
             if queue.len() != before {
                 let _ = store::write_queue(paths, &queue);
             }

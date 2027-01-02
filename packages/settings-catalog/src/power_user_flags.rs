@@ -7,8 +7,8 @@
 //! CDXC:Settings 2026-12-27 DECISION:
 //! User: "remove chill regular advanced please and just focus on optimizing advanced", then the
 //! page's "Power User Flags: a closed fold at the end of each page". The section no longer waits
-//! for a level: every page that has flags shows its closed fold, Window & Layout is always listed,
-//! and Queue while working is an ordinary flag. Supersedes the parts of 2026-11-27, 2026-12-05
+//! for a level: every page that has flags shows its closed fold, and Queue while working is an
+//! ordinary flag. Supersedes the parts of 2026-11-27, 2026-12-05
 //! (Q565), 2026-12-12 (Q1459), 2026-12-21 (Q2195) and 2026-12-22 that hid flags outside Advanced.
 //! What stays of 2026-11-27: "call it "Power User Flags" not advanced settings", and "no moving
 //! stuff": the picks are the rows of the research page the user ticked, each on the page it lives
@@ -21,32 +21,18 @@
 use crate::availability;
 use crate::Platform;
 
-/// The section's title on every page but Terminal ([`fold_title`]).
+/// The section's title, on every page.
 pub const SECTION_TITLE: &str = "Power User Flags";
-/// The title of Terminal's fold and the small line under it.
+/// The small line under the title of Terminal's fold, whose rows are most of what shapes a terminal.
 ///
-/// CDXC:Settings 2026-12-27 DECISION in general/terminal.rs (`terminal`): the terminal's look is one fold for everyone, so on that page the section is named after what is in it.
-pub const TERMINAL_FOLD_TITLE: &str = "Customize the terminal";
-pub const TERMINAL_FOLD_NOTE: &str = "Colors, background, scrolling, copy and paste, shaders";
-/// The same line where there are no shaders (they are macOS only).
-pub const TERMINAL_FOLD_NOTE_WITHOUT_SHADERS: &str =
-    "Colors, background, scrolling, copy and paste";
-
-/// The title of page `page`'s fold.
-pub fn fold_title(page: &str) -> &'static str {
-    match page {
-        "terminal" => TERMINAL_FOLD_TITLE,
-        _ => SECTION_TITLE,
-    }
-}
+/// CDXC:Settings 2027-01-01 DECISION:
+/// User: "let's call it power user flags here too". Supersedes the fold's own title on this page,
+/// "Customize the terminal" (2026-12-27); the line under it stays.
+pub const TERMINAL_FOLD_NOTE: &str = "Colors, background, scrolling, copy and paste";
 
 /// The small line under page `page`'s fold title, for a page whose fold has one.
-pub fn fold_note(page: &str, platform: Platform) -> Option<&'static str> {
-    match (page, platform) {
-        ("terminal", Platform::MacOs) => Some(TERMINAL_FOLD_NOTE),
-        ("terminal", _) => Some(TERMINAL_FOLD_NOTE_WITHOUT_SHADERS),
-        _ => None,
-    }
+pub fn fold_note(page: &str) -> Option<&'static str> {
+    (page == "terminal").then_some(TERMINAL_FOLD_NOTE)
 }
 
 /// One Settings page's flags. `page` is the page's tab id (`SettingsTabId::id` on the desktop).
@@ -62,24 +48,11 @@ pub struct PageFlags {
 /// User: "also we need to move a lot of stuff under power user flags so the area above is simpler pls". The rows they ticked on the picker page (Q1150-Q1163: Chat box buttons and looks, Sidebar card details and extras, parking details, terminal font tuning, window chrome knobs, Agents' quick-task, compaction and Ghostex AI rows, and the rest below) joined their pages' flags; Accounts and Remote stay as they were.
 pub const PAGES: &[PageFlags] = &[
     PageFlags {
-        page: "theme",
+        page: "experience",
         keys: &[
-            "windowGlassMenuBlurRadius",
-            "windowGlassMenuBlurRadiusLight",
-            "themeRoles",
-        ],
-    },
-    PageFlags {
-        page: "textFonts",
-        keys: &["sessionChatTextStrengthPercent", "sessionChatMutedThinking"],
-    },
-    PageFlags {
-        page: "sizeZoom",
-        keys: &["sidebarDefaultWidthPx"],
-    },
-    PageFlags {
-        page: "windowLayout",
-        keys: &[
+            "sessionChatTextStrengthPercent",
+            "sessionChatMutedThinking",
+            "sidebarDefaultWidthPx",
             "workspacePaneGap",
             "sidebarCollapseAnimationDurationMs",
             "closeSidePanelWithLastTab",
@@ -93,6 +66,15 @@ pub const PAGES: &[PageFlags] = &[
         ],
     },
     PageFlags {
+        page: "theme",
+        keys: &[
+            "windowGlassMenuBlurRadius",
+            "windowGlassMenuBlurRadiusLight",
+            "themeRoles",
+            "popUpSeconds",
+        ],
+    },
+    PageFlags {
         page: "chat",
         keys: &[
             "workItemTopics",
@@ -100,6 +82,7 @@ pub const PAGES: &[PageFlags] = &[
             "chatAnswersWaitForIdle",
             "chatQueueWhileWorking",
             "chatInboxReplyArrow",
+            "chatAnswerTap",
             "markedHandoversStyle",
             "markedHandoversEmoji",
             "markedHandoversHeadingStrength",
@@ -114,6 +97,8 @@ pub const PAGES: &[PageFlags] = &[
             "chatComposerMatchesTranscriptWidth",
             "chatStatusLineFontSize",
             "sessionChatConfirmEscapeInterrupt",
+            "chatTabIndents",
+            "chatTabIndentsTwoSpaces",
             "chatTabQueues",
             "chatAutoList",
             "chatComposerTerminalButton",
@@ -131,7 +116,6 @@ pub const PAGES: &[PageFlags] = &[
             "chatUserMessageStyle",
             "chatMessageSpacing",
             "chatVariedWorkingWords",
-            "chatQuietViewCalm",
             "chatTypeToReply",
             "sessionChatFileEditPreviews",
             "chatAgentReplyBubble",
@@ -208,7 +192,6 @@ pub const PAGES: &[PageFlags] = &[
             "terminalBackgroundOpacity",
             "terminalBackgroundImage",
             "terminalBackgroundImageOpacity",
-            "terminalShadersEnabled",
             "terminalFontWeight",
             "terminalBoldUsesHeavierFont",
             "terminalLineHeight",
@@ -302,6 +285,11 @@ pub const PAGES: &[PageFlags] = &[
             "autoSleepViews",
         ],
     },
+    // On each project's own page, not on the list (settings_modal/tabs/projects/leads.rs).
+    PageFlags {
+        page: "projects",
+        keys: &["projectLeads"],
+    },
     PageFlags {
         page: "hotkeys",
         keys: &[
@@ -326,7 +314,6 @@ pub const PAGES: &[PageFlags] = &[
             "newSessionAgentScope",
             "compactWorkersBeforeReturn",
             "leanCodexWorkers",
-            "agentResumeHooks",
             "antigravityIdleCompaction",
             "antigravityIdleCompactAbove",
             "opencodeIdleCompaction",
@@ -352,7 +339,7 @@ pub const PAGES: &[PageFlags] = &[
         ],
     },
     PageFlags {
-        page: "remote",
+        page: "easyConnect",
         keys: &[
             "easyConnectRelay",
             "servedPorts",
@@ -362,10 +349,6 @@ pub const PAGES: &[PageFlags] = &[
             "gxserver",
             "rawStatus",
         ],
-    },
-    PageFlags {
-        page: "debugging",
-        keys: &["debuggingMode", "diagnosticLogging"],
     },
 ];
 

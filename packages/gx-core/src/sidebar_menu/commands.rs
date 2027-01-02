@@ -239,6 +239,16 @@ impl MenuCommand {
         Self(Value::Object(object))
     }
 
+    /// `{ type: 'moveToSpace', sourceKind, sourceId, spaceId }`, the drop on that Space's tile.
+    pub(crate) fn move_to_space(group_id: &str, space_id: &str) -> Self {
+        Self(json!({
+            "type": "moveToSpace",
+            "sourceKind": "group",
+            "sourceId": group_id,
+            "spaceId": space_id,
+        }))
+    }
+
     /// `{ type: 'projectAction', groupId, action, agentId? }`.
     pub(crate) fn project_action(group_id: &str, action: &str, agent_id: Option<&str>) -> Self {
         let mut object = Map::new();
@@ -386,6 +396,11 @@ pub(crate) mod message {
         json!({ "type": "closeSession", "sessionId": session_id, "closeSource": "sidebarMenu" })
     }
 
+    /// A row menu's Delete (delete_chat.rs), whose Undo brings the chat back.
+    pub(crate) fn delete_session(session_id: &str) -> Value {
+        json!({ "type": "deleteSession", "sessionId": session_id })
+    }
+
     /// A multi-selection's Close Selected, one per selected row.
     pub(crate) fn close_selected_session(session_id: &str) -> Value {
         json!({ "type": "closeSession", "sessionId": session_id, "closeSource": "multiSelect" })
@@ -419,10 +434,6 @@ pub(crate) mod message {
 
     pub(crate) fn fork_session(session_id: &str) -> Value {
         json!({ "type": "forkSession", "sessionId": session_id })
-    }
-
-    pub(crate) fn bring_back_fork(session_id: &str) -> Value {
-        json!({ "type": "bringBackFork", "sessionId": session_id })
     }
 
     pub(crate) fn full_reload_session(session_id: &str) -> Value {
@@ -464,6 +475,15 @@ pub(crate) mod message {
     /// Any text a Copy row offers (a branch, a Linear ID, a link), straight to the clipboard.
     pub(crate) fn copy_text(text: &str) -> Value {
         json!({ "type": "copyText", "text": text })
+    }
+
+    /// The same for a file or folder, with the other computer it is on, which the notice says.
+    pub(crate) fn copy_path(path: &str, computer: Option<&str>) -> Value {
+        let mut message = copy_text(path);
+        if let Some(computer) = computer {
+            message["computer"] = json!(computer);
+        }
+        message
     }
 
     /// The same, with what the text is, which the copied notice says.
@@ -577,6 +597,16 @@ pub(crate) mod message {
 
     /// Advanced > Autopilot: puts the project (and its worktrees) in Autopilot or takes it out
     /// (`/api/autopilot` `setProject`, server/src/server/autopilot_http.rs).
+    /// The host mutes every copy of the project the group is one of, on each computer.
+    pub(crate) fn set_project_muted(group_id: &str, muted: bool) -> Value {
+        json!({ "type": "setProjectMuted", "groupId": group_id, "muted": muted })
+    }
+
+    /// `machine_id` is the other computer whose Space it is; the host looks here first.
+    pub(crate) fn set_space_muted(space_id: &str, machine_id: Option<&str>, muted: bool) -> Value {
+        json!({ "type": "setSpaceMuted", "spaceId": space_id, "machineId": machine_id, "muted": muted })
+    }
+
     pub(crate) fn set_project_autopilot(project_id: &str, on: bool) -> Value {
         json!({ "type": "setProjectAutopilot", "projectId": project_id, "on": on })
     }

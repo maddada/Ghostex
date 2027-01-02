@@ -520,7 +520,7 @@ fn enroll_key(
     use ghostex_gx_protocol::approval::EnrollKeyParams;
     let security = &state.security;
     let now = security::now_ms();
-    // `askOwner: false` (the app's quiet opener): never make a request, answer
+    // `askOwner: false` (the app's quiet opener, and its try over SSH): never make a request, answer
     // `ownerApprovalNeeded` instead. `approvalId` is read from the body by the gate below.
     let ask_owner = params.get(ASK_OWNER_PARAM).and_then(Value::as_bool) != Some(false);
     let mut params = params;
@@ -688,7 +688,8 @@ fn enroll_key(
         && !took_first_key
         && security.has_owner_device()
     {
-        if !ask_owner {
+        // The app's own call puts the question; its try over SSH only opens where that needs none.
+        if !ask_owner || ssh_manager_enroll {
             return Err(EnrollRefusal::Reply(
                 OWNER_APPROVAL_NEEDED,
                 format!(
@@ -1033,7 +1034,15 @@ fn handle(
                 .read(&id, caller, now)
                 .filter(|asked| asked.action.is_executor_setup());
             let request = if let Some(card) = &executor_setup {
-                executor_approval::verify(state, caller, card, &signature)?;
+                if let Err(refused) = executor_approval::verify(state, caller, card, &signature) {
+                    crate::audit::record(
+                        crate::audit::Action::from_approval(card),
+                        crate::audit::Actor::from(caller),
+                        crate::audit::Outcome::Refused(refused.1.clone()),
+                        Some(crate::audit::ApprovalRef::from(card)),
+                    );
+                    return Err(refused);
+                }
                 security
                     .approvals
                     .approve_executor(card, caller, security::now_ms())
@@ -1080,6 +1089,9 @@ fn handle(
                 if request.action == security::SensitiveAction::AutopilotHeldStep {
                     crate::autopilot::held::approved(security, &request)
                         .map_err(|error| ("internalError", error))?;
+                } else if request.action == security::SensitiveAction::OutsideAppMessage {
+                    crate::outside_apps::approved(state, &request)
+                        .map_err(|error| ("internalError", error))?;
                 } else {
                     crate::cloud_boxes::ask_approved(&state.paths, security, &request)
                         .map_err(|error| ("internalError", error))?;
@@ -1119,6 +1131,9 @@ fn handle(
                 ghostex_gx_protocol::approval::SensitiveAction::RaiseCloudLimit
                 | ghostex_gx_protocol::approval::SensitiveAction::UseCloudBoxes => {
                     crate::cloud_boxes::ask_denied(&state.paths, &request);
+                }
+                ghostex_gx_protocol::approval::SensitiveAction::OutsideAppMessage => {
+                    crate::outside_apps::denied(state, &request);
                 }
                 _ => {}
             }

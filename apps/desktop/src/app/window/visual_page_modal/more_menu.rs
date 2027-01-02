@@ -15,17 +15,18 @@
 //! SEE-ALSO: apps/desktop/src/app/native_sidebar/menus.rs (the menu look), apps/desktop/src/app/native_chat/coordinator_board/card_menu.rs `board_card_menu_panel` (the same rows in a host window), server/src/visual_pages/import.rs (Import answers).
 
 use super::more_menu_panel::{
-    MENU_WIDTH, MORE_WIDTH, MenuInk, MenuLine, SUBMENU_WIDTH, height, menu_lines, more_lines,
-    panel, row_actions, row_letters, row_top, snooze_lines,
+    MENU_TEXT, MORE_WIDTH, MenuInk, MenuLine, SUBMENU_WIDTH, height, menu_lines, menu_width,
+    more_lines, panel, row_actions, row_letters, row_top, snooze_lines,
 };
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
+use crate::app::hotkeys::gpui_configured_hotkey_label;
 use crate::app::native_inbox::{PageAnswerChange, import_page_answers};
 use crate::app::window::frosted_host::{
     FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
 use futures::FutureExt as _;
-use ghostex_gx_chat_core::extras::page_menu::{PageAction, PageAnswer, PageOffers};
+use ghostex_gx_chat_core::extras::page_menu::{FIND_HOTKEY, PageAction, PageAnswer, PageOffers};
 use ghostex_gx_core::MachineId;
 use ghostex_gx_core::pending_actions::PendingActionKind;
 use ghostex_gx_protocol::snooze::{SNOOZE_CHOICES, SnoozeFor};
@@ -53,8 +54,8 @@ impl GpuiVisualPageModalWindow {
     /// Whether the menu offers Ask for changes: the page's bar has no room for its button, or has
     /// none and gxserver says the page can take one.
     fn offers_ask_for_changes(&self) -> bool {
-        if self.send_bar.has_items() {
-            // The page has the button itself, beside Submit; only the bar of an older gxserver's
+        if self.send_bar.page_has_bar() {
+            // The page has it itself, in Send's menu; only the bar of an older gxserver's
             // page brings it here.
             self.send_bar.ask_folded()
         } else {
@@ -92,6 +93,7 @@ impl GpuiVisualPageModalWindow {
     /// The rows this page has now.
     fn menu_offers(&self) -> PageOffers {
         PageOffers {
+            sender: self.sender.is_some(),
             answer: self.page_answer,
             snooze: self.can_snooze(),
             dismiss: self.can_dismiss(),
@@ -99,13 +101,34 @@ impl GpuiVisualPageModalWindow {
             copy_reference: self.page_id.is_some(),
             starred: self.star_state(),
             light: self.page_theme.map(|theme| theme == "light"),
+            find: self.surface.is_some(),
             reload: true,
         }
     }
 
     /// The menu's lines for this page as it is now.
     fn more_menu_lines(&self) -> Vec<MenuLine> {
-        menu_lines(&self.menu_offers())
+        let mut lines = menu_lines(&self.menu_offers());
+        if let (Some(sender), Some(MenuLine::Row(row))) = (&self.sender, lines.first_mut()) {
+            sender.name_row(row, self.glass.light);
+        }
+        lines
+    }
+
+    /// The menu's size, wider for a long name of the sender's chat.
+    fn more_menu_size(&self, cx: &gpui::App) -> gpui::Size<Pixels> {
+        let lines = self.more_menu_lines();
+        let name = match lines.first() {
+            Some(MenuLine::Row(row)) if self.sender.is_some() => row.label.as_ref(),
+            _ => "",
+        };
+        let text = cx.text_system();
+        let font = text.resolve_font(&gpui::font(crate::ui_fonts::UI_FONT));
+        let name: f32 = name
+            .chars()
+            .map(|letter| f32::from(text.layout_width(font, px(MENU_TEXT), letter)))
+            .sum();
+        size(px(menu_width(name)), px(height(&lines)))
     }
 
     /// Asks the page for its theme and whether the reader may switch it (`page::READ_PAGE_THEME`),
@@ -147,9 +170,16 @@ impl GpuiVisualPageModalWindow {
     pub(super) fn refresh_more_menu(&mut self, cx: &mut Context<Self>) {
         // Snooze or Dismiss may have come or gone since the menu opened: its height follows its
         // rows, so no row is cut off and no gap is left at the bottom.
-        let menu_height = px(height(&self.more_menu_lines()));
+        let size = self.more_menu_size(cx);
         if let Some(menu) = self.more_menu.as_mut() {
-            menu.frame.size.height = menu_height;
+            // Its right edge stays under the ⋯ button.
+            menu.frame = Bounds::new(
+                point(
+                    (menu.frame.right() - size.width).max(px(8.0)),
+                    menu.frame.top(),
+                ),
+                size,
+            );
             self.show_more_menu(cx);
         }
         cx.notify();
@@ -176,12 +206,9 @@ impl GpuiVisualPageModalWindow {
         if let Ok(root) = crate::app::helpers::cef_parent_native_view(window) {
             crate::cef::focus_gpui_root_view(root);
         }
-        let lines = self.more_menu_lines();
-        let left = (button.right() - px(MENU_WIDTH)).max(px(8.0));
-        let frame = Bounds::new(
-            point(left, button.bottom() + px(MENU_GAP)),
-            size(px(MENU_WIDTH), px(height(&lines))),
-        );
+        let size = self.more_menu_size(cx);
+        let left = (button.right() - size.width).max(px(8.0));
+        let frame = Bounds::new(point(left, button.bottom() + px(MENU_GAP)), size);
         self.more_menu = Some(OpenMoreMenu {
             frame,
             parent: window.window_handle(),
@@ -220,10 +247,14 @@ impl GpuiVisualPageModalWindow {
                     menu_ink(light),
                     lines.clone(),
                     open,
-                    Rc::new(move |index, cx| {
-                        if let Some(action) = shown.get(index).copied().flatten() {
-                            view.update(cx, |this, cx| this.run_more_action(action, cx));
-                        }
+                    None,
+                    Rc::new(move |index, alt, cx| {
+                        let action = shown.get(index).copied().flatten();
+                        view.update(cx, |this, cx| match action {
+                            Some(PageAction::OpenSender) => this.open_sender(alt, cx),
+                            Some(action) => this.run_more_action(action, cx),
+                            None => {}
+                        });
                     }),
                 )
             }),
@@ -249,7 +280,8 @@ impl GpuiVisualPageModalWindow {
                     menu_ink(light),
                     lines.clone(),
                     None,
-                    Rc::new(move |index, cx| {
+                    gpui_configured_hotkey_label(FIND_HOTKEY),
+                    Rc::new(move |index, _, cx| {
                         let action = shown.get(index).copied().flatten();
                         view.update(cx, |this, cx| match action {
                             Some(action) => this.run_more_action(action, cx),
@@ -353,6 +385,7 @@ impl GpuiVisualPageModalWindow {
     }
 
     fn run_more_action(&mut self, action: PageAction, cx: &mut Context<Self>) {
+        let page_window = self.more_menu.map(|menu| menu.parent);
         match action {
             // The row opens its panel on a press, and a press again folds it (no chat menu opens a
             // submenu on hover, CDXC:ContextMenus in native_chat/option_menu/render.rs).
@@ -385,6 +418,7 @@ impl GpuiVisualPageModalWindow {
                             title,
                         },
                         self.remote.clone(),
+                        page_window,
                         cx,
                     );
                 } else {
@@ -404,9 +438,12 @@ impl GpuiVisualPageModalWindow {
             // refused this window's `<page>/export` as "That is not a page address", so Export
             // page in the window saved nothing for any page.
             PageAction::Export => {
-                let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
-                let url = self.url[..end].trim_end_matches('/').to_string();
+                let url = self.page_address();
                 (self.host)(VisualPageModalCommand::ExportPage { url }, cx);
+            }
+            PageAction::SendToClaude => {
+                let url = self.page_address();
+                (self.host)(VisualPageModalCommand::SendToClaude { url }, cx);
             }
             PageAction::ExportPdf => {
                 let surface = self.surface.clone();
@@ -421,6 +458,7 @@ impl GpuiVisualPageModalWindow {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
                 }
             }
+            PageAction::OpenSender => self.open_sender(false, cx),
             PageAction::TakeBack => self.change_answer(false, cx),
             PageAction::PutBack => self.change_answer(true, cx),
             PageAction::Import => self.import_answers(cx),
@@ -439,8 +477,16 @@ impl GpuiVisualPageModalWindow {
             PageAction::Star | PageAction::Unstar => self.star_page(cx),
             PageAction::Light | PageAction::Dark => self.switch_page_theme(cx),
             PageAction::Reload => self.reload_page(cx),
+            // The field takes the keyboard, so the menu does not give it back to the page.
+            PageAction::Find => self.open_find(cx),
             PageAction::Snooze | PageAction::More => {}
         }
+    }
+
+    /// The page's address without what the window adds to it.
+    fn page_address(&self) -> String {
+        let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
+        self.url[..end].trim_end_matches('/').to_string()
     }
 
     /// Turns the page light, or dark again.

@@ -2,6 +2,8 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
 
 use gpui::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -73,6 +75,19 @@ impl PagePane {
         matches!(self.shows, Shows::Nothing | Shows::Starting)
     }
 
+    /// As it was last drawn, its page had not drawn anything.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn was_blank(&self, cx: &App) -> bool {
+        let page = self.page();
+        page.is_some_and(|page| page.read(cx).lacks_its_picture())
+    }
+
+    /// Its page loads for the first time, since then.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn loads_since(&self, cx: &App) -> Option<Instant> {
+        self.page()?.read(cx).loads_since()
+    }
+
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
         let page = self.page()?;
         Some(page.read(cx).focus_handle.clone())
@@ -95,6 +110,9 @@ impl PagePane {
         self.questions.clear();
         self.shows = shows;
         self.watch_first_picture(cx);
+        if let Some(page) = self.page().cloned() {
+            page.update(cx, |page, cx| page.note_first_load(cx));
+        }
         // It is drawn inside this view, which is drawn again only when it is told.
         self.watched = match &self.shows {
             Shows::Page(surface) => Some(cx.observe(surface, |_, _, cx| cx.notify())),

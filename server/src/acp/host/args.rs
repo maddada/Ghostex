@@ -19,7 +19,7 @@ pub(in crate::acp) struct HostArgs {
     pub(in crate::acp) profile: AcpLaunchProfile,
 }
 
-pub(super) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
+pub(in crate::acp) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
     let mut family = String::new();
     let mut cli_command = None;
     let mut resume_session_id = None;
@@ -32,6 +32,7 @@ pub(super) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
     let mut channel_secret_file = None;
     let mut open_now = false;
     let mut wrapper_bin: Option<String> = None;
+    let mut require_session = false;
     let mut wrapper_slot: Option<String> = None;
     let mut profile = AcpLaunchProfile::default();
     let mut i = 0;
@@ -78,6 +79,7 @@ pub(super) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                 i += 1;
                 wrapper_bin = args.get(i).cloned();
             }
+            "--account-require-session" => require_session = true,
             "--account-wrapper-slot" => {
                 i += 1;
                 wrapper_slot = args.get(i).cloned();
@@ -113,7 +115,7 @@ pub(super) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
             }
             "--gbot-chat" => profile.gbot_chat = true,
             "--full-gbot-connectors" => profile.full_gbot_connectors = true,
-            "--gbot-api-chat" => profile.gbot_api_chat = true,
+            crate::acp::GBOT_API_CHAT_FLAG => profile.gbot_api_chat = true,
             "--gbot-computer-use-off" => profile.gbot_computer_use_off = true,
             "--lean-worker" => profile.lean_worker = true,
             "--chrome" => profile.claude_chrome = true,
@@ -162,6 +164,7 @@ pub(super) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.custom_agent = Some(id.to_string());
                 }
             }
+            "--custom-agent-asks" => profile.custom_agent_asks = true,
             "--channel-secret-file" => {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();
@@ -184,6 +187,7 @@ pub(super) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
             profile.account_wrapper = Some(AcpAccountWrapper {
                 bin: bin.to_string(),
                 slot,
+                require_session: family == "claude" && require_session,
             });
         }
     }

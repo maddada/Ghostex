@@ -249,6 +249,8 @@ impl GhostexGpuiApp {
             {
                 self.run_quick_access_command_row(command_type, command, window, cx);
             }
+            // Settings > Devices > Apps's Connect an app (tabs/remote/outside_apps.rs).
+            "openConnectApp" => self.open_gpui_connect_app_modal(cx),
             // Settings > Devices's Connect a phone and Connect a computer (tabs/remote/).
             "openConnectDevice" => {
                 let device = command
@@ -286,7 +288,7 @@ impl GhostexGpuiApp {
             "searchPreviousSessionsByText" => {
                 self.handle_gpui_app_modal_previous_sessions_command(command_type, command, cx);
             }
-            // Settings > Browser Profiles (app/browser_profile_settings.rs).
+            // Settings > Browser > Browser Profiles (app/browser_profile_settings.rs).
             "browserProfiles" => {
                 self.handle_browser_profiles_command(command, cx);
             }
@@ -325,6 +327,22 @@ impl GhostexGpuiApp {
                         self.dispatch_gpui_workspace_action_toast(
                             "warning",
                             "Could not open ChatGPT",
+                            "Open a project first.",
+                            cx,
+                        );
+                    }
+                }
+            }
+            "openGrokWebLogin" => {
+                let place = crate::app::claude_web::WebPlace::Grok;
+                if place.enabled()
+                    && let Some(id) = command.get("loginId").and_then(serde_json::Value::as_str)
+                {
+                    self.select_grok_web_login(id, cx);
+                    if !self.show_web_place(place, cx) {
+                        self.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Could not open Grok Bot",
                             "Open a project first.",
                             cx,
                         );

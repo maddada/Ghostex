@@ -297,15 +297,20 @@ async fn move_session(
         .await
         .map_err(internal)?;
     }
+    // Sends wait for the chat to be in its new place, and what the stopped agent still reports is
+    // left out meanwhile, as for a chat that changes its agent (joined_chat/switch.rs).
+    let (project_id, session_id) = (
+        required(&params, "projectId")?,
+        required(&params, "sessionId")?,
+    );
+    let _sends_wait = crate::acp::channel::session_switch_lock(&project_id, &session_id)
+        .lock_owned()
+        .await;
+    crate::session_chat_send_wake::wake_is_over(&project_id, &session_id).await?;
     let worker = state.clone();
     let plan = tokio::task::spawn_blocking(move || plan(&worker, &params))
         .await
         .map_err(internal)??;
-    // Sends wait for the chat to be in its new place, and what the stopped agent still reports is
-    // left out meanwhile, as for a chat that changes its agent (joined_chat/switch.rs).
-    let _sends_wait = crate::acp::channel::session_switch_lock(&plan.project_id, &plan.session_id)
-        .lock_owned()
-        .await;
     let _guard = crate::agents::DraftAgentSwitch::begin(&plan.project_id, &plan.session_id)?;
     crate::joined_chat::switch::stop_for_move(state, &plan.session, !ask_first).await?;
     if plan.running {
@@ -385,6 +390,8 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
         None
     };
     let fresh = placed.as_ref().is_some_and(|placed| placed.fresh);
+    let _threads_guard = crate::coordinators::CoordinatorThreadsWriteGuard::new();
+    let _remote_threads_guard = crate::coordinators::RemoteThreadsWriteGuard::new();
     let (moved, moves) = crate::server::presentation_write(state, &db, |events| {
         let mut new_ids: Vec<String> = Vec::new();
         let last_id =
@@ -481,12 +488,19 @@ fn move_in_place(state: &AppState, plan: &Plan) -> Result<(Value, bool), DomainS
             .ok_or_else(|| DomainStateError::corrupt_state("The moved chat is missing."))?;
         Ok((moved, moves))
     })?;
+    drop(_threads_guard);
+    drop(_remote_threads_guard);
     super::moved_refs::load(&db);
     for (old, new) in moves {
+        crate::coordinators::finish_coordinator_carry(
+            &(plan.project_id.clone(), old.clone()),
+            &(target_id.clone(), new.clone()),
+        );
         crate::joined_chat::registry::forget_session(&plan.project_id, &old);
         crate::server::session_change_committed(state, &repository, &plan.project_id, &old);
         crate::server::session_change_committed(state, &repository, &target_id, &new);
     }
+    crate::coordinators::note_work_items_written();
     crate::flow_lanes::tell_clients(state);
     Ok((moved, fresh))
 }

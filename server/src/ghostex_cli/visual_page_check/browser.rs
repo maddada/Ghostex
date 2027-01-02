@@ -43,6 +43,12 @@ impl Browser {
         gate: &Gate,
         deadline: Instant,
     ) -> CliResult<Browser> {
+        #[cfg(windows)]
+        super::scratch::settle_blank_password_test(profile).map_err(|error| {
+            CliError::Other(format!(
+                "Could not prepare the browser that checks the page: {error}"
+            ))
+        })?;
         let mut command = Command::new(chrome);
         command.args([
             "--headless=new",

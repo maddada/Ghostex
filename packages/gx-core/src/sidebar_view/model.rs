@@ -6,11 +6,11 @@
 
 mod updates;
 
-pub(super) use updates::storage_id;
 use updates::{
-    changed_timer_keys, focus_key, full_change_summary, machine_collections, machine_id,
-    machine_summaries, min_deadline, parse_sidebar_session_key,
+    changed_timer_keys, focus_key, full_change_summary, machine_id, machine_summaries,
+    min_deadline, parse_sidebar_session_key,
 };
+pub(super) use updates::{machine_collections, storage_id};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,12 +21,13 @@ use crate::core::Core;
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
 
+use super::active_projects::ActiveFacts;
 use super::assemble::{assemble, empty_state_deadline_ms, AssembleInput};
 use super::collections::CollectionsState;
 use super::groups::{
     build_group, FocusKey, GroupBuild, GroupKind, GroupPlan, ProjectContextInput, RowRef,
 };
-use super::inputs::{SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
+use super::inputs::{OpenedLast, SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
 use super::machines::machine_tab_summary;
 use super::membership::{project_members, ProjectMembers};
 use super::projects::ProjectMeta;
@@ -41,6 +42,8 @@ use super::view::{
 /// The inputs of one group, so a group that nothing touched is kept as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct GroupKey {
+    /// A muted project's hover says what waits in its session groups too.
+    waits_in_groups: usize,
     /// The cache's number for every row of the group, in order. A rebuilt row gets a new number,
     /// so this says both "the same rows" and "the same values" without holding on to anything.
     rows: Vec<u64>,
@@ -65,6 +68,10 @@ pub(super) struct GroupKey {
     collapsed_coordinators: Vec<usize>,
     /// The group's coordinator rows whose older threads the user listed, by position.
     coordinators_showing_older: Vec<usize>,
+    /// The kept order of its coordinators' workers, by position (`worker_order.rs`).
+    worker_orders: Vec<(usize, Arc<super::worker_order::CrewOrder>)>,
+    /// Its session of `OpenedLast::Flow`, by position; `None` outside Flow.
+    opened_thread: Option<Option<usize>>,
     /// The threads of the group's coordinators, which may sit in other groups, by position.
     coordinator_threads: Vec<(usize, ThreadTally)>,
     /// The titles of the coordinators the group's threads belong to, which may sit in other
@@ -75,6 +82,8 @@ pub(super) struct GroupKey {
     thread_projects: Vec<(usize, String)>,
     /// The rows of chats the user put here whose computer is reached differently, by position.
     rows_out_of_reach: Vec<(usize, bool)>,
+    /// `SessionRow::ghostex_ai_elsewhere`, which moves without the row's own session.
+    ghostex_ai_elsewhere: Vec<super::view::TileStatus>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -356,6 +365,16 @@ impl SidebarViewModel {
             .collect()
     }
 
+    /// The order this build drew each unfolded coordinator's workers in, which the host puts in
+    /// `SidebarUiState::worker_order` so the next builds keep it.
+    pub fn worker_order(&self) -> super::worker_order::WorkerOrder {
+        let mut order = super::worker_order::WorkerOrder::default();
+        for build in self.cached_groups() {
+            order.extend(&build.worker_order);
+        }
+        order
+    }
+
     /// The built group with this id and the inputs it was built from, for a drop preview
     /// (drop_landing.rs).
     pub(super) fn cached_group(&self, group_id: &str) -> Option<(&GroupBuild, &SidebarInputs)> {
@@ -511,18 +530,40 @@ impl SidebarViewModel {
         // offers before it reads them, so a filter whose tag was turned off in settings (or whose
         // custom tag the daemon dropped) filters nothing.
         let enabled_filters = inputs.settings.enabled_tag_filters(&filter_catalog);
-        let effective_inputs: Cow<'_, SidebarInputs> =
-            if inputs.ui.selected_tag_filters.iter().all(|tag| {
+        // Chats has no Hide (CDXC:Projects 2026-12-28 in sidebar_menu/project.rs), so one hidden by
+        // an older version shows, and counts, like any other.
+        let hidden_chats: Vec<String> = match inputs.ui.hidden_items.group_ids.is_empty() {
+            true => Vec::new(),
+            false => store
+                .machines()
+                .filter_map(|(machine, entry)| Some((machine, entry.loaded()?)))
+                .flat_map(|(machine, loaded)| {
+                    let chats = loaded.projects().iter().filter(|row| row.is_no_project);
+                    chats.map(|project| {
+                        ProjectKey {
+                            machine: machine.clone(),
+                            project_id: project.project_id.clone(),
+                        }
+                        .to_sidebar_group_id()
+                    })
+                })
+                .filter(|group_id| inputs.ui.hidden_items.group_ids.contains(group_id))
+                .collect(),
+        };
+        let effective_inputs: Cow<'_, SidebarInputs> = if hidden_chats.is_empty()
+            && inputs.ui.selected_tag_filters.iter().all(|tag| {
                 enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
             }) {
-                Cow::Borrowed(inputs)
-            } else {
-                let mut pruned = inputs.clone();
-                pruned.ui.selected_tag_filters.retain(|tag| {
-                    enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
-                });
-                Cow::Owned(pruned)
-            };
+            Cow::Borrowed(inputs)
+        } else {
+            let mut pruned = inputs.clone();
+            pruned.ui.selected_tag_filters.retain(|tag| {
+                enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
+            });
+            let hidden = &mut pruned.ui.hidden_items.group_ids;
+            hidden.retain(|group_id| !hidden_chats.contains(group_id));
+            Cow::Owned(pruned)
+        };
         let effective = effective_inputs.as_ref();
         let side_chat_needs = super::rows::side_chat_needs(store, &machine);
         let row_context = RowContext {
@@ -617,6 +658,21 @@ impl SidebarViewModel {
             (Some(previous), false) => std::mem::take(&mut previous.rows),
             _ => BTreeMap::new(),
         };
+        // An agent's terminal names the chat that opened it, so it is rebuilt with that chat's row.
+        let opened: Vec<(&str, &str)> = store
+            .loaded(&machine)
+            .into_iter()
+            .flat_map(|loaded| loaded.server_sessions())
+            .filter(|session| {
+                session
+                    .opened_by_project_id
+                    .as_deref()
+                    .zip(session.opened_by_session_id.as_deref())
+                    .is_some_and(|opener| dirty_rows.contains(&opener))
+            })
+            .map(|session| (session.project_id.as_str(), session.session_id.as_str()))
+            .collect();
+        dirty_rows.extend(opened);
         for (project_id, session_id) in &dirty_rows {
             if let Some(sessions) = rows.get_mut(*project_id) {
                 sessions.remove(*session_id);
@@ -723,10 +779,7 @@ impl SidebarViewModel {
         // failure emits `Lost`; the store maps only the second of those to `Stale`, so an
         // unreachable machine alternated faded and not faded once per rung, and each flip cost a
         // badge recount and a full install of the list.
-        let is_stale = !machine.is_local()
-            && store.machine(&machine).is_some_and(|entry| {
-                entry.loaded().is_some() && entry.connection().phase != crate::ConnectionPhase::Live
-            });
+        let is_stale = super::machines::is_out_of_reach(store, &machine);
         let machine_name = machine
             .remote_id()
             .map(|machine_id| {
@@ -908,6 +961,8 @@ impl SidebarViewModel {
         // A worktree's sessions under its parent project (`worktree_fold.rs`); the Unified
         // sidebar groups them by repository itself.
         let mut drawn_focus = state.focus.clone();
+        // The groups no longer drawn, with the one that lists their sessions.
+        let mut listed_in: BTreeMap<String, String> = BTreeMap::new();
         if effective.settings.worktree_sessions_in_project && !effective.settings.unified_sidebar {
             let mut previous_marked = previous
                 .as_mut()
@@ -928,6 +983,7 @@ impl SidebarViewModel {
             {
                 drawn_focus.active_group_id = Some(parent.clone());
             }
+            listed_in = folded_into;
         }
 
         // Chief of Staff's row, Ask Ghostex AI's chats, and Autopilot's supervisor sessions join
@@ -968,6 +1024,7 @@ impl SidebarViewModel {
             }) {
                 drawn_focus.active_group_id = Some(to.clone());
             }
+            listed_in.extend(outcome.merged_into);
             project_copies = outcome.copies;
             merged_project_rows = outcome.rows;
         }
@@ -1001,11 +1058,33 @@ impl SidebarViewModel {
             );
         }
 
+        super::machines::mark_rows_out_of_reach(store, &mut plans);
+        // Workers whose next coordinator is on its way (presentation_store/waiting_rows.rs).
+        let mut rows_wait_until_ms = None;
+        for plan in &mut plans {
+            plan.rows.retain(|row| {
+                let key = row.row.key.as_ref();
+                let Some(until) = key.and_then(|key| store.waits_for_place(key, now_ms)) else {
+                    return true;
+                };
+                rows_wait_until_ms = min_deadline(rows_wait_until_ms, until);
+                false
+            });
+        }
+        state.next_deadline_ms = min_deadline(state.next_deadline_ms, rows_wait_until_ms);
+
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);
         // Autopilot's rows leave the Ghostex AI entry, or are all the list shows in its mode
         // (`chief.rs`).
         let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
+        // Ghostex AI is one row, and every other chat without a project is in Chats (`chief.rs`).
+        let ghostex_ai_not_drawn = match !effective.settings.unified_sidebar && !autopilot.mode {
+            true => {
+                super::chief::one_ghostex_ai_row(&mut plans, &mut drawn_focus, store, effective)
+            }
+            false => Vec::new(),
+        };
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -1015,20 +1094,38 @@ impl SidebarViewModel {
                 .flat_map(|plan| plan.rows.iter().map(|row| &row.row)),
             now_ms,
         );
+        // Before anything reads the rows' states. `group_key` holds the tallies, so a group whose
+        // last worker stopped is built again.
+        super::threads::hold_finished_turns(&mut plans, &thread_tallies);
         // The coordinators a thread drawn apart from its tree names (`thread_drawn_apart`).
         let coordinator_titles = coordinator_titles(
             plans
                 .iter()
                 .flat_map(|plan| plan.rows.iter().map(|row| &row.row)),
         );
+        // What waits in a muted project's session groups, which the project's hover counts too.
+        let mut waits_in_groups: HashMap<String, usize> = HashMap::new();
+        for plan in plans.iter().filter(|plan| plan.project.is_none()) {
+            let waits = plan.rows.iter().filter(|row| row.row.waits_muted()).count();
+            if let Some(owner) = (waits > 0)
+                .then(|| super::assemble::owner_project_group_id(&plan.group_id))
+                .flatten()
+            {
+                *waits_in_groups.entry(owner).or_default() += waits;
+            }
+        }
         let mut builds: BTreeMap<String, GroupBuild> = BTreeMap::new();
         for plan in &plans {
+            let waits_in_groups = (waits_in_groups.get(&plan.group_id))
+                .copied()
+                .unwrap_or_default();
             let key = group_key(
                 plan,
                 &drawn_focus,
                 effective,
                 &thread_tallies,
                 &coordinator_titles,
+                waits_in_groups,
             );
             let prev_cached = previous
                 .as_mut()
@@ -1098,6 +1195,7 @@ impl SidebarViewModel {
                     now_ms,
                     reusable_folded,
                     self.groups_only,
+                    waits_in_groups,
                 );
                 if let Some(replaced) = prev_cached {
                     retired.replaced_groups.push(replaced);
@@ -1164,10 +1262,18 @@ impl SidebarViewModel {
         let spaces = merged_documents
             .0
             .map(|spaces| super::home_space::without_home_only(store, effective, &machine, spaces));
-        (state.view, state.left_out) = assemble(AssembleInput {
+        let active_facts = match effective.settings.active_projects {
+            true => ActiveFacts::from_store(store),
+            false => ActiveFacts::default(),
+        };
+        let active_until_ms;
+        (state.view, state.left_out, active_until_ms) = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
             placed: &placed,
+            listed_in: &listed_in,
+            active_facts: &active_facts,
+            ghostex_ai_not_drawn: &ghostex_ai_not_drawn,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,
@@ -1210,9 +1316,10 @@ impl SidebarViewModel {
             super::chief::machines_with_home(store, effective, &state.view.chiefs);
         state.view.project_copies = project_copies;
         state.view.merged_project_rows = merged_project_rows;
-        // A project leaves Active projects once its 8 hours are up, with no store change.
-        state.next_deadline_ms =
-            min_deadline(state.next_deadline_ms, state.view.active_projects_until_ms);
+        state.view.active_facts = Arc::new(active_facts);
+        state.view.rows_wait_until_ms = rows_wait_until_ms;
+        // A project leaves Active projects once its hours are up, with no store change.
+        state.next_deadline_ms = min_deadline(state.next_deadline_ms, active_until_ms);
         // The waiting copy of an empty sidebar moves with the clock alone.
         state.next_deadline_ms = min_deadline(
             state.next_deadline_ms,
@@ -1259,11 +1366,12 @@ fn resolve_row(
         .loaded(machine)
         .and_then(|loaded| loaded.project(project_id))
         .is_some_and(|project| project.autopilot_supervisor_project);
+    let muted = project_is_muted(store, machine, project_id);
     if let Some(row) = state
         .rows
         .get(project_id)
         .and_then(|sessions| sessions.get(session_id))
-        .filter(|row| row.row.is_autopilot_supervisor == is_autopilot)
+        .filter(|row| row.row.is_autopilot_supervisor == is_autopilot && row.row.muted == muted)
     {
         return Some(row.clone());
     }
@@ -1284,6 +1392,7 @@ fn resolve_row(
         context,
     );
     row.mark_autopilot_supervisor(is_autopilot);
+    row.muted = muted;
     row.cloud_box = row.cloud_box.map(|badge| badge.with_started_box(boxes));
     state.next_row_id += 1;
     state.work.rows_built += 1;
@@ -1383,13 +1492,14 @@ fn subworker_rows(
         .collect();
     keys.iter()
         .filter_map(|key| {
-            if let Some(row) = state.box_rows.get(key) {
+            let muted = project_is_muted(store, &key.machine, &key.project_id);
+            if let Some(row) = (state.box_rows.get(key)).filter(|row| row.row.muted == muted) {
                 return Some(row.clone());
             }
             let session = store
                 .machine(&key.machine)?
                 .effective_session(&key.project_id, &key.session_id)?;
-            let row = session_row(
+            let mut row = session_row(
                 key.clone(),
                 &session,
                 super::inputs::CloseAfterDoneInput::from_session(&session).as_ref(),
@@ -1399,6 +1509,7 @@ fn subworker_rows(
                     .get(&key.to_sidebar_session_id()),
                 context,
             );
+            row.muted = muted;
             state.next_row_id += 1;
             state.work.rows_built += 1;
             let row = RowRef {
@@ -1430,6 +1541,15 @@ fn gbot_remote_chat_rows(
         .iter()
         .filter_map(|chat| foreign_session_row(state, store, machine, None, chat, inputs, context))
         .collect()
+}
+
+/// Every builder of a row asks this, and keeps a row only while the answer is the same.
+pub(super) fn project_is_muted(
+    store: &PresentationStore,
+    machine: &MachineId,
+    project_id: &str,
+) -> bool {
+    (store.machine(machine)).is_some_and(|entry| entry.project_is_muted(project_id))
 }
 
 /// The row of a session another computer runs, built from that computer's own session: marked as
@@ -1497,8 +1617,10 @@ pub(super) fn borrowed_session_row(
         .machine(machine_id)
         .map(|tab| tab.short_name.trim().to_string())
         .filter(|short| !short.is_empty());
+    let muted = project_is_muted(store, &key.machine, &key.project_id);
     if let Some(row) = rows.get(&key).filter(|row| {
         row.row.coordinator_parent.as_ref() == parent
+            && row.row.muted == muted
             && row.row.thread_state == thread.thread_state
             && row.row.computer_name.as_deref() == Some(computer_name.as_str())
             && row.row.machine_short_name == short_name
@@ -1516,6 +1638,7 @@ pub(super) fn borrowed_session_row(
         inputs.host.local_delayed_sends.get(&sidebar_id),
         context,
     );
+    row.muted = muted;
     row.coordinator_parent = parent.cloned();
     row.is_subworker |= thread.is_subworker;
     row.started_by_coordinator |= thread.started_by_coordinator;
@@ -1543,7 +1666,8 @@ fn resolve_box_row(
     inputs: &SidebarInputs,
     context: &RowContext<'_>,
 ) -> Option<RowRef> {
-    if let Some(row) = state.box_rows.get(key) {
+    let muted = project_is_muted(core.presentation(), &key.machine, &key.project_id);
+    if let Some(row) = (state.box_rows.get(key)).filter(|row| row.row.muted == muted) {
         return Some(row.clone());
     }
     let session = core
@@ -1563,6 +1687,7 @@ fn resolve_box_row(
             cloud_box,
         ));
     }
+    row.muted = muted;
     // Listed with the sessions, never Drafts: the rows of a box that is not up (`cached_box_snapshot`)
     // carry no draft flag, so a not-started agent jumped out of Drafts when its box stopped.
     row.is_draft = false;
@@ -1640,6 +1765,8 @@ pub(super) fn project_context(
         bot_runs_today: project.bot_runs_today.unwrap_or_default(),
         work_mode: project.work_mode,
         autopilot: project.autopilot,
+        muted: project.muted,
+        muted_by_space: project.muted_by_space,
         work_linear: project.work_mode && project.work_linear,
         work_linear_create: project.work_mode && project.work_linear && project.work_linear_create,
         work_pull_requests: project.work_mode && !project.work_github_off,
@@ -1654,6 +1781,7 @@ pub(super) fn project_context(
         is_home: project.is_home,
         is_help_home: project.is_help_home,
         is_no_project: project.is_no_project,
+        added_by_agent: project.added_by_agent,
         is_autopilot: project.autopilot_supervisor_project,
         gbot: project.gbots_bot.clone(),
         folder_problem: super::folder_problem::FolderProblemView::new(
@@ -1671,9 +1799,11 @@ pub(super) fn group_key(
     inputs: &SidebarInputs,
     thread_tallies: &HashMap<SessionKey, ThreadTally>,
     coordinator_titles: &HashMap<SessionKey, String>,
+    waits_in_groups: usize,
 ) -> GroupKey {
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
     GroupKey {
+        waits_in_groups,
         rows: plan.rows.iter().map(|row| row.id).collect(),
         title: plan.title.clone(),
         storage_id: plan.storage_id.clone(),
@@ -1748,11 +1878,28 @@ pub(super) fn group_key(
             })
             .map(|(index, _)| index)
             .collect(),
+        worker_orders: plan
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.row.is_coordinator)
+            .filter_map(|(index, row)| {
+                let kept = &inputs.ui.worker_order;
+                Some((index, Arc::clone(kept.get(&row.row.sidebar_session_id)?)))
+            })
+            .collect(),
+        opened_thread: match &inputs.ui.opened_last {
+            OpenedLast::OnScreen => None,
+            OpenedLast::Flow { session, .. } => Some(session.as_ref().and_then(|opened| {
+                let mut rows = plan.rows.iter();
+                rows.position(|row| row.row.key.as_ref() == Some(opened))
+            })),
+        },
         coordinator_threads: plan
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.row.folds_threads())
+            .filter(|(_, row)| row.row.folds_threads() || row.row.is_chief)
             .filter_map(|(index, row)| {
                 let key = row.row.key.as_ref()?;
                 Some((index, thread_tallies.get(key).copied()?))
@@ -1778,6 +1925,11 @@ pub(super) fn group_key(
             .iter()
             .enumerate()
             .filter_map(|(index, row)| Some((index, row.row.is_out_of_reach?)))
+            .collect(),
+        ghostex_ai_elsewhere: plan
+            .rows
+            .iter()
+            .flat_map(|row| row.row.ghostex_ai_elsewhere.iter().copied())
             .collect(),
         section_collapse: inputs
             .ui

@@ -10,7 +10,7 @@ use super::ipc_frame::{parse_zmx_ipc_header, zmx_ipc_header, ZMX_IPC_HEADER_BYTE
 #[cfg(unix)]
 use super::screen_capture::{
     read_zmx_screen_capture_reply, request_zmx_session_screen_capture,
-    ZMX_IPC_HISTORY_FORMAT_PLAIN, ZMX_SCREEN_CAPTURE_SCROLLBACK_ROWS,
+    ZMX_IPC_HISTORY_FORMAT_PLAIN, ZMX_IPC_HISTORY_FORMAT_VT, ZMX_SCREEN_CAPTURE_SCROLLBACK_ROWS,
 };
 
 /// `ipc.Tag.SendAcked`: `Send` plus a receipt.
@@ -32,9 +32,6 @@ const ZMX_IPC_TAG_UNSUPPORTED: u8 = 255;
 /// `ipc.SendAckStatus.queued`.
 #[cfg(unix)]
 const ZMX_SEND_ACK_QUEUED: u8 = 0;
-/// `util.HistoryFormat.vt`.
-#[cfg(unix)]
-const ZMX_IPC_HISTORY_FORMAT_VT: u8 = 1;
 
 /// What `send_after_screen_check` did.
 #[derive(Debug, PartialEq, Eq)]

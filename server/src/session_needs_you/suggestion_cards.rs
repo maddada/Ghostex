@@ -12,7 +12,7 @@
 //! Joining must never hide a new risk: a Risk that joins makes the whole card a Risk, and it or
 //! anything that only belongs with the card moves the card to the top again, also out of Later.
 
-use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::{suggestion_ratings, suggestion_types};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -52,6 +52,9 @@ pub(crate) struct Report {
     /// Its type (gx-protocol `suggestion_types`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) kind: String,
+    /// Its agent's rating (gx-protocol `suggestion_ratings`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) priority: String,
     /// Not the same thing, but one fix or one decision covers both.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) related: bool,
@@ -173,11 +176,15 @@ impl StatusNote {
                 name: self.thread,
                 at: self.sent_at,
                 kind: self.suggestion_type,
+                priority: self.priority.clone(),
                 ..Report::default()
             });
         }
         reports[0].title = title;
         reports[0].detail = detail;
+        if self.rated_by_user {
+            reports[0].priority = self.priority;
+        }
         reports
     }
 
@@ -201,11 +208,44 @@ impl StatusNote {
         if report.kind == RISK {
             self.reported_by[index].kind = RISK.to_string();
         }
+        let one = &mut self.reported_by[index];
+        one.priority = suggestion_ratings::higher(&one.priority, &report.priority).to_string();
+    }
+
+    /// Its rating after something joined it or left it: the highest one its agents gave, unless the
+    /// user chose one.
+    fn settle_rating(&mut self) {
+        if self.rated_by_user || self.reported_by.is_empty() {
+            return;
+        }
+        self.priority = (self.reported_by.iter())
+            .fold("", |highest, report| {
+                suggestion_ratings::higher(highest, &report.priority)
+            })
+            .to_string();
+    }
+
+    /// Rates it `rating`, as the user (`by_user`) or for the agent of its report `index`. Returns
+    /// whether it changed: no agent changes what the user chose.
+    pub(super) fn rate(&mut self, rating: &str, index: usize, by_user: bool) -> bool {
+        let before = (self.priority.clone(), self.rated_by_user);
+        if by_user {
+            self.priority = rating.to_string();
+            self.rated_by_user = true;
+        } else if let Some(report) = self.reported_by.get_mut(index) {
+            report.priority = rating.to_string();
+            self.settle_rating();
+        } else if !self.rated_by_user {
+            // One from before the reports were kept.
+            self.priority = rating.to_string();
+        }
+        before != (self.priority.clone(), self.rated_by_user)
     }
 
     /// Its type and the word in front of its title after something joined it or left it: the first
-    /// one's own, and Risk as soon as one of them is.
+    /// one's own, and Risk as soon as one of them is. Its rating too.
     fn settle_type(&mut self) {
+        self.settle_rating();
         let title = self.plain_title().to_string();
         let own = self
             .reported_by
@@ -354,6 +394,7 @@ impl NeedsYouRecord {
                 name: note.thread.clone(),
                 at: note.sent_at.clone(),
                 kind: note.suggestion_type.clone(),
+                priority: note.priority.clone(),
                 ..Report::default()
             });
         }
@@ -455,6 +496,7 @@ impl NeedsYouRecord {
             thread: out.name.clone(),
             kind: "suggestion".to_string(),
             suggestion_type: out.kind.clone(),
+            priority: out.priority.clone(),
             apart_from: Some(Apart {
                 card,
                 related,
@@ -566,6 +608,34 @@ mod tests {
             .unwrap();
         assert_eq!(back, before);
         assert_eq!(record.statuses.len(), 1);
+    }
+
+    #[test]
+    fn a_card_takes_the_highest_rating_until_the_user_chooses_one() {
+        let rated = |session: &str, rating: &str| Report {
+            priority: rating.to_string(),
+            ..report(session, &format!("The menu fails for {session}"), "bug")
+        };
+        let mut record = one_card();
+        let card = record.open_suggestion("S1").unwrap();
+        assert!(card.rate("p3", 0, false));
+        let note = record.join_suggestion("S1", vec![rated("b", "p1")], false, LATER);
+        assert_eq!(note.unwrap().priority, "p1");
+        // Out and back again.
+        let own = record.take_out("S1", "r2", LATER).unwrap();
+        assert_eq!(own.priority, "p1");
+        assert_eq!(record.open_suggestion("S1").unwrap().priority, "p3");
+        assert_eq!(record.put_back(&own.id, LATER).unwrap().priority, "p1");
+        // The user's own choice stays, whatever agents say after it.
+        assert!(record.open_suggestion("S1").unwrap().rate("p2", 0, true));
+        let note = record.join_suggestion("S1", vec![rated("c", "p0")], false, LATER);
+        assert_eq!(note.unwrap().priority, "p2");
+        let card = record.open_suggestion("S1").unwrap();
+        assert!(!card.rate("p0", 0, false));
+        let stored = serde_json::to_string(&record).unwrap();
+        let read: NeedsYouRecord = serde_json::from_str(&stored).unwrap();
+        assert_eq!(read.statuses[0].priority, "p2");
+        assert!(read.statuses[0].rated_by_user);
     }
 
     #[test]

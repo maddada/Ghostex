@@ -5904,8 +5904,15 @@ impl Render for EditorState {
             // editor is focused but lives *inside* this element — so the editor's own
             // keybindings (arrows, typing, …) would capture keys before they reach it. Drop the
             // key context for the duration so raw keys flow to the math editor's on_key_down.
+            // Local change (Ghostex Docs): the same for any other control inside the document that
+            // has the keyboard, such as a diagram card's button. Enter there presses it and used to
+            // type a line into the text as well, and Backspace deleted some.
             .key_context(
-                if self.editing_block.is_some() || self.editing_inline.is_some() {
+                if self.editing_block.is_some()
+                    || self.editing_inline.is_some()
+                    || (self.focus_handle.contains_focused(window, cx)
+                        && !self.focus_handle.is_focused(window))
+                {
                     ""
                 } else {
                     CONTEXT

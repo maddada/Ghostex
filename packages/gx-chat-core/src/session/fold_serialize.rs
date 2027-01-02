@@ -345,6 +345,12 @@ pub(crate) mod tests {
                 outcome: ghostex_gx_protocol::SecretLineOutcome::Saved,
                 at_ms: number,
             }]),
+            inbox_deliveries: Some(vec![ghostex_gx_protocol::InboxDelivery {
+                id: format!("S {tag}"),
+                title: tag.into(),
+                at_ms: number,
+                ..Default::default()
+            }]),
             unavailable_modes: Some(vec![UnavailableMode {
                 value: "plan".into(),
                 why: tag.into(),
@@ -360,6 +366,7 @@ pub(crate) mod tests {
             connectors_reload: Some(ghostex_gx_protocol::ConnectorsReload { pending: flag }),
             non_cli_mode: Some(flag),
             quote_pills: Some(!flag),
+            queue_paused: Some(!flag),
             switch_to_native_queued: Some(!flag),
             switch_to_native_wait: Some(format!("wait {tag}")),
             removed_question_ids: Some(vec![format!("removed {tag}")]),
@@ -395,6 +402,7 @@ pub(crate) mod tests {
             answers_wait_for_idle: Some(false),
             varied_working_words: None,
             inbox_reply_in_chat: None,
+            answer_tap_in_chat: None,
             model_picks_session_only: None,
             enabled_agent_icons: Some(vec!["claude".into()]),
             marked_heading_strength: Some(40.0),
@@ -422,7 +430,6 @@ pub(crate) mod tests {
                 coordinators: Some(flag),
                 chats: Some(!flag),
                 expand_last: Some(true),
-                calm: Some(flag),
             }),
             status_line_pins: Some(
                 [(
@@ -436,6 +443,7 @@ pub(crate) mod tests {
             compact_before_sending_choice: None,
             automatic_compactions: None,
             native_mode_switch_capable: Some(true),
+            deletes_checked: Some(true),
             native_default_for_agent: Some(flag),
             native_switch_dismissed: Some(!flag),
             preferred_chat_first: Some(true),

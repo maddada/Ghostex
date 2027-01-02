@@ -5,6 +5,10 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SettingsValues;
 use super::controls::RowControl;
+use super::steady::{
+    Off, RoomSide, locked_cover, room_for, skeleton, unseen, waiting_bar, waiting_name,
+    waiting_words,
+};
 use super::{SettingsPage, icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -14,6 +18,7 @@ use gpui::{
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -27,6 +32,16 @@ const CONTROL_GAP: f32 = 8.0;
 /// The least room the label of a [`setting_row`] keeps beside its control (a short label only what
 /// it needs); with less, the control takes a line of its own.
 const LABEL_ROOM: f32 = 120.0;
+/// [`LABEL_ROOM`] for this label. It never breaks inside a word ("Testbenachrichtigungen"): 24px are
+/// the info icon and its gap.
+fn label_room(label: &str) -> f32 {
+    let room = |letters: usize| letters as f32 * 8.0 + 24.0;
+    let longest = label.split_whitespace().map(|word| word.chars().count());
+    LABEL_ROOM
+        .max(room(longest.max().unwrap_or_default()))
+        .min(room(label.chars().count()))
+}
+
 /// The same for the text of a [`settings_list_item`], whose detail stays on one line, and of a
 /// section's heading.
 const LIST_ITEM_TEXT_ROOM: f32 = 150.0;
@@ -36,6 +51,11 @@ pub(crate) const CONTROL_HEIGHT: f32 = 32.0;
 pub(crate) const SELECT_WIDTH: f32 = 192.0;
 /// `.settings-control-lane` and `.settings-slider-number`: `width: 17rem`.
 pub(crate) const CONTROL_LANE_WIDTH: f32 = 272.0;
+/// The same in the narrow Themes pop-up, so a slider keeps the line of its label
+/// (`SettingsPalette::narrow`), and a row's side padding and least height there.
+const NARROW_LANE_WIDTH: f32 = 190.0;
+const NARROW_ROW_PADDING_X: f32 = 14.0;
+const NARROW_ROW_MIN_HEIGHT: f32 = 44.0;
 /// `TooltipProvider delayDuration={300}`.
 pub(crate) const TOOLTIP_DELAY: Duration = Duration::from_millis(300);
 /// `MODIFIED_SETTING_TOOLTIP`.
@@ -48,6 +68,8 @@ pub(crate) type PageAction<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>
 #[derive(Clone, Default)]
 pub(crate) struct RowSpec {
     pub(crate) label: SharedString,
+    /// See [`RowSpec::named`].
+    named: bool,
     pub(crate) description: Option<SharedString>,
     pub(crate) subtitle: Option<SharedString>,
     pub(crate) experimental: bool,
@@ -79,6 +101,8 @@ pub(crate) struct RowSpec {
     /// VS Code settings linked (CDXC:CodeEditor 2026-12-08 in tabs/general/chat_tools.rs). Unlike
     /// `subtitle`, it shows on the row, not in the tooltip.
     pub(crate) hint: Option<SharedString>,
+    /// `hint` is only the likely one.
+    hint_coming: bool,
     /// When true, the info circle icon stays subtly visible without requiring a row hover first.
     pub(crate) always_show_info: bool,
     /// A problem with the setting on this computer: a yellow info circle just left of the control,
@@ -89,6 +113,56 @@ pub(crate) struct RowSpec {
     /// A click on the issue's yellow i: reopens the warning card it was dismissed from
     /// (fields/row_card.rs).
     pub(crate) issue_press: Option<BoundPress>,
+    /// What of the row an answer still brings.
+    coming: Option<Coming>,
+    /// See [`RowSpec::in_parts`].
+    in_parts: bool,
+    /// Whether its control is off ([`RowSpec::held`]).
+    held: Off,
+}
+
+/// What a row waits for ([`RowSpec::coming`], [`RowSpec::coming_row`], [`RowSpec::coming_name`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Coming {
+    Control,
+    /// Its name too; the number is the row's place in its list.
+    Row(usize),
+    /// Its name; the control has skeletons of its own where it needs them.
+    Name(usize),
+}
+
+thread_local! {
+    static ROWS_ARE_COMING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Every row that `draw` makes is still to come ([`RowSpec::coming`]), and what its readout says as
+/// well. So the functions that draw a part of a page also draw its skeleton, from a likely answer:
+/// each row is exactly as high as it will be. A row whose name only the answer brings asks
+/// [`rows_are_coming`] and is a [`RowSpec::coming_row`] then; one that is partly known is drawn
+/// [`RowSpec::in_parts`].
+pub(crate) fn coming_rows<R>(draw: impl FnOnce() -> R) -> R {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            ROWS_ARE_COMING.set(self.0);
+        }
+    }
+    let _before = Before(ROWS_ARE_COMING.replace(true));
+    draw()
+}
+
+/// Whether [`coming_rows`] draws now, from an answer that is only the likely one.
+pub(crate) fn rows_are_coming() -> bool {
+    ROWS_ARE_COMING.get()
+}
+
+/// `part` of a row that is drawn [`RowSpec::in_parts`]: its skeleton while [`rows_are_coming`].
+pub(crate) fn row_part(p: &SettingsPalette, part: impl IntoElement) -> AnyElement {
+    if rows_are_coming() {
+        skeleton(p, part).into_any_element()
+    } else {
+        part.into_any_element()
+    }
 }
 
 impl RowSpec {
@@ -97,6 +171,26 @@ impl RowSpec {
             label: label.into(),
             ..Self::default()
         }
+    }
+
+    /// A row that carries a name (a computer, a project, a connector): it stays as it is in every
+    /// language, also when it is one of Ghostex's own words ("Work"). Words of ours beside the name
+    /// come translated.
+    pub(crate) fn named(name: impl Into<SharedString>) -> Self {
+        Self {
+            label: name.into(),
+            named: true,
+            ..Self::default()
+        }
+    }
+
+    /// The label as the row shows it in `language`.
+    fn label_in(&self, language: ghostex_i18n::Language) -> SharedString {
+        let words = match self.named || language == ghostex_i18n::Language::English {
+            true => None,
+            false => ghostex_i18n::lookup(language, &self.label),
+        };
+        words.map_or_else(|| self.label.clone(), SharedString::new_static)
     }
 
     pub(crate) fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -112,6 +206,12 @@ impl RowSpec {
     pub(crate) fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    /// The hint is still to come: `likely` gives its skeleton the size and is never drawn.
+    pub(crate) fn hint_coming(mut self, likely: impl Into<SharedString>) -> Self {
+        self.hint_coming = true;
+        self.hint(likely)
     }
 
     pub(crate) fn issue(mut self, issue: impl Into<SharedString>) -> Self {
@@ -133,6 +233,45 @@ impl RowSpec {
     /// User (Q1147, the cascade-arrows page): "make the slider which cascades based on the one above it show an arrow like we do for other places we have cascading settings", then picked groups A to E: the Sidebar page's Project and Unified rows, Chat box matches transcript width and Ignored ports, Terminal width and WSL distribution, Transparency's rows and the per-area zooms, and the Accounts, Voice Agent and Dictation follow-on rows. A row whose parent sits on another page or is a page-wide switch keeps no arrow, and a row drawn in the Power User Flags fold away from its parent drops it. The Chat Status Line text size has none (Q1148), and Open files show as lost a stray one (Q1149).
     pub(crate) fn dependent(mut self) -> Self {
         self.dependent = true;
+        self
+    }
+
+    /// While `coming`, the control given to the row is only its likely one: a skeleton of its size
+    /// stands in its place (fields/steady.rs), nothing can be pressed, and the info icon keeps its
+    /// room, because its text may tell what is chosen.
+    pub(crate) fn coming(mut self, coming: bool) -> Self {
+        self.coming = coming.then_some(Coming::Control);
+        self
+    }
+
+    /// The row at `index` of a list that an answer brings: its name is still to come as well.
+    pub(crate) fn coming_row(index: usize) -> Self {
+        Self {
+            coming: Some(Coming::Row(index)),
+            ..Self::default()
+        }
+    }
+
+    /// [`Self::coming_row`] for a row whose control draws its own skeletons: a wide one of several
+    /// parts.
+    pub(crate) fn coming_name(index: usize) -> Self {
+        Self {
+            coming: Some(Coming::Name(index)),
+            ..Self::default()
+        }
+    }
+
+    /// Also while [`rows_are_coming`] the row stands as it is, for one that is partly known: its
+    /// control makes a [`row_part`] of what an answer brings.
+    pub(crate) fn in_parts(mut self) -> Self {
+        self.in_parts = true;
+        self
+    }
+
+    /// The control shows what an earlier visit knew and waits for this visit's own answer: nothing
+    /// on the row changes the setting. The page refuses the change too, for one made with the keys.
+    pub(crate) fn held(mut self, held: Off) -> Self {
+        self.held = held;
         self
     }
 
@@ -612,30 +751,54 @@ fn label_marker(
     .into_any_element()
 }
 
+/// A slider row's control lane: [`CONTROL_LANE_WIDTH`], less in the narrow Themes pop-up.
+pub(crate) fn control_lane_width(p: &SettingsPalette) -> f32 {
+    if p.narrow {
+        NARROW_LANE_WIDTH
+    } else {
+        CONTROL_LANE_WIDTH
+    }
+}
+
 fn setting_row_bound(
     p: &SettingsPalette,
     id: SharedString,
-    spec: RowSpec,
+    mut spec: RowSpec,
     on_reset: Option<BoundPress>,
     control: AnyElement,
     toggle: Option<super::super::super::native_modal_kit::RowToggle>,
     from_primary: Option<super::primary_line::FollowedMarker>,
 ) -> AnyElement {
+    let (min_height, padding_x) = if p.narrow {
+        // No room for the icon tiles there.
+        spec.icon = None;
+        (NARROW_ROW_MIN_HEIGHT, NARROW_ROW_PADDING_X)
+    } else {
+        (ROW_MIN_HEIGHT, ROW_PADDING_X)
+    };
+    if rows_are_coming() && spec.coming.is_none() && !spec.in_parts {
+        spec.coming = Some(Coming::Control);
+    }
     // Read-only while the main computer is offline: the control is dimmed and the row no longer
     // toggles (fields/primary_line.rs; the store refuses the change too).
     let read_only = from_primary.as_ref().is_some_and(|marker| marker.offline);
-    let toggle = toggle.filter(|_| !read_only);
-    let control = if read_only {
+    let toggle = toggle.filter(|_| !read_only && spec.coming.is_none() && !spec.held.locked());
+    let control = if matches!(spec.coming, Some(Coming::Control | Coming::Row(_))) {
+        skeleton(p, control)
+            .when(spec.wide, |control| control.w_full())
+            .into_any_element()
+    } else if read_only {
         div().opacity(0.4).child(control).into_any_element()
     } else {
         control
     };
     let group: SharedString = format!("settings-row-{id}").into();
     let tooltip = spec.tooltip_text();
+    let words = spec.label_in(ghostex_i18n::language());
     let label = if spec.dependent {
-        format!("    \u{21b3} {}", ghostex_i18n::tr(&spec.label))
+        format!("    \u{21b3} {words}")
     } else {
-        ghostex_i18n::tr(&spec.label).to_string()
+        words.to_string()
     };
     let mut label_line = h_flex()
         .relative()
@@ -645,15 +808,16 @@ fn setting_row_bound(
         .max_w_full()
         // A readout goes under a label it leaves no room.
         .when(spec.readout.is_some(), |line| line.flex_wrap())
-        .child(
-            div()
+        .child(match spec.coming {
+            Some(Coming::Row(index) | Coming::Name(index)) => waiting_name(p, index, 18.9),
+            _ => div()
                 .min_w_0()
                 .text_size(px(14.0))
                 .line_height(px(18.9))
                 .text_color(hsla(p.foreground))
                 .whitespace_normal()
                 .child(label),
-        );
+        });
     if spec.modified
         && let Some(on_reset) = on_reset
     {
@@ -665,15 +829,17 @@ fn setting_row_bound(
         ));
     }
     if let Some(readout) = spec.readout.clone() {
-        label_line = label_line.child(
+        label_line = label_line.child(if rows_are_coming() {
+            waiting_bar(p, 96.0, 18.57).flex_shrink_0().ml(px(8.0))
+        } else {
             div()
                 .flex_shrink_0()
                 .ml(px(8.0))
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(p.muted))
-                .child(readout),
-        );
+                .child(readout)
+        });
     }
     if let Some(badge) = spec.badge.clone() {
         label_line = label_line.child(title_badge(badge, p));
@@ -714,7 +880,7 @@ fn setting_row_bound(
         ));
     }
     if let Some(tooltip) = tooltip {
-        label_line = label_line.child(label_action_button(
+        let info = label_action_button(
             p,
             ElementId::Name(format!("{id}-info").into()),
             group.clone(),
@@ -722,7 +888,12 @@ fn setting_row_bound(
             p.muted,
             tooltip,
             spec.always_show_info,
-        ));
+        );
+        label_line = label_line.child(if spec.coming.is_some() {
+            unseen(info)
+        } else {
+            info
+        });
     }
     // CDXC:SettingsSync 2026-12-19 DECISION: User (Live page Q1977, Q1978, "please let's not show the same text 10 times"): a setting that follows the main computer shows a small computer icon beside its label, with "From <main>" in its tooltip, and the page says it once in a banner above (fields/primary_line.rs `followed_banner`). Supersedes the 2026-12-05 decision (Q487) that put a "From <primary>" line under every such row.
     if let Some(marker) = from_primary {
@@ -737,17 +908,29 @@ fn setting_row_bound(
     // (a switched-off title agent; what Use VS Code settings linked), a second exception to the
     // 2026-09-09 rule of no subtitle text.
     let hint = spec.hint.clone().map(|hint| {
-        div()
+        let language = ghostex_i18n::language();
+        let translated = (language != ghostex_i18n::Language::English)
+            .then(|| ghostex_i18n::lookup(language, &hint))
+            .flatten()
+            .map(SharedString::new_static)
+            .unwrap_or_else(|| SharedString::from(ghostex_i18n::tr_sent(&hint)));
+        let line = div()
             .min_w_0()
             .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(p.muted))
-            .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()))
+            .child(translated);
+        if spec.hint_coming {
+            waiting_words(p, line, 260.0, 16.0)
+        } else {
+            line
+        }
     });
     // Under each other (`wide`) the room is a height, which the text has of itself.
-    // 24px: the info icon and its gap.
-    let label_room =
-        LABEL_ROOM.min(ghostex_i18n::tr(&spec.label).chars().count() as f32 * 8.0 + 24.0);
+    let label_room = match spec.coming {
+        Some(Coming::Row(_) | Coming::Name(_)) => LABEL_ROOM,
+        _ => label_room(&words),
+    };
     let room = |extra: f32| (!spec.wide).then_some(px(label_room + extra));
     let text = v_flex()
         .flex_1()
@@ -781,14 +964,26 @@ fn setting_row_bound(
         .issue
         .clone()
         .map(|issue| row_issue_icon(p, &id, issue, spec.issue_press.clone()));
+    // On the control's own box, so nothing gets another size by it.
+    let held = |control: Div| {
+        control
+            .when(spec.held.dimmed(), |control| control.opacity(0.5))
+            .when(spec.held.locked(), |control| {
+                control
+                    .relative()
+                    // Nor by the keyboard.
+                    .capture_key_down(|_, _, cx| cx.stop_propagation())
+                    .child(locked_cover())
+            })
+    };
     let wash = switch_row_wash(p.foreground);
     let toggles = toggle.is_some();
     let row = div()
         .id(ElementId::Name(format!("{id}-row").into()))
         .group(group)
         .w_full()
-        .min_h(px(ROW_MIN_HEIGHT))
-        .px(px(spec.inset_x.unwrap_or(ROW_PADDING_X)))
+        .min_h(px(min_height))
+        .px(px(spec.inset_x.unwrap_or(padding_x)))
         .py(px(ROW_PADDING_Y))
         .flex()
         // CDXC:SwitchRows 2026-11-06: a row whose control is a switch toggles from a click anywhere
@@ -798,20 +993,22 @@ fn setting_row_bound(
         })
         // CDXC:DesignSystem 2026-12-08: rows with a dropdown, a text field or chips show the same
         // hover wash as switch rows (the UI scale's one hover), so every row lights up alike.
-        .when(!toggles, |row| row.hover(move |this| this.bg(hsla(wash))));
+        .when(!toggles && spec.coming.is_none(), |row| {
+            row.hover(move |this| this.bg(hsla(wash)))
+        });
     if spec.wide {
         row.flex_col()
             .items_stretch()
             .gap(px(10.0))
             .child(text)
-            .child(
+            .child(held(
                 div()
                     .w_full()
                     .min_w_0()
                     .pl(px(control_inset))
                     .flex()
                     .child(control),
-            )
+            ))
             .into_any_element()
     } else {
         row.items_center()
@@ -820,7 +1017,7 @@ fn setting_row_bound(
             .gap_x(px(CONTROL_GAP))
             .gap_y(px(8.0))
             .child(text)
-            .child(
+            .child(held(
                 div()
                     .flex_shrink_0()
                     .max_w_full()
@@ -832,7 +1029,7 @@ fn setting_row_bound(
                     .gap(px(8.0))
                     .children(issue)
                     .child(control),
-            )
+            ))
             .into_any_element()
     }
 }
@@ -924,6 +1121,44 @@ pub(crate) fn settings_section(
     actions: Option<AnyElement>,
     rows: Vec<AnyElement>,
 ) -> Option<Div> {
+    settings_section_unread(p, title, description, None, actions, rows)
+}
+
+/// [`settings_section`] that carries a name (a workspace, an app), which stays as it is in every
+/// language. Words of ours beside the name come translated.
+pub(crate) fn settings_section_named(
+    p: &SettingsPalette,
+    name: impl Into<SharedString>,
+    description: Option<SharedString>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Option<Div> {
+    section_card(p, name.into(), description, None, actions, rows)
+}
+
+/// [`settings_section`] with something else in the room of its description (fields/steady.rs): an
+/// `unread_line` while what its rows show couldn't be read, or a `waiting_bar` while the
+/// description is still to come.
+pub(crate) fn settings_section_unread(
+    p: &SettingsPalette,
+    title: impl Into<SharedString>,
+    description: Option<SharedString>,
+    unread: Option<AnyElement>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Option<Div> {
+    section_card(p, tr_text(title), description, unread, actions, rows)
+}
+
+/// The section itself; `title` is in the app's language already.
+fn section_card(
+    p: &SettingsPalette,
+    title: SharedString,
+    description: Option<SharedString>,
+    unread: Option<AnyElement>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Option<Div> {
     if rows.is_empty() {
         return None;
     }
@@ -934,10 +1169,9 @@ pub(crate) fn settings_section(
             .when(index > 0, |this| this.border_t_1().border_color(hairline))
             .child(row)
     });
-    let title: SharedString = tr_text(title);
-    let description = tr_text_opt(description);
-    let heading = (!title.is_empty() || description.is_some() || actions.is_some())
-        .then(|| settings_section_heading(p, title, description, actions));
+    let headed =
+        !title.is_empty() || description.is_some() || unread.is_some() || actions.is_some();
+    let heading = headed.then(|| section_heading(p, title, description, unread, actions));
     Some(
         v_flex().w_full().gap(px(12.0)).children(heading).child(
             v_flex()
@@ -961,12 +1195,38 @@ pub(crate) fn settings_section_heading(
     description: Option<SharedString>,
     actions: Option<AnyElement>,
 ) -> Div {
-    let title: SharedString = tr_text(title);
-    let description = tr_text_opt(description);
+    section_heading(p, tr_text(title), description, None, actions)
+}
+
+/// `title` is in the app's language already.
+fn section_heading(
+    p: &SettingsPalette,
+    title: SharedString,
+    description: Option<SharedString>,
+    unread: Option<AnyElement>,
+    actions: Option<AnyElement>,
+) -> Div {
+    let description = tr_text_opt(description.filter(|_| !p.narrow));
     // The links' element ids: the title, or the description itself when there is no title.
     let link_key = match (&title, &description) {
         (title, Some(description)) if title.is_empty() => description.to_string(),
         (title, _) => title.to_string(),
+    };
+    let description = description.map(|description| {
+        div()
+            .text_size(px(13.0))
+            .line_height(px(18.85))
+            .text_color(hsla(p.muted))
+            // A path in the text opens in Files (CDXC:PathLinks 2026-11-08).
+            .child(linkified_text(&link_key, &description))
+            .into_any_element()
+    });
+    let line = match (unread, description) {
+        (Some(unread), Some(description)) => {
+            let room = room_for(RoomSide::Start, Some(unread), vec![description]);
+            Some(room.into_any_element())
+        }
+        (unread, description) => unread.or(description),
     };
     h_flex()
         .w_full()
@@ -994,14 +1254,7 @@ pub(crate) fn settings_section_heading(
                             )),
                     )
                 })
-                .children(description.map(|description| {
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.85))
-                        .text_color(hsla(p.muted))
-                        // A path in the text opens in Files (CDXC:PathLinks 2026-11-08).
-                        .child(linkified_text(&link_key, &description))
-                })),
+                .children(line),
         )
         .children(actions.map(|actions| {
             h_flex()
@@ -1026,6 +1279,18 @@ pub(crate) enum ListItemStatus {
     Neutral,
 }
 
+impl ListItemStatus {
+    /// The dot's fill. Neutral follows the theme: a white wash can't be seen on a light card.
+    pub(crate) fn dot_color(self, p: &SettingsPalette) -> gpui::Rgba {
+        match self {
+            Self::Success => modal_rgba(0x34d399, 0.8),
+            Self::Warning => modal_rgba(0xfbbf24, 0.85),
+            Self::Neutral if p.light => p.foreground_alpha(0.45),
+            Self::Neutral => modal_rgba(0xffffff, 0.2),
+        }
+    }
+}
+
 /// `SettingsListItem`: a management row (agents, actions, open targets) on the setting rows'
 /// geometry: optional status dot and 32px icon, title and one-line detail, trailing controls,
 /// which take a line of their own when the text would get less than [`LIST_ITEM_TEXT_ROOM`].
@@ -1033,7 +1298,7 @@ pub(crate) fn settings_list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
     icon: Option<AnyElement>,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
 ) -> AnyElement {
@@ -1045,7 +1310,7 @@ pub(crate) fn settings_list_item(
 /// Security's approvals switch, CDXC:Security 2026-11-10 in tabs/security.rs).
 pub(crate) fn settings_list_item_wrapped(
     p: &SettingsPalette,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
@@ -1057,7 +1322,7 @@ pub(crate) fn settings_list_item_wrapped(
 pub(crate) fn settings_list_item_wrapped_with_status(
     p: &SettingsPalette,
     status: ListItemStatus,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
@@ -1069,22 +1334,33 @@ pub(crate) fn settings_list_item_wrapped_with_status(
 pub(crate) fn settings_list_item_wrapped_with_icon(
     p: &SettingsPalette,
     icon: AnyElement,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
     list_item(p, None, Some(icon), title, Some(detail), controls, true)
 }
 
+/// A title written in the code is Ghostex's own and asks for its translation here. A `String` or a
+/// `SharedString` may be a person's or an agent's name, which never changes (words.rs in the modal
+/// kit), so its caller translates what is ours in it.
+fn list_item_title(title: impl IntoElement + 'static) -> AnyElement {
+    match (&title as &dyn std::any::Any).downcast_ref::<&'static str>() {
+        Some(own) => tr_text(*own).into_any_element(),
+        None => title.into_any_element(),
+    }
+}
+
 fn list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
     icon: Option<AnyElement>,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
     wrap: bool,
 ) -> AnyElement {
+    let title = list_item_title(title);
     let leading = status.map_or(0.0, |_| LIST_ITEM_DOT + ROW_GAP)
         + icon.as_ref().map_or(0.0, |_| LIST_ITEM_ICON + ROW_GAP);
     h_flex()
@@ -1106,16 +1382,11 @@ fn list_item(
                 .gap(px(ROW_GAP))
                 .items_center()
                 .children(status.map(|status| {
-                    let color = match status {
-                        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-                        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-                        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-                    };
                     div()
                         .flex_shrink_0()
                         .size(px(LIST_ITEM_DOT))
                         .rounded_full()
-                        .bg(hsla(color))
+                        .bg(hsla(status.dot_color(p)))
                 }))
                 .children(icon.map(|icon| {
                     div()
@@ -1220,4 +1491,43 @@ pub(crate) fn row_id(key: &str) -> SharedString {
 /// Wraps a stateful element in the settings tooltip, the `AppTooltip` of the React fields.
 pub(crate) fn with_tooltip(element: Stateful<Div>, text: impl Into<SharedString>) -> Stateful<Div> {
     element.tooltip(tooltip_text(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LABEL_ROOM, RowSpec, label_room};
+    use ghostex_i18n::{Language, install_table, string_key};
+
+    #[test]
+    fn a_computer_called_work_keeps_its_name_in_german() {
+        // The two of store.rs's test stand here too: a table replaces the one before it, and the
+        // tests run side by side.
+        let words = [
+            ("Work", "Arbeit"),
+            ("Not saved", "Nicht gespeichert"),
+            ("Try again.", "Versuchen Sie es erneut."),
+        ];
+        let lines = words.map(|(english, german)| (string_key(english), german.into()));
+        let lines = serde_json::Value::Object(lines.into_iter().collect()).to_string();
+        let german = |spec: RowSpec| spec.label_in(Language::German);
+
+        let mut ours = german(RowSpec::new("Work"));
+        for _ in 0..100 {
+            install_table(Language::German, "names", &lines).expect("a readable file");
+            ours = german(RowSpec::new("Work"));
+            if ours == "Arbeit" {
+                break;
+            }
+        }
+        assert_eq!(ours, "Arbeit");
+        assert_eq!(german(RowSpec::named("Work")), "Work");
+        assert_eq!(RowSpec::new("Work").label_in(Language::English), "Work");
+    }
+
+    #[test]
+    fn a_label_keeps_room_for_its_longest_word() {
+        assert_eq!(label_room("Copy sound"), 104.0);
+        assert_eq!(label_room("What a new chat starts with"), LABEL_ROOM);
+        assert_eq!(label_room("Testbenachrichtigungen"), 200.0);
+    }
 }

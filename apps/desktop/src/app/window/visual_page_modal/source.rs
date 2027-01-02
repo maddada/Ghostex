@@ -130,9 +130,10 @@ impl GpuiVisualPageModalWindow {
                         this.page_session = session;
                         menu_changed = true;
                     }
-                    if sender.is_some() && this.sender != sender {
+                    // Its row goes with a chat that was deleted.
+                    if this.sender != sender {
                         this.sender = sender;
-                        cx.notify();
+                        menu_changed = true;
                     }
                     if starred.is_some() && this.page_starred != starred {
                         this.page_starred = starred;

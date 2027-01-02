@@ -64,6 +64,8 @@ pub(crate) enum ShellKeyboardOwner {
     /// A running or mounting terminal whose surface does not exist yet; the handoff waits for it.
     TerminalMounting,
     ChatComposer(TerminalSessionId),
+    /// The card of a chat or terminal that did not start (start_failure_panes.rs).
+    StartFailure(gpui::FocusHandle),
     BrowserPage(BrowserPaneId),
     /// The page of the focused island (app/islands/pages.rs).
     IslandPage(Entity<CefSurface>),

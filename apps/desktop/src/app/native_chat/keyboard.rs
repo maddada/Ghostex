@@ -174,7 +174,42 @@ impl NativeChatView {
     /// User: "Show the numbers only when they work. No number stands there while the box has the keyboard. Nothing can be answered by accident." The question card and a terminal question's numbered rows share it; the place of the number stays free, so no row moves when it comes back.
     pub(super) fn number_keys_answer(&self, window: &Window, cx: &gpui::App) -> bool {
         // While a secret request waits, a digit goes to its private field (`secret_card_key`).
-        !self.secret_request_open() && !self.chat_text_field_focused(window, cx)
+        !self.secret_request_open()
+            && !self.secret_floats_over_box()
+            && !self.chat_text_field_focused(window, cx)
+    }
+
+    /// The empty box shows a suggested next message, which Tab puts in it.
+    fn next_message_shown(&self) -> bool {
+        self.snapshot["composerNextMessage"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty())
+            && prompt_suggestions_on()
+    }
+
+    /// Tab or Shift+Tab while Tab indents: whether the key was the text's, not the focus's.
+    fn indent_with_tab(
+        &mut self,
+        outdent: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use super::edit_shortcuts::ComposerLineCommand;
+        let writing = self.input.as_ref().is_some_and(|input| {
+            let input = input.read(cx);
+            let empty = input.value().is_empty();
+            // An empty box has no indent to take away, and its suggested message is Tab's first.
+            input.focus_handle(cx).is_focused(window)
+                && (!empty || !outdent && !self.next_message_shown())
+        });
+        if !writing {
+            return false;
+        }
+        if outdent {
+            return self.composer_line_edit(ComposerLineCommand::Outdent, window, cx);
+        }
+        self.composer_line_edit(ComposerLineCommand::Indent, window, cx);
+        true
     }
 
     pub(super) fn composer_bound_key(
@@ -207,6 +242,7 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.glide.stop();
         self.composer_key_down_as(event, event.is_held, window, cx);
     }
 
@@ -220,10 +256,30 @@ impl NativeChatView {
     ) {
         // React dropped a pending pill open on any key press (`onKeyDownCapture` on its composer).
         self.cancel_composer_reference_open();
+        if event.keystroke.key == "escape" && self.board.notice.escape_repeats() {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // A Live page's "Ask for changes" box answers its own keys, and none of the chat's.
         if self.is_page_box() {
             self.page_box_key_down(event, window, cx);
             return;
+        }
+        // The card over the box of a chat that did not start answers its own keys, and Tab goes to it.
+        if let Some(card) = &self.start_failure {
+            let card = card.read(cx).focus_handle();
+            if card.contains_focused(window, cx) {
+                return;
+            }
+            let keys = &event.keystroke;
+            let others = keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform;
+            if keys.key == "tab" && !others {
+                card.focus(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
         }
         // That box under Catch up's Live page is a view of its own inside this one, and its keys
         // pass here first.
@@ -254,6 +310,12 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
+        // The Inbox's search takes the arrows, Enter and Escape while its field has the keyboard.
+        if self.inbox_search_key_down(event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // The find bar over Catch up's Live page owns every key while its field has the keyboard
         // (catch_up_page.rs): Catch up's own keys below are never taken from it.
         if let Some(taken) = self.catch_up_find_key_down(event, window, cx) {
@@ -274,8 +336,9 @@ impl NativeChatView {
         // The transcript's find field and the chat's other fields keep their own typing.
         let other_field_focused = self
             .search_input
-            .as_ref()
-            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            .iter()
+            .chain(self.inbox_search_input())
+            .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
             || self
                 .answer_input
                 .iter()
@@ -290,8 +353,6 @@ impl NativeChatView {
                 && self
                     .secret_fields()
                     .any(|input| input.focus_handle(cx).is_focused(window));
-        // A notice opened from its row has the keys, whatever waits in the chat box behind it.
-        let draft_typed = draft_typed && self.inbox_catch_up()["solo"] != true;
         if !draft_typed && !other_field_focused && self.inbox_catch_up_key_down(event, window, cx) {
             cx.stop_propagation();
             window.prevent_default();
@@ -556,6 +617,12 @@ impl NativeChatView {
             if super::unsend::presses_control(key, window) {
                 return;
             }
+            // Esc is named under a waiting message, so it works after a click in the chat too.
+            if this.unsend_on_background_escape(key, window, cx) {
+                cx.stop_propagation();
+                window.prevent_default();
+                return;
+            }
             if this.side_question_key(key, cx) || this.composer_background_key(key, window, cx) {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -563,7 +630,9 @@ impl NativeChatView {
             return;
         }
         // A message still waits and the box is empty: the key sends it now (unsend.rs).
-        if this.send_waiting_on_key(key, chord_held, cx) {
+        if this.send_waiting_on_key(key, chord_held, cx)
+            || this.queue_waiting_on_key(key, chord_held, cx)
+        {
             cx.stop_propagation();
             window.prevent_default();
             return;
@@ -618,11 +687,16 @@ impl NativeChatView {
                     .as_array()
                     .is_some_and(|rows| !rows.is_empty())
                     && (matches!(key.key.as_str(), "up" | "down" | "tab")
-                        || key.key == "enter" && !key.modifiers.shift))
+                        || key.key == "enter" && (!key.modifiers.shift || skips_unsend(key))))
         {
             this.suggestions.clear_hover();
             if key.key == "enter" && suggestions["sendOnEnter"] == true {
-                this.send(false, window, cx);
+                let mode = if skips_unsend(key) {
+                    "skipUnsend"
+                } else {
+                    "send"
+                };
+                this.submit(mode, window, cx);
             } else {
                 if matches!(key.key.as_str(), "enter" | "tab") {
                     this.pending_suggestion_pick = true;
@@ -644,6 +718,11 @@ impl NativeChatView {
             && !key.modifiers.alt
             && !key.modifiers.platform
             && !key.modifiers.control;
+        if (primary || secondary) && this.shows_last_picture() {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // CDXC:SessionChat 2026-12-24 DECISION:
         // User (Q2568), on Esc with an approval card up while a sent message still waits: "Take the message back first". The next press answers the card. The repeats of a held Esc do nothing while a card is up: they would go on to the interrupt below, whose Escape in the agent's terminal denies the approval too.
         let card_up = this.snapshot["noticeVisible"] == true
@@ -691,12 +770,14 @@ impl NativeChatView {
                 .as_array()
                 .zip(position)
                 .and_then(|(choices, position)| choices.get(position));
-            // Trust and Remember is click-only, like the host's
-            // `terminalNoticeActionShortcutEligible` says.
+            // Click-only notice actions (Trust and Remember, Sign in, Rewind last message, etc.)
+            // never claim Cmd+Enter so an attachment-only send still goes through.
             let has_action = primary
                 && notice["actions"].as_array().is_some_and(|actions| {
                     actions.iter().any(|action| {
-                        action["answer"].is_object() && action["kind"] != "trustAndRemember"
+                        action["answer"].is_object()
+                            && action["kind"] != "trustAndRemember"
+                            && action["shortcutEligible"] != false
                     })
                 });
             let standalone_dialog = notice["dialog"]["rows"]
@@ -792,6 +873,15 @@ impl NativeChatView {
             cx.stop_propagation();
             window.prevent_default();
         } else if key.key == "tab"
+            && !key.modifiers.alt
+            && !key.modifiers.control
+            && !key.modifiers.platform
+            && tab_indents()
+            && this.indent_with_tab(key.modifiers.shift, window, cx)
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+        } else if key.key == "tab"
             && !key.modifiers.shift
             && !key.modifiers.alt
             && !key.modifiers.control
@@ -801,6 +891,22 @@ impl NativeChatView {
             && tab_queues()
         {
             this.send(true, window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
+        } else if key.key == "tab"
+            && key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.control
+            && !key.modifiers.platform
+            && !tab_indents()
+            && (!this.draft.trim().is_empty() || this.attachments_on_their_way())
+            && this.snapshot["queue"]["capabilities"]["canStash"] == true
+        {
+            // CDXC:SessionChat 2026-12-30 DECISION:
+            // User (Q3826): Shift+Tab stashes what's in the chat box straight into the queue as
+            // paused (even when the agent is free), unless `chatTabIndents` is on — for people
+            // with Tab indents on, there is no hotkey by default and Shift+Tab keeps unindenting.
+            this.submit("stash", window, cx);
             cx.stop_propagation();
             window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift && this.dismiss_compact_prompt(cx) {
@@ -823,10 +929,7 @@ impl NativeChatView {
             && !key.modifiers.control
             && !key.modifiers.platform
             && this.draft.trim().is_empty()
-            && this.snapshot["composerNextMessage"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty())
-            && prompt_suggestions_on()
+            && this.next_message_shown()
         {
             // The suggested next message (gx-chat-core composer/next_message.rs): Tab puts it in
             // the box, Escape hides it.
@@ -840,7 +943,9 @@ impl NativeChatView {
             window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift {
             // Shift+Esc opens the Commands panel (openCommandsPanelSecondKey), never an interrupt.
-            if this.maximized_window.is_some() {
+            // Held down it may just have closed a card (secret_panel.rs), which is no interrupt.
+            if event.is_held {
+            } else if this.maximized_window.is_some() {
                 this.close_maximized(cx);
             } else {
                 this.invoke(
@@ -936,14 +1041,13 @@ impl NativeChatView {
             return true;
         }
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
-        let rows = self.inbox_rows_shown().0;
-        let dock = &self.snapshot["workDock"];
+        let rows = self.inbox_rows_shown();
         if rows.is_empty() {
             self.board.inbox_focus = None;
             cx.notify();
             return false;
         }
-        let limit = super::work_cards::dock_limit(dock);
+        let limit = self.inbox_ping_limit();
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -962,6 +1066,8 @@ impl NativeChatView {
             "inboxReply",
             "inboxOpenLink",
             "inboxMarkRead",
+            // Last: a key someone gave another of these before it came keeps its job.
+            "inboxOpenChat",
         ] {
             if matches_configured_inbox_hotkey(action_id, &event.keystroke) {
                 return self.run_inbox_action(action_id, window, cx);
@@ -982,9 +1088,8 @@ impl NativeChatView {
             return false;
         };
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
-        let rows = self.inbox_rows_shown().0;
-        let dock = &self.snapshot["workDock"];
-        let limit = super::work_cards::dock_limit(dock);
+        let rows = self.inbox_rows_shown();
+        let limit = self.inbox_ping_limit();
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -995,16 +1100,17 @@ impl NativeChatView {
         }
         let index = current.min(visible_count - 1);
         if action_id == "inboxNextItem" {
-            self.board.inbox_focus = Some((index + 1) % visible_count);
+            self.set_inbox_focus((index + 1) % visible_count);
             cx.notify();
             return true;
         }
         if action_id == "inboxPreviousItem" {
-            self.board.inbox_focus = Some((index + visible_count - 1) % visible_count);
+            self.set_inbox_focus((index + visible_count - 1) % visible_count);
             cx.notify();
             return true;
         }
-        let row = &rows[index];
+        let snapshot = self.snapshot.clone();
+        let row = rows.get(&snapshot, index);
         if action_id == "inboxOpenItem" {
             let key = row["key"].as_str().unwrap_or_default().to_string();
             if row["open"].is_object() && !row["notice"].is_object() {
@@ -1026,6 +1132,11 @@ impl NativeChatView {
             }
             return true;
         }
+        if action_id == "inboxOpenChat" {
+            let row = row.clone();
+            self.open_sender_chat(&row, false, window, cx);
+            return true;
+        }
         if action_id == "inboxMarkRead" {
             // Only a row whose own clear answer is Seen: an ask's or a to-do's Dismiss never
             // goes on a key meant for reading.
@@ -1038,9 +1149,14 @@ impl NativeChatView {
             let snooze =
                 super::option_menu::snooze_rows(&row["snooze"], Some("modals/settings/moon.svg"));
             if !snooze.is_empty() {
-                let y = self.board.dock_top.get().unwrap_or(gpui::px(240.0));
-                let x = gpui::px(360.0);
-                self.show_dock_row_menu(snooze, gpui::point(x, y), window, cx);
+                let at = if self.inbox_in_panel() {
+                    let panel = self.board.panel_bounds.get().origin;
+                    gpui::point(panel.x + gpui::px(40.0), panel.y + gpui::px(80.0))
+                } else {
+                    let y = self.board.dock_top.get().unwrap_or(gpui::px(240.0));
+                    gpui::point(gpui::px(360.0), y)
+                };
+                self.show_dock_row_menu(snooze, at, window, cx);
             }
             return true;
         }
@@ -1187,12 +1303,45 @@ fn auto_list(
 /// queues (and never sends): it does what it does in an empty box. The Send button's Queue row
 /// then shows no Tab key and the placeholder drops "Tab to Queue" (`desktop_composer_placeholder`
 /// in gx-chat-core composer/policy.rs). The phone has no Tab binding, so nothing changes there.
-pub(super) fn tab_queues() -> bool {
+/// While Tab indents (`tab_indents`) it never queues either.
+pub(in crate::app) fn tab_queues() -> bool {
+    if tab_indents() {
+        return false;
+    }
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("chatTabQueues")
         .and_then(serde_json::Value::as_bool)
         != Some(false)
+}
+
+/// Settings > Chat Box > Tab indents (`chatTabIndents`); a missing key reads as its default, off.
+///
+/// CDXC:SessionChat 2026-12-29 WHY: the user's decision (GitHub #2261) is on `composer_min_lines` in
+/// gx-chat-core composer/layout.rs. A box that keeps Tab for itself traps whoever works without a
+/// mouse, and Escape interrupts the agent, so the way out is Tab's own: Shift+Tab takes an indent
+/// away and leaves the box when there is none to take.
+///
+/// CDXC:SessionChat 2027-01-01 DECISION: the user picked "4 spaces, and Tab works in an empty box" for
+/// GitHub #2261, with a setting for 2 or 4 spaces ("Put this setting under power user flags"):
+/// `tab_indent`. Until then Tab was 2 spaces and left an empty box.
+pub(super) fn tab_indents() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("chatTabIndents")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+/// One indent: Settings > Chat Box > Tab indents by (`chatTabIndentsTwoSpaces`), 4 spaces unless it
+/// says 2.
+pub(super) fn tab_indent() -> &'static str {
+    let two = crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("chatTabIndentsTwoSpaces")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    if two { "  " } else { "    " }
 }
 
 /// Settings > Agents > Claude Code > Suggested prompts (`claudePromptSuggestions`); a missing key
@@ -1217,9 +1366,39 @@ fn confirm_escape_interrupt() -> bool {
         != Some(false)
 }
 
-/// Which submit mode an Enter keystroke triggers (`"send"` or `"interrupt"`), or `None` when it
-/// should insert a newline.
+/// Whether `key` sends the message in the box at once, without its Unsend wait: Settings > Chat >
+/// Send right away with Cmd+Enter (`chatSkipUnsendKey`, off by default).
+///
+/// CDXC:SessionChat 2027-01-01 DECISION:
+/// User: "please add a setting for unsend cmd + enter skip the unsend thingy (toggle under the
+/// unsend timer thingy please)". Ctrl+Enter is Interrupt & Send on Windows and Linux, so there they
+/// picked "Use Ctrl+Shift+Enter to skip" (Q4094); on a Mac it is Cmd+Enter. While Send with is
+/// Cmd+Enter these keys send or interrupt already, so the setting is hidden and does nothing.
+fn skips_unsend(key: &gpui::Keystroke) -> bool {
+    let held = &key.modifiers;
+    let chord = if chat_mac_keys() {
+        held.platform && !held.control && !held.shift
+    } else {
+        held.control && held.shift && !held.platform
+    };
+    key.key == "enter"
+        && chord
+        && !held.alt
+        && enter_sends()
+        && super::unsend::wait_ms() > 0
+        && crate::shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get("chatSkipUnsendKey")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
+
+/// Which submit mode an Enter keystroke triggers (`"send"`, `"skipUnsend"` or `"interrupt"`), or
+/// `None` when it should insert a newline.
 fn send_mode_for_enter(key: &gpui::Keystroke) -> Option<&'static str> {
+    if skips_unsend(key) {
+        return Some("skipUnsend");
+    }
     let enter_sends = enter_sends();
     let mac = chat_mac_keys();
     let ctrl_only = key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;

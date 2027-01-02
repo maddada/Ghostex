@@ -10,6 +10,7 @@
 //! favorites, fork branches) and `context/` (context meter, editor and details). `document.rs` and
 //! `actions.rs` here call into both, so neither half edits the other's files.
 
+pub mod account_bar;
 pub mod account_switch;
 pub mod accounts_data;
 pub mod accounts_presentation;
@@ -25,6 +26,7 @@ pub mod dispatch_run;
 pub mod document;
 pub mod draft_coordinator;
 pub mod draft_worktree;
+pub mod draft_worktree_along;
 pub mod draft_worktree_ask;
 pub mod effort_guide;
 pub mod folder_branch;

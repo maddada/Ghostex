@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::connected_computers::ConnectedComputer;
+use crate::connected_computers::{user_acted, ConnectedComputer};
 use crate::constants::{GXSERVER_PROTOCOL_HEADER, GXSERVER_PROTOCOL_VERSION};
 use crate::domain::DomainStateError;
 
@@ -23,7 +23,7 @@ fn away(message: String) -> DomainStateError {
 pub(crate) fn reach(server_id: &str, name: &str) -> Result<ConnectedComputer, DomainStateError> {
     let computer = crate::connected_computers::find(server_id).ok_or_else(|| {
         away(format!(
-            "{name} isn't connected to this computer now. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect it, then try again."
+            "{name} isn't connected to this computer now. Open Settings > Devices (`ghostex settings open --tab remote`) so the user can connect it, then try again."
         ))
     })?;
     if !computer.agent_access {
@@ -40,6 +40,25 @@ pub(crate) fn call(
     path: &str,
     params: Value,
 ) -> Result<Value, DomainStateError> {
+    send(computer, path, params, false)
+}
+
+/// [`call`] with a level the user set for the GBot here, which only their own device can raise
+/// (endpoint.rs `check_approval`), so it counts there as the user's (connected_computers/user_acted.rs).
+pub(super) fn call_at_users_level(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+) -> Result<Value, DomainStateError> {
+    send(computer, path, params, true)
+}
+
+fn send(
+    computer: &ConnectedComputer,
+    path: &str,
+    params: Value,
+    user_acted: bool,
+) -> Result<Value, DomainStateError> {
     let url = format!("{}{path}", computer.base_url);
     computer
         .check_listener(&url)
@@ -53,6 +72,7 @@ pub(crate) fn call(
             GXSERVER_PROTOCOL_HEADER,
             GXSERVER_PROTOCOL_VERSION.to_string(),
         )
+        .header(user_acted::HEADER, user_acted::header_value(user_acted))
         .config()
         .timeout_global(Some(CALL_TIMEOUT))
         .build()

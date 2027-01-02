@@ -3,27 +3,15 @@
 //! source of the copy; these rows only place the key on the right page.
 
 use crate::data::{DEFAULT_EDITOR_COMMAND_OPTIONS, SESSION_TITLE_GENERATION_AGENT_OPTIONS};
-use crate::json::{Opt, opt};
+use crate::json::{opt, Opt};
 
 /// A Settings page as the Help files name it: its id and title.
 pub(crate) type Tab = (&'static str, &'static str);
 
-/// The rail's Interface group (the catalog's `appearance` group): one page per section, Themes
-/// keeping the `theme` id (CDXC:Settings 2026-11-18 in general/theme.rs).
+/// Themes, the catalog's `appearance` group, which keeps the `theme` id.
 pub(crate) const THEME: Tab = ("theme", "Themes");
-const TEXT_FONTS: Tab = ("textFonts", "Text & Fonts");
-const SIZE_ZOOM: Tab = ("sizeZoom", "Size & Zoom");
-const WINDOW_LAYOUT: Tab = ("windowLayout", "Window & Layout");
-
-/// The page of the Interface group that renders catalog section `section`.
-pub(crate) fn interface_tab(section: &str) -> Tab {
-    match section {
-        "textFonts" => TEXT_FONTS,
-        "sizeZoom" => SIZE_ZOOM,
-        "windowLayout" => WINDOW_LAYOUT,
-        _ => THEME,
-    }
-}
+/// The General page, which keeps the `experience` id (layout.rs).
+const GENERAL: Tab = ("experience", "General");
 /// The Terminal page, one of the pages General split into (layout.rs).
 const TERMINAL: Tab = ("terminal", "Terminal");
 const EXTENSIONS: Tab = ("extensions", "Extensions");
@@ -79,7 +67,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "agentRoles",
         section_title: "Agent roles",
         title: "Agent for Ghostex's own prompts",
-        subtitle: "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with Default agent (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
+        subtitle: "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with New chats start with (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
         options: &[],
         user_only: false,
     },
@@ -190,6 +178,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section_title: "Views",
         title: "Hide Changes view",
         subtitle: "Stop offering the Changes view, so it is missing from the view panel tab strip, its + menu and the view picker.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
+        key: "issuesViewTabHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "viewOrder",
+        section_title: "Views",
+        title: "Hide Issues view",
+        subtitle: "Stop offering the Issues view, which shows once Linear, Jira or GitHub is connected. Tickets stay linked to your chats.",
         options: &[],
         user_only: false,
     },
@@ -365,7 +364,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Beta",
         title: "GBots",
-        subtitle: "Turn GBots on or off: your own team of bots with their own space on the rail, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).",
+        subtitle: "Turn GBots on or off: your own team of bots, each a row in the sidebar in any Space you like, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).",
         options: &[],
         user_only: false,
     },
@@ -724,54 +723,25 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "coordinatorControlPanelEnabled",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Beta",
+        title: "Coordinator control panel",
+        subtitle: "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "gxAirEnabled",
         tab: EXTENSIONS,
         group: None,
         section: "official",
         section_title: "Beta",
-        title: "Gx Air",
-        subtitle: "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+        title: "Bots mode",
+        subtitle: "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
         options: &[],
-        user_only: false,
-    },
-    Supplemental {
-        key: "gxAirShowBig",
-        tab: EXTENSIONS,
-        group: None,
-        section: "official",
-        section_title: "Beta",
-        title: "Gx Air: big picture",
-        subtitle: "Each project in Gx Air has a ghost and an icon. This picks the big one, for all projects.",
-        options: &[opt("The ghost", "ghost"), opt("The icon", "icon")],
-        user_only: false,
-    },
-    Supplemental {
-        key: "gxAirOpenPages",
-        tab: EXTENSIONS,
-        group: None,
-        section: "official",
-        section_title: "Beta",
-        title: "Gx Air: open Live pages",
-        subtitle: "Where a Live page opens in Gx Air: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
-        options: &[opt("Popup", "popup"), opt("Beside the chat", "beside")],
-        user_only: false,
-    },
-    Supplemental {
-        key: "gxAirArchiveAfter",
-        tab: EXTENSIONS,
-        group: None,
-        section: "official",
-        section_title: "Beta",
-        title: "Gx Air: archive quiet projects",
-        subtitle: "How long after your last message a project goes under Archived in Gx Air. It comes back when you write to it.",
-        options: &[
-            opt("After 1 day", "1"),
-            opt("After 3 days", "3"),
-            opt("After 7 days", "7"),
-            opt("After 14 days", "14"),
-            opt("After 30 days", "30"),
-            opt("Never", "never"),
-        ],
         user_only: false,
     },
     Supplemental {
@@ -891,10 +861,10 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
     // (general/theme.rs), and the Help files describe the macOS one.
     Supplemental {
         key: "linuxDisplayScale",
-        tab: SIZE_ZOOM,
-        group: Some("appearance"),
+        tab: GENERAL,
+        group: None,
         section: "sizeZoom",
-        section_title: "Size & Zoom",
+        section_title: "Text and size",
         title: "Display scale",
         subtitle: "Linux only. How big the whole app is drawn: the header, menus, dialogs and web pages too. Automatic follows your desktop's display scale, also when it changes while Ghostex runs; pick a fixed one if Ghostex gets it wrong (a fixed one takes effect when Ghostex restarts). Scale applies on top. Default: Automatic.",
         options: crate::interface_scale::LINUX_DISPLAY_SCALE_OPTIONS,
@@ -902,8 +872,8 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
     },
     Supplemental {
         key: "workspacePaneGap",
-        tab: WINDOW_LAYOUT,
-        group: Some("appearance"),
+        tab: GENERAL,
+        group: None,
         section: "windowLayout",
         section_title: "Window & Layout",
         title: "Pane gap",

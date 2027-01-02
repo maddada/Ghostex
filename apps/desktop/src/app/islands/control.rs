@@ -20,6 +20,7 @@
 //! {"swipe":{"x":900,"y":500,"dx":-400,"dy":0,"ms":180}}   two fingers. "rest": milliseconds they lie
 //!                                     still before they lift, "hold": they do not lift, "coast": the
 //!                                     system's coasting follows, as after a real throw
+//! {"wheel":{"x":900,"y":500,"dx":-1}}   one notch of a mouse wheel
 //! {"pinch":{"x":900,"y":500,"by":-0.6,"ms":250}}   less than 0 zooms out
 //! {"wait":500}                        milliseconds
 //! "state"                             where everything is, and how many frames were drawn
@@ -115,6 +116,16 @@ struct Swipe {
 }
 
 #[derive(Deserialize)]
+struct Wheel {
+    x: f32,
+    y: f32,
+    #[serde(default)]
+    dx: f32,
+    #[serde(default)]
+    dy: f32,
+}
+
+#[derive(Deserialize)]
 struct Pinch {
     x: f32,
     y: f32,
@@ -138,6 +149,7 @@ enum Command {
     Drag(Drag),
     Release(At),
     Swipe(Swipe),
+    Wheel(Wheel),
     Pinch(Pinch),
     InPopup(Box<Command>),
     AskDocs(String),
@@ -391,6 +403,16 @@ fn events(command: &Command) -> Vec<(f32, PlatformInput)> {
                 events.push((STEP, scrolled(at, dx, dy, TouchPhase::Moved)));
             }
             events
+        }
+        Command::Wheel(Wheel { x, y, dx, dy }) => {
+            let at = At { x, y };
+            let lines = |sideways| crate::terminal_wheel::lines_per_notch(sideways);
+            let turned = PlatformInput::Scroll(ScrollEvent {
+                position: point(px(x), px(y)),
+                delta: ScrollDelta::Lines(point(dx * lines(true), dy * lines(false))),
+                ..Default::default()
+            });
+            vec![(0.0, moved(at, false)), (0.0, turned)]
         }
         Command::Pinch(Pinch { x, y, by, ms }) => {
             let at = At { x, y };

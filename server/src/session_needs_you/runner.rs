@@ -139,6 +139,39 @@ pub(crate) fn runs_for_session(project_id: &str, session_id: &str) -> Map<String
     map
 }
 
+/// Whether the command of the row `tag` runs now, started with its button: a to-do of the chat's
+/// own, or an ask of the coordinator's `item`.
+pub(crate) fn command_runs(
+    project_id: &str,
+    session_id: &str,
+    item: Option<&str>,
+    tag: &str,
+) -> bool {
+    let key = (
+        project_id.to_string(),
+        session_id.to_string(),
+        row_target(item, tag).row_key(),
+    );
+    runs()
+        .lock()
+        .is_ok_and(|runs| runs.get(&key).is_some_and(ActiveRun::is_active))
+}
+
+fn row_target(item: Option<&str>, tag: &str) -> CommandTarget {
+    match item {
+        None => CommandTarget::SessionTodo {
+            tag: tag.to_string(),
+            command: String::new(),
+        },
+        Some(item) => CommandTarget::WorkAsk {
+            item_ref: item.to_string(),
+            ask_tag: tag.to_string(),
+            command: String::new(),
+            offers_done: true,
+        },
+    }
+}
+
 /// Compact identity string for `needs_you_identity` so SSH/long-poll clients wake on status changes.
 pub(crate) fn identity_for_session(project_id: &str, session_id: &str) -> String {
     let Ok(guard) = runs().lock() else {
@@ -222,7 +255,8 @@ fn resolve_target(
     })
 }
 
-/// Handles `/api/coordinatorBoard` with `op: "runCommand"` or `op: "stopCommand"`.
+/// Handles `/api/coordinatorBoard` with `op: "runCommand"`, `"stopCommand"` or `"connectOpened"` (a
+/// connect card's page was opened).
 pub(crate) fn handle_board_command_op(
     state: &AppState,
     caller: &Principal,
@@ -247,6 +281,19 @@ pub(crate) fn handle_board_command_op(
         return Err(DomainStateError::bad_request(
             "projectId, sessionId, and item are required.",
         ));
+    }
+
+    if op == "connectOpened" {
+        let target = resolve_target(
+            db,
+            repository,
+            &project_id,
+            &session_id,
+            &item_ref,
+            &ask_tag,
+        )?;
+        super::connect_watch::opened(state, target.command());
+        return Ok(json!({ "ok": true }));
     }
 
     if op == "stopCommand" {
@@ -385,6 +432,7 @@ fn build_ghostex_command(args: &[String]) -> Result<tokio::process::Command, Str
         "GHOSTEX_SESSION_ID",
         "GHOSTEX_PROJECT_ID",
         "GHOSTEX_SESSION_TOKEN",
+        "GHOSTEX_SESSION_TOKEN_FILE",
         "GHOSTEX_ACTOR_TOKEN",
         "GHOSTEX_AGENT_ID",
         "CLAUDECODE",
@@ -439,10 +487,10 @@ async fn run_command_task(
 
     let (chunk_tx, mut chunk_rx) = mpsc::unbounded_channel::<String>();
     if let Some(stdout) = child.stdout.take() {
-        spawn_pipe_reader(stdout, chunk_tx.clone());
+        read_child_pipe(stdout, &chunk_tx);
     }
     if let Some(stderr) = child.stderr.take() {
-        spawn_pipe_reader(stderr, chunk_tx.clone());
+        read_child_pipe(stderr, &chunk_tx);
     }
     drop(chunk_tx);
 
@@ -513,6 +561,18 @@ async fn run_command_task(
             None => "Command ended before finishing.".to_string(),
         });
         finish_run_failed(&state, &run_key, run_id, code, error);
+    }
+}
+
+fn read_child_pipe<P: crate::platform::child_output::ChildPipe>(
+    pipe: P,
+    chunk_tx: &mpsc::UnboundedSender<String>,
+) {
+    match crate::platform::child_output::without_thread(pipe) {
+        Ok(pipe) => spawn_pipe_reader(pipe, chunk_tx.clone()),
+        Err(error) => {
+            let _ = chunk_tx.send(format!("Could not read the command's output: {error}\n"));
+        }
     }
 }
 
@@ -618,6 +678,20 @@ fn finish_run_failed(
         }
     }
     crate::server::republish_session_chat(state, &run_key.0, &run_key.1);
+}
+
+/// What a row's button does once its command ended well, for a row that was done some other way:
+/// it is settled as Done and the waiting agent reads it. The row is named as in [`command_runs`].
+pub(crate) async fn finish_elsewhere(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    item: Option<&str>,
+    tag: &str,
+) {
+    let target = row_target(item, tag);
+    let row_key = target.row_key();
+    auto_answer_done(state, project_id, session_id, &row_key, 0, &target).await;
 }
 
 async fn auto_answer_done(

@@ -9,9 +9,6 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "updates",
     "experience",
     "theme",
-    "textFonts",
-    "sizeZoom",
-    "windowLayout",
     "sidebarLook",
     "sidebar",
     crate::pages::FLOW_PAGE,
@@ -23,7 +20,6 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "terminal",
     "tools",
     "browser",
-    "browserProfiles",
     "projects",
     "hotkeys",
     "dictation",
@@ -42,11 +38,8 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "accounts",
     "remote",
     "easyConnect",
-    "remoteMachines",
-    "currentMachine",
-    "tailscale",
     "remoteScreen",
-    "remoteAdvanced",
+    "outsideApps",
     "sync",
     "collab",
     "sharing",
@@ -63,6 +56,7 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "storage",
     "grokWeb",
     "freefall",
+    "gxAir",
     "osIntegration",
     "debugging",
     "about",
@@ -77,6 +71,18 @@ pub const OLD_SETTINGS_PAGES: &[(&str, &str)] = &[
     ("security", "permissions"),
     // The Devices group's name, which opens its first page.
     ("devices", "remote"),
+    // Rows of General and Browser since 2026-12-28 (CDXC:Settings in layout.rs): the ids are
+    // still their sections', so the page opens at them.
+    ("textFonts", "experience"),
+    ("sizeZoom", "experience"),
+    ("windowLayout", "experience"),
+    ("browserProfiles", "browser"),
+    // Parts of Your devices and Ways to connect since 2026-12-28 (CDXC:Settings in
+    // pages/remote.rs): the ids are still their sections'.
+    ("remoteMachines", "remote"),
+    ("currentMachine", "remote"),
+    ("tailscale", "easyConnect"),
+    ("remoteAdvanced", "easyConnect"),
 ];
 
 /// The page `id` opens: itself, or what an old id became. `None` when there is no such page.

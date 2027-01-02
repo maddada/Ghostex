@@ -403,8 +403,11 @@ pub(crate) fn general_scroll_anchor(target: &str) -> &str {
         "tools" => "fileOpening",
         "browser" => "browserAgents",
         "system" => "autoSleep",
-        "sounds" => "notifications",
+        "sounds" | "muted" => "notifications",
         "advanced" => "sleepingSessions",
+        // General's sections, where its blocks draw them (tabs/theme/general_page.rs).
+        "textFonts" | "sizeZoom" => "textSize",
+        "windowLayout" => "windowFrame",
         other => other,
     }
 }
@@ -424,6 +427,34 @@ pub(crate) fn general_page_of_section(target: &str) -> Option<super::model::Sett
     })
 }
 
+/// How the words of a search changed: typed on, taken back from the end, or replaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchStep {
+    TypedOn,
+    TakenBack,
+    Replaced,
+}
+
+impl SearchStep {
+    pub(crate) fn between(before: &str, after: &str) -> Self {
+        if after.starts_with(before) {
+            Self::TypedOn
+        } else if before.starts_with(after) {
+            Self::TakenBack
+        } else {
+            Self::Replaced
+        }
+    }
+}
+
+/// The page a search opened by itself: the one before it, and how the words came to the name.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenedBySearch {
+    pub(crate) from: super::model::SettingsTabId,
+    pub(crate) page: super::model::SettingsTabId,
+    pub(crate) step: SearchStep,
+}
+
 /// The pages holding a row whose whole name is `query` (in English or the picked language), among
 /// the rows `shown(page, section, key)` says a search may list.
 pub(crate) fn pages_with_row_named(
@@ -437,7 +468,7 @@ pub(crate) fn pages_with_row_named(
     }
     let catalog = settings_catalog();
     let general = catalog.general_sections.iter().filter_map(|section| {
-        // The Interface pages are one section each, named after their page (Themes' is `theming`).
+        // Themes' section is named `theming`.
         let page = match section.id.as_str() {
             "theming" => Some(SettingsTabId::Theme),
             id => general_page_of_section(id).or_else(|| SettingsTabId::from_id(id)),
@@ -453,7 +484,10 @@ pub(crate) fn pages_with_row_named(
     let mut pages = Vec::new();
     for (page, section) in general.chain(others) {
         let named = section.settings.iter().any(|row| {
-            row_matches_exact_name_with(&query, &row.title, &tr_text)
+            (row_matches_exact_name_with(&query, &row.title, &tr_text)
+                || ghostex_settings_catalog::earlier_names(&row.key)
+                    .iter()
+                    .any(|name| row_matches_exact_name_with(&query, name, &tr_text)))
                 && shown(page, &section.id, &row.key)
         });
         if named && !pages.contains(&page) {
@@ -513,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn the_moved_chat_rows_are_found_on_the_interface_pages() {
+    fn the_moved_chat_rows_are_found_on_general() {
         assert!(finds_row(
             "text strength",
             "textFonts",
@@ -597,7 +631,9 @@ mod tests {
         use super::super::model::SettingsTabId;
         let pages = |query: &str| pages_with_row_named(query, |_, _, _| true);
         assert_eq!(pages(" Default agent "), vec![SettingsTabId::Agents]);
-        assert_eq!(pages("chat zoom"), vec![SettingsTabId::SizeZoom]);
+        assert_eq!(pages("chat zoom"), vec![SettingsTabId::Experience]);
+        // A name the row had before its page was rebuilt.
+        assert_eq!(pages("worktree command"), vec![SettingsTabId::Projects]);
         assert!(pages("default").is_empty());
         assert!(pages("").is_empty());
         assert!(pages_with_row_named("default agent", |_, _, _| false).is_empty());

@@ -100,6 +100,23 @@ pub(super) struct NoticeRule {
 // --- codex ------------------------------------------------------------------
 
 const CODEX_RULES: &[NoticeRule] = &[
+    // Codex's own error row, never the same words in a reply (GitHub #3474).
+    NoticeRule {
+        kind: SESSION_CHAT_NOTICE_AGENT_ERROR,
+        severity: SessionChatTerminalNoticeSeverity::Error,
+        title: CHAT_FULL_TITLE,
+        detail: "Compact it to go on, or start a new chat.",
+        blocks_input: false,
+        signatures: &[NoticeSignature {
+            scope: NoticeScope::Banner,
+            parts: &[NoticePart::Text(
+                "\u{25a0} Codex ran out of room in the model's context window",
+            )],
+            corroborators: &[],
+        }],
+        actions: &[OPEN_TERMINAL],
+        quote_evidence: true,
+    },
     NoticeRule {
         kind: SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
         severity: SessionChatTerminalNoticeSeverity::Error,
@@ -1257,6 +1274,9 @@ pub fn session_chat_notice_kind_blocks_input(kind: &str) -> bool {
         // The refusal proves the terminal DID deliver the message — the model
         // declined it. A follow-up prompt goes through fine.
         SESSION_CHAT_NOTICE_API_REFUSAL => false,
+        // Manual input stays open so the user can rewind or send `/clear`; queued follow-ups pause
+        // via `blocks_queued_delivery`.
+        SESSION_CHAT_NOTICE_INPUT_REJECTED => false,
         SESSION_CHAT_NOTICE_CODEX_INPUT_BLOCKED | SESSION_CHAT_NOTICE_CLAUDE_INPUT_BLOCKED => true,
         SESSION_CHAT_NOTICE_CURSOR_INPUT_BLOCKED => true,
         SESSION_CHAT_NOTICE_GROK_INPUT_BLOCKED => true,

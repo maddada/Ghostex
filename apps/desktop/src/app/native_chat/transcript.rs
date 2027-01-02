@@ -94,9 +94,18 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // After the transcript's own rows: the messages just sent that the core has not drawn
-        // yet (send_watch.rs).
+        // yet (send_watch.rs), then the agent's status (status_row.rs).
         if index >= self.items.len() {
-            return self.sent_row(index, index - self.items.len(), window, cx);
+            let after = index - self.items.len();
+            let row = if after < self.sent_rows_listed {
+                self.sent_row(index, after, window, cx)
+            } else {
+                self.row_motion.start_row(index);
+                let row = self.status_row_content(index, cx);
+                self.row_motion.end_row();
+                row
+            };
+            return self.glide.row(index, row);
         }
         let items = self.items.clone();
         // Folds in one row do not hold the next row's (a Quiet View line's parts say so for theirs).
@@ -106,7 +115,7 @@ impl NativeChatView {
         let row = self.transcript_item_row(&items, index, true, window, cx);
         self.disclosure_motion.borrow_mut().nesting.end_pass();
         self.row_motion.end_row();
-        row
+        self.glide.row(index, row)
     }
 
     /// The column every transcript row sits in: the transcript's width (768px, or the Transcript
@@ -133,7 +142,7 @@ impl NativeChatView {
             .when_some(self.held_text_width, |this, width| {
                 // Wider than the pane still is, it keeps its left edge in view instead of its
                 // middle: this margin takes back what centring puts outside.
-                let over = (width - self.bounds.get().size.width.as_f32()).max(0.0);
+                let over = (width - self.pane_width()).max(0.0);
                 this.flex_shrink_0()
                     .w(px(width))
                     .max_w(px(width))
@@ -148,10 +157,7 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-11-09 DECISION:
     /// User: opening a sidebar shrank the chat's content while empty margins stayed on both sides. The percentage was a share of the chat pane, so every panel beside it narrowed the text; it is now a share of the window and only a maximum, like Auto's 768px, so the chosen width no longer changes when a panel opens. Approved by the maintainer on 2026-11-09.
     pub(super) fn transcript_column_cap(&self, p: &ChatAppearance) -> f32 {
-        match p.transcript_width {
-            Some(ratio) => self.window_width * ratio,
-            None => 768.0 * p.scale,
-        }
+        p.transcript_column_cap(self.window_width)
     }
 
     /// The transcript list's own width: the pane less the minimap's column and its mirror
@@ -210,6 +216,8 @@ impl NativeChatView {
             p.work_open = false;
             p.collapse_page_cards = false;
         }
+        // The newest reply and the rows after it draw as in Normal (reply_folds.rs).
+        p.collapse_page_cards &= self.page_cards_small_at(index);
         let p = p;
         let s = p.scale;
         self.begin_row_find(index, main, &p);
@@ -226,7 +234,24 @@ impl NativeChatView {
             },
             None => self.item_content(item, items.get(index + 1), main, &p, window, cx),
         };
-        let bottom = main.then(|| self.quiet_row_bottom(index, &p)).flatten();
+        let content = match main.then(|| self.quiet_day(index)).flatten() {
+            Some(day) => div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(p.row_gap() * s))
+                .child(super::quiet_view::day_heading(day, &p))
+                .child(content)
+                .into_any_element(),
+            None => content,
+        };
+        let bottom = main
+            .then(|| {
+                self.quiet_row_bottom(index, &p)
+                    .or_else(|| self.bubble_gap(items, index, &p))
+            })
+            .flatten();
         self.detail_rows.borrow_mut().end_row();
         self.row_find = None;
         self.row_label_find = None;
@@ -245,10 +270,16 @@ impl NativeChatView {
             })
             // A row on an opened quiet line's rail keeps the rail through the gap below it, and a
             // shut line sits close to its reply (quiet_view.rs).
-            .child(match bottom {
-                Some(bottom) => self.transcript_row_column(&p).pb(px(bottom)).child(content),
-                None => self.transcript_row_column(&p).child(content),
-            })
+            .child(
+                match bottom {
+                    Some(bottom) => self.transcript_row_column(&p).pb(px(bottom)).child(content),
+                    None => self.transcript_row_column(&p).child(content),
+                }
+                .when_some(
+                    main.then(|| self.landed_row_mark(index, &p)).flatten(),
+                    |row, mark| row.relative().child(mark),
+                ),
+            )
             .into_any_element()
     }
 
@@ -263,194 +294,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = p.clone();
-        let s = p.scale;
         match item {
-            TranscriptItem::Summary {
-                id,
-                user,
-                final_message,
-                earlier_replies,
-                active,
-                work_open,
-                work,
-                outcome,
-                latest_reply,
-                cards,
-                read_images,
-                earlier_label,
-                work_lines,
-            } => {
-                let reply = final_message.as_deref().filter(|reply| reply.is_object());
-                // A running turn's "Active work" fold starts open and has a key of its own, so
-                // closing it holds for that turn without closing the reply fold that replaces it
-                // (gx-chat-core `summary_mode_turns`).
-                let key = if reply.is_some() {
-                    format!("summary:{id}")
-                } else {
-                    format!("active-work:{id}")
-                };
-                let expanded = self.is_expanded(&key, *latest_reply || *work_open);
-                let motion = self.disclosure_frame(&key, expanded, cx);
-                self.in_summary_turn = true;
-                // The gap between the turn's parts shrinks at Message spacing Compact (message_spacing.rs).
-                let part_gap = p.inner_gap(8.0) * s;
-                let mut row = div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .gap(px(part_gap))
-                    .child(self.message_row(user, &p, window, cx));
-                for output in outcome {
-                    row = row.child(self.message_row(output, &p, window, cx));
-                }
-                // The turn's pages and charts, and the questions still waiting on the reader,
-                // drawn in full and never folded; the folds below leave them out (gx-chat-core
-                // `summary_cards`, where the user's decision lives).
-                let content: Vec<&str> = cards
-                    .iter()
-                    .filter_map(|card| card["id"].as_str())
-                    .collect();
-                for card in cards {
-                    row = row.child(self.message_row(card, &p, window, cx));
-                }
-                let folded = |message: &&std::sync::Arc<serde_json::Value>| {
-                    !message["id"]
-                        .as_str()
-                        .is_some_and(|id| content.contains(&id))
-                };
-                let earlier: Vec<&std::sync::Arc<serde_json::Value>> =
-                    earlier_replies.iter().filter(folded).collect();
-                // The newest reply, or a running turn's work, keeps the turn's earlier replies and
-                // the reports between them behind one closed line ("2 earlier replies · 1 report",
-                // gx-chat-core `turns::earlier_label`).
-                let earlier_key = format!("summary-earlier:{id}");
-                let earlier_line =
-                    (!earlier_label.is_empty() && !earlier.is_empty()).then(|| {
-                        let open = self.is_expanded(&earlier_key, false);
-                        let frame = self.disclosure_frame(&earlier_key, open, cx);
-                        let mut part = div().flex().flex_col().w_full().gap(px(part_gap)).child(
-                            self.disclosure(
-                                earlier_key.clone(),
-                                earlier_label.clone().into(),
-                                open,
-                                None,
-                                &p,
-                                cx,
-                            ),
-                        );
-                        if open || frame.is_some() {
-                            let mut body = div().flex().flex_col().w_full().gap(px(part_gap));
-                            for message in &earlier {
-                                body = body.child(self.message_row(message, &p, window, cx));
-                            }
-                            part = part.child(self.disclosure_body_motion(
-                                &earlier_key,
-                                frame,
-                                part_gap,
-                                body.into_any_element(),
-                            ));
-                        }
-                        part.into_any_element()
-                    });
-                let (earlier_line, earlier_in_fold) = match (earlier_line, reply.is_some()) {
-                    // Above a running turn's "Active work".
-                    (Some(line), false) => (Some(line), None),
-                    (line, _) => (None, line),
-                };
-                let fold_rows: Vec<&std::sync::Arc<serde_json::Value>> = match reply {
-                    Some(_) if earlier_in_fold.is_some() => {
-                        final_message.iter().filter(folded).collect()
-                    }
-                    Some(_) => earlier
-                        .iter()
-                        .copied()
-                        .chain(final_message.iter().filter(folded))
-                        .collect(),
-                    None => work.iter().filter(folded).collect(),
-                };
-                if let Some(line) = earlier_line {
-                    row = row.child(line);
-                }
-                if (reply.is_some() || *active)
-                    && (!fold_rows.is_empty() || earlier_in_fold.is_some())
-                {
-                    row = row.child(
-                        self.disclosure(
-                            key.clone(),
-                            if reply.is_some() {
-                                "Agent reply"
-                            } else {
-                                "Active work"
-                            }
-                            .into(),
-                            expanded,
-                            None,
-                            &p,
-                            cx,
-                        ),
-                    );
-                    // The closed fold keeps the pictures its rows read in view (gx-chat-core
-                    // `read_images.rs`).
-                    if !expanded && motion.is_none() {
-                        let pictures = serde_json::Value::Array(read_images.clone());
-                        if let Some(strip) = self.read_picture_strip(
-                            &format!("{key}:read"),
-                            &pictures,
-                            0.0,
-                            p.background,
-                            &p,
-                            cx,
-                        ) {
-                            row = row.child(strip);
-                        }
-                    }
-                    if expanded || motion.is_some() {
-                        let mut body = div().flex().flex_col().w_full().gap(px(part_gap));
-                        if let Some(line) = earlier_in_fold {
-                            body = body.child(line);
-                        }
-                        if reply.is_some() || work_lines.is_empty() {
-                            for message in fold_rows {
-                                body = body.child(self.message_row(message, &p, window, cx));
-                            }
-                        } else {
-                            // The running work as Quiet View draws it (gx-chat-core
-                            // `quiet_view::summary_work_lines`): what the reader reads in full,
-                            // each run of the rest as one counted line.
-                            let mut at = 0;
-                            while at < work.len() {
-                                match work_lines.iter().find(|line| line.start == at) {
-                                    Some(line) => {
-                                        let end = line.end.clamp(at + 1, work.len());
-                                        let rows: Vec<&std::sync::Arc<serde_json::Value>> =
-                                            work[at..end].iter().filter(folded).collect();
-                                        body = body.child(
-                                            self.summary_quiet_run(line, &rows, &p, window, cx),
-                                        );
-                                        at = end;
-                                    }
-                                    None => {
-                                        if folded(&&work[at]) {
-                                            body = body
-                                                .child(self.message_row(&work[at], &p, window, cx));
-                                        }
-                                        at += 1;
-                                    }
-                                }
-                            }
-                        }
-                        row = row.child(self.disclosure_body_motion(
-                            &key,
-                            motion,
-                            part_gap,
-                            body.into_any_element(),
-                        ));
-                    }
-                }
-                self.in_summary_turn = false;
-                // Work item cards stay out of the Summary view (gx-chat-core `summary_cards`).
-                row.into_any_element()
-            }
             TranscriptItem::CompletedWork { .. } => self.completed_work_row(item, &p, window, cx),
             TranscriptItem::GroupedWork { .. } => self.grouped_work_row(item, &p, window, cx),
             TranscriptItem::Message { message } => {
@@ -596,14 +440,19 @@ impl NativeChatView {
         self.rich_markdown_real(id, content, real, references, p, cx)
     }
 
-    /// A message row; the agent's reply that just arrived fades in (reply_arrival.rs).
-    pub(super) fn message_row(
+    /// A message row in full (`message_row`, reply_folds.rs, may draw it shut); the agent's reply
+    /// that just arrived fades in (reply_arrival.rs).
+    pub(super) fn message_row_open(
         &mut self,
         message: &std::sync::Arc<Value>,
         p: &ChatAppearance,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // What a thread caused is a bubble beside the thread's icon.
+        if message["delivered"]["card"].is_object() && !self.delivered_row {
+            return self.thread_bubble(message, p, window, cx);
+        }
         // Under Quiet View an answers card is its own shut line, opening onto the card
         // (quiet_view.rs).
         if !self.in_subagent
@@ -612,11 +461,13 @@ impl NativeChatView {
             let open = self.is_expanded(&card.key, card.open);
             let frame = self.disclosure_frame(&card.key, open, cx);
             let line = self.quiet_answers_line(&card, open, p, cx);
-            if !open && frame.is_none() {
+            let unsend = self.answers_unsend_line(message, p, cx);
+            if !open && frame.is_none() && unsend.is_none() {
                 return line;
             }
+            let shown = open || frame.is_some();
             // Opens and shuts with the chat's fold motion (disclosure_motion.rs).
-            let card_row = self.message_row_drawn(message, p, window, cx);
+            let card_row = shown.then(|| self.message_row_drawn(message, p, window, cx));
             let gap = 4.0 * p.scale;
             return div()
                 .flex()
@@ -625,8 +476,19 @@ impl NativeChatView {
                 .min_w_0()
                 .gap(px(gap))
                 .child(line)
-                .child(self.disclosure_body_motion(&card.key, frame, gap, card_row))
+                .children(
+                    card_row.map(|row| self.disclosure_body_motion(&card.key, frame, gap, row)),
+                )
+                .children(unsend)
                 .into_any_element();
+        }
+        if !self.in_subagent
+            && message["role"] == "user"
+            && message["suppressed"].is_null()
+            && !message["interAgentMessage"].is_object()
+            && !message["pageAnswers"].is_object()
+        {
+            self.glide.row_is_at_right();
         }
         let row = self.message_row_drawn(message, p, window, cx);
         // Words selected inside a prompt of the user's own keep Save as Boost (selection_bar.rs);
@@ -666,8 +528,8 @@ impl NativeChatView {
             _ => row,
         };
         // A coordinator's work item cards sit under the reply of the turn that changed them
-        // (work_cards/); a summary-mode turn draws them under the whole turn instead.
-        if self.in_summary_turn || self.in_subagent || message["role"] != "assistant" {
+        // (work_cards/).
+        if self.in_subagent || message["role"] != "assistant" {
             return row;
         }
         let mut cards = self.work_cards_under(&text(message, "id"));
@@ -695,6 +557,14 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = text(message, "id");
+        // What comes after text that can wrap anew has a way of its own when the sidebar moves.
+        let part =
+            |name: &str, child: AnyElement| super::glide::part(&format!("{name}:{id}"), child);
+        let each_part = |name: &str, children: Vec<AnyElement>| {
+            let children = children.into_iter().enumerate();
+            let parts = children.map(|(index, child)| part(&format!("{name}:{index}"), child));
+            parts.collect::<Vec<_>>()
+        };
         let body = text(message, "text");
         let s = p.scale;
         let reply_focus = self.reply_focus(message, p.compact(), window, cx);
@@ -761,7 +631,11 @@ impl NativeChatView {
             }
             // The user's own words besides the answers follow as their ordinary message.
             if message["pageAnswers"]["withText"] != true {
-                return row.into_any_element();
+                // Under Quiet View's line the caller draws it.
+                let unsend = (!under_quiet_answers)
+                    .then(|| self.answers_unsend_line(message, p, cx))
+                    .flatten();
+                return row.children(unsend).into_any_element();
             }
         }
         if message["shellCommand"] == true {
@@ -800,6 +674,8 @@ impl NativeChatView {
                             .flex_col()
                             .items_end()
                             .gap(px(4.0 * s))
+                            .children(self.sound_players(message, true, p, cx))
+                            .children(self.media_file_cards(message, true, p, cx))
                             .children(indicator.map(|(icon, _)| icon))
                             .children(self.attaching_line(&id, true, p))
                             .children(self.held_notes_line(&id, message, true, p, cx))
@@ -859,6 +735,8 @@ impl NativeChatView {
                         .items_end()
                         .gap(px(4.0 * s))
                         .child(bubble)
+                        .children(self.sound_players(message, true, p, cx))
+                        .children(self.media_file_cards(message, true, p, cx))
                         // "Image is being uploaded" while it waits for its picture.
                         .children(self.attaching_line(&id, true, p))
                         // "2 held notes went in with this message", which opens onto them.
@@ -928,7 +806,7 @@ impl NativeChatView {
                 tools_rendered = message["thinkingCard"]["calls"].is_string();
             } else if reasoning && tools {
                 let key = format!("reasoning:{id}");
-                // A running summary turn's newest row opens its tools (gx-chat-core `summary_mode_turns`).
+                // A call waiting on an approval opens its tools (gx-chat-core `approval_wait.rs`).
                 let expanded = self.is_expanded(&key, p.work_open || message["toolsOpen"] == true);
                 let motion = self.disclosure_frame(&key, expanded, cx);
                 let thought = p.muted_thinking.then(|| p.thinking_lane());
@@ -1080,8 +958,8 @@ impl NativeChatView {
                                 work,
                                 cx,
                             );
-                            row =
-                                row.child(self.disclosure_body_motion(&key, motion, 8.0 * s, body));
+                            let body = self.disclosure_body_motion(&key, motion, 8.0 * s, body);
+                            row = row.child(part("calls", body));
                         }
                     } else if let Some(pictures) = self.read_picture_strip(
                         &format!("{key}:read"),
@@ -1093,12 +971,14 @@ impl NativeChatView {
                     ) {
                         // The sentence's closed calls keep the pictures they read in view
                         // (gx-chat-core `read_images.rs`).
-                        row = row.child(pictures);
+                        row = row.child(part("pictures", pictures));
                     }
                     tools_rendered = true;
                 }
             }
         }
+        row = row.children(self.sound_players(message, false, p, cx));
+        row = row.children(self.media_file_cards(message, false, p, cx));
         // Whether the part last added is a one-line card: two cards in a row are a row gap apart
         // (`SINGLE_LINE_CARD.gap_above`), whichever kinds they are.
         let mut card_above = lead_is_card;
@@ -1120,12 +1000,13 @@ impl NativeChatView {
                 let first = tools.remove(0);
                 tools.insert(0, lifted(first));
             }
-            row = row.children(tools);
+            row = row.children(each_part("tool", tools));
             for (index, card) in self
                 .file_change_cards(message, p, cx)
                 .into_iter()
                 .enumerate()
             {
+                let card = part(&format!("change:{index}"), card);
                 row = row.child(if index == 0 && after_line {
                     div()
                         .mt(px(-MESSAGE_PART_GAP * s))
@@ -1161,20 +1042,19 @@ impl NativeChatView {
             // Flat calls can share the Thought's message. Match the gap they get
             // as a separate row on this rail instead of adding the prose gap.
             if self.quiet_boxed_here() && (cards.len() > 1 || (rail_thought && !cards.is_empty())) {
-                row = row.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(self.card_stack_gap(p) * s))
-                        .when(rail_thought, |stack| {
-                            stack.mt(px((self.card_stack_gap(p) - MESSAGE_PART_GAP) * s))
-                        })
-                        .children(cards),
-                );
+                let stack = div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .gap(px(self.card_stack_gap(p) * s))
+                    .when(rail_thought, |stack| {
+                        stack.mt(px((self.card_stack_gap(p) - MESSAGE_PART_GAP) * s))
+                    })
+                    .children(cards);
+                row = row.child(part("cards", stack.into_any_element()));
             } else {
-                row = row.children(cards);
+                row = row.children(each_part("card", cards));
             }
         }
         // The rows' own 8px part gap is already there; a card under a card adds the rest.
@@ -1198,39 +1078,45 @@ impl NativeChatView {
                 cx,
             )
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("questions", cards.into_any_element()));
             card_above = true;
         }
         if !self.in_work_fold
             && let Some(cards) = self.sent_agent_message_cards(list(message, "sentMessages"), p, cx)
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("sent", cards.into_any_element()));
             card_above = true;
         }
         if !self.in_work_fold
             && let Some(cards) = self.gbot_cards(list(message, "gbotCards"), p, cx)
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("gbot", cards.into_any_element()));
             card_above = true;
         }
         if !self.in_work_fold
             && let Some(cards) = self.workflow_cards(list(message, "workflows"), p, cx)
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("workflows", cards.into_any_element()));
             card_above = true;
         }
         if !self.in_work_fold
             && let Some(cards) = self.plan_cards(list(message, "plans"), p, cx)
         {
-            row = row.child(div().mt(card_gap(card_above)).child(cards));
+            let cards = div().mt(card_gap(card_above)).child(cards);
+            row = row.child(part("plans", cards.into_any_element()));
         }
         if self.has_reply_actions(message) {
             // Agent work Quiet: the reply that carries the work button opens its steps right
             // under its hover row (hidden_work.rs).
             let work = self.take_hidden_work(&id);
-            row = row.children(self.reply_actions(message, reply_focused, work.as_ref(), p, cx));
+            let foot = self.reply_actions(message, reply_focused, work.as_ref(), p, cx);
+            row = row.children(foot.map(|foot| part("foot", foot)));
             if let Some(steps) = work.and_then(|work| work.steps) {
-                row = row.child(steps);
+                row = row.child(part("steps", steps));
             }
         }
         row.into_any_element()

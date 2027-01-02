@@ -81,8 +81,16 @@ pub(super) fn project_title_tooltip(
     plan: &GroupPlan,
     project: &ProjectContextInput,
     session_count: usize,
+    muted_waiting: usize,
     home_folder: Option<&str>,
 ) -> ProjectTooltip {
+    // Chats is no folder the user knows (CDXC:Projects 2026-12-28 in selectors.rs `CHATS_NAME`).
+    if project.is_no_project {
+        return ProjectTooltip {
+            title: crate::CHATS_TOOLTIP.to_string(),
+            ..ProjectTooltip::default()
+        };
+    }
     let home_folder = home_folder.filter(|_| plan.remote_machine.is_none());
     let folder = ProjectTooltipRow {
         label: "Folder".to_string(),
@@ -137,6 +145,14 @@ pub(super) fn project_title_tooltip(
         ]);
     }
     let mut work = vec![row("Sessions", sessions_parts)];
+    // The only place a muted project says what waits in it.
+    if project.muted || project.muted_by_space {
+        let waits = match muted_waiting {
+            0 => "Nothing waits for you".to_string(),
+            waiting => format!("{waiting} waiting for you"),
+        };
+        work.push(row("Muted", vec![part(waits, ProjectTooltipTone::Value)]));
+    }
     // CDXC:MultiRepo 2026-12-05 DECISION:
     // User picked Q568 A: drop the tooltip's "Git: not a repository" line for a project made of several repos, whose folder is no repo itself; the repo count already says what it is. Since Q690 no project shows a git line without real numbers (the Changes row above).
     work.extend(changes_row(&project.diff_stats));

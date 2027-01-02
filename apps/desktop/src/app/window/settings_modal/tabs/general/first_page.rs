@@ -1,5 +1,8 @@
-//! Settings > General (the page id is still `experience`): the Language row and "How often do you use
-//! agents in the terminal?" (`agents_in_terminal` in the settings catalog has the user's words).
+//! Settings > General (the page id is still `experience`): the Language row, "How often do you use
+//! agents in the terminal?" (`agents_in_terminal` in the settings catalog has the user's words),
+//! Text and size, When your computer starts, and in its Power User Flags the window, text and panel
+//! rows (CDXC:Settings 2026-12-28 in the settings catalog's layout.rs). The font, size and window
+//! rows are drawn by the Interface view (theme/general_page.rs).
 //! Leaving Daily asks first, on the row itself, because idle chats that run in a terminal then
 //! become native chats.
 //!
@@ -29,16 +32,29 @@ pub(super) fn sections(
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Vec<PageBlock> {
-    if !g.search.subsection_visible(SECTION) {
-        return Vec::new();
+    let mut blocks = Vec::new();
+    if g.search.subsection_visible(SECTION) {
+        let mut rows = Vec::new();
+        rows.extend(language_row(page, g, window, cx));
+        rows.extend(time_format_row(g, cx));
+        rows.extend(agents_in_terminal_row(page, g, cx));
+        blocks.extend(
+            settings_section(&g.p, "", None, None, rows)
+                .map(|section| PageBlock::section(SECTION, section)),
+        );
     }
-    let mut rows = Vec::new();
-    rows.extend(language_row(page, g, window, cx));
-    rows.extend(agents_in_terminal_row(page, g, cx));
-    settings_section(&g.p, "", None, None, rows)
-        .map(|section| PageBlock::section(SECTION, section))
-        .into_iter()
-        .collect()
+    let look = page.look_rows.clone().map(|look| {
+        look.update(cx, |look, cx| {
+            look.general_page_blocks(g.p, g.values.clone(), &g.search, window, cx)
+        })
+    });
+    let (text_size, rare) = look.map_or((None, Vec::new()), |look| (look.text_size, look.rare));
+    blocks.extend(text_size);
+    blocks.extend(super::computer_startup::computer_startup_section(
+        page, g, cx,
+    ));
+    blocks.extend(rare);
+    blocks
 }
 
 fn agents_in_terminal_row(
@@ -163,6 +179,33 @@ fn language_row(
         cx,
     );
     Some(with_row_card(row, card))
+}
+
+/// The Time format row: each choice is the same time written that way (CDXC:TimeFormat 2026-12-31 in
+/// packages/i18n/src/clock.rs).
+fn time_format_row(g: &GeneralCx, cx: &mut Context<GeneralTab>) -> Option<AnyElement> {
+    const KEY: &str = ghostex_i18n::clock::SETTING_KEY;
+    if !g.visible(SECTION, KEY) {
+        return None;
+    }
+    let options = settings_catalog().options(module::SETTINGS, "TIME_FORMAT_OPTIONS");
+    let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+    Some(segmented_field(
+        &g.p,
+        KEY,
+        g.spec(
+            KEY,
+            "Time format",
+            "How Ghostex and your agents write the time of day, on all your computers and your phone.",
+        )
+        .icon("titlebar/clock.svg"),
+        Some(reset_key::<GeneralTab>(KEY)),
+        &options,
+        Some(g.values.choice(KEY, &allowed).as_str()),
+        None,
+        |page: &mut GeneralTab, next, _window, cx| super::save(page, KEY, json!(next), cx),
+        cx,
+    ))
 }
 
 /// The Language row's file status (gx_store/language_files.rs): the row's hint while the file

@@ -37,13 +37,7 @@ impl ThemeTab {
         let p = t.p;
         let values = &t.values;
         let mut rows = Vec::new();
-        // CDXC:Settings 2026-11-14 DECISION (ai/ui-rules.md, Q3107): with Terminal shaders on (macOS)
-        // the shaders draw the background from Ghostex's terminal config, so Terminal background
-        // and its colour are hidden instead of greyed out; the saved choice returns when shaders
-        // go off.
-        let shaders_own_background =
-            cfg!(target_os = "macos") && values.bool("terminalShadersEnabled");
-        if !shaders_own_background && t.visible(MODE_KEY) {
+        if t.visible(MODE_KEY) {
             let options = vec![
                 option("Black / white", "pure"),
                 option("Follow theme", "theme"),
@@ -75,7 +69,7 @@ impl ThemeTab {
                 cx,
             ));
         }
-        if !shaders_own_background && values.string(MODE_KEY) == "custom" && t.visible(COLOR_KEY) {
+        if values.string(MODE_KEY) == "custom" && t.visible(COLOR_KEY) {
             rows.push(color_field(
                 self,
                 &p,
@@ -97,12 +91,15 @@ impl ThemeTab {
         let glass = values.string("windowGlass");
         if glass != "opaque" && t.visible(OPACITY_KEY) {
             let description = format!(
-                "How much of the work area's glass tint terminals keep while Transparency is on. 100% matches the rest of the work area; lower shows more of what is behind the window.{}",
+                "{}{}",
+                ghostex_i18n::tr(
+                    "How much of the work area's glass tint terminals keep while Transparency is on. 100% matches the rest of the work area; lower shows more of what is behind the window."
+                ),
                 if glass == "auto" {
-                    " Transparency is dark mode only."
+                    format!(" {}", ghostex_i18n::tr("Transparency is dark mode only."))
                 } else {
-                    ""
-                },
+                    String::new()
+                }
             );
             rows.push(slider_number_field(
                 self,

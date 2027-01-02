@@ -497,14 +497,14 @@ impl GhostexGpuiApp {
                             .links
                             .get(machine_id)
                             .is_some_and(super::linked::Link::is_healthy)
-                            && self
-                                .remote_machine_connect_states
-                                .get(machine_id)
-                                .map(String::as_str)
-                                == Some(ghostex_gx_core::MACHINE_STATE_CONNECTED);
+                            && (super::linked::link_only(machine_id).is_none()
+                                || self
+                                    .remote_machine_connect_states
+                                    .get(machine_id)
+                                    .map(String::as_str)
+                                    == Some(ghostex_gx_core::MACHINE_STATE_CONNECTED));
                     }
-                    self.gpui_remote_gxserver_request_target(machine_id)
-                        .is_some()
+                    self.gpui_remote_gxserver_chat_target(machine_id).is_some()
                         && (self
                             .remote_machine_connect_states
                             .get(machine_id)
@@ -525,9 +525,9 @@ impl GhostexGpuiApp {
         }
         match machine {
             MachineId::Local => Some(None),
-            MachineId::Remote(machine_id) => self
-                .gpui_remote_gxserver_request_target(machine_id)
-                .map(Some),
+            MachineId::Remote(machine_id) => {
+                self.gpui_remote_gxserver_chat_target(machine_id).map(Some)
+            }
         }
     }
 
@@ -931,7 +931,7 @@ impl GhostexGpuiApp {
                 match self.gpui_remote_gxserver_request_target(machine_id) {
                     Some(target) => Some(target),
                     None => {
-                        self.dispatch_gpui_app_modal_toast(
+                        self.dispatch_gpui_sidebar_toast(
                             "warning",
                             "That computer is not connected",
                             "",
@@ -951,14 +951,14 @@ impl GhostexGpuiApp {
                 cx.spawn(async move |this, cx| {
                     let answer = gx_rpc(remote, "/api/resolveCoordinatorThread", params).await;
                     let _ = this.update(cx, |this, cx| match answer {
-                        Ok(_) if !resolved => this.dispatch_gpui_app_modal_toast(
+                        Ok(_) if !resolved => this.dispatch_gpui_sidebar_toast(
                             "info",
                             "Thread reopened",
                             "It is back under its coordinator, which hears from it again.",
                             cx,
                         ),
                         Ok(_) => {}
-                        Err(error) => this.dispatch_gpui_app_modal_toast(
+                        Err(error) => this.dispatch_gpui_sidebar_toast(
                             "warning",
                             match (resolved, error.code.as_deref()) {
                                 // gxserver marked it done; only closing its session failed.
@@ -969,6 +969,26 @@ impl GhostexGpuiApp {
                             &error.message,
                             cx,
                         ),
+                    });
+                })
+                .detach();
+            }
+            // Whether the worker goes along when its coordinator moves to another computer.
+            Some(action @ ("staysHere" | "movesAlong")) => {
+                let mut params = ids;
+                params["stays"] = json!(action == "staysHere");
+                cx.spawn(async move |this, cx| {
+                    let answer = gx_rpc(remote, "/api/keepCoordinatorThreadHere", params).await;
+                    let Err(error) = answer else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch_gpui_app_modal_toast(
+                            "warning",
+                            "That couldn't be saved",
+                            &error.message,
+                            cx,
+                        )
                     });
                 })
                 .detach();
@@ -1018,25 +1038,48 @@ impl GhostexGpuiApp {
                 );
                 self.gx_store_fetch_coordinator_playbook(session, remote, true, cx);
             }
-            // Coordinator > Make Main Coordinator: takes the label from the project's main one on
-            // that computer (server/src/coordinators/main_coordinator.rs); both rows redraw from
+            // Coordinator > Make Main Coordinator: takes the label from the project's main one (server/src/coordinators/main_coordinator.rs); both rows redraw from
             // the presentation deltas gxserver sends.
             Some("makeMain") => {
+                // The pick made last leads a project that is on several computers, also when this
+                // one's clock is behind.
+                let mut params = ids;
+                let project = ghostex_gx_core::ProjectKey {
+                    machine: session.machine.clone(),
+                    project_id: session.project_id.clone(),
+                };
+                let presentation = self.gx_store.core.presentation();
+                if let Some(at) = presentation.main_coordinator_picked_at(&project) {
+                    params["pickedAfter"] = json!(at);
+                }
+                let is_joined = presentation.has_main_on_another_computer(&project);
                 cx.spawn(async move |this, cx| {
-                    let answer = gx_rpc(remote, "/api/setMainCoordinator", ids).await;
+                    let answer = gx_rpc(remote, "/api/setMainCoordinator", params).await;
                     let _ = this.update(cx, |this, cx| {
-                        if let Err(error) = answer {
-                            this.dispatch_gpui_app_modal_toast(
-                                "warning",
-                                "Not made main coordinator",
-                                &error.message,
-                                cx,
-                            );
-                        }
+                        let (title, problem) = match &answer {
+                            Err(error) => ("Not made main coordinator", error.message.as_str()),
+                            // A gxserver from before 15.1 keeps no pick time, so its pick can't
+                            // lead a project that is on several computers.
+                            Ok(answer) if is_joined && !answer["pickedAt"].is_string() => {
+                                (
+                                    "Main only on its own computer",
+                                    "This project is on several computers. Update Ghostex on that one, then make it main again.",
+                                )
+                            }
+                            Ok(_) => return,
+                        };
+                        this.dispatch_gpui_sidebar_toast(
+                            "warning",
+                            title,
+                            problem,
+                            cx,
+                        );
                     });
                 })
                 .detach();
             }
+            #[cfg(not(ghostex_web))]
+            Some("moveCoordinator") => self.open_move_coordinator(session, cx),
             // Lead links (server/src/agents/lead_links): Unlink from Lead on a linked session. Its row
             // and its lead's redraw from gxserver's presentation deltas.
             Some("unlinkLead") => {
@@ -1045,7 +1088,7 @@ impl GhostexGpuiApp {
                     let answer = gx_rpc(remote, "/api/leadLinks", params).await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(error) = answer {
-                            this.dispatch_gpui_app_modal_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Not unlinked",
                                 &error.message,

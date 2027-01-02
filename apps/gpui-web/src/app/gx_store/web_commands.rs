@@ -116,6 +116,7 @@ impl GhostexGpuiApp {
             || self.gx_store_run_sidebar_order_write(&command, cx)
             || self.gx_store_run_project_move(&command, cx)
             || self.gx_store_run_collection_menu_edit(&command, cx)
+            || self.gx_store_run_mute(&command, cx)
             || self.gx_store_run_sidebar_space_hide(&command, cx)
             || self.gx_store_run_sidebar_batch(&command, cx)
             || self.gx_store_run_sidebar_bulk(&command, cx)
@@ -210,7 +211,12 @@ impl GhostexGpuiApp {
     }
 
     fn web_focus_row(&mut self, row_id: &str, cx: &mut gpui::Context<Self>) {
-        let Some(session) = self.gx_store.session_key_for_row(row_id) else {
+        // One of Ghostex AI's Earlier Chats has no row in the list (gx-core `one_ghostex_ai_row`).
+        let session = self
+            .gx_store
+            .session_key_for_row(row_id)
+            .or_else(|| ghostex_gx_core::SessionKey::parse_sidebar_session_id(row_id));
+        let Some(session) = session else {
             return;
         };
         // A running Claude cloud session opens its claude.ai page (a new browser tab here).
@@ -230,6 +236,13 @@ impl GhostexGpuiApp {
         terminal: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        // Set before it opens, or a sleeping session's terminal would be woken before it is left.
+        // What the session shown until now can show doesn't matter here.
+        if !terminal
+            && !ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, &session)
+        {
+            self.show_terminal = false;
+        }
         self.web_open_session(session, cx);
         if terminal != self.show_terminal {
             self.web_show_terminal(terminal, cx);

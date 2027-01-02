@@ -4,6 +4,7 @@
 //! always produce the same document, including the "Today" and "Yesterday" boundaries the
 //! transcript computes against local midnight.
 
+use ghostex_i18n::clock::Meridiem;
 use serde::{Deserialize, Serialize};
 
 /// Which locale-formatted rendering of a stamp a [`FormattedTime`] carries.
@@ -57,7 +58,11 @@ pub enum DateOrder {
 /// the phone) and passes the result here; every chat time the core words goes through
 /// [`ClockFormat::clock`] and [`ClockFormat::short_date`]. The default is the old look, for a host
 /// that has not wired it.
-/// SEE-ALSO: apps/desktop/src/app/gx_chat/clock_format.rs (desktop and web hosts),
+///
+/// CDXC:TimeFormat 2026-12-31 SEE-ALSO: the date order still comes from the region, but `hour24` is
+/// what Settings > General > Time format says, on every host (the user's decision is in
+/// packages/i18n/src/clock.rs), and `meridiem` how the app's language writes AM and PM.
+/// SEE-ALSO: apps/desktop/src/app/gx_chat/platform.rs (desktop and web hosts),
 /// apps/mobile/app/src/chat/rust/clockFormat.ts (the phone), packages/gx-chat-json/src/context_json.rs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -68,6 +73,24 @@ pub struct ClockFormat {
     pub date_order: DateOrder,
     /// What goes between a short date's numbers: `/`, `.` or `-`.
     pub date_separator: char,
+    /// How the app's language writes AM and PM.
+    #[serde(with = "meridiem_code")]
+    pub meridiem: Meridiem,
+}
+
+/// [`Meridiem`] by its code; one this core doesn't know reads as `AM`/`PM`.
+mod meridiem_code {
+    use super::Meridiem;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(meridiem: &Meridiem, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(meridiem.code())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Meridiem, D::Error> {
+        let code = String::deserialize(from)?;
+        Ok(Meridiem::from_code(&code))
+    }
 }
 
 impl Default for ClockFormat {
@@ -76,6 +99,7 @@ impl Default for ClockFormat {
             hour24: false,
             date_order: DateOrder::DayMonth,
             date_separator: '/',
+            meridiem: Meridiem::AmPm,
         }
     }
 }
@@ -83,16 +107,19 @@ impl Default for ClockFormat {
 impl ClockFormat {
     /// A time of day: `8:13 PM`, or `20:13` on a 24-hour clock.
     pub fn clock(&self, hour: u32, minute: u32) -> String {
-        if self.hour24 {
-            return format!("{hour:02}:{minute:02}");
-        }
-        let twelve = if hour.is_multiple_of(12) {
-            12
-        } else {
-            hour % 12
-        };
-        let meridiem = if hour < 12 { "AM" } else { "PM" };
-        format!("{twelve}:{minute:02} {meridiem}")
+        ghostex_i18n::clock::write(self.hour24, self.meridiem, hour, minute, None)
+    }
+
+    /// [`Self::clock`] with its seconds: `8:13:05 PM` or `20:13:05`.
+    pub fn clock_with_seconds(&self, hour: u32, minute: u32, second: u32) -> String {
+        ghostex_i18n::clock::write(self.hour24, self.meridiem, hour, minute, Some(second))
+    }
+
+    /// This region's dates with the time of day as Settings and the app's language say.
+    pub fn with_time_from_settings(mut self) -> Self {
+        self.hour24 = ghostex_i18n::clock::hour24();
+        self.meridiem = Meridiem::of(ghostex_i18n::language());
+        self
     }
 
     /// A date without its year in the region's order: `04/12`, `12/04` or `04.12`.
@@ -209,6 +236,7 @@ impl ClockFormat {
             } else {
                 '/'
             },
+            meridiem: Meridiem::AmPm,
         }
     }
 
@@ -366,7 +394,7 @@ pub struct ChatContext {
     #[serde(default)]
     pub clock_format: ClockFormat,
     /// How long an answer from the Inbox, Catch up or a notice waits behind its Undo, from the
-    /// Unsend setting (`composer::unsend::wait_from_settings`): 0 while Unsend is off. `None` from a
+    /// Unsend setting (`composer::unsend::answer_wait_from_settings`). `None` from a
     /// host that shows no Undo, where nothing ever waits.
     #[serde(default)]
     pub undo_ms: Option<u64>,
@@ -500,13 +528,14 @@ impl ChatContext {
 
 #[cfg(test)]
 mod clock_format_tests {
-    use super::{ClockFormat, DateOrder};
+    use super::{ClockFormat, DateOrder, Meridiem};
 
     fn format(hour24: bool, date_order: DateOrder, date_separator: char) -> ClockFormat {
         ClockFormat {
             hour24,
             date_order,
             date_separator,
+            meridiem: Meridiem::AmPm,
         }
     }
 

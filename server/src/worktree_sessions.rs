@@ -104,8 +104,8 @@ pub fn is_managed_worktree_branch(branch: &str) -> bool {
 }
 
 /// The folder a new worktree of the project at `source_path` is made in: beside the project,
-/// unless Settings > Projects > Global Defaults > Worktrees folder (`globalWorktreesFolder`) is
-/// set, then that project's own subfolder there (`<folder>/<project folder name>`).
+/// unless Settings > Projects > For every project > New worktrees go in (`globalWorktreesFolder`)
+/// is set, then that project's own subfolder there (`<folder>/<project folder name>`).
 ///
 /// CDXC:Worktrees 2026-12-14 WHY: one computer's home disk filled to 100% with ~150 thread
 /// worktrees and their build output beside the project; the user asked for every new thread's
@@ -647,6 +647,12 @@ pub fn plan_removed_worktree_move(
         .map(str::trim)
         .filter(|cwd| !cwd.is_empty())?;
     if Path::new(cwd).exists() {
+        return None;
+    }
+    // On a drive that isn't connected it was not removed: the session waits for the drive.
+    if ghostex_paths::missing_folder::diagnose_missing_folder(cwd).is_some_and(|diagnosis| {
+        diagnosis.cause == ghostex_paths::missing_folder::MissingFolderCause::Drive
+    }) {
         return None;
     }
     // A coordinator's thread cleaned up for its merged PR stays where it was: in the project's

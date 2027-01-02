@@ -30,16 +30,13 @@ pub(super) fn panel_icon(
                 .into_any_element(),
         );
     }
-    let relative = icon
-        .strip_prefix(&format!("/ext/{extension_id}/"))
-        .unwrap_or(icon);
-    Some(match extension_svg(extension_id, relative) {
+    Some(match panel_svg(extension_id, icon, color) {
         Some(image) => gpui::img(gpui::ImageSource::Image(image))
             .size(px(size))
             .flex_shrink_0()
             .into_any_element(),
         // The page has no access to the extension's folder (the web build draws no panels yet,
-        // Q27), and a file that won't load keeps the row's place.
+        // Q27), and a file that won't load or draw keeps the row's place.
         None => gpui::svg()
             .size(px(size))
             .flex_shrink_0()
@@ -49,14 +46,37 @@ pub(super) fn panel_icon(
     })
 }
 
-fn extension_svg(extension_id: &str, relative: &str) -> Option<Arc<Image>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<Image>>>>> = OnceLock::new();
-    let key = format!("{extension_id}/{relative}");
-    let cache = CACHE.get_or_init(Default::default);
+/// The extensions' icons by file and tint.
+fn tinted_icons() -> &'static Mutex<HashMap<(String, u32), Option<Arc<Image>>>> {
+    static ICONS: OnceLock<Mutex<HashMap<(String, u32), Option<Arc<Image>>>>> = OnceLock::new();
+    ICONS.get_or_init(Default::default)
+}
+
+/// An extension was installed, updated or removed: its icons are read again when next drawn.
+#[cfg(not(ghostex_web))]
+pub(crate) fn forget_extension_icons() {
+    if let Ok(mut icons) = tinted_icons().lock() {
+        icons.clear();
+    }
+}
+
+/// An extension's own SVG with its `currentColor` drawn in `color`; `None` for a name from the
+/// app's icon set and for a file that is missing or draws nothing.
+pub(super) fn panel_svg(extension_id: &str, icon: &str, color: Hsla) -> Option<Arc<Image>> {
+    let icon = icon.trim();
+    if !icon.to_ascii_lowercase().ends_with(".svg") {
+        return None;
+    }
+    let relative = icon
+        .strip_prefix(&format!("/ext/{extension_id}/"))
+        .unwrap_or(icon);
+    let tint = u32::from(gpui::Rgba::from(color));
+    let key = (format!("{extension_id}/{relative}"), tint);
+    let cache = tinted_icons();
     if let Some(found) = cache.lock().ok()?.get(&key) {
         return found.clone();
     }
-    let loaded = load_extension_svg(extension_id, relative);
+    let loaded = load_extension_svg(extension_id, relative, tint);
     if let Ok(mut cache) = cache.lock() {
         cache.insert(key, loaded.clone());
     }
@@ -64,7 +84,7 @@ fn extension_svg(extension_id: &str, relative: &str) -> Option<Arc<Image>> {
 }
 
 #[cfg(not(ghostex_web))]
-fn load_extension_svg(extension_id: &str, relative: &str) -> Option<Arc<Image>> {
+fn load_extension_svg(extension_id: &str, relative: &str, tint: u32) -> Option<Arc<Image>> {
     use std::path::{Component, Path};
     let path = Path::new(relative);
     if path.is_absolute()
@@ -85,10 +105,14 @@ fn load_extension_svg(extension_id: &str, relative: &str) -> Option<Arc<Image>> 
     if bytes.is_empty() || bytes.len() > 256 * 1024 {
         return None;
     }
-    // Drawn in the sidebar's icon grey, as the view tabs draw extension icons.
     let svg = String::from_utf8(bytes)
         .ok()?
-        .replace("currentColor", "#b9b9b9");
+        .replace("currentColor", &format!("#{tint:08x}"));
+    // A damaged or empty drawing would leave its button blank.
+    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).ok()?;
+    if !tree.root().has_children() {
+        return None;
+    }
     Some(Arc::new(Image::from_bytes(
         gpui::ImageFormat::Svg,
         svg.into_bytes(),
@@ -96,6 +120,6 @@ fn load_extension_svg(extension_id: &str, relative: &str) -> Option<Arc<Image>> 
 }
 
 #[cfg(ghostex_web)]
-fn load_extension_svg(_extension_id: &str, _relative: &str) -> Option<Arc<Image>> {
+fn load_extension_svg(_extension_id: &str, _relative: &str, _tint: u32) -> Option<Arc<Image>> {
     None
 }

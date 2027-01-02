@@ -1,7 +1,7 @@
 //! Whether a Browser page can be heard, for the speaker on its tab.
 //!
 //! CDXC:Browser 2026-12-24 WHY:
-//! CEF has no "is this page audible". It asks the audio handler for its parameters each time a page starts to be heard, and an answer of 0 declines the capture, so the sound stays on the speakers (seen in anomalyco/opencode-rune's tab_client.rs, MIT). Nothing says when the sound ends, so the frames say which media they play (cef/page_sound_bridge.rs). Neither is enough alone: a video without sound plays too, and sound made with Web Audio has no element, so its speaker goes after `UNEXPLAINED`.
+//! CEF has no "is this page audible". It asks the audio handler for its parameters each time a page starts to be heard, and an answer of 0 declines the capture, so the sound stays on the speakers (seen in anomalyco/opencode-rune's tab_client.rs, MIT). Nothing says when the sound ends, so the frames say when they play media or Web Audio (cef/page_sound_bridge.rs). Neither is enough alone: a video without sound plays too, and a frame can't tell of every sound, such as a plugin's, so a speaker nobody explains goes after `UNEXPLAINED`.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use cef::{AudioHandler, ImplAudioHandler, WrapAudioHandler, wrap_audio_handler};
 use super::*;
 use crate::cef::page_sound_bridge::PAGE_SOUND_MESSAGE_NAME;
 
-/// How long a page that started to be heard counts as heard while none of its media plays.
+/// How long a page that started to be heard counts as heard while no frame plays anything.
 const UNEXPLAINED: Duration = Duration::from_secs(5);
 /// Chromium does not ask again for sound that comes back sooner than about this.
 const SAME_SOUND: Duration = Duration::from_secs(4);
@@ -20,9 +20,9 @@ const SAME_SOUND: Duration = Duration::from_secs(4);
 struct Heard {
     /// CEF said that the page is heard, and it has not been quiet since.
     started: Option<Instant>,
-    /// Media has played since then, so the sound ends when that does.
+    /// A frame has played something since then, so the sound ends when that does.
     explained: bool,
-    /// The frames that play media.
+    /// The frames that play something.
     playing: HashSet<String>,
     quiet_since: Option<Instant>,
     /// What the tab was told.
@@ -74,7 +74,7 @@ impl PageSound {
         self.look(browser);
     }
 
-    /// Whether the message was a frame's word on its media.
+    /// Whether the message was a frame's word on what it plays.
     pub(crate) fn take_message(
         self: &StdRc<Self>,
         browser: Option<&mut cef::Browser>,

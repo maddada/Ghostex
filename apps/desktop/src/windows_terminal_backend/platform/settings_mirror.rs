@@ -42,7 +42,7 @@ pub(in crate::windows_terminal_backend) fn mirror_settings_into(
 ) -> Result<(), String> {
     let path = crate::shared_settings::shared_sidebar_settings_path();
     let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
+        Ok(bytes) => crate::shared_settings::wsl_profile::with_wsl_profile(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("Could not read the settings file: {error}")),
     };

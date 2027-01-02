@@ -511,6 +511,7 @@ impl GhostexGpuiApp {
         self.local_workspace_lifecycle_requests.clear();
         self.local_workspace_latest_focus_key = None;
         self.agents_chat_mode_sessions = chat_mode_sessions;
+        self.hand_over_staged_tabs();
         self.promote_native_chat_sessions_to_chat_mode();
         self.terminal_agent_bar_sessions.clear();
         // The terminal bar's ⋯ menu names its tab by number, which the incoming project reuses.
@@ -521,8 +522,7 @@ impl GhostexGpuiApp {
         self.agents_terminal_launch_payload_source = AgentsTerminalLaunchPayloadSource::new_empty();
         self.agents_terminal_startup_body_slot_geometries.clear();
         self.agents_terminal_mount_slot_bounds.clear();
-        self.pending_terminal_paste_confirmation = None;
-        self.terminal_paste_confirmation_dialog_open = false;
+        self.drop_terminal_paste_question(cx);
         self.agents_delayed_send_timers.clear();
         self.agents_send_when_stopped_watchers.clear();
         self.terminal_search_inputs.clear();

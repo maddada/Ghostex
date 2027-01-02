@@ -4,9 +4,11 @@
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_list_item,
     settings_list_item_wrapped_with_status, settings_note_row, settings_section,
+    settings_section_named,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
+use super::super::workspaces::shown_workspace_name;
 use super::ConnectorsTab;
 use super::data::{busy_key, flag, list, text};
 use super::look::{
@@ -25,22 +27,27 @@ use std::time::Duration;
 const MAP_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl ConnectorsTab {
-    /// Reads the map (`/api/readConnectorsMap`); a failure shows where the apps would be.
+    /// Reads the map (`/api/readConnectorsMap`); a failure shows where the apps would be. The
+    /// connectors this computer runs come along only while they are shown (when_used.rs): finding
+    /// them reads every project's settings.
     pub(super) fn read_map(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             return;
         }
+        let programs = self.starts_when_used(cx);
+        self.programs_asked = programs;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
             "/api/readConnectorsMap",
-            serde_json::json!({}),
+            serde_json::json!({ "programs": programs }),
             MAP_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     match result {
                         Ok(map) => {
                             page.map = Some(map);
+                            page.programs_known = programs;
                             page.map_error = None;
                         }
                         Err(error) => page.map_error = Some(error),
@@ -67,6 +74,8 @@ impl ConnectorsTab {
     }
 
     /// "<Workspace> · <title>" while Workspaces is on.
+    /// `title`, an app's name or our own words in the app's language, after the workspace's name
+    /// while there are several: for `settings_section_named`.
     pub(super) fn titled(&self, workspace: &Value, title: &str) -> String {
         let enabled = self
             .map
@@ -76,7 +85,7 @@ impl ConnectorsTab {
         if enabled {
             crate::app::screenshot_mode::masked_string(format!(
                 "{} · {title}",
-                text(workspace, "name")
+                shown_workspace_name(&text(workspace, "workspaceId"), &text(workspace, "name"))
             ))
         } else {
             title.to_string()
@@ -171,7 +180,7 @@ impl ConnectorsTab {
                 p,
                 ListItemStatus::Warning,
                 "Connectors are paused",
-                detail(text(main, "message")),
+                detail(ghostex_i18n::tr_sent(&text(main, "message"))),
                 Some(settings_button(
                     p,
                     "connectors-attention-main",
@@ -189,10 +198,16 @@ impl ConnectorsTab {
             rows.push(settings_list_item_wrapped_with_status(
                 p,
                 ListItemStatus::Warning,
-                format!("{} didn't start in Codex", text(&failure, "name")),
-                detail(format!(
-                    "{}. It's in Codex's own settings, so fix it there.",
-                    text(&failure, "reason").trim_end_matches('.')
+                ghostex_i18n::tr_args(
+                    "{name} didn't start in Codex",
+                    &[("name", &text(&failure, "name"))],
+                ),
+                detail(ghostex_i18n::tr_args(
+                    "{reason}. It's in Codex's own settings, so fix it there.",
+                    &[(
+                        "reason",
+                        ghostex_i18n::tr_sent(&text(&failure, "reason")).trim_end_matches('.'),
+                    )],
                 )),
                 None,
             ));
@@ -243,7 +258,10 @@ impl ConnectorsTab {
                 rows.push(settings_list_item_wrapped_with_status(
                     p,
                     ListItemStatus::Warning,
-                    prefix(format!("{} needs a new sign-in", text(&connection, "name"))),
+                    prefix(ghostex_i18n::tr_args(
+                        "{name} needs a new sign-in",
+                        &[("name", &text(&connection, "name"))],
+                    )),
                     detail("Agents can't use it until you sign in again."),
                     Some(
                         gpui_component::h_flex()
@@ -284,7 +302,10 @@ impl ConnectorsTab {
         settings_section(
             p,
             if count > 1 {
-                format!("Needs attention · {count}")
+                ghostex_i18n::tr_args(
+                    "Needs attention · {count}",
+                    &[("count", &count.to_string())],
+                )
             } else {
                 "Needs attention".to_string()
             },
@@ -342,14 +363,17 @@ impl ConnectorsTab {
             .iter()
             .filter(|row| flag(row, "inHub"))
             .count();
-        settings_section(
+        settings_section_named(
             p,
             self.titled(
                 workspace,
                 &if count > 0 {
-                    format!("Shared with all agents · {count}")
+                    ghostex_i18n::tr_args(
+                        "Shared with all agents · {count}",
+                        &[("count", &count.to_string())],
+                    )
                 } else {
-                    "Shared with all agents".to_string()
+                    ghostex_i18n::tr("Shared with all agents").to_string()
                 },
             ),
             None,
@@ -436,9 +460,9 @@ impl ConnectorsTab {
                 "Claude accounts are hidden because Ghostex cannot read agent sign-ins.",
             ));
         }
-        settings_section(
+        settings_section_named(
             p,
-            self.titled(workspace, "Built into your agents"),
+            self.titled(workspace, ghostex_i18n::tr("Built into your agents")),
             Some("Connectors and servers an agent has in its own settings. They keep working next to the shared ones.".into()),
             None,
             rows,
@@ -462,7 +486,7 @@ impl ConnectorsTab {
                 p,
                 SharedString::from(format!("connectors-{id}-open-rules")),
                 None,
-                "Allowed apps and tools",
+                ghostex_i18n::tr("Allowed apps and tools"),
                 Some(super::rules::apps_summary(rules)),
                 None,
                 |page, _window, cx| page.set_view(View::Rules, cx),
@@ -473,15 +497,15 @@ impl ConnectorsTab {
             p,
             SharedString::from(format!("connectors-{id}-open-sign-ins")),
             None,
-            "Sign-ins",
+            ghostex_i18n::tr("Sign-ins"),
             Some(self.sign_ins_summary(&read)),
             None,
             |page, _window, cx| page.set_view(View::SignIns, cx),
             cx,
         ));
-        settings_section(
+        settings_section_named(
             p,
-            self.titled(workspace, "Approvals and sign-ins"),
+            self.titled(workspace, ghostex_i18n::tr("Approvals and sign-ins")),
             None,
             None,
             rows,
@@ -538,6 +562,8 @@ impl ConnectorsTab {
                 });
             }
         }
+        // Each is a text of its own; the joined line is none.
+        let parts: Vec<&str> = parts.into_iter().map(ghostex_i18n::tr).collect();
         parts.join(" · ")
     }
 }

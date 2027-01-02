@@ -34,6 +34,9 @@ const CLAUDE_IDLE_MINUTES: i64 = 52;
 const CLAUDE_TOO_LATE_MINUTES: i64 = 58;
 /// Minutes an automatic sleep waits after the command was sent.
 const AFTER_SEND_MINUTES: i64 = 5;
+/// Minutes before its compaction is due that a sleeping chat's agent is started: one pass, so the
+/// next one finds it up at the time it would have compacted a chat that never slept.
+const WAKE_AHEAD_MINUTES: i64 = 1;
 /// The smallest size that is ever compacted, as Claude Code's own floor (100K).
 const MIN_TOKENS_FLOOR: u64 = 100_000;
 /// The size used when the settings file names none (the catalog's default).
@@ -126,6 +129,12 @@ impl IdleCompactAgent {
 
     /// Whether the compaction must find a 1-hour prompt cache (Claude's rule for its own).
     pub(crate) fn needs_one_hour_cache(self) -> bool {
+        self == Self::Claude
+    }
+
+    /// Whether its idle chat sleeps until its compaction is due ([`RELEASED_AT_KEY`]). The others
+    /// stay running for theirs.
+    pub(crate) fn sleeps_until_due(self) -> bool {
         self == Self::Claude
     }
 
@@ -247,6 +256,8 @@ impl IdleCompactionSettings {
 pub(crate) enum IdleTiming {
     /// Not idle long enough yet.
     Early,
+    /// Due at the next pass, for an agent whose idle chats sleep until then: time to start it.
+    Soon,
     /// Idle 25 minutes or more and under 30 (a Native Claude chat: 52 and 58): compact it now.
     Due,
     /// Idle past the window, or never to be idle long enough inside it: left as it is.
@@ -261,6 +272,22 @@ fn too_late_ms(agent: IdleCompactAgent) -> i64 {
     // On a test server's shortened clock the two times must still be apart by more than one pass.
     crate::coordinators::test_scaled(agent.idle_window_minutes().1 * 60_000)
         .max(idle_ms(agent) + 10_000)
+}
+
+fn wake_ahead_ms() -> i64 {
+    crate::coordinators::test_scaled(WAKE_AHEAD_MINUTES * 60_000)
+}
+
+/// Whether a chat whose last turn ended at `turn_ended` (its row's `meaningfulActivityAt`) is past
+/// its window by now, so a pass can leave its stored session unread.
+pub(crate) fn window_is_over(
+    turn_ended: Option<&str>,
+    agent: IdleCompactAgent,
+    now_ms: i64,
+) -> bool {
+    turn_ended
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .is_some_and(|at| now_ms >= at.timestamp_millis() + too_late_ms(agent))
 }
 
 /// How long after the command went out an automatic sleep still leaves the agent running, so a
@@ -303,13 +330,22 @@ impl IdleClock {
         })
     }
 
+    /// Names the idle stretch: the next turn's end starts another.
+    pub(crate) fn turn_ended_ms(self) -> i64 {
+        self.turn_ended_ms
+    }
+
     pub(crate) fn timing(self, agent: IdleCompactAgent, now_ms: i64) -> IdleTiming {
         let too_late_at = self.turn_ended_ms + too_late_ms(agent);
         let due_at = self.last_active_ms + idle_ms(agent);
         if now_ms >= too_late_at || due_at >= too_late_at {
             IdleTiming::TooLate
         } else if now_ms < due_at {
-            IdleTiming::Early
+            if agent.sleeps_until_due() && now_ms >= due_at - wake_ahead_ms() {
+                IdleTiming::Soon
+            } else {
+                IdleTiming::Early
+            }
         } else {
             IdleTiming::Due
         }
@@ -369,7 +405,7 @@ pub(crate) fn set_waiting(sessions: HashSet<SessionKey>) {
 /// pressure nothing waits for a compaction still to come: freeing memory comes first.
 ///
 /// CDXC:SessionSleep 2026-11-30 WHY:
-/// Ghostex stops an idle Native chat nobody shows after 10 minutes and Auto Sleep can be set as low as 5, both before the 25 minutes at which an idle chat is compacted; a stopped agent cannot run the command, and waking one for it would start the agent again only to compact. So both wait for a chat that qualifies, as they wait for Claude Code's own idle compaction (CDXC:SessionSleep 2026-11-22 in claude_idle_compaction.rs), and for no longer than the 30 minutes after which it is not compacted at all. The wait reads the pass's own list instead of judging the chat again, so a chat the pass would skip (PR #936 review: text typed in its terminal, offline, at a usage limit) is not kept running for a compaction that will not come, and an old chat that was only opened or woken is not on it. An explicit Sleep from the user still goes through.
+/// Ghostex stops an idle Native chat nobody shows after 2 minutes and Auto Sleep can be set as low as 5, both before the 25 minutes at which an idle chat is compacted; a stopped agent cannot run the command, and waking one for it would start the agent again only to compact. So both wait for a chat that qualifies, as they wait for Claude Code's own idle compaction (CDXC:SessionSleep 2026-11-22 in claude_idle_compaction.rs), and for no longer than the 30 minutes after which it is not compacted at all. The wait reads the pass's own list instead of judging the chat again, so a chat the pass would skip (PR #936 review: text typed in its terminal, offline, at a usage limit) is not kept running for a compaction that will not come, and an old chat that was only opened or woken is not on it. An explicit Sleep from the user still goes through. Since 2027-01-01 a Native Claude chat is on the list only from the moment its agent is needed ([`RELEASED_AT_KEY`]).
 pub(crate) fn session_waiting_for_idle_compaction(session: &Value, now_ms: i64) -> bool {
     if IdleCompactAgent::of_session(session).is_none() {
         return false;
@@ -393,6 +429,53 @@ pub(crate) fn session_waiting_for_idle_compaction(session: &Value, now_ms: i64) 
     held()
         .lock()
         .is_ok_and(|held| held.contains(&(project_id.to_string(), session_id.to_string())))
+}
+
+/// The session's runtime setting that says Ghostex itself stopped this idle Native chat, and when.
+/// Any other stop takes it off, so a chat the user put to sleep or closed is never started for a
+/// compaction.
+///
+/// CDXC:SessionSleep 2027-01-01 DECISION:
+/// User (Q1 on the page "Less memory per chat", picked "compact"): "Sleep until it's time to compact. A finished Claude chat stops after 2 minutes like the others. Ghostex starts it again at 25 minutes, only to compact it. You notice nothing, and compacting works as before. One extra agent start per compacted chat, about half a second." So a Native Claude chat no longer stays running until its idle compaction: the release stops it like any idle chat, the pass starts it one minute before the compaction is due, and the release stops it again afterwards. "As before" includes the time, which for Claude is 52 minutes and not the page's 25 (CDXC:AgentProviders 2026-12-16 above). Every other agent's chat keeps running for its compaction.
+/// CDXC:SessionSleep 2027-01-01 WHY:
+/// A start that changes nothing the user sees needs three things an ordinary wake does not give: the finished turn nobody has read stays unread (a wake marks it read, and so does the idle a starting agent reports), the chat is started once per idle stretch however that start ends, and a chat that could not come back as it is (conversation or folder gone, account turned off or about to be swapped for another one, whose cache knows nothing of the chat) stays running for its compaction as it did before.
+/// SEE-ALSO: server/src/server/session_idle_compaction_sweep.rs (the start), server/src/zmx/endpoint.rs (the mark, and `keepActivity` on a wake), server/src/session_native_release.rs (the release).
+pub(crate) const RELEASED_AT_KEY: &str = "idleReleasedAt";
+
+/// Whether Ghostex itself stopped this chat because it was idle.
+pub(crate) fn released_by_ghostex(session: &Value) -> bool {
+    session
+        .pointer("/runtimeSettings")
+        .and_then(|settings| settings.get(RELEASED_AT_KEY))
+        .and_then(Value::as_str)
+        .is_some_and(|at| !at.trim().is_empty())
+}
+
+/// Notes who stopped the chat. `by_release`: Ghostex's own idle release of a Native chat. A wake for
+/// anything but the compaction takes the note off.
+pub(crate) fn note_stop(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    by_release: bool,
+) {
+    let now = by_release.then(|| Value::String(crate::domain::now_iso()));
+    write_member(db, project_id, session_id, RELEASED_AT_KEY, now.as_ref());
+}
+
+/// Whether `params` are the first report of an agent Ghostex started only for this chat's
+/// compaction. It says idle, which would mark the finished turn nobody has read as read. A start
+/// for any other reason has done that before its agent reports (`keepActivity` in zmx/endpoint.rs).
+pub(crate) fn start_keeps_unread(session: &Value, params: &serde_json::Map<String, Value>) -> bool {
+    params
+        .get("eventName")
+        .and_then(Value::as_str)
+        .is_some_and(|event| event.eq_ignore_ascii_case("SessionStart"))
+        && IdleCompactAgent::of_session(session).is_some_and(IdleCompactAgent::sleeps_until_due)
+        && released_by_ghostex(session)
+        && crate::session_status::is_turn_complete_attention(
+            session.pointer("/runtimeSettings/agentActivity"),
+        )
 }
 
 /// The session's runtime setting that marks the turn Ghostex's compact command starts, until that
@@ -451,14 +534,24 @@ pub(crate) fn write_turn_mark(
     session_id: &str,
     mark: Option<&Value>,
 ) {
-    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
-        return;
-    };
-    let path = format!("$.{TURN_KEY}");
-    let _ = match mark {
-        Some(mark) => db.execute(
+    if let Ok(db) = crate::storage::open_gxserver_database(paths) {
+        write_member(&db, project_id, session_id, TURN_KEY, mark);
+    }
+}
+
+/// One member of the session's runtime settings alone, written or removed in one statement.
+fn write_member(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    value: Option<&Value>,
+) {
+    let path = format!("$.{key}");
+    let _ = match value {
+        Some(value) => db.execute(
             "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, ?3, json(?4)) WHERE projectId = ?1 AND sessionId = ?2",
-            rusqlite::params![project_id, session_id, path, mark.to_string()],
+            rusqlite::params![project_id, session_id, path, value.to_string()],
         ),
         None => db.execute(
             "UPDATE sessions SET runtimeSettingsJson = json_remove(runtimeSettingsJson, ?3) WHERE projectId = ?1 AND sessionId = ?2 AND json_type(runtimeSettingsJson, ?3) IS NOT NULL",

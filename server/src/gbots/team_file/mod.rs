@@ -9,7 +9,7 @@
 //! | --- | --- | --- |
 //! | `teamExport` | `preset` (a GBot) or `department` or `bots`; `notes?`, `name?`, `summary?`, `release?` | you, Chief of Staff |
 //! | `teamPreview` | `file` (its text), `agentId?` | anyone here |
-//! | `teamImport` | `file`, `agentId?` | you (your computer, phone or terminal, after your approval) |
+//! | `teamImport` | `file`, `agentId?` | you (your computer, phone or terminal) |
 //! | `presets`, `preset` | `preset` | anyone here |
 //! | `presetSave` | `file` (a preset file) or `bot` | you, Chief of Staff |
 //! | `presetRemove` | `preset` | you, Chief of Staff |
@@ -56,6 +56,8 @@ fn required<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, Do
     text(params, key).ok_or_else(|| DomainStateError::bad_request(format!("Pass {key}.")))
 }
 
+pub(crate) const IMPORT_REFUSAL: &str = "Only you import a team file, from Ghostex or a terminal outside Ghostex. Tell the user to import it (GBots heading > Import Team…, or `ghostex gbots team import <file>`); you may preview it with --dry-run.";
+
 /// Who is asking, as these ops see it.
 pub(crate) struct TeamCaller {
     /// Your computer, phone or terminal.
@@ -92,9 +94,7 @@ pub(crate) fn run(
         }
         "teamImport" => {
             if !caller.is_user {
-                return Err(forbidden(
-                    "Only you import a team file, from Ghostex or your own terminal. Tell the user to import it (GBots heading > Import Team…, or `ghostex gbots team import <file>`); you may preview it with --dry-run.",
-                ));
+                return Err(forbidden(IMPORT_REFUSAL));
             }
             import::import(state, db, repository, caller.label, params, create, remove)
         }

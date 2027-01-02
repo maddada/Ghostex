@@ -6,7 +6,7 @@ use super::*;
 
 /// Banner-class window: an inline error/limit line only counts while it is
 /// still on the live screen.
-const NOTICE_BANNER_SCAN_LINES: usize = 15;
+pub(super) const NOTICE_BANNER_SCAN_LINES: usize = 15;
 /// Dialog-class window: roughly one visible screen, never the whole scrollback.
 const NOTICE_DIALOG_SCAN_LINES: usize = 60;
 /// Exit signatures must be at the very bottom, right above the shell prompt.

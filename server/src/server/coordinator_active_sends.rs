@@ -31,19 +31,19 @@ const TELL_COORDINATOR_AFTER_MS: i64 = 10 * 60_000;
 /// How long a message is worth delivering: a wake is about now, a scope holds until it changes.
 const WAKE_KEPT_MS: i64 = 24 * 60 * 60_000;
 const SCOPE_KEPT_MS: i64 = 7 * WAKE_KEPT_MS;
-/// The check for items nobody works on says it anew every half hour.
+/// The check for items nobody works on and the scout say it anew every half hour.
 const REPEATING_WAKE_KEPT_MS: i64 = 30 * 60_000;
 
 /// One wake or worker scope update, sent on the supervisor loop's next tick.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct PendingActiveSend {
-    pub(super) target: SessionKey,
-    pub(super) remote_server_id: Option<String>,
-    pub(super) message: String,
-    pub(super) request_id: String,
+pub(crate) struct PendingActiveSend {
+    pub(crate) target: SessionKey,
+    pub(crate) remote_server_id: Option<String>,
+    pub(crate) message: String,
+    pub(crate) request_id: String,
     /// `(coord, item_number, thread_key, scope_version)` recorded once delivered.
-    pub(super) scope_sync: Option<(SessionKey, i64, String, u32)>,
+    pub(crate) scope_sync: Option<(SessionKey, i64, String, u32)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -141,7 +141,7 @@ fn scope_of(send: &PendingActiveSend) -> Option<(&SessionKey, i64, &str)> {
 }
 
 /// Keeps `send` and sends it on the supervisor loop's next tick.
-pub(super) fn enqueue_active_send(db: &rusqlite::Connection, send: PendingActiveSend) {
+pub(crate) fn enqueue_active_send(db: &rusqlite::Connection, send: PendingActiveSend) {
     let mut outbox = outbox();
     load(db, &mut outbox);
     if outbox
@@ -207,16 +207,31 @@ fn still_wanted(db: &rusqlite::Connection, send: &PendingActiveSend) -> bool {
 /// The kept messages to try now.
 pub(super) fn take_due_active_sends(db: &rusqlite::Connection) -> Vec<PendingActiveSend> {
     let now = now_ms();
+    // One for a coordinator on its way to another computer waits until it arrived, and follows it.
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return Vec::new();
+    };
     let mut outbox = outbox();
     load(db, &mut outbox);
     let mut due = Vec::new();
     outbox.kept.retain_mut(|kept| {
-        if kept.in_flight || kept.retry_at_ms > now {
+        // A scout's summary was written while its coordinator may have got a message from the user or
+        // begun to compact: it waits as a report does.
+        let held = kept.send.request_id.starts_with("scout:")
+            && super::coordinator_compaction::is_holding_reports(&kept.send.target);
+        let waits = held
+            || kept.send.remote_server_id.is_none() && on_their_way.contains(&kept.send.target);
+        if kept.in_flight || kept.retry_at_ms > now || waits {
             return true;
         }
         let kept_for = match kept.send.scope_sync {
             Some(_) => SCOPE_KEPT_MS,
-            None if kept.send.request_id.starts_with("pipeline-unowned:") => REPEATING_WAKE_KEPT_MS,
+            None if ["pipeline-unowned:", "scout:"]
+                .iter()
+                .any(|kind| kept.send.request_id.starts_with(kind)) =>
+            {
+                REPEATING_WAKE_KEPT_MS
+            }
             None => WAKE_KEPT_MS,
         };
         if now - kept.queued_at_ms > kept_for

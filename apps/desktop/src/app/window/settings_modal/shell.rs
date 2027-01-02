@@ -44,6 +44,9 @@ pub(crate) const BODY_PADDING: f32 = 16.0;
 pub(crate) type DevicesPage =
     std::rc::Rc<dyn Fn(SettingsTabId, &mut Window, &mut App) -> Option<AnyElement>>;
 
+/// Draws the app's notices over the window's lower edge (`GpuiSettingsModalWindow::show_notices`).
+pub(crate) type SettingsNotices = std::rc::Rc<dyn Fn() -> Option<AnyElement>>;
+
 pub(crate) struct SettingsModalConfig {
     pub(crate) palette: ModalPalette,
     pub(crate) request: SettingsOpenRequest,
@@ -78,6 +81,8 @@ pub(crate) struct GpuiSettingsModalWindow {
     pub(crate) extension_results: super::search_hits::ExtensionResults,
     pub(crate) collab_install: super::search_hits::CollabInstallState,
     devices_page: Option<DevicesPage>,
+    /// The app's notices, while this window shows them.
+    notices: Option<SettingsNotices>,
     /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
     /// while the app that owns the Devices page is still being updated, so the page waits a frame.
     devices_ready: bool,
@@ -170,6 +175,7 @@ impl GpuiSettingsModalWindow {
             extension_results: Default::default(),
             collab_install: Default::default(),
             devices_page: config.devices_page,
+            notices: None,
             devices_ready: false,
             air: Default::default(),
             devices_query: initial_query.clone(),
@@ -187,6 +193,7 @@ impl GpuiSettingsModalWindow {
         // where it was moved to just before for the next Settings window.
         cx.on_release(|shell: &mut Self, cx| {
             shell.save_open_forms(cx);
+            shell.store.update(cx, |store, _| store.window_gone());
             if shell.frame_save.take().is_some() {
                 frame::SETTINGS_WINDOW.save();
             }
@@ -201,6 +208,13 @@ impl GpuiSettingsModalWindow {
                 cx,
                 |_, _, _| {},
             ));
+        // A field that closes under the caret (a row's Save, Cancel or Escape) takes the keyboard
+        // with it: the window takes it back, so Escape still closes Settings.
+        shell
+            ._subscriptions
+            .push(cx.on_focus_lost(window, |shell: &mut Self, window, cx| {
+                shell.focus_handle.focus(window, cx);
+            }));
         shell._subscriptions.push(cx.observe_window_bounds(
             window,
             |shell: &mut Self, window, cx| {
@@ -426,13 +440,6 @@ impl GpuiSettingsModalWindow {
     pub(crate) fn receive_system_color(&mut self, key: &str, hex: String, cx: &mut Context<Self>) {
         let store = self.store.clone();
         store.update(cx, |store, cx| {
-            // Ignore an already-open system picker once this override is disabled.
-            if cfg!(target_os = "macos")
-                && key == "workspaceBackgroundColor"
-                && store.bool("terminalShadersEnabled")
-            {
-                return;
-            }
             if store.string(key) != hex {
                 store.update_setting(key, Value::String(hex), cx);
             }
@@ -581,7 +588,9 @@ impl GpuiSettingsModalWindow {
                                 div()
                                     .id("settings-search-clear")
                                     .role(gpui::Role::Button)
-                                    .aria_label("Clear search")
+                                    .aria_label(crate::app::window::native_modal_kit::tr_text(
+                                        "Clear search",
+                                    ))
                                     .absolute()
                                     .right(px(8.0))
                                     .top(px(3.0))
@@ -628,6 +637,21 @@ fn search_hint_language() -> (ghostex_i18n::Language, Option<String>) {
     (language, ghostex_i18n::installed_version(language))
 }
 
+impl GpuiSettingsModalWindow {
+    /// Shows the app's notices over the page, which moves for none of them: this window covers
+    /// their place in the main window (window/toast/placement.rs).
+    pub(crate) fn show_notices(
+        &mut self,
+        notices: Option<SettingsNotices>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.notices.is_some() || notices.is_some() {
+            self.notices = notices;
+            cx.notify();
+        }
+    }
+}
+
 impl Render for GpuiSettingsModalWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.search_hint_language != search_hint_language() {
@@ -648,18 +672,19 @@ impl Render for GpuiSettingsModalWindow {
             }
             _ => self.page_element(active_tab, window, cx),
         };
+        let notices = self.notices.as_ref().and_then(|notices| notices());
         if self.store.read(cx).request().air {
             return self
                 .render_air(&p, active_tab, page, cx)
+                .children(notices)
                 .track_focus(&self.focus_handle)
                 .on_key_down(cx.listener(Self::on_key_down));
         }
         let rail = render_rail(self, &p, pages, active_tab, window, cx);
         let search = self.render_search(&p, window, cx);
         let title = self.render_computer_title(&p, active_tab, window, cx);
-        // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
-        // at the foot of the result pane, aligned with the search field.
-        let hidden_hits = self.render_hidden_search_hits(&p, window, cx).map(|hits| {
+        // Aligned with the search field.
+        let beside_results = |hits: AnyElement| {
             h_flex()
                 .w_full()
                 .flex_shrink_0()
@@ -673,7 +698,16 @@ impl Render for GpuiSettingsModalWindow {
                         .px(px(CONTENT_GUTTER))
                         .child(hits),
                 )
-        });
+        };
+        // Above the results: the row the search names that is hidden with agents in the terminal.
+        let hidden_row = self
+            .render_hidden_terminal_row(&p, cx)
+            .map(|row| beside_results(row).mt(px(12.0)));
+        // At their foot: extensions that are off whose page or rows the search matches
+        // (search_hits.rs).
+        let hidden_hits = self
+            .render_hidden_search_hits(&p, window, cx)
+            .map(beside_results);
         settings_surface("settings-modal", &p)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -692,10 +726,12 @@ impl Render for GpuiSettingsModalWindow {
                     .min_w_0()
                     .h_full()
                     .child(search)
+                    .children(hidden_row)
                     .children(title)
                     .child(div().flex_1().min_h_0().w_full().children(page))
                     .children(hidden_hits),
             ))
+            .children(notices)
     }
 }
 

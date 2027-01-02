@@ -71,6 +71,7 @@ pub(crate) async fn project_worktree_list_payload(
 /// CDXC:Worktrees 2026-09-16 WHY:
 /// Git lists the main repository first, even when bare; selecting the first non-bare entry hides a linked checkout from the picker and adoption API.
 /// SEE-ALSO: packages/gx-core/src/git_menu/worktree.rs (`normalizeGpuiExistingWorktreeOptions`), apps/desktop/src/app/gx_store/git/worktree_list.rs, server/src/domain/git_worktree.rs.
+#[crate::one_copy]
 pub(crate) async fn project_worktree_options(
     context: &ProjectWorktreeOperationContext,
 ) -> std::result::Result<Vec<ProjectWorktreeOptionRow>, ProjectWorktreeOperationError> {
@@ -246,6 +247,7 @@ pub(crate) fn register_project_worktree_path(
 }
 
 /// Prepares a worktree Ghostex just created or opened, and returns the warnings its caller may show (`[{ kind, message }]`, the worktree delete response's shape).
+#[crate::one_copy]
 pub(crate) async fn prepare_registered_worktree_project(
     state: &AppState,
     project: &Value,
@@ -279,6 +281,7 @@ pub(crate) async fn prepare_registered_worktree_project(
 
 /// The setup project's worktree command (or the Global Default's), run in the registered worktree
 /// project `project_id`; nothing when none is configured.
+#[crate::one_copy]
 pub(crate) async fn run_registered_worktree_setup_command(
     projects: &[Value],
     project_id: &str,
@@ -471,6 +474,7 @@ pub(crate) fn list_domain_projects(
     repository.list_projects().map_err(Into::into)
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_project_git_action(
     projects: &[Value],
     action: &str,
@@ -487,6 +491,7 @@ pub(crate) async fn run_project_git_action(
         .map_err(Into::into)
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_project_worktree_action(
     projects: &[Value],
     action: &str,

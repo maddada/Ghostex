@@ -1,5 +1,6 @@
 //! The page window's floating controls (window/visual_page_modal.rs), shared with the dock ask
-//! panel (native_chat/dock_ask_modal.rs) so the two floating panels wear the same buttons.
+//! panel (native_chat/dock_ask_modal.rs) and Catch up (native_chat/inbox_catch_up.rs), so they all
+//! wear the same buttons.
 
 use super::native_modal_kit::*;
 use super::page_band_geometry::CONTROL_SIZE;
@@ -61,6 +62,17 @@ pub(crate) fn control_button(
     label: &'static str,
     glass: ControlGlass,
 ) -> gpui::Stateful<gpui::Div> {
+    scaled_control_button(id, icon, label, glass, 1.0)
+}
+
+/// `control_button` at a chat's text size (`ChatAppearance::scale`), for one that is drawn in it.
+pub(crate) fn scaled_control_button(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    glass: ControlGlass,
+    scale: f32,
+) -> gpui::Stateful<gpui::Div> {
     control_fill(div().id(id), glass)
         .role(gpui::Role::Button)
         .aria_label(label)
@@ -68,12 +80,46 @@ pub(crate) fn control_button(
         .flex()
         .items_center()
         .justify_center()
-        .size(px(CONTROL_SIZE))
+        .size(px(CONTROL_SIZE * scale))
         .rounded_full()
         .cursor_pointer()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
             crate::app::screenshot_mode::tooltip(label).build(window, cx)
         })
-        .child(modal_icon(icon, 14.0, glass.icon))
+        .child(modal_icon(icon, 14.0 * scale, glass.icon))
+}
+
+/// The size button: what its press does, from whether the window fills its room now.
+pub(crate) fn size_button(
+    id: &'static str,
+    fills: bool,
+    glass: ControlGlass,
+    scale: f32,
+) -> gpui::Stateful<gpui::Div> {
+    let (icon, label) = if fills {
+        (crate::TITLEBAR_ICON_WINDOW_RESTORE, "Center over Ghostex")
+    } else {
+        (crate::TITLEBAR_ICON_WINDOW_MAXIMIZE, "Maximize")
+    };
+    scaled_control_button(id, icon, label, glass, scale)
+}
+
+/// The Keep open pin: filled and in the page's ink while it is on, when its tooltip is `kept`.
+pub(crate) fn keep_open_button(
+    id: &'static str,
+    on: bool,
+    kept: &'static str,
+    glass: ControlGlass,
+    scale: f32,
+) -> gpui::Stateful<gpui::Div> {
+    if on {
+        let glass = ControlGlass {
+            icon: glass.text,
+            ..glass
+        };
+        scaled_control_button(id, "titlebar/pin-filled.svg", kept, glass, scale)
+    } else {
+        scaled_control_button(id, "titlebar/pin-outline.svg", "Keep open", glass, scale)
+    }
 }

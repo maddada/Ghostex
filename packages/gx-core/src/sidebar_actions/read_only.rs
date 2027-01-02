@@ -98,6 +98,7 @@ fn copy_text(message: &Value, field: &str) -> SidebarActionPlan {
         Some(text) => SidebarActionPlan::one(ActionEffect::CopyText {
             text: text.to_string(),
             name: non_empty(text_field(message, "name")).map(str::to_string),
+            computer: non_empty(text_field(message, "computer")).map(str::to_string),
         }),
         None => SidebarActionPlan::nothing(),
     }

@@ -29,12 +29,14 @@ pub(crate) use events::{
 use launch::*;
 use precheck::run_precheck;
 pub(crate) use precheck::{normalize_precheck, precheck_sentence, CALENDAR_TOOL, MAIL_TOOL};
+pub(crate) use records::automations_in;
 use records::*;
 use reminders::*;
 pub(crate) use reminders::{add_moved_reminder, let_go_of_reminders, pending_reminders};
 use report_to::*;
 pub(crate) use report_to::{
-    automation_reports_to_of, live_session_title, AUTOMATION_REPORTS_TO_KEY,
+    automation_reports_to_of, list_automations_reporting_to_session, live_session_title,
+    repoint_automations_reporting_to_session, AutomationReportTarget, AUTOMATION_REPORTS_TO_KEY,
 };
 use routine_tick::*;
 pub(crate) use routine_tick::{routine_check_state, ROUTINE_MIN_GAP_MS};

@@ -13,12 +13,19 @@ pub(super) struct Formula {
     pub(super) baseline: f32,
 }
 
+#[allow(dead_code)]
+pub(super) enum Typeset {
+    Done(Formula),
+    Unreadable,
+    Later,
+}
+
 pub(super) fn render(
     _latex: &str,
     _display: bool,
     _font_size: f32,
     _dpr: f32,
     _rgb: [u8; 3],
-) -> Option<Formula> {
-    None
+) -> Typeset {
+    Typeset::Unreadable
 }

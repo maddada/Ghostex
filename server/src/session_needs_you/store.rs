@@ -38,6 +38,36 @@ const KEPT_FOR_MS: i64 = ghostex_gx_chat_core::extras::recent_answers::RECENT_KE
 /// than they carried unread.
 const KEPT_MOST: usize = MAX_UNSEEN_CARDS;
 
+/// Why a card's command is refused, or `None` when it fits.
+///
+/// CDXC:Notifications 2026-12-29 DECISION:
+/// Issue #3212: a 14 KB sudo script was cut to its first 2,000 characters without a word, and Copy gave the user a script that stopped in the middle. The user picked "Repair it" (Q3570): refuse it instead of cutting it, say to use a script file, and keep the limit of 2,000. Never store part of a command.
+pub(crate) fn command_refusal(command: &str) -> Option<String> {
+    let count = command.trim().chars().count();
+    (count > MAX_COMMAND_CHARS).then(|| {
+        format!(
+            "--command has {count} characters and the most is {MAX_COMMAND_CHARS}. Nothing was added. Save the command as a script file and give the one line that runs it, for example --command \"sudo bash /path/to/script.sh\"."
+        )
+    })
+}
+
+/// `detail` within what a to-do holds, its cut marked with "…": only for a question Ghostex files
+/// out of an agent's own question tool, where a refusal would keep it from the user.
+pub(crate) fn shortened_detail(detail: &str) -> String {
+    shortened_detail_beside(detail, 0)
+}
+
+/// [`shortened_detail`] with room for `beside` more characters.
+pub(super) fn shortened_detail_beside(detail: &str, beside: usize) -> String {
+    let most = MAX_DETAIL_CHARS.saturating_sub(beside).max(1);
+    let detail = detail.trim();
+    if detail.chars().count() <= most {
+        return detail.to_string();
+    }
+    let kept: String = detail.chars().take(most - 1).collect();
+    format!("{}\u{2026}", kept.trim_end())
+}
+
 /// One thing only the user can do.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -81,9 +111,17 @@ pub(crate) struct NeedsYouItem {
     /// The agent stops until it is answered (`--holds`). Additive: older clients ignore it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) holds: bool,
+    /// Autopilot handed this question over (server/src/server/autopilot_ask.rs): no agent settles or
+    /// snoozes it, and it stays marked when it moves to another chat. Additive: older clients ignore
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) from_autopilot: bool,
     /// Optional verified desktop window (`ghostex needs-you add --window <id or app>`). Additive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
+    /// Ghostex's own question whether to merge (merge_asks.rs). Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) merge: Option<super::merge_asks::Ask>,
 }
 
 /// The stored `kind` of a to-do that only reminds the user of something they were already asked. On the wire, a to-do or work ask that is only a reminder (this kind,
@@ -132,6 +170,9 @@ pub(crate) struct SettledItem {
     pub(crate) outcome: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) answer: String,
+    /// What the user wrote beside the answer they picked. Additive: an older gxserver drops it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) answer_note: String,
     pub(crate) at: String,
     /// Preserved from the open item so Mark all read Undo can restore a dismissed to-do intact.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -150,9 +191,15 @@ pub(crate) struct SettledItem {
     pub(crate) asked_at: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) holds: bool,
+    /// Preserved from the open item ([`NeedsYouItem::from_autopilot`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) from_autopilot: bool,
     /// Preserved from the open item so Undo / Restore keeps a waiting-window to-do's window tie.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
+    /// As on the open item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) merge: Option<super::merge_asks::Ask>,
 }
 
 /// A to-do style status (`ghostex needs-you status`): a short report that asks nothing, shown under
@@ -232,6 +279,19 @@ pub(crate) struct StatusNote {
     pub(crate) review: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) review_why: String,
+    /// It links a pull request that is ready and that the user may merge, so they are asked to
+    /// (review.rs `settle_why`, merge_asks.rs).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) awaits_merge: bool,
+    /// They were asked before, so asking again makes no sound.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) merge_asked: bool,
+    /// The agent said it is only to look at (`--look-only`): never asked to merge. Additive.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) look_only: bool,
+    /// Whether it asks nothing and goes under Recent by itself (news.rs).
+    #[serde(skip_serializing_if = "super::news::News::is_no")]
+    pub(crate) news: super::news::News,
     /// The user said there is nothing to check, so it stays under Finished.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) review_cleared: bool,
@@ -242,6 +302,13 @@ pub(crate) struct StatusNote {
     /// Additive: an older gxserver drops it, and the title keeps the word.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) suggestion_type: String,
+    /// How much it counts (gx-protocol `suggestion_ratings`), empty for one nobody rated. Additive,
+    /// as the one after it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) priority: String,
+    /// The user chose that rating, so no agent changes it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) rated_by_user: bool,
     /// The agents that came across this suggestion and what belongs with it, first one first
     /// (suggestion_cards.rs). Additive, as the three after it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -252,6 +319,16 @@ pub(crate) struct StatusNote {
     /// The entry of the chat's queue it waits in then, by its row's id.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) queued_in: String,
+    /// Until when its new row waits for the Undo of Queue all; the row keeps it (suggestion_queue.rs).
+    #[serde(skip)]
+    pub(crate) hold_until: String,
+    /// Its new row starts paused; the row keeps that (suggestion_queue.rs).
+    #[serde(skip)]
+    pub(crate) queue_paused: bool,
+    /// What the user wrote about it as they queued it, which goes to the agent with it. It stays
+    /// when they take it back, so its box opens with the words. Additive.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) comment: String,
     /// Its agent is still asked whether the project has it already (suggestions.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) held: Option<super::suggestions::Held>,
@@ -341,7 +418,7 @@ const SEEN_STATUSES_KEEP: usize = 20;
 const MAX_STATUS_DETAIL_CHARS: usize = 4_000;
 
 /// When `at` was, and never for what is no time.
-fn at_ms(at: &str) -> i64 {
+pub(super) fn at_ms(at: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(at).map_or(i64::MIN, |at| at.timestamp_millis())
 }
 
@@ -499,7 +576,7 @@ impl NeedsYouRecord {
         Ok(note)
     }
 
-    fn prune_seen_statuses(&mut self) {
+    pub(super) fn prune_seen_statuses(&mut self) {
         // The ones seen longest ago go, wherever they stand in the list: a card seen just now may
         // well be the oldest one. Never one whose answer still has to reach the agent.
         let over = |note: &StatusNote| {
@@ -533,6 +610,8 @@ impl NeedsYouRecord {
             note.queued_at.clear();
             note.queued_in.clear();
             note.answer.clear();
+            // The user wants it there: it doesn't go back to Recent by itself (news.rs).
+            note.news = super::news::News::No;
         }
         if note.is_suggestion() {
             match at {
@@ -582,6 +661,7 @@ impl NeedsYouRecord {
             title: item.title.clone(),
             outcome: outcome.to_string(),
             answer: answer.chars().take(MAX_ANSWER_CHARS).collect(),
+            answer_note: String::new(),
             at: at.to_string(),
             detail: item.detail.clone(),
             command: item.command.clone(),
@@ -591,7 +671,9 @@ impl NeedsYouRecord {
             answer_details: item.answer_details.clone(),
             asked_at: item.asked_at.clone(),
             holds: item.holds,
+            from_autopilot: item.from_autopilot,
             screen_target: item.screen_target.clone(),
+            merge: item.merge.clone(),
         });
         let keep = kept(
             self.settled.iter().rev().map(|item| at_ms(&item.at)),
@@ -599,6 +681,30 @@ impl NeedsYouRecord {
         );
         self.settled.drain(..self.settled.len() - keep);
         Some(item)
+    }
+
+    pub(super) fn status_mut(&mut self, id: &str) -> Option<&mut StatusNote> {
+        (self.statuses.iter_mut()).find(|note| note.id.eq_ignore_ascii_case(id))
+    }
+
+    /// What the open to-do `tag` asks to merge, `None` for any other to-do.
+    pub(super) fn merge_of(&self, tag: &str) -> Option<&super::merge_asks::Ask> {
+        (self
+            .open
+            .iter()
+            .find(|item| item.tag.eq_ignore_ascii_case(tag)))?
+        .merge
+        .as_ref()
+    }
+
+    /// Whether a merge question stands in for the status, open or, once the user is done with both,
+    /// answered (merge_asks.rs).
+    pub(super) fn is_asked(&self, note: &StatusNote) -> bool {
+        let open = self.open.iter().filter_map(|item| item.merge.as_ref());
+        let settled = (self.settled.iter())
+            .filter(|_| !note.seen_at.is_empty())
+            .filter_map(|item| item.merge.as_ref());
+        open.chain(settled).any(|ask| ask.status == note.id)
     }
 
     /// Snoozes an open to-do until `until` (RFC3339), or clears its snooze when `None`.
@@ -612,6 +718,14 @@ impl NeedsYouRecord {
         };
         item.snoozed_until = until;
         true
+    }
+
+    /// Whether Autopilot handed over the question `tag`, open or settled.
+    pub(crate) fn is_from_autopilot(&self, tag: &str) -> bool {
+        (self.open.iter())
+            .map(|item| (&item.tag, item.from_autopilot))
+            .chain((self.settled.iter()).map(|item| (&item.tag, item.from_autopilot)))
+            .any(|(known, from_autopilot)| from_autopilot && known.eq_ignore_ascii_case(tag))
     }
 
     /// Restores a settled to-do back into `open`: a dismissed one (Clear Inbox's Undo, Q4685 A) and,
@@ -650,7 +764,9 @@ impl NeedsYouRecord {
             snoozed_until: None,
             kind: String::new(),
             holds: settled.holds,
+            from_autopilot: settled.from_autopilot,
             screen_target: settled.screen_target,
+            merge: settled.merge,
         });
         true
     }
@@ -709,6 +825,13 @@ impl NeedsYouRecord {
             }
         }
         changed
+    }
+
+    /// Keeps what the user wrote beside the answer that just settled a to-do.
+    pub(crate) fn note_last_answer(&mut self, note: &str) {
+        if let Some(settled) = self.settled.last_mut() {
+            settled.answer_note = note.chars().take(MAX_ANSWER_CHARS).collect();
+        }
     }
 
     pub(crate) fn settled_of(&self, tag: &str) -> Option<&SettledItem> {
@@ -859,6 +982,15 @@ impl NewItem {
         {
             return Err(DomainStateError::bad_request(refusal));
         }
+        if let Some(refusal) = command_refusal(&self.command) {
+            return Err(DomainStateError::bad_request(refusal));
+        }
+        let detail_chars = self.detail.trim().chars().count();
+        if detail_chars > MAX_DETAIL_CHARS {
+            return Err(DomainStateError::bad_request(format!(
+                "--detail has {detail_chars} characters and the most is {MAX_DETAIL_CHARS}. Nothing was added. Save a long script or text as a file and link it in --detail, or put it on a Live page (`ghostex visual guide`)."
+            )));
+        }
         let recommended = self.recommended.trim();
         let recommended = if recommended.is_empty() {
             String::new()
@@ -883,13 +1015,8 @@ impl NewItem {
         Ok(Self {
             title,
             answer_details: super::answer_details::answer_detail_params(&answer_details),
-            detail: self.detail.trim().chars().take(MAX_DETAIL_CHARS).collect(),
-            command: self
-                .command
-                .trim()
-                .chars()
-                .take(MAX_COMMAND_CHARS)
-                .collect(),
+            detail: self.detail.trim().to_string(),
+            command: self.command.trim().to_string(),
             answers,
             recommended,
             free_text: self.free_text,
@@ -930,7 +1057,9 @@ pub(crate) fn add(
         snoozed_until: None,
         kind: String::new(),
         holds: new.holds,
+        from_autopilot: false,
         screen_target: new.screen_target,
+        merge: None,
     };
     record.open.push(item.clone());
     Ok(item)
@@ -954,14 +1083,17 @@ pub(crate) fn write(
 ) -> Result<bool, DomainStateError> {
     let save = |db: &rusqlite::Connection, record: &NeedsYouRecord| {
         let value = serde_json::to_string(record).unwrap_or_else(|_| "{}".to_string());
-        db.execute(
+        let changed = db.execute(
             &format!(
                 "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{RUNTIME_KEY}', json(?3)) WHERE projectId = ?1 AND sessionId = ?2"
             ),
             rusqlite::params![project_id, session_id, value],
         )
         .map(|changed| changed > 0)
-        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        crate::inbox_deliveries::note_statuses(db, (project_id, session_id), &record.statuses)
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        Ok::<bool, DomainStateError>(changed)
     };
     crate::session_chat_queue::with_write_tx(db, |db| {
         let kept = super::suggestion_queue::with_entries(db, (project_id, session_id), record)?;
@@ -981,6 +1113,9 @@ pub(crate) fn is_snooze_active(until: Option<&str>) -> bool {
 
 /// Whether the session has a to-do or a to-do style status the Inbox may list.
 pub(crate) fn has_any(session: &Value) -> bool {
+    if crate::autopilot::never_asks(session) {
+        return false;
+    }
     let record = NeedsYouRecord::of(session);
     !record.open.is_empty()
         || (record.statuses.iter()).any(|note| note.seen_at.is_empty() && !note.is_held())
@@ -991,8 +1126,18 @@ pub(crate) fn open_count(session: &Value) -> usize {
     waiting_items(session).len()
 }
 
+/// The tags of a stored session's open to-dos, snoozed ones too.
+pub(crate) fn open_tags(session: &Value) -> Vec<String> {
+    (NeedsYouRecord::of(session).open.into_iter())
+        .map(|item| item.tag)
+        .collect()
+}
+
 /// The to-dos [`open_count`] counts, in the order they were asked.
 pub(crate) fn waiting_items(session: &Value) -> Vec<&Value> {
+    if crate::autopilot::never_asks(session) {
+        return Vec::new();
+    }
     // A to-do whose Inbox ping was marked read (`needs-you:<tag>`) leaves the pink dot's count too
     // (gx-chat-core extras/inbox_pings.rs, where the decision lives).
     let read: Vec<String> = crate::session_chat_open_questions::read_ping_keys(session)
@@ -1067,6 +1212,11 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             if !item.opens_chat.is_empty() {
                 value["opensChat"] = json!(item.opens_chat);
             }
+            if let Some(ask) = &item.merge {
+                value["merges"] = json!(ask.pull_requests);
+                value["thread"] = json!(ask.thread);
+                value["threadRef"] = json!(ask.thread_ref);
+            }
             if is_snooze_active(item.snoozed_until.as_deref()) {
                 if let Some(until) = &item.snoozed_until {
                     value["snoozedUntil"] = json!(until);
@@ -1088,7 +1238,11 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 "answer": item.answer,
                 "at": item.at,
             });
-            for (key, words) in [("detail", &item.detail), ("command", &item.command)] {
+            for (key, words) in [
+                ("detail", &item.detail),
+                ("command", &item.command),
+                ("answerNote", &item.answer_note),
+            ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
@@ -1099,12 +1253,16 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             if !item.answer_details.is_empty() {
                 value["answerDetails"] = json!(item.answer_details);
             }
+            // Recent offers no Mark as unread for it.
+            if super::merge_asks::stays_done(item) {
+                value["staysDone"] = json!(true);
+            }
             value
         }).collect::<Vec<_>>(),
         // To-do style statuses (`StatusNote`), unseen and recently seen: the Inbox's Statuses
         // section and Recent (gx-chat-core extras/inbox_statuses.rs). A key of its own, so an
         // older client, which reads `items` only, never shows one as an ask.
-        "statuses": record.statuses.iter().filter(|note| !note.is_held()).map(|note| {
+        "statuses": record.statuses.iter().filter(|note| !note.is_held() && !record.is_asked(note)).map(|note| {
             let mut value = json!({
                 "id": note.id,
                 "title": note.title,
@@ -1123,10 +1281,14 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("review", &note.review),
                 ("reviewWhy", &note.review_why),
                 ("suggestionType", &note.suggestion_type),
+                ("priority", &note.priority),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
+            }
+            if note.awaits_merge {
+                value["awaitsMerge"] = json!(true);
             }
             if let Some(action) = note
                 .action
@@ -1151,6 +1313,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 value["queuedAt"] = json!(note.queued_at);
                 value["queuedIn"] = json!(note.queued_in);
             }
+            if !note.comment.is_empty() && (note.is_queued() || note.seen_at.is_empty()) {
+                value["comment"] = json!(note.comment);
+            }
             if !note.raised_at.is_empty() {
                 value["raisedAt"] = json!(note.raised_at);
             }
@@ -1166,12 +1331,20 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             value
         }).collect::<Vec<_>>(),
-        // This gxserver queues suggestions and sends them together (suggestion_queue.rs).
+        // This gxserver queues suggestions (suggestion_queue.rs), and answers Queue it and Take back
+        // with the queue they changed.
         "queuesSuggestions": true,
+        "answersWithQueue": true,
+        // Queue it takes the user's comment (`op: "do"` with `text`); an older one would drop it.
+        "queueComments": true,
+        // Queue it takes `paused`; an older one would send what the user wanted kept.
+        "queuesPaused": true,
         // This gxserver sends a Reply from Recent to whoever asked (recent_reply.rs).
         "repliesFromRecent": true,
         // This gxserver keeps why the user dismissed a suggestion (`op: "seen"` with `text`).
         "dismissReasons": true,
+        // This gxserver takes the user's own rating of a suggestion (`op: "rate"`).
+        "ratesSuggestions": true,
         // This gxserver keeps the Inbox's Review section (review.rs); an older one never says so
         // and its clients offer no Approve.
         "review": {

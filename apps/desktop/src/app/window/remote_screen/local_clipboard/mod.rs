@@ -1,10 +1,12 @@
 //! What is on this computer's clipboard, and when it changes: the side of the shared clipboard
 //! that belongs to the person viewing another computer (clipboard_sync.rs decides what goes over).
 //!
-//! CDXC:RemoteScreen 2026-12-27 WHY: not GPUI's clipboard. It has no way to say that something new
-//! was copied, it can't tell a password manager's item from any other text, and reading a large
-//! picture (or macOS asking whether Ghostex may read the clipboard) would hold up the window. A
-//! thread of its own waits for a change, and reads only then. Nothing here is ever logged.
+//! CDXC:RemoteScreen 2026-12-29 WHY: Supersedes 2026-12-27: not GPUI's clipboard. It has no way to
+//! say that something new was copied, it can't tell a password manager's item from any other text,
+//! and reading a large picture (or macOS asking whether Ghostex may read the clipboard) would hold
+//! up the window. A thread of its own waits for a change, and reads only then; on macOS that
+//! thread runs a helper copy of Ghostex (`mac.rs`) so `NSPasteboard` is touched only on a main
+//! thread and never races with AppKit inside Ghostex (issue #3206). Nothing here is ever logged.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -19,6 +21,9 @@ mod linux_x11;
 mod mac;
 #[cfg(target_os = "windows")]
 mod windows;
+
+#[cfg(target_os = "macos")]
+pub(crate) use mac::run_mac_helper_instead_of_app;
 
 pub(super) const MAX_TEXT: usize = 5 << 20;
 /// The screen helper takes no larger picture (`MAX_IMAGE` in the vendored src/desktop.rs).
@@ -107,6 +112,8 @@ pub(super) struct Watch {
     stop: Arc<AtomicBool>,
     #[cfg(target_os = "linux")]
     puts: Arc<linux_wayland::Puts>,
+    #[cfg(target_os = "macos")]
+    helper: Arc<mac::HelperControl>,
 }
 
 impl Watch {
@@ -120,6 +127,13 @@ impl Watch {
             let puts = puts.clone();
             move |stop: &AtomicBool, found: &Sender<Found>| run(stop, found, &puts)
         };
+        #[cfg(target_os = "macos")]
+        let helper = Arc::<mac::HelperControl>::default();
+        #[cfg(target_os = "macos")]
+        let run = {
+            let helper = helper.clone();
+            move |stop: &AtomicBool, found: &Sender<Found>| mac::run(stop, found, &helper)
+        };
         let started = std::thread::Builder::new()
             .name("remote-screen-clipboard".into())
             .spawn(move || run(&stopped, &found));
@@ -130,6 +144,8 @@ impl Watch {
             stop,
             #[cfg(target_os = "linux")]
             puts,
+            #[cfg(target_os = "macos")]
+            helper,
         }
     }
 
@@ -140,6 +156,8 @@ impl Watch {
             stop: Arc::default(),
             #[cfg(target_os = "linux")]
             puts: Arc::default(),
+            #[cfg(target_os = "macos")]
+            helper: Arc::default(),
         }
     }
 
@@ -156,6 +174,8 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        self.helper.stop();
     }
 }
 
@@ -170,11 +190,8 @@ fn run(stop: &AtomicBool, found: &Sender<Found>, puts: &linux_wayland::Puts) {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 fn run(stop: &AtomicBool, found: &Sender<Found>) {
-    #[cfg(target_os = "macos")]
-    use mac::{mark, read};
-    #[cfg(target_os = "windows")]
     use windows::{mark, read};
 
     /// A program empties the clipboard first and then puts its copy there, all under one mark.

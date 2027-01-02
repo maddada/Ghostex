@@ -9,6 +9,7 @@ use crate::domain::{DomainRepository, DomainStateError};
 
 use super::*;
 
+#[derive(Clone)]
 pub(crate) struct AgentMetadataTitle {
     agent_session_id: Option<String>,
     provider: &'static str,
@@ -881,7 +882,7 @@ pub(crate) const CLAUDE_TRANSCRIPT_TITLE_TAIL_BYTES: u64 = 256 * 1024;
 /// One transcript's newest `custom-title` record among its complete lines, as of `end`.
 #[derive(Clone)]
 struct ClaudeTitleScan {
-    identity: String,
+    version: crate::session_chat::TranscriptFileVersion,
     /// The end of the last complete line read.
     end: u64,
     /// A hash of the bytes just before `end`, so a rewritten transcript is read again in full.
@@ -889,10 +890,14 @@ struct ClaudeTitleScan {
     /// The newest `custom-title` record before `end`: its line's offset and its normalized title,
     /// `None` when that title does not normalize (which hides every older record too).
     newest: Option<(u64, Option<String>)>,
+    /// The exact result returned for `version` (including any unterminated trailing line), so an
+    /// unchanged transcript returns with zero opens or reads.
+    result: Option<AgentMetadataTitle>,
 }
 
 /// How many bytes before a cached scan's end must be unchanged for the scan to resume there.
 const CLAUDE_TITLE_RESUME_GUARD_BYTES: u64 = 256;
+const CLAUDE_TITLE_CACHE_CAPACITY: usize = 1024;
 
 fn claude_title_resume_guard(file: &fs::File, end: u64) -> Option<u64> {
     use std::hash::{Hash, Hasher};
@@ -924,36 +929,60 @@ fn claude_custom_title_line(line: &[u8]) -> Option<Option<String>> {
 /// The tail window above was read and every line in it parsed on each pass, so a working Claude session (whose transcript changes every second) cost a 256 KB read and parse per second. The newest `custom-title` record among the complete lines is now remembered with the offset the read reached, and while the transcript only grows (same file, unchanged bytes before that offset) only the appended bytes are read: a record among them is newer, and otherwise the remembered one stands while it is still inside the window. The answer is the same as the full window read: the newest `custom-title` line that starts inside the last 256 KB, the unterminated last line included, and `None` when that record's title does not normalize.
 pub(crate) fn read_claude_transcript_title(transcript_path: &Path) -> Option<AgentMetadataTitle> {
     static SCANS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<PathBuf, ClaudeTitleScan>>,
+        std::sync::Mutex<crate::lru_map::LruMap<PathBuf, ClaudeTitleScan>>,
     > = std::sync::OnceLock::new();
-    let scans = SCANS.get_or_init(Default::default);
-    let identity = crate::session_chat::read_transcript_file_version(transcript_path)
-        .ok()?
-        .identity;
+    let scans = SCANS.get_or_init(|| {
+        std::sync::Mutex::new(crate::lru_map::LruMap::new(CLAUDE_TITLE_CACHE_CAPACITY))
+    });
+    let version = crate::session_chat::read_transcript_file_version(transcript_path).ok()?;
+    let cached = scans
+        .lock()
+        .ok()
+        .and_then(|mut scans| scans.get(transcript_path).cloned());
+    if let Some(previous) = cached
+        .as_ref()
+        .filter(|previous| previous.version == version)
+    {
+        return previous.result.clone();
+    }
     let mut file = fs::File::open(transcript_path).ok()?;
-    let length = file.metadata().ok()?.len();
+    let length = version.size;
     let window_start = length.saturating_sub(CLAUDE_TRANSCRIPT_TITLE_TAIL_BYTES);
     // A line counts when it starts inside the window; a partial first line is cut off.
     let in_window = |offset: u64| window_start == 0 || offset > window_start;
-    let previous = scans
-        .lock()
-        .ok()
-        .and_then(|scans| scans.get(transcript_path).cloned())
-        .filter(|previous| {
-            previous.identity == identity
-                && previous.end <= length
-                && in_window(previous.end)
-                && claude_title_resume_guard(&file, previous.end) == Some(previous.guard)
-        });
+    let previous = cached.filter(|previous| {
+        previous.version.identity == version.identity
+            && previous.end > 0
+            && previous.end <= length
+            && in_window(previous.end)
+            && claude_title_resume_guard(&file, previous.end) == Some(previous.guard)
+    });
     let read_from = previous
         .as_ref()
         .map_or(window_start, |previous| previous.end);
     file.seek(SeekFrom::Start(read_from)).ok()?;
     let mut bytes = Vec::with_capacity(length.saturating_sub(read_from) as usize);
-    file.read_to_end(&mut bytes).ok()?;
+    file.by_ref()
+        .take(length.saturating_sub(read_from))
+        .read_to_end(&mut bytes)
+        .ok()?;
     let mut text_start = read_from;
     if previous.is_none() && read_from > 0 {
-        let first_newline = bytes.iter().position(|byte| *byte == b'\n')?;
+        let Some(first_newline) = bytes.iter().position(|byte| *byte == b'\n') else {
+            if let Ok(mut scans) = scans.lock() {
+                scans.insert(
+                    transcript_path.to_path_buf(),
+                    ClaudeTitleScan {
+                        version,
+                        end: 0,
+                        guard: 0,
+                        newest: None,
+                        result: None,
+                    },
+                );
+            }
+            return None;
+        };
         bytes.drain(..=first_newline);
         text_start += first_newline as u64 + 1;
     }
@@ -979,32 +1008,33 @@ pub(crate) fn read_claude_transcript_title(transcript_path: &Path) -> Option<Age
             .filter(|(offset, _)| in_window(*offset));
     }
     let end = text_start + complete as u64;
+    let result = claude_custom_title_line(&bytes[complete..])
+        .map(|title| (end, title))
+        .or_else(|| newest.clone())
+        .and_then(|(offset, title)| {
+            Some(AgentMetadataTitle {
+                agent_session_id: None,
+                provider: "claude-transcript",
+                record_revision: Some(format!("{}:{offset}", transcript_path.to_string_lossy())),
+                title: title?,
+                updated_at: None,
+            })
+        });
     if let Some(guard) = claude_title_resume_guard(&file, end) {
         if let Ok(mut scans) = scans.lock() {
-            if scans.len() >= 1024 {
-                scans.clear();
-            }
             scans.insert(
                 transcript_path.to_path_buf(),
                 ClaudeTitleScan {
-                    identity,
+                    version,
                     end,
                     guard,
-                    newest: newest.clone(),
+                    newest,
+                    result: result.clone(),
                 },
             );
         }
     }
-    let (offset, title) = claude_custom_title_line(&bytes[complete..])
-        .map(|title| (end, title))
-        .or(newest)?;
-    Some(AgentMetadataTitle {
-        agent_session_id: None,
-        provider: "claude-transcript",
-        record_revision: Some(format!("{}:{offset}", transcript_path.to_string_lossy())),
-        title: title?,
-        updated_at: None,
-    })
+    result
 }
 
 pub(crate) fn read_codex_session_index_title(

@@ -157,7 +157,7 @@ fn row_stats(row: &Value, status: &str) -> Vec<RowStat> {
             Some((phase, label))
         }
         "paused" if row["dismissed"] == true => {
-            Some(("snoozed".to_string(), "Dismissed".to_string()))
+            Some(("snoozed".to_string(), "Discarded".to_string()))
         }
         "paused" if row["snoozed"] == true => Some(("snoozed".to_string(), "Snoozed".to_string())),
         "paused" => {
@@ -559,7 +559,7 @@ pub fn open_thread(
     }
     panels.threads_open_request = Some(request_id);
     panels.threads_open_terminal = false;
-    panels.threads_open_at = None;
+    panels.threads_open_visit = Value::Null;
     let mut params = json!({
         "threadProjectId": project_id,
         "threadSessionId": session_id,
@@ -612,9 +612,11 @@ pub fn settle_open(
             if std::mem::take(&mut panels.threads_open_terminal) {
                 params["view"] = json!("terminal");
             }
-            // The host scrolls the chat it opens there (`sentHistoryJump`).
-            if let Some(at) = panels.threads_open_at.take() {
-                params["at"] = json!(at);
+            // Where the host scrolls the chat it opens, and the way back (`inbox_sender::visit_of`).
+            if let Value::Object(visit) = panels.threads_open_visit.take() {
+                for (name, value) in visit {
+                    params[name] = value;
+                }
             }
             Effect::HostAction {
                 action: "openCoordinatorThread".to_string(),

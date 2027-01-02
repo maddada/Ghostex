@@ -359,6 +359,25 @@ pub(crate) fn dispatch_agent_http_blocking(
             // A turn that ended, or a card the hooks just stored: Autopilot looks at once instead
             // of at its next sweep (CDXC:Autopilot 2026-12-05 in autopilot_answers.rs).
             let card_stored = flag("sessionChatPromptChanged");
+            if endpoint_path == "/api/ingestAgentHookEvent" {
+                if let Some((project_id, session_id)) = presentation_session.as_ref() {
+                    // A request of a Codex subagent, or one Codex's own reviewer decides, is none of
+                    // the session's (`ingest_agent_hook_event_with_presence`).
+                    let not_the_sessions = matches!(
+                        result.get("reason").and_then(Value::as_str),
+                        Some("subagent-hook" | "codex-auto-review")
+                    );
+                    let event = (params.get("eventName").and_then(Value::as_str))
+                        .filter(|event| !not_the_sessions || *event != "PermissionRequest");
+                    crate::coordinators::agent_reported(state, project_id, session_id, event);
+                }
+            }
+            if card_stored {
+                match result.get("session").filter(|row| row.is_object()) {
+                    Some(session) => crate::coordinators::session_card_changed(state, session),
+                    None => crate::coordinators::thread_card_changed(),
+                }
+            }
             if endpoint_path == "/api/ingestAgentHookEvent"
                 && (flag("sessionChatActivityChanged") || card_stored)
             {
@@ -367,13 +386,13 @@ pub(crate) fn dispatch_agent_http_blocking(
                     params.get("sessionId").and_then(Value::as_str),
                 ) {
                     if card_stored {
-                        crate::coordinators::thread_card_changed();
                         crate::autopilot::card::card_stored(project_id, session_id);
                         crate::model_switch_question::take_back::card_stored(
                             state, project_id, session_id,
                         );
                         super::never_stop::card_stored(state, project_id, session_id);
                     }
+                    crate::stop_asking::activity_changed(state, project_id, session_id);
                     crate::autopilot::signal_turn_ended(project_id, session_id);
                     crate::accounts::queued_switch::turn_ended(project_id, session_id);
                 }
@@ -569,6 +588,14 @@ pub(crate) fn dispatch_agent_http_blocking(
                         &state.paths.home_dir,
                         "pending",
                     );
+                }
+            }
+            // Opened on a phone, or its attention marked as seen.
+            if endpoint_path == "/api/updateAgentActivity"
+                && params.get("event").and_then(Value::as_str) == Some("acknowledge")
+            {
+                if let Some(session) = presentation_session.clone() {
+                    super::news_was_seen(state, &[session]);
                 }
             }
             // The terminal-typed half of "Unpark after sending a message"; the
@@ -895,7 +922,7 @@ pub(crate) fn handle_agent_hook_http(
     */
     let result = match endpoint_path.as_str() {
         "/api/installAgentHooks" => install_agent_hooks(&state.paths, &params),
-        "/api/uninstallAgentHooks" => uninstall_agent_hooks(&state.paths, &params),
+        "/api/uninstallAgentHooks" => uninstall_agent_hooks_for_server(state, &params),
         _ => read_agent_hook_status(&state.paths, &params),
     };
     match result {

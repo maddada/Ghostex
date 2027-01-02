@@ -56,9 +56,13 @@ fi
 
 # Rebuild the bundle from scratch: a stale payload left behind by an earlier
 # build would be copied into the app bundle and break its code signature.
-rm -rf "$APP_ROOT"
+rm -rf "$APP_ROOT" "$DIST_DIR/GhostexEditor.dSYM" "$DIST_DIR/GhostexEditor.symbols.txt"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/Web"
 install -m 755 "$BUILT_BINARY" "$MACOS_DIR/GhostexEditor"
+# Keep debug symbol names outside the bundle (for crash reports / phase_symbols) before stripping.
+/usr/bin/dsymutil "$BUILT_BINARY" -o "$DIST_DIR/GhostexEditor.dSYM" >/dev/null 2>&1 || true
+/usr/bin/nm -n "$BUILT_BINARY" >"$DIST_DIR/GhostexEditor.symbols.txt" 2>/dev/null || true
+/usr/bin/strip -S -x "$MACOS_DIR/GhostexEditor"
 ditto "$WEB_DIST" "$RESOURCES_DIR/Web"
 
 cat >"$CONTENTS_DIR/Info.plist" <<'PLIST'

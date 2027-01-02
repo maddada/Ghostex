@@ -3,6 +3,16 @@
 This is the published voxl-server 0.4.0 crate (MIT, https://github.com/tembo/voxl), with the changes below
 for Ghostex's remote screen helper. They are meant to go upstream; drop this copy once a release has them.
 
+## Windows: GDI screen-capture fallback
+
+- `src/win/gdi_capture.rs` + `src/tile_diff.rs` + `src/win/capture.rs`: DXGI Desktop Duplication
+  remains the default capture backend on Windows; when `DuplicateOutput` fails at startup (VMs,
+  headless virtual monitors, Basic Display Adapter, or Remote Desktop transitions) or stays
+  unavailable after ~2 s of access-loss retries mid-session, capture falls back automatically to a
+  persistent Win32 GDI `BitBlt` top-down 32-bit BGRA DIB section.
+- `src/tile_diff.rs` compares 64x64 BGRA tiles against the previous frame, copying only changed
+  tiles and emitting zero damage while the screen is still.
+
 ## Windows: `--max-capture-pixels`
 
 macOS already streams a smaller copy of a display above a pixel budget (`--max-capture-pixels`).
@@ -265,3 +275,4 @@ Ghostex has no View only for people any more. The page's own command and notices
 - `web/src/client/host.ts`: `clipboardHost` (the app around the page has the clipboard, and whether it is shared), `clipboardPicture`, `keyMap` (what the viewer's modifiers are here) and `systemKey` (a shortcut the viewer's system would have acted on). `sendCopy` in `web/src/worker.ts` reaches the desktop while the page is covered.
 - `web/src/client/keyboard.ts`: AltGr and a Mac's right Option send only the character they type. Command+Shift+Z is Z, not z.
 - `src/linux/keysym.rs`, `src/linux/wlroots.rs`: characters outside the US keymap get a key of their own, added to the virtual keyboard's keymap when they first come.
+- `src/mac/desktop.rs`: all `NSPasteboard` and `NSAttributedString` reads and writes stay serialized on the single dedicated clipboard thread inside an `autoreleasepool` (never overlapping with each other and never holding the main dispatch queue that `layout_map` needs); `set_blocking` waits at most one second, drops a timed-out write so it cannot overwrite a newer copy later, and replaces any older queued write; `clipboard_loop` inspects `types` before reading content.

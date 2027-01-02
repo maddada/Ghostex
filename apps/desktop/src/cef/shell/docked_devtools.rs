@@ -409,13 +409,16 @@ impl DockedDevTools {
             let Some(browser) = browser.as_ref() else {
                 return;
             };
-            let dips = |value: Pixels| value.as_f32().round() as i32;
+            let (page, page_scale) = crate::app::app_zoom::page_place(bounds, scale_factor);
             let taken = view.place(
                 browser,
                 PagePlace {
-                    size: (dips(bounds.size.width), dips(bounds.size.height)),
-                    scale: scale_factor,
-                    screen: (dips(bounds.origin.x), dips(bounds.origin.y)),
+                    size: (
+                        page.size.width.round() as i32,
+                        page.size.height.round() as i32,
+                    ),
+                    scale: page_scale,
+                    screen: (page.origin.x.round() as i32, page.origin.y.round() as i32),
                     display: None,
                 },
             );

@@ -39,12 +39,16 @@ pub(crate) struct ChiefAgent {
     family: Option<String>,
 }
 
-/// One earlier chat of Ghostex AI returned by `/api/chief` status `earlierChats`.
+/// One past chat of Ghostex AI, from `/api/chief` status `pastChats`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ChiefEarlierChat {
     pub(super) project_id: String,
     pub(super) session_id: String,
     pub(super) title: String,
+    /// ISO time; empty when unknown.
+    pub(super) last_active_at: String,
+    /// It is restored to open it.
+    pub(super) closed: bool,
 }
 
 /// What this app knows of one computer's list.
@@ -180,21 +184,27 @@ impl GhostexGpuiApp {
                 })
             })
             .collect();
-        let earlier_chats = status["earlierChats"].as_array().map(|chats| {
-            chats
-                .iter()
-                .filter_map(|chat| {
-                    Some(ChiefEarlierChat {
-                        project_id: chat["projectId"].as_str()?.to_string(),
-                        session_id: chat["sessionId"].as_str()?.to_string(),
-                        title: chat["title"]
-                            .as_str()
-                            .unwrap_or(super::chief_row_view::CHIEF_LABEL)
-                            .to_string(),
+        // A computer from before `pastChats` says only the ones still open.
+        let earlier_chats = status["pastChats"]
+            .as_array()
+            .or(status["earlierChats"].as_array())
+            .map(|chats| {
+                chats
+                    .iter()
+                    .filter_map(|chat| {
+                        Some(ChiefEarlierChat {
+                            project_id: chat["projectId"].as_str()?.to_string(),
+                            session_id: chat["sessionId"].as_str()?.to_string(),
+                            title: chat["title"]
+                                .as_str()
+                                .unwrap_or(super::chief_row_view::CHIEF_LABEL)
+                                .to_string(),
+                            last_active_at: text(chat, "lastActiveAt").unwrap_or_default(),
+                            closed: chat["closed"] == true,
+                        })
                     })
-                })
-                .collect::<Vec<_>>()
-        });
+                    .collect::<Vec<_>>()
+            });
         let known = self
             .native_sidebar
             .chief_agents
@@ -333,7 +343,7 @@ impl GhostexGpuiApp {
                 let status = match status {
                     Ok(status) => status,
                     Err(error) => {
-                        app.dispatch_gpui_app_modal_toast(
+                        app.dispatch_gpui_sidebar_toast(
                             "warning",
                             "The agent didn't change",
                             &error.message,
@@ -348,7 +358,7 @@ impl GhostexGpuiApp {
                 if chief["projectId"].as_str() != Some(project_id.as_str())
                     || chief["sessionId"].as_str() != Some(chat_id.as_str())
                 {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "This is an earlier chat",
                         "Ghostex AI has moved to a newer chat. Open it from the sidebar to change its agent.",
@@ -368,7 +378,7 @@ impl GhostexGpuiApp {
                     })
                     .cloned();
                 let Some(agent) = agent else {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Ghostex AI can't run on that agent",
                         "Pick one that Change Agent lists: right-click Ghostex AI in the sidebar.",

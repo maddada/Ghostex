@@ -5,15 +5,17 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
+use crate::settings_sync::gbot_key;
 use crate::sidebar_view::close_successor::close_project_successor_group_order;
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::projects::build_project_meta;
 use crate::sidebar_view::{
     owner_project_group_id, GroupView, SessionRow, SidebarInputs, SidebarView, SpacesState,
-    OTHER_SPACE_ID,
+    TileStatus, HOME_SPACE_ID, OTHER_SPACE_ID,
 };
 use crate::unified_sidebar::{
-    came_back_ms, unified_machine_spaces, unified_shows_machine, UnifiedMachineInput,
+    came_back_ms, unified_machine_spaces, unified_row_status, unified_shows_machine,
+    UnifiedMachineInput, UnifiedStatus,
 };
 
 use super::build::build_flow_list;
@@ -52,10 +54,13 @@ impl<'a> FlowMachineInput<'a> {
 }
 
 /// The list from the store and each computer's list in it (built with `unified_lane_inputs`), this
-/// computer first.
+/// computer first. `drawn` is the order of the one sidebar list of all computers
+/// (`merged_projects_as_drawn`), and empty where there is none.
+#[allow(clippy::too_many_arguments)]
 pub fn flow_list<'a>(
     store: &PresentationStore,
     list_inputs: &SidebarInputs,
+    drawn: &[String],
     views: impl IntoIterator<Item = FlowView<'a>>,
     document: &FlowDocument,
     new_chats: &FlowNewChats,
@@ -79,6 +84,7 @@ pub fn flow_list<'a>(
         .collect();
     let parking = list_inputs.settings.enable_session_parking;
     let mut input = flow_input(&machines, document, copies, parking, now_ms);
+    order_as_drawn(&mut input.projects, &machines, drawn);
     if !new_chats.is_empty() {
         for chat in &mut input.chats {
             if let Some(new) = new_chats.get(&chat.id) {
@@ -212,14 +218,16 @@ pub fn flow_input(
             let project = input.projects.len();
             let owner = project_of_group(group);
             let identity = owner.and_then(|owner| identities.get(owner));
-            let homeless = context.is_some_and(|context| {
-                context.is_home || context.is_no_project || context.gbot.is_some()
-            });
+            let homeless = context.is_some_and(|context| context.is_home || context.is_no_project);
+            // A GBot has a lane of its own by who it is, never by the folder it works in.
+            let gbot = context.and_then(|context| context.gbot.as_ref());
+            let keyed = || {
+                let identity = identity.filter(|_| !homeless)?;
+                let of = (identity.server_id.as_str(), identity.project_id.as_str());
+                keys.get(&of).cloned()
+            };
             input.projects.push(FlowProjectInput {
-                key: identity.filter(|_| !homeless).and_then(|identity| {
-                    let of = (identity.server_id.as_str(), identity.project_id.as_str());
-                    keys.get(&of).cloned()
-                }),
+                key: gbot.map(|bot| gbot_key(&bot.id)).or_else(keyed),
                 server_id: machine.server_id.clone(),
                 project_id: owner.unwrap_or_default().to_string(),
                 label: identity.map_or_else(
@@ -228,6 +236,7 @@ pub fn flow_input(
                 ),
                 space: spaces.and_then(|spaces| space_of(spaces, group)),
                 group: group_of(group),
+                order: project,
                 hidden,
             });
             for session in &group.core.sessions {
@@ -260,7 +269,13 @@ pub fn flow_input(
                     parent: row.coordinator_parent.as_ref().and_then(chat_ref),
                     linked: row.is_only_linked(),
                     title: row.display_title.clone(),
-                    status: crate::unified_sidebar::unified_row_status(&row).filter(|_| !is_stale),
+                    status: match row.elsewhere_dot(session.nesting.team_status) {
+                        Some(TileStatus::Approval) => Some(UnifiedStatus::Approval),
+                        Some(TileStatus::Failed) => Some(UnifiedStatus::Failed),
+                        Some(TileStatus::Question) => Some(UnifiedStatus::Question),
+                        Some(_) => Some(UnifiedStatus::Done),
+                        None => unified_row_status(&row).filter(|_| !is_stale),
+                    },
                     // Ghostex AI and Autopilot's supervisor lead the whole computer, not a lane.
                     coordinator: row.is_coordinator
                         && !row.is_chief
@@ -278,6 +293,42 @@ pub fn flow_input(
         }
     }
     input
+}
+
+/// Gives the projects their places in the one list of all computers. One it does not name comes
+/// right after the one before it.
+///
+/// CDXC:Islands 2027-01-01 FIX:
+/// User, of the overview: "why is this one not showing in the right spot compared to the sidebar?" The strips were every project of this computer, then those of the next one, while the sidebar's one list has them in the order the user dragged them into and new GBots of any computer on top (sidebar_view/merged_order.rs).
+fn order_as_drawn(
+    projects: &mut [FlowProjectInput],
+    machines: &[FlowMachineInput<'_>],
+    drawn: &[String],
+) {
+    let places: HashMap<&str, usize> = drawn
+        .iter()
+        .enumerate()
+        .map(|(place, id)| (id.as_str(), place))
+        .collect();
+    let mut last = None;
+    let mut order: Vec<(Option<usize>, usize)> = Vec::with_capacity(projects.len());
+    for (index, project) in projects.iter().enumerate() {
+        let mut on = machines.iter();
+        let machine = on.find(|machine| machine.server_id == project.server_id);
+        let place = machine.and_then(|machine| {
+            let key = ProjectKey {
+                machine: machine.list.machine.clone(),
+                project_id: project.project_id.clone(),
+            };
+            places.get(key.to_workspace_project_id().as_str()).copied()
+        });
+        last = place.or(last);
+        order.push((last, index));
+    }
+    order.sort_unstable();
+    for (place, (_, index)) in order.into_iter().enumerate() {
+        projects[index].order = place;
+    }
 }
 
 /// A computer's groups from top to bottom as Ghostex Classic draws them, folders of projects opened
@@ -372,6 +423,9 @@ fn group_of(group: &GroupView) -> Option<String> {
 
 fn space_of(spaces: &SpacesState, group: &GroupView) -> Option<FlowSpaceRef> {
     let id = crate::unified_sidebar::space_of_group(spaces, group);
+    if id == HOME_SPACE_ID {
+        return Some(FlowSpaceRef::home());
+    }
     let space = spaces.spaces.get(&id).filter(|_| id != OTHER_SPACE_ID)?;
     Some(FlowSpaceRef {
         id: space.space_id.clone(),

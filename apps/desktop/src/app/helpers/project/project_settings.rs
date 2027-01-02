@@ -18,6 +18,7 @@ use crate::app::helpers::sidebar::sidebar_defaults_types::*;
 use crate::app::model::json_helpers::*;
 use crate::app::model::runtime_state::*;
 use crate::prelude::*;
+use ghostex_gx_protocol::cloud_box::CLOUD_BOX_RUNTIME_SETTINGS_KEY;
 
 #[derive(Clone, Debug)]
 pub(crate) enum GpuiProjectSettingsMetadataUpdate {
@@ -405,8 +406,8 @@ pub(crate) fn gpui_project_settings_project_from_domain_project(
         project_board_config
             .and_then(|config| gpui_trimmed_json_string_field(config, "docsDirectory")),
     );
-    // Settings → Projects → Work mode (settings_modal/tabs/projects/work_mode.rs): the switch and
-    // the workspace whose Linear key the project falls back to (server/src/work_mode/project.rs,
+    // Settings → Projects → Linear key (settings_modal/tabs/projects/linear_key.rs): the workspace
+    // whose key the project falls back to (server/src/work_mode/project.rs,
     // server/src/workspaces/projects.rs).
     let launch_settings = project
         .get("launchSettings")
@@ -426,6 +427,14 @@ pub(crate) fn gpui_project_settings_project_from_domain_project(
         launch_settings
             .and_then(|settings| gpui_trimmed_json_string_field(settings, "workspaceId")),
     );
+    // The list of Settings → Projects says which projects have a cloud box of their own
+    // (settings_modal/tabs/projects/cloud_box.rs).
+    if let Some(cloud_box) = project
+        .get("runtimeSettings")
+        .and_then(|settings| settings.get(CLOUD_BOX_RUNTIME_SETTINGS_KEY))
+    {
+        item.insert("cloudBox".to_string(), cloud_box.clone());
+    }
     Some(serde_json::Value::Object(item))
 }
 
@@ -472,6 +481,11 @@ pub(crate) fn gpui_update_project_settings_metadata(
     let project_id = gpui_trimmed_nonempty_str(Some(update.project_id()))
         .ok_or_else(|| "Missing gxserver project id.".to_string())?
         .to_string();
+    // CDXC:Projects 2026-12-28 WHY: an update reads the whole project object, changes one value and writes the object back, so two at once lost one of them. "Put all changes back" on Settings > Projects sends one for each value.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let project = gpui_find_gxserver_project_by_id(&project_id)?;
     let mut params = serde_json::Map::new();
     params.insert(

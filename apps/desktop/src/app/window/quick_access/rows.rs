@@ -3,23 +3,29 @@
 //!
 //! Every row is the same 40px line: a glyph, the title, a muted subtitle beside it, and
 //! right-aligned accessories (keycaps, counts, chips, time, the lifecycle dot). A chat a search
-//! found by a message adds a second line with that message's words. Rows carry no
+//! found by a message adds a second line with that message's words, and so does a Live page found by
+//! its words, whose row starts with its small picture. Rows carry no
 //! buttons of their own; what a row can do lives in its actions menu (right-click, or the footer's
 //! Actions panel), which the controller builds (packages/gx-core/src/quick_access/).
 use super::super::native_modal_kit::{COMPUTER_ICON_MIN, MODAL_MONO_FONT, lettered_computer};
 use super::chrome::{asset_icon_path, quick_access_icon, quick_access_tooltip};
-use super::model::{QuickAccessChatMatch, QuickAccessIcon, QuickAccessPromptChip, QuickAccessRow};
+use super::model::{
+    QuickAccessChatMatch, QuickAccessIcon, QuickAccessPicture, QuickAccessPromptChip,
+    QuickAccessRow,
+};
 use super::palette::{
     QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_RADIUS_MENU_ITEM, QUICK_ACCESS_ROW_FONT_SIZE,
     QUICK_ACCESS_ROW_HEIGHT, QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS,
     QuickAccessPalette, hsla, parse_css_color,
 };
 use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
+use crate::app::page_pictures::{self, PictureSize};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, HighlightStyle, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, px, svg,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, StyledText, Window, div, px,
+    svg,
 };
 use gpui_component::h_flex;
 
@@ -205,6 +211,11 @@ fn chat_match_line(p: &QuickAccessPalette, found: &QuickAccessChatMatch) -> gpui
         format!("{}: ", found.who)
     };
     let text = format!("{prefix}{}", found.text);
+    // As the row's title: Broadcast mode masks the words, whose marks would be off then.
+    let masked = match crate::app::screenshot_mode::mask_for_screen(&text) {
+        std::borrow::Cow::Owned(masked) => Some(masked),
+        std::borrow::Cow::Borrowed(_) => None,
+    };
     let mut highlights = Vec::new();
     if !prefix.is_empty() {
         highlights.push((
@@ -231,7 +242,10 @@ fn chat_match_line(p: &QuickAccessPalette, found: &QuickAccessChatMatch) -> gpui
         .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
         .line_height(px(17.0))
         .text_color(hsla(p.muted))
-        .child(StyledText::new(text).with_highlights(highlights))
+        .child(match masked {
+            Some(masked) => StyledText::new(masked),
+            None => StyledText::new(text).with_highlights(highlights),
+        })
 }
 
 /// [`row_text`] with a glyph before the subtitle: a session row's computer while History lists a
@@ -567,6 +581,7 @@ pub(crate) fn quick_access_row<V: 'static>(
             armed,
             can_activate,
             chat_match,
+            picture,
         } => {
             let line = if *armed {
                 armed_row_text(p, title)
@@ -590,9 +605,15 @@ pub(crate) fn quick_access_row<V: 'static>(
                 callbacks,
                 cx,
             )
-            // The message's words are a second line, so the row grows to fit it.
-            .when(chat_match.is_some(), |this| this.h_auto().py(px(6.0)))
-            .child(glyph_tile(p, icon))
+            // The message's words are a second line and a page has its picture, so the row grows to
+            // fit them.
+            .when(chat_match.is_some() || picture.is_some(), |this| {
+                this.h_auto().py(px(6.0))
+            })
+            .child(match picture {
+                Some(picture) => page_picture(p, picture, icon, cx),
+                None => glyph_tile(p, icon),
+            })
             .child(match chat_match {
                 Some(found) => gpui_component::v_flex()
                     .flex_1()
@@ -613,6 +634,49 @@ pub(crate) fn quick_access_row<V: 'static>(
         }
     }
 }
+
+/// A Live page's small picture, with a play sign when it has a video on it; without a picture, only
+/// the play sign or its icon.
+fn page_picture<V: 'static>(
+    p: &QuickAccessPalette,
+    page: &QuickAccessPicture,
+    icon: &QuickAccessIcon,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let picture = page_pictures::picture(
+        &page.machine_id,
+        &page.page_id,
+        PictureSize::Row,
+        p.light,
+        cx,
+    );
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(PAGE_PICTURE.0))
+        .h(px(PAGE_PICTURE.1))
+        .rounded(px(5.0))
+        .overflow_hidden()
+        .bg(hsla(p.keycap))
+        .child(match picture {
+            Some(picture) => gpui::img(picture)
+                .size_full()
+                .rounded(px(5.0))
+                .object_fit(gpui::ObjectFit::Cover)
+                .into_any_element(),
+            None => h_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .children((!page.video).then(|| glyph_tile(p, icon)))
+                .into_any_element(),
+        })
+        .children(page.video.then(|| page_pictures::play_sign(16.0)))
+        .into_any_element()
+}
+
+/// The picture of a Live page's row.
+const PAGE_PICTURE: (f32, f32) = (58.0, 36.0);
 
 /// A tag: a 20px chip with the tag's color as a dot.
 fn tag_chip(p: &QuickAccessPalette, chip: &QuickAccessPromptChip) -> AnyElement {

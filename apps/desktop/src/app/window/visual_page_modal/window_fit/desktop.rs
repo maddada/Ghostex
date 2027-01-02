@@ -17,6 +17,33 @@ pub(super) struct Screen {
     pub(super) unit: f32,
 }
 
+impl Screen {
+    /// Free of the app's zoom, to keep: a screen is the same one at another zoom.
+    pub(super) fn kept(self) -> Self {
+        self.scaled(crate::app::app_zoom::app_zoom())
+    }
+
+    /// A `kept` one at the zoom the app has now.
+    pub(super) fn now(self) -> Self {
+        self.scaled(1.0 / crate::app::app_zoom::app_zoom())
+    }
+
+    fn scaled(self, zoom: f32) -> Self {
+        // Points grow with the zoom; device pixels don't, but there are more of them in a point.
+        if cfg!(target_os = "macos") {
+            Self {
+                usable: self.usable.map(|side| side * zoom),
+                ..self
+            }
+        } else {
+            Self {
+                unit: self.unit / zoom,
+                ..self
+            }
+        }
+    }
+}
+
 pub(super) struct Desktop {
     pub(super) screens: Vec<Screen>,
     /// The main window is minimised.
@@ -56,6 +83,8 @@ pub(super) fn before_opening(
     os::before_opening(main_native, main, page, last, cx)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) use os::stand_where_left;
 #[cfg(target_os = "linux")]
 pub(super) use os::{ask_again, shown_on_screen};
 pub(super) use os::{look, place};
@@ -111,15 +140,21 @@ mod os {
         frame: Bounds<Pixels>,
         _: bool,
         _: bool,
+        pressed: bool,
         cx: &mut AsyncWindowContext,
     ) {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
             return;
         };
         // Outside any update, as `frame::keep_moved_frame` moves it: AppKit reports the frame at once.
-        platform::set_window_frame(native, frame, 1.0);
+        let on_its_way = if pressed {
+            platform::glide_window_to_frame(native, frame)
+        } else {
+            platform::set_window_frame(native, frame, 1.0);
+            std::time::Duration::ZERO
+        };
         cx.background_executor()
-            .timer(std::time::Duration::from_millis(30))
+            .timer(on_its_way + std::time::Duration::from_millis(30))
             .await;
         // Closed meanwhile, its view is gone.
         if cx.update(|_, _| ()).is_ok() {
@@ -197,7 +232,8 @@ mod os {
             unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut across, &mut down) };
             screens.push(Screen {
                 usable: bounds(info.rcWork),
-                unit: across as f32 / USER_DEFAULT_SCREEN_DPI as f32,
+                unit: across as f32 / USER_DEFAULT_SCREEN_DPI as f32
+                    * crate::app::app_zoom::app_zoom(),
             });
         }
         1
@@ -249,6 +285,7 @@ mod os {
         frame: Bounds<Pixels>,
         _: bool,
         _: bool,
+        _: bool,
         cx: &mut AsyncWindowContext,
     ) {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
@@ -267,7 +304,8 @@ mod os {
 #[cfg(target_os = "linux")]
 mod os {
     use super::*;
-    use crate::app::window::visual_page_modal::glass;
+    use crate::app::ghostex_capture::grab_wayland::monitors;
+    use crate::app::window::visual_page_modal::{frame as kept, glass};
     use crate::linux_hyprland::usable_areas;
     use gpui::AppContext as _;
 
@@ -279,6 +317,7 @@ mod os {
 
     /// How long a window may take to show on a busy computer.
     const SHOWS_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
+    const LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(60);
 
     pub(in super::super) fn frame(window: &Window, _: bool) -> Bounds<Pixels> {
         let scale = window.scale_factor();
@@ -307,6 +346,7 @@ mod os {
         // The scale follows the screen the app is on, so it may be another one than back then.
         let unit = crate::linux_x11_scale::detected_scale()
             .and_then(|scale| scale.fixed.or(scale.automatic))
+            .map(|scale| scale * crate::app::app_zoom::app_zoom())
             .unwrap_or(screens[0].unit);
         for screen in &mut screens {
             screen.unit = unit;
@@ -355,13 +395,58 @@ mod os {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
             return;
         };
-        cx.background_spawn(async move {
-            if crate::linux_hyprland::running_on_hyprland() {
-                usable_areas::take_active_window_to(native as u32, frame);
-            }
-            platform::set_window_frame(native, frame, 1.0);
-        })
-        .await;
+        cx.background_spawn(async move { platform::set_window_frame(native, frame, 1.0) })
+            .await;
+    }
+
+    /// Puts a window that opens or comes back where the reader left it on the screens there are now:
+    /// GPUI knows them only as they were when the app started, and Hyprland may show the window
+    /// somewhere else than it was asked to (CDXC:PlatformSupport 2026-12-29 on
+    /// `usable_areas::show_window_at`). Other desktops place it as asked.
+    pub(crate) fn stand_where_left(window: &mut Window, cx: &mut App) {
+        if !crate::linux_hyprland::running_on_hyprland() {
+            return;
+        }
+        let (unit, left) = (window.scale_factor(), frame(window, false));
+        let Some(native) = native(window) else {
+            return;
+        };
+        window
+            .spawn(cx, async move |cx| {
+                shown_on_screen(cx).await;
+                // Not before: the main window can't be asked while it opens this one.
+                let Ok(main) = cx.update(|_, cx| main_frame(cx)) else {
+                    return;
+                };
+                let settled = cx.background_spawn(async move {
+                    let points = |frame: Bounds<Pixels>| frame.map(|side| side / unit);
+                    let screens = screens_now().into_iter().map(points).collect::<Vec<_>>();
+                    // Without an answer from the X server, or a main window to go over, it stays.
+                    let main = points(main.filter(|_| !screens.is_empty())?);
+                    let screens = kept::Screens::of(main, screens);
+                    let settled = kept::settle(main, points(left), &screens)?;
+                    Some(settled.map(|side| side * unit))
+                });
+                match settled.await {
+                    Some(settled) => platform::set_window_frame(native, settled, 1.0),
+                    None => usable_areas::see_window_at(native as u32, left),
+                }
+            })
+            .detach();
+    }
+
+    /// The whole of every screen there is now, in the X server's pixels.
+    fn screens_now() -> Vec<Bounds<Pixels>> {
+        let side = |side: f32| gpui::px(side);
+        monitors()
+            .into_iter()
+            .map(|screen| {
+                Bounds::new(
+                    gpui::point(side(screen.x as f32), side(screen.y as f32)),
+                    gpui::size(side(screen.width as f32), side(screen.height as f32)),
+                )
+            })
+            .collect()
     }
 
     /// Waits until the window is on screen, or can't be expected to be any more.
@@ -376,9 +461,7 @@ mod os {
             if shows.await {
                 return;
             }
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(60))
-                .await;
+            cx.background_executor().timer(LOOKS_EVERY).await;
         }
     }
 
@@ -386,6 +469,7 @@ mod os {
         frame: Bounds<Pixels>,
         was_maximized: bool,
         light: bool,
+        _: bool,
         cx: &mut AsyncWindowContext,
     ) {
         if was_maximized {
@@ -402,7 +486,7 @@ mod os {
             cx.background_spawn(async move {
                 usable_areas::fill_while_growing(native as u32, Some(page_top));
                 if crate::linux_hyprland::running_on_hyprland() {
-                    usable_areas::take_active_window_to(native as u32, frame);
+                    usable_areas::show_window_at(native as u32, frame, false);
                 }
             })
             .await;

@@ -103,6 +103,18 @@ pub(crate) struct EmptySessionCandidate {
     pub is_acp: bool,
 }
 
+impl EmptySessionCandidate {
+    /// `None` when nothing says which agent it is, or where its terminal is.
+    pub(crate) fn of(session: &Value) -> Option<Self> {
+        Some(Self {
+            session_id: session.get("sessionId")?.as_str()?.to_string(),
+            zmx_name: crate::zmx::provider_zmx_session_name(session).ok()?,
+            agent_id: crate::session_chat_composer::session_chat_composer_agent_id(session)?,
+            is_acp: crate::acp::session_is_acp(session),
+        })
+    }
+}
+
 /// The new session's project siblings that are empty as far as gxserver's own state can tell.
 pub(crate) fn empty_session_candidates(
     db: &Connection,
@@ -130,28 +142,16 @@ pub(crate) fn empty_session_candidates(
         let presentation = crate::presentation::build_presentation_session_delta(
             db, repository, project_id, session_id,
         )?;
-        if !presentation
-            .get("session")
-            .is_some_and(presentation_is_empty)
-            || holds_chat_text(db, project_id, session_id)
+        if !presentation.get("session").is_some_and(|row| {
+            presentation_is_empty(row) && row_misses_nothing(db, project_id, session_id, row)
+        }) || holds_chat_text(db, project_id, session_id)
             || crate::session_chat_queue::session_has_pending_session_chat_queue(
                 db, project_id, session_id,
             )
         {
             continue;
         }
-        let (Ok(zmx_name), Some(agent_id)) = (
-            crate::zmx::provider_zmx_session_name(&session),
-            crate::session_chat_composer::session_chat_composer_agent_id(&session),
-        ) else {
-            continue;
-        };
-        candidates.push(EmptySessionCandidate {
-            session_id: session_id.to_string(),
-            zmx_name,
-            agent_id,
-            is_acp: crate::acp::session_is_acp(&session),
-        });
+        candidates.extend(EmptySessionCandidate::of(&session));
     }
     Ok(candidates)
 }
@@ -199,22 +199,91 @@ fn transcript_may_exist(path: &str) -> bool {
         )
 }
 
-/// The sidebar row, with every overlay a client would show (draft dot, queue, delayed send, note,
-/// stash, coordinator, Close After Done).
 fn presentation_is_empty(session: &Value) -> bool {
-    let flag = |key: &str| session.get(key).and_then(Value::as_bool) == Some(true);
-    let count = |key: &str| session.get(key).and_then(Value::as_u64).unwrap_or(0);
     session.get("lifecycleState").and_then(Value::as_str) == Some("running")
         && session.get("activity").and_then(Value::as_str) == Some("idle")
-        && ![
-            "isPinned",
-            "isParked",
-            "isFavorite",
-            "hasComposerDraft",
-            "closeAfterDone",
-        ]
-        .into_iter()
-        .any(flag)
+        && presentation_holds_nothing(session)
+}
+
+/// Whether nothing of the user's is in this draft as far as gxserver knows, asked right before a
+/// client closes a new chat it holds for unused. What can't be read counts as used. `shown_by` are
+/// the keep-awake ids of that client, `came_back` that it had the chat open before its last start.
+///
+/// CDXC:Drafts 2026-12-29 WHY:
+/// The client judges by its own copy of the row and its own message box, so what it can't see is asked here: whether anyone else ever opened the chat (new_chat_openers.rs), and what the row holds by now.
+/// The draft mark can outlive a prompt typed in the terminal when the agent's hook never came (issue #204). `has_ever_been_active` is no proof of one here: a slow start sets it on an empty chat.
+pub(crate) fn draft_is_unused(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    shown_by: &[&str],
+    came_back: bool,
+) -> bool {
+    let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        return false;
+    };
+    // One made just now may be left before the client's own report of it is here.
+    let only_here =
+        crate::new_chat_openers::only_opened_by(db, project_id, session_id, shown_by, came_back);
+    if !only_here || crate::agents::agent_recorded_a_prompt(&session) {
+        return false;
+    }
+    let row = crate::presentation::build_presentation_session_delta(
+        db, repository, project_id, session_id,
+    );
+    !holds_chat_text(db, project_id, session_id)
+        && row.is_ok_and(|row| {
+            row.get("session").is_some_and(|session| {
+                presentation_holds_nothing(session)
+                    && row_misses_nothing(db, project_id, session_id, session)
+                    && session.get("sessionTag").is_none_or(Value::is_null)
+                    && !matches!(
+                        session.get("titleSource").and_then(Value::as_str),
+                        Some("user" | "generated")
+                    )
+            })
+        })
+}
+
+/// Whether the chat surely has no queue, stash, note, coordinator or Close After Done. The row
+/// leaves out one it can't read as if there was none.
+fn row_misses_nothing(db: &Connection, project_id: &str, session_id: &str, row: &Value) -> bool {
+    let agent_session_id = row.get("agentSessionId").and_then(Value::as_str);
+    let note = crate::domain::repository::session_notes::read_session_agent_note_text(
+        db,
+        agent_session_id.unwrap_or_default(),
+    );
+    let closes_after_done = crate::close_after_done::read_armed(db)
+        .map(|armed| armed.contains(&(project_id.to_string(), session_id.to_string())));
+    crate::session_chat_queue_stored::is_surely_empty(db, project_id, session_id)
+        && matches!(crate::presentation::no_prompt_is_stashed(db, row), Ok(true))
+        && matches!(note, Ok(None))
+        && matches!(closes_after_done, Ok(false))
+        && matches!(
+            crate::coordinators::read_coordinator(db, project_id, session_id),
+            Ok(None)
+        )
+        && matches!(
+            crate::coordinators::read_thread(db, project_id, session_id),
+            Ok(None)
+        )
+}
+
+/// The sidebar row, with every overlay a client would show (draft dot, queue, delayed send, note,
+/// stash, coordinator, Close After Done).
+fn presentation_holds_nothing(session: &Value) -> bool {
+    let flag = |key: &str| session.get(key).and_then(Value::as_bool) == Some(true);
+    let count = |key: &str| session.get(key).and_then(Value::as_u64).unwrap_or(0);
+    ![
+        "isPinned",
+        "isParked",
+        "isFavorite",
+        "hasComposerDraft",
+        "closeAfterDone",
+    ]
+    .into_iter()
+    .any(flag)
         && [
             "queuedPromptCount",
             "queuedPromptFailedCount",

@@ -242,3 +242,115 @@ fn gpt_6_1_terra_is_found_by_its_id_in_the_list_and_the_reasoning_title() {
     assert!(effort_picker_offers_session(reasoning, "gpt-6.1-terra"));
     assert!(effort_picker_rows(reasoning, "gpt-6.1-sol").is_none());
 }
+
+/// Verbatim Codex reasoning lists from `rust-v0.177.4` (`enter default · s session · esc back`,
+/// `enter apply · s session · esc back`) and `rust-v0.178.0`/`rust-v0.180.0` existing-thread
+/// same-model pickers (`enter session · esc back`, plus rebound accept keys and Plan mode).
+#[test]
+fn effort_picker_accepts_old_and_new_session_footer_wording() {
+    let old_reasoning = concat!(
+        "  Select Reasoning Level for GPT-5.5\n",
+        "\n",
+        "  1. Low               Fast responses with lighter reasoning\n",
+        "  2. Medium (default)  Balances speed and reasoning depth for everyday tasks\n",
+        "› 3. High (current)    Greater reasoning depth for complex problems\n",
+        "  4. Extra high        Extra high reasoning depth for complex problems\n",
+        "  5. Persistent        Continue working until put to sleep\n",
+        "  6. More reasoning…   Max and Ultra consume usage limits faster\n",
+        "\n",
+        "  enter default · s session · esc back\n",
+    );
+    let new_reasoning = old_reasoning.replace(
+        "enter default · s session · esc back",
+        "enter session · esc back",
+    );
+    let rebound_accept = old_reasoning.replace(
+        "enter default · s session · esc back",
+        "space session · esc back",
+    );
+    let plan_scope = old_reasoning.replace(
+        "enter default · s session · esc back",
+        "enter scope · s session · esc back",
+    );
+    let old_advanced = concat!(
+        "  Advanced Reasoning\n",
+        "  ⚠ Consumes usage limits faster\n",
+        "\n",
+        "  1. Max              For difficult problems when quality matters more than\n",
+        "                      speed · higher usage\n",
+        "› 2. Ultra (current)  For demanding work using multiple agents · highest usage\n",
+        "\n",
+        "  enter apply · s session · esc back\n",
+    );
+    let new_advanced = old_advanced.replace(
+        "enter apply · s session · esc back",
+        "enter session · esc back",
+    );
+
+    assert!(effort_picker_offers_session(old_reasoning, "gpt-5.5"));
+    assert!(effort_picker_offers_session(&new_reasoning, "gpt-5.5"));
+    assert!(effort_picker_offers_session(&rebound_accept, "gpt-5.5"));
+    assert!(effort_picker_offers_session(&plan_scope, "gpt-5.5"));
+    assert!(effort_picker_offers_session(old_advanced, "gpt-5.5"));
+    assert!(effort_picker_offers_session(&new_advanced, "gpt-5.5"));
+}
+
+#[test]
+fn effort_picker_refuses_other_lists_and_non_session_footers() {
+    let model_list = concat!(
+        "  Select Model and Effort\n",
+        "\n",
+        "› 1. GPT-5.5 (current)  Default model\n",
+        "  2. GPT-5.6-Terra      Balanced agentic model\n",
+        "\n",
+        "  enter session · esc back\n",
+    );
+    let permissions_list = concat!(
+        "  Update Model Permissions\n",
+        "› 1. Read Only (current)  Read workspace files\n",
+        "  enter select · esc back\n",
+    );
+    let more_reasoning_selected = concat!(
+        "  Select Reasoning Level for GPT-5.5\n",
+        "  Changes apply only to this session.\n",
+        "\n",
+        "  1. Low               Fast responses with lighter reasoning\n",
+        "› 2. More reasoning…   Max and Ultra consume usage limits faster\n",
+        "\n",
+        "  enter select · esc back\n",
+    );
+    let pre_0_157 = concat!(
+        "  Select Reasoning Level for GPT-5.5\n",
+        "\n",
+        "› 1. High (current)\n",
+        "\n",
+        "  Press enter to confirm or esc to go back\n",
+    );
+    let conflicting_s_accept = concat!(
+        "  Select Reasoning Level for GPT-5.5\n",
+        "\n",
+        "› 1. High (current)\n",
+        "\n",
+        "  s select · esc back\n",
+    );
+    let wrong_model = concat!(
+        "  Select Reasoning Level for GPT-5.6-Terra\n",
+        "\n",
+        "› 1. High (current)\n",
+        "\n",
+        "  enter session · esc back\n",
+    );
+
+    assert!(!effort_picker_offers_session(model_list, "gpt-5.5"));
+    assert!(!effort_picker_offers_session(permissions_list, "gpt-5.5"));
+    assert!(!effort_picker_offers_session(
+        more_reasoning_selected,
+        "gpt-5.5"
+    ));
+    assert!(!effort_picker_offers_session(pre_0_157, "gpt-5.5"));
+    assert!(!effort_picker_offers_session(
+        conflicting_s_accept,
+        "gpt-5.5"
+    ));
+    assert!(!effort_picker_offers_session(wrong_model, "gpt-5.5"));
+}

@@ -1714,6 +1714,8 @@ static void GhostexGpuiRenderMenuBarStatusItemIfVisible(void) {
   item.length = preferredSize.width;
 
   NSStatusBarButton *button = item.button;
+  // Not a window to list: AppKit would name it in the Dock's menu.
+  button.window.excludedFromWindowsMenu = YES;
   if (button == nil) {
     return;
   }

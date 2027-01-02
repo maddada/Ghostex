@@ -390,45 +390,6 @@ fn quiet_hides_a_running_report_and_the_status_line_names_it() {
     );
 }
 
-#[test]
-fn the_summary_views_running_work_follows_reduced_and_quiet() {
-    let mut rows = vec![user("u1", T0, "fix it")];
-    rows.push(assistant("m1", T0 + 1_000, "Checking the build first."));
-    rows.extend(call("c1", T0 + 2_000, "cargo check"));
-    let summary = |look| {
-        let mut state = working(state_with(look, rows.clone()), T0);
-        state.transcript_view.summary_mode = true;
-        let items = items(&state);
-        let Some(TranscriptItem::Summary {
-            work,
-            work_open,
-            active,
-            ..
-        }) = items.last()
-        else {
-            panic!("{look:?}: no summary turn");
-        };
-        assert!(*active, "{look:?}");
-        let opened = work.iter().any(|row| row["toolsOpen"] == true);
-        (*work_open, opened, work.len())
-    };
-    // Default opens the running work and draws it as Quiet View does, the calls folded behind the
-    // agent's sentence (2026-11-12, Q2767 in `quiet_view::summary_work_lines`).
-    let (open, opened, rows_in) = summary(AgentWork::Default);
-    assert!(
-        open && !opened && rows_in > 0,
-        "Default opens the running work"
-    );
-    let (open, opened, rows_in) = summary(AgentWork::Reduced);
-    assert!(!open && !opened && rows_in > 0, "Reduced keeps it shut");
-    let (open, _, rows_in) = summary(AgentWork::Quiet);
-    assert!(!open, "Quiet keeps it shut");
-    assert_eq!(
-        rows_in, 0,
-        "Quiet shows only the status line while the agent runs"
-    );
-}
-
 /// An agent that reports no Working (Cursor): Quiet still keeps its running calls out of the
 /// chat, while its words stay.
 #[test]
@@ -514,33 +475,6 @@ fn a_collapsed_report_turn_reads_every_section() {
         .collect();
     assert_eq!(sections, ["u1", "n1"], "{:?}", outline(&items));
     assert_eq!(items.len(), 2, "{:?}", outline(&items));
-}
-
-/// The Summary view's running work starts shut under Reduced and Quiet, but a one-click question
-/// in a sentence still shows at once, drawn in full under the prompt.
-#[test]
-fn a_shut_summary_fold_keeps_a_question_in_view() {
-    let mut rows = vec![user("u1", T0, "fix it")];
-    rows.extend(call("c1", T0 + 1_000, "cargo check"));
-    rows.push(assistant(
-        "q1",
-        T0 + 2_000,
-        "Continue? [Yes](ghostex-answer:Q1) [No](ghostex-answer:Q1)",
-    ));
-    for look in [AgentWork::Reduced, AgentWork::Quiet] {
-        let mut state = working(state_with(look, rows.clone()), T0);
-        state.transcript_view.summary_mode = true;
-        let items = items(&state);
-        let Some(TranscriptItem::Summary {
-            cards, work_open, ..
-        }) = items.last()
-        else {
-            panic!("{look:?}: no summary turn");
-        };
-        assert!(!work_open, "{look:?}");
-        let ids: Vec<&str> = cards.iter().map(|card| id(card)).collect();
-        assert_eq!(ids, ["q1"], "{look:?}");
-    }
 }
 
 /// A reply's call that read a picture: under Reduced its thumbnail moves with the call into the

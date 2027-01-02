@@ -28,9 +28,21 @@
 //! the same in Ghostex Flow as in Classic. It replaces the 2026-12-25 pill of Flow alone, which
 //! named the computer because the branch was gone from it.
 
+//!
+//! CDXC:Chief 2026-12-28 DECISION:
+//! User (Q3465), of one Ghostex AI row for all computers: "should show me the ghostex ai of other machines so i swithc in pill above chat box basically that's best way". On a Ghostex AI chat the pill ends in a chevron while another computer has a Ghostex AI, and its details start with those computers: a click opens that one's Ghostex AI, or starts it. The other computers' chats of now are no longer in Earlier Chats. The phone's: apps/mobile/app/src/chat/native/cards/WherePill.tsx.
+//!
+//! CDXC:Chief 2026-12-30 DECISION:
+//! User (Q3689), of the Ghostex AI chat's pill (Ghostex AI's icon and name, the computer's icon, the dot, the chevron): "I don't want to see the Ghostex AI icon. Take that off. Just mention the name of the machine. I can click on the menu to change it", and that the dot stands outside the pill. On that chat the pill is the computer, its icon and name, and the other computers' dot stands after the pill. Every other chat keeps naming no computer (2026-11-18 above).
+
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
+use crate::app::gx_chat::session_directory::GhostexAiComputer;
+use crate::app::native_sidebar::status::{
+    STATUS_DOT_SIZE, computer_status_sentence, tile_status_color, tile_status_words,
+};
 use crate::app::native_sidebar::tooltips::CardInk;
 use crate::app::window::native_modal_kit::ComputerGlyph;
+use ghostex_gx_core::TileStatus;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -49,6 +61,10 @@ const CARD_WIDTH: f32 = 380.0;
 /// A detail row's height and the menu's padding around its rows (unscaled).
 const ROW_HEIGHT: f32 = 24.0;
 const ROWS_PAD_Y: f32 = 4.0;
+/// A computer's row in a Ghostex AI chat's details, and the most of them shown before they scroll
+/// (the half says there are more).
+const COMPUTER_ROW_HEIGHT: f32 = 30.0;
+const COMPUTER_ROWS_MOST: f32 = 8.5;
 
 /// The pill's inner measures (unscaled): each half's side padding, an icon, the gap after it, and
 /// the hairline between the halves.
@@ -59,6 +75,9 @@ const HAIRLINE: f32 = 1.0;
 const BORDER: f32 = 1.0;
 /// The chevron after the branch while the branch half opens the branch list.
 const CHEVRON: f32 = 11.0;
+/// The dot of a Ghostex AI on another computer, and the gap between the pill and it.
+const DOT: f32 = STATUS_DOT_SIZE;
+const DOT_GAP: f32 = 8.0;
 /// The branch half's own element id, the list's anchor.
 pub(super) const BRANCH_TRIGGER: &str = "chat-pill-where-branch";
 
@@ -94,9 +113,11 @@ impl WhereTier {
         }
     }
 
-    /// The widest the project and the branch may be (unscaled); 0 hides one.
-    fn caps(self) -> (f32, f32) {
+    /// The widest the place (the project, on a Ghostex AI chat the computer) and the branch may be
+    /// (unscaled); 0 hides one. A computer's name is all that pill says, so it stays longer.
+    fn caps(self, ghostex_ai: bool) -> (f32, f32) {
         match self {
+            WhereTier::Icon if ghostex_ai => (90.0, 110.0),
             WhereTier::Full => (170.0, 220.0),
             WhereTier::Short => (130.0, 150.0),
             WhereTier::Icon => (0.0, 110.0),
@@ -107,16 +128,22 @@ impl WhereTier {
 
 /// The pill's texts, measured (unscaled).
 struct Measured {
-    project: f32,
+    /// The project's name, on a Ghostex AI chat the computer's.
+    place: f32,
+    ghostex_ai: bool,
     branch: Option<f32>,
     /// The branch half opens the branch list, so it ends in a chevron.
     switchable: bool,
+    /// The pill switches between the computers' Ghostex AI, so it ends in a chevron.
+    switches_computer: bool,
+    /// A dot for the other computers' stands after the pill.
+    elsewhere: bool,
 }
 
 /// The texts' widths at `tier` for the strip's fit: each measured width (a pixel over) under its
 /// cap. The drawn labels take their text's own width under the same cap (`where_pill_element`).
 fn text_widths(measured: &Measured, tier: WhereTier) -> (f32, Option<f32>) {
-    let (project, branch) = tier.caps();
+    let (place, branch) = tier.caps(measured.ghostex_ai);
     let fit = |width: f32, cap: f32| {
         if cap <= 0.0 {
             0.0
@@ -125,17 +152,24 @@ fn text_widths(measured: &Measured, tier: WhereTier) -> (f32, Option<f32>) {
         }
     };
     (
-        fit(measured.project, project),
+        fit(measured.place, place),
         measured.branch.map(|width| fit(width, branch)),
     )
 }
 
-/// The pill's border box width at `tier` (unscaled), the sum of what `where_pill_element` draws.
+/// The width at `tier` (unscaled) of the pill's border box and the dot after it, the sum of what
+/// `where_pill_element` draws.
 fn pill_width(measured: &Measured, tier: WhereTier) -> f32 {
-    let (project, branch) = text_widths(measured, tier);
+    let (place, branch) = text_widths(measured, tier);
     let mut width = 2.0 * BORDER + PAD + ICON + PAD;
-    if project > 0.0 {
-        width += GAP + project;
+    if place > 0.0 {
+        width += GAP + place;
+    }
+    if measured.switches_computer {
+        width += GAP + CHEVRON;
+    }
+    if measured.elsewhere {
+        width += DOT_GAP + DOT;
     }
     if let Some(branch) = branch {
         width += HAIRLINE + PAD + ICON + PAD;
@@ -179,6 +213,57 @@ fn here(pill: &Value) -> bool {
         pill["machine"]["kind"].as_str(),
         Some("cloudBox" | "box" | "remote")
     ) && crate::app::gx_chat::session_directory::mark_this_computer()
+}
+
+/// The name in the pill's place half: the project, on a Ghostex AI chat the computer (the project
+/// while the computer has no name).
+fn place_name(pill: &Value) -> String {
+    let computer = if is_ghostex_ai(pill) {
+        text(&pill["machine"], "name")
+    } else {
+        String::new()
+    };
+    if computer.is_empty() {
+        text(pill, "project")
+    } else {
+        computer
+    }
+}
+
+fn is_ghostex_ai(pill: &Value) -> bool {
+    pill["mainHub"] == true
+}
+
+/// The computers a Ghostex AI chat's pill switches between; none on any other chat, nor on one that
+/// can still move, whose header picks its computer.
+fn ghostex_ai_computers(pill: &Value) -> Vec<GhostexAiComputer> {
+    if is_ghostex_ai(pill) && pill["movable"] != true {
+        crate::app::gx_chat::session_directory::ghostex_ai_computers()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The most urgent of what the Ghostex AIs on the other computers want, for the pill's dot
+/// (CDXC:Chief 2026-12-29 at gx-core `ghostex_ai_status`), and the name of the computer it is on.
+fn elsewhere_dot<'a>(
+    computers: &'a [GhostexAiComputer],
+    here: &str,
+) -> Option<(TileStatus, &'a str)> {
+    computers
+        .iter()
+        .filter(|computer| computer.machine_id != here)
+        .filter_map(|computer| Some((computer.status()?, computer.name.as_str())))
+        .min_by_key(|(status, _)| *status)
+}
+
+/// A status dot, the sidebar's in size and colour.
+fn status_dot(status: TileStatus, s: f32) -> gpui::Div {
+    div()
+        .size(px(DOT * s))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(tile_status_color(status))
 }
 
 fn branch_icon(pill: &Value) -> String {
@@ -366,10 +451,14 @@ impl NativeChatView {
             super::fonts::label_width(label, &p.font, FontWeight::NORMAL, 13.0 * p.scale, cx)
                 / p.scale
         };
+        let computers = ghostex_ai_computers(pill);
         let measured = Measured {
-            project: width(&text(&pill, "project")),
+            place: width(&place_name(pill)),
+            ghostex_ai: is_ghostex_ai(pill),
             branch: pill["branch"].as_str().map(width),
             switchable: pill["branchMenu"].is_object(),
+            switches_computer: !computers.is_empty(),
+            elsewhere: elsewhere_dot(&computers, &self.config.machine_id).is_some(),
         };
         Some(WhereTier::ALL.map(|tier| pill_width(&measured, tier)))
     }
@@ -383,14 +472,15 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let pill = self.where_pill()?.clone();
         let s = p.scale;
-        let project = text(&pill, "project");
+        let place = place_name(&pill);
+        let ghostex_ai = is_ghostex_ai(&pill);
         let branch = pill["branch"].as_str().map(str::to_string);
         // CDXC:SessionChat 2026-11-18 WHY:
         // User, of "ghost… | ma…" for "ghostex | main": "why the pill is truncated now?". Each
         // label was exactly as wide as its measured text, so any measure short of the drawn text (a
         // picked app font measured as the chat font, fonts.rs `label_width`) cut even a short
         // name. A label takes its text's own width and only its tier's cap cuts it.
-        let (project_w, branch_w) = tier.caps();
+        let (place_w, branch_w) = tier.caps(ghostex_ai);
         let branch_w = branch.as_ref().map(|_| branch_w);
         let open = self.chat_menu_is_open(WHERE_TRIGGER);
         let bounds = self.pill_bounds.cell(WHERE_MENU);
@@ -426,14 +516,13 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .text_color(color)
         };
-        // Main Hub's flower stands for the session's place (its card names the computer).
-        let main_hub = pill["mainHub"] == Value::Bool(true);
-        let place_icon = if main_hub {
-            ComputerGlyph::bare(crate::app::native_sidebar::chief_row_view::FLOWER_ICON)
-        } else {
-            machine_icon(&pill)
-        };
+        let computers = ghostex_ai_computers(&pill);
+        let elsewhere = elsewhere_dot(&computers, &self.config.machine_id)
+            .map(|(status, name)| (status, computer_status_sentence(name, status)));
+        // The fills of the pill's halves end inside its border.
+        let inner_radius = px((super::chat_pills::PILL_RADIUS - BORDER) * s);
         let details = |this: &mut Self, window: &mut gpui::Window, cx: &mut Context<Self>| {
+            this.look_at_where_card(cx);
             this.toggle_pill_menu(
                 WHERE_MENU,
                 this.pill_bounds.cell(WHERE_MENU).get(),
@@ -444,33 +533,43 @@ impl NativeChatView {
         let left = half()
             .id("chat-pill-where-place")
             .h_full()
-            .when(branch.is_some(), |half| half.rounded_l_full())
-            .when(branch.is_none(), |half| half.rounded_full())
+            .rounded_l(inner_radius)
+            .when(branch.is_none(), |half| half.rounded_r(inner_radius))
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 details(this, window, cx);
             }))
             .child(crate::app::native_sidebar::computer_mark::computer_icon_in(
-                place_icon,
+                machine_icon(&pill),
                 ICON * s,
                 s,
                 p.card_muted,
-                !main_hub && here(&pill),
+                // Beside its name the computer needs no mark that it is this one.
+                !ghostex_ai && here(&pill),
                 p.card_muted,
                 // The pill is short: the dot sits 1px under the icon to clear its edge.
                 1.0,
                 super::fonts::CHAT_MONO,
             ))
-            .when(project_w > 0.0, |half| {
-                half.child(label(project.clone(), project_w, p.foreground))
+            .when(place_w > 0.0, |half| {
+                half.child(label(place.clone(), place_w, p.foreground))
+            })
+            .when(!computers.is_empty(), |half| {
+                half.child(
+                    svg()
+                        .path(icon_path("chevron-down"))
+                        .size(px(CHEVRON * s))
+                        .flex_shrink_0()
+                        .text_color(p.card_muted),
+                )
             });
         let right = branch.clone().zip(branch_w).map(|(branch, branch_w)| {
             let name = branch.clone();
             half()
                 .id(BRANCH_TRIGGER)
                 .h_full()
-                .rounded_r_full()
+                .rounded_r(inner_radius)
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .when(switchable, |half| {
                     half.role(gpui::Role::Button)
@@ -519,65 +618,109 @@ impl NativeChatView {
                 )
         });
         let card = pill.clone();
-        Some(
+        let chat = cx.weak_entity();
+        // The other computers' dot stands outside the pill, which is about this one.
+        let dot = elsewhere.clone().map(|(status, sentence)| {
             div()
-                .id(WHERE_TRIGGER)
-                .relative()
-                .role(gpui::Role::Button)
-                .aria_label(text(&pill, "ariaLabel"))
-                .aria_expanded(open)
+                .id("chat-pill-where-elsewhere")
                 .flex()
                 .items_center()
                 .flex_shrink_0()
                 .h(px(super::chat_pills::PILL_HEIGHT * s))
-                .rounded_full()
-                .border(px(BORDER * s))
-                .border_color(p.foreground.opacity(0.1))
-                .text_size(px(13.0 * s))
-                .line_height(px(19.0 * s))
-                .whitespace_nowrap()
-                .chat_cursor_pointer()
-                .when(open, |pill| pill.bg(p.foreground.opacity(0.08)))
-                .child(left)
-                .when_some(right, |pill, right| {
-                    pill.child(
-                        div()
-                            .w(px(HAIRLINE))
-                            .h(px(23.0 * s))
-                            .flex_shrink_0()
-                            .bg(p.foreground.opacity(0.1)),
-                    )
-                    .child(right)
+                .child(status_dot(status, s))
+                .tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(sentence.clone()).build(window, cx)
                 })
-                // The hover card, A's card from the mockups; not while the details or the branch
-                // list are open.
-                .when(!open && !branch_open, |element| {
-                    element.tooltip(move |window, cx| {
-                        let card = card.clone();
-                        crate::app::native_sidebar::tooltips::frosted_element_tooltip(
-                            move |ink, _, _| {
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(card_header(&card, ink, 1.0))
-                                    .child(card_rows(&card, ink, 1.0))
-                            },
-                            CARD_WIDTH,
-                            window,
-                            cx,
-                        )
-                    })
-                })
+        });
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap(px(DOT_GAP * s))
                 .child(
-                    canvas(
-                        move |painted, _, _| measured_bounds.set(painted),
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset(px(-s)),
+                    div()
+                        .id(WHERE_TRIGGER)
+                        .relative()
+                        .role(gpui::Role::Button)
+                        .aria_label(match &elsewhere {
+                            Some((_, sentence)) => {
+                                format!("{}, {sentence}", text(&pill, "ariaLabel"))
+                            }
+                            None => text(&pill, "ariaLabel"),
+                        })
+                        .aria_expanded(open)
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .h(px(super::chat_pills::PILL_HEIGHT * s))
+                        .rounded(px(super::chat_pills::PILL_RADIUS * s))
+                        .border(px(BORDER * s))
+                        .border_color(p.foreground.opacity(0.1))
+                        .text_size(px(13.0 * s))
+                        .line_height(px(19.0 * s))
+                        .whitespace_nowrap()
+                        .chat_cursor_pointer()
+                        .when(open, |pill| pill.bg(p.foreground.opacity(0.08)))
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.look_at_where_card(cx);
+                            }
+                        }))
+                        .child(left)
+                        .when_some(right, |pill, right| {
+                            pill.child(
+                                div()
+                                    .w(px(HAIRLINE))
+                                    .h(px(23.0 * s))
+                                    .flex_shrink_0()
+                                    .bg(p.foreground.opacity(0.1)),
+                            )
+                            .child(right)
+                        })
+                        // The hover card, A's card from the mockups; not while the details or the branch
+                        // list are open.
+                        .when(!open && !branch_open, |element| {
+                            element.tooltip(move |window, cx| {
+                                let (card, chat) = (card.clone(), chat.clone());
+                                crate::app::native_sidebar::tooltips::frosted_element_tooltip(
+                                    move |ink, _, cx| {
+                                        // The counts asked for as the pointer came
+                                        // (`look_at_where_card`) land while the card is up.
+                                        let chat = chat.upgrade();
+                                        let now = chat
+                                            .and_then(|chat| chat.read(cx).where_pill().cloned());
+                                        let card = now.unwrap_or_else(|| card.clone());
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .child(card_header(&card, ink, 1.0))
+                                            .child(card_rows(&card, ink, 1.0))
+                                    },
+                                    CARD_WIDTH,
+                                    window,
+                                    cx,
+                                )
+                            })
+                        })
+                        .child(
+                            canvas(
+                                move |painted, _, _| measured_bounds.set(painted),
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset(px(-s)),
+                        ),
                 )
+                .children(dot)
                 .into_any_element(),
         )
+    }
+
+    /// The hover card or the details are about to show: their changed files and lines, which only
+    /// they have, are read now (`{do: "look"}`, gx-chat-core extras/where_pill.rs).
+    fn look_at_where_card(&mut self, cx: &mut Context<Self>) {
+        self.invoke(json!({"type": "wherePill", "do": "look"}), cx);
     }
 
     /// The branch half was pressed: the list is read again from gxserver and opens when the answer
@@ -650,12 +793,14 @@ impl NativeChatView {
     pub(super) fn where_menu_height(&self) -> Option<f32> {
         let pill = self.where_pill()?;
         let rows = pill["card"]["rows"].as_array().map_or(0, Vec::len) as f32;
-        Some(
+        let computers = ghostex_ai_computers(pill).len() as f32;
+        // The computers' rows stand in the header's place (`where_menu_body`).
+        let top = if computers > 0.0 {
+            computers.min(COMPUTER_ROWS_MOST) * COMPUTER_ROW_HEIGHT + 2.0 * ROWS_PAD_Y + HAIRLINE
+        } else {
             super::chat_pills::MENU_HEADER_HEIGHT
-                + super::chat_pills::MENU_SECTION_GAP
-                + rows * ROW_HEIGHT
-                + 2.0 * ROWS_PAD_Y,
-        )
+        };
+        Some(top + super::chat_pills::MENU_SECTION_GAP + rows * ROW_HEIGHT + 2.0 * ROWS_PAD_Y)
     }
 
     /// Shows "Copied" for `id` (a row's id, or `copyPath`) for a moment.
@@ -798,6 +943,123 @@ impl NativeChatView {
             .child(list(true, text(&pill["card"], "subtitle")))
     }
 
+    /// The details' first rows on a Ghostex AI chat: each computer, a check on the one this chat is
+    /// on, and beside the others what their Ghostex AI does. An offline one stays, greyed.
+    fn ghostex_ai_rows(
+        &self,
+        pill: &Value,
+        ink: CardInk,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let computers = ghostex_ai_computers(pill);
+        if computers.is_empty() {
+            return None;
+        }
+        let s = p.scale;
+        let wash = p.foreground.opacity(0.06);
+        let here = self.config.machine_id.clone();
+        let rows = computers.into_iter().map(|computer| {
+            let on = computer.machine_id == here;
+            let wants = computer.status().filter(|_| !on);
+            let words = if on {
+                None
+            } else if computer.offline {
+                Some("Offline")
+            } else {
+                computer.activity.map(tile_status_words)
+            }
+            .map(ghostex_i18n::tr);
+            let GhostexAiComputer {
+                machine_id: machine,
+                name,
+                offline,
+                ..
+            } = computer;
+            // The open one stays pickable: from an earlier chat it leads back to the one of now.
+            let opens = on || !offline;
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("where-pill-ghostex-ai-{machine}").into(),
+                ))
+                .role(gpui::Role::Button)
+                .aria_label(match words {
+                    Some(words) => format!("Ghostex AI on {name}, {words}"),
+                    None => format!("Ghostex AI on {name}"),
+                })
+                .h(px(COMPUTER_ROW_HEIGHT * s))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(8.0 * s))
+                .px(px(4.0 * s))
+                .rounded(px(6.0 * s))
+                .text_size(px(13.0 * s))
+                .when(on, |row| row.bg(wash))
+                .when(!opens, |row| row.opacity(0.5))
+                .child(
+                    crate::app::gx_chat::session_directory::place_icon(&machine).element_in(
+                        14.0 * s,
+                        s,
+                        ink.secondary,
+                        super::fonts::CHAT_MONO,
+                    ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ink.foreground)
+                        .child(name),
+                )
+                .when(on, |row| {
+                    row.child(
+                        svg()
+                            .path(icon_path("check"))
+                            .size(px(14.0 * s))
+                            .flex_shrink_0()
+                            .text_color(ink.secondary),
+                    )
+                })
+                .children(words.map(|words| {
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(12.0 * s))
+                        .text_color(ink.secondary)
+                        .child(words)
+                }))
+                .children(wants.map(|status| status_dot(status, s)))
+                .when(opens, |row| {
+                    row.chat_cursor_pointer()
+                        .hover(move |style| style.bg(wash))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_pill_menu(cx);
+                            this.host("openGhostexAi", json!({ "machineId": machine }), cx);
+                        }))
+                })
+        });
+        Some(
+            div()
+                .border_b(px(HAIRLINE))
+                .border_color(ink.hairline)
+                .child(
+                    div()
+                        .id("where-pill-computers")
+                        .flex()
+                        .flex_col()
+                        .max_h(px((COMPUTER_ROWS_MOST * COMPUTER_ROW_HEIGHT
+                            + 2.0 * ROWS_PAD_Y)
+                            * s))
+                        .overflow_y_scroll()
+                        .py(px(ROWS_PAD_Y * s))
+                        .children(rows),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// CDXC:SessionChat 2026-11-18 DECISION:
     /// User: "remove the buttons at the bottom, instead make clicking on different values there copy
     /// them also make folder have 2 buttons next to it for copy path and open folder". The details
@@ -842,6 +1104,9 @@ impl NativeChatView {
             key.to_sidebar_group_id()
         };
         let copied = self.where_copied.clone();
+        // A Ghostex AI chat's computers stand in the header's place: it would only say the chat's
+        // name and the picked computer once more.
+        let header = self.ghostex_ai_rows(&pill, ink, p, cx).unwrap_or(header);
         let rows = pill["card"]["rows"].as_array().cloned().unwrap_or_default();
         let rows = div()
             .flex()
@@ -852,8 +1117,14 @@ impl NativeChatView {
                 let id = text(&row, "id");
                 let buttons = row["buttons"].as_array().cloned().unwrap_or_default();
                 let line = row_line(&row, ink, s, copied.as_deref() == Some(id.as_str()));
+                // The folder's path is copied here, not by the core: the notice names the computer
+                // it is on (file_actions.rs `copy_file_path`).
+                let folder = (id == "folder")
+                    .then(|| row["copy"].as_str().map(str::to_owned))
+                    .flatten();
                 let line = if row["copy"].as_str().is_some() {
                     let row_id = id.clone();
+                    let folder = folder.clone();
                     line.id(gpui::ElementId::Name(format!("where-pill-row-{id}").into()))
                         .flex_1()
                         .min_w_0()
@@ -864,10 +1135,14 @@ impl NativeChatView {
                         .hover(|style| style.bg(p.foreground.opacity(0.06)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.invoke(
-                                json!({"type": "wherePill", "do": "copy", "row": row_id}),
-                                cx,
-                            );
+                            if let Some(folder) = &folder {
+                                this.copy_file_path(folder, cx);
+                            } else {
+                                this.invoke(
+                                    json!({"type": "wherePill", "do": "copy", "row": row_id}),
+                                    cx,
+                                );
+                            }
                             this.note_where_copied(row_id.clone(), cx);
                         }))
                         .into_any_element()
@@ -880,6 +1155,7 @@ impl NativeChatView {
                     .gap(px(2.0 * s))
                     .child(line)
                     .children(buttons.into_iter().map(|button| {
+                        let folder = folder.clone();
                         let mut command = button["action"].clone();
                         let button_id = text(&button, "id");
                         let opens = command["do"] == "openFolder";
@@ -887,7 +1163,14 @@ impl NativeChatView {
                             command["groupId"] = json!(group_id);
                         }
                         let done = !opens && copied.as_deref() == Some(button_id.as_str());
-                        let label = text(&button, "label");
+                        // The core names no computer: it has no translations.
+                        let label = if button_id == "copyPath" {
+                            ghostex_gx_core::copy_path::copy_path_button(
+                                self.file_computer().as_deref(),
+                            )
+                        } else {
+                            text(&button, "label")
+                        };
                         let icon = if done {
                             icon_path("check")
                         } else {
@@ -922,13 +1205,17 @@ impl NativeChatView {
                                     this.close_pill_menu(cx);
                                     this.invoke(command.clone(), cx);
                                 } else {
-                                    this.invoke(command.clone(), cx);
+                                    if let Some(folder) = &folder {
+                                        this.copy_file_path(folder, cx);
+                                    } else {
+                                        this.invoke(command.clone(), cx);
+                                    }
                                     this.note_where_copied(button_id.clone(), cx);
                                 }
                             }))
                     }))
-            }))
-            .into_any_element();
+            }));
+        let rows = rows.into_any_element();
         Some(super::chat_pills::pill_menu_column(
             "chat-where-pill-menu",
             "Where this chat runs",

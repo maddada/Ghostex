@@ -190,9 +190,11 @@ fn pause_after_restart(repo: &DomainRepository<'_>, session: &Value, recovery: &
     recovery["accountWait"] = wait;
 }
 /// Q3229: the prompt names who sent it, so the transcript says why the agent started a turn.
-fn continue_prompt(trigger: Option<&str>, moved: bool) -> String {
+fn continue_prompt(trigger: Option<&str>, moved: bool, compacted: bool) -> String {
     let lead = if moved {
         "Ghostex moved this chat to another account and sent this automatically."
+    } else if compacted {
+        "Ghostex compacted this chat because it was full and sent this automatically."
     } else if trigger == Some("usageLimit") {
         "Ghostex sent this automatically after the usage limit reset."
     } else {
@@ -202,7 +204,7 @@ fn continue_prompt(trigger: Option<&str>, moved: bool) -> String {
 }
 /// CDXC:AgentProviders 2026-10-16 DECISION:
 /// User (2026-10-16) picked "Don't count blocked tries": when something on the agent's screen blocks a quick retry (a Claude popup, for example), that try must not use up one of the five quick tries; only a try that actually reached the agent counts. A blocked try waits and tries again once the screen is clear, the card's countdown and try number stay true, and a screen that stays blocked is shown on the card by what blocks it (`screen_block` in api_errors.rs, from what the chat already knows) instead of looping unseen. This extends the 2026-10-15 decision below.
-/// User (2026-10-15): "also i noticed you didn't retry when i got this error please fix! should've retried!", then chose "fast first then the existing schedule: wait for the network, retry after 5s, 15s, 1m, 2m, 5m; if all fail, fall back to the 5/10/20/40/60-minute schedule until it works or Stop; report to the orchestrator once the fast stage gives up", and "keep the one existing 'Retry after temporary errors' switch". This extends the 2026-09-05 decision ("automatic continuation after errors with increasingly slower retries so unattended work can recover. Temporary errors retry after 5, 10, 20, 40, then 60 minutes; the one-hour cap continues until recovery or Stop"): a connection or server error (`streamError`) now gets the five quick tries first, each one sent only once the provider's API host answers again, and other temporary errors keep the slow schedule alone. Schedule and detection: api_errors.rs.
+/// User (2026-10-15): "also i noticed you didn't retry when i got this error please fix! should've retried!", then chose "fast first then the existing schedule: wait for the network, retry after 5s, 15s, 1m, 2m, 5m; if all fail, fall back to the 5/10/20/40/60-minute schedule until it works or Stop; report to the orchestrator once the fast stage gives up", and "keep the one existing 'Retry after temporary errors' switch". This extends the 2026-09-05 decision ("automatic continuation after errors with increasingly slower retries so unattended work can recover. Temporary errors retry after 5, 10, 20, 40, then 60 minutes; the one-hour cap continues until recovery or Stop"): a connection or server error (`streamError`) now gets the five quick tries first, each one sent only once the provider's API host answers again, and other temporary errors keep the slow schedule alone. A full chat and a refused request no longer retry until Stop (2026-12-30 decision in refused_request.rs). Schedule and detection: api_errors.rs.
 /// WHY: A durable claim precedes every send. An interrupted or ambiguous send requires attention rather than replaying a possibly accepted prompt; only the "." after an automatic account switch is sent once more (CDXC:AgentProviders 2026-12-23, Q2379, in carry_on.rs). Authentication, approvals, refusals and uncertain delivery are not temporary errors.
 pub(crate) fn start(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
@@ -299,6 +301,18 @@ pub(crate) struct Plan {
     coordinator: bool,
 }
 impl Plan {
+    pub(super) fn session_key(&self) -> (&str, &str) {
+        (&self.project, &self.session)
+    }
+    /// Whether the stored recovery is still the one this continuation was claimed for.
+    pub(super) fn owns(&self, session: &Value) -> bool {
+        let claim = if self.quota_wait {
+            "/runtimeSettings/quotaLimit/claim"
+        } else {
+            "/runtimeSettings/accountRecovery/claim"
+        };
+        session.pointer(claim).and_then(Value::as_str) == Some(&self.claim)
+    }
     pub(super) fn for_recovery(
         project: String,
         session: String,
@@ -557,6 +571,9 @@ pub(crate) fn collect(
                     == Some(true)
             })
         })
+        && !targets
+            .iter()
+            .any(super::login_expired::holds_login_expired)
     {
         return Ok(plans);
     }
@@ -905,6 +922,16 @@ pub(crate) fn plan_session(
             }
             let row = repo.get_session(pid, sid)?.unwrap_or(row);
             save(state, repo, &row, recovery)?;
+        } else if old["lifecycleState"].as_str() == Some("sleeping")
+            && super::login_expired::holds_login_expired(old)
+        {
+            if let Some(provider) = repo
+                .get_project(pid)?
+                .and_then(|project| launch::provider(&project, old))
+            {
+                let _ =
+                    super::login_expired::release_hold_if_proven(state, db, repo, old, provider)?;
+            }
         } else if old["lifecycleState"].as_str() == Some("sleeping") && super::asleep::waits(old) {
             let Some(project) = repo.get_project(pid)? else {
                 return Ok(None);
@@ -928,6 +955,12 @@ pub(crate) fn plan_session(
     }
     // Ahead of the Continue automatically check: a disabled login is marked out of automatic switching whatever this session's policy says.
     if super::disabled::recover(state, db, repo, registry, snapshot, &project, old, provider)? {
+        return Ok(None);
+    }
+    // Free a chat held on an expired login once that login is proven to work again, even if its
+    // card is gone, Continue automatically was turned off since, or the screen has not been read
+    // yet after a restart.
+    if super::login_expired::release_hold_if_proven(state, db, repo, old, provider)? {
         return Ok(None);
     }
     let policy = launch::effective_policy(registry, provider, old);
@@ -1009,10 +1042,15 @@ pub(crate) fn plan_session(
     if recovery["status"].as_str() == Some("retrying") {
         return Ok(None);
     }
+    let has_to_go_on = super::refused_request::still_has_to_go_on(&recovery, || {
+        crate::session_chat_notice_progress::last_answer_at(&session)
+    });
     if recovery["status"].as_str() == Some("waiting")
+        && !has_to_go_on
         && (crate::session_chat_notice_progress::has_cleared_error(state, pid, sid)
             || super::limit_hold::answered_since(&session))
         && crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
+            .filter(|notice| !notice.passive_account_removed && !super::next_model::is_card(notice))
             .is_none()
     {
         recovery["status"] = json!("resumed");
@@ -1082,7 +1120,9 @@ pub(crate) fn plan_session(
         .then(|| super::api_errors::claude_open_failure(&session))
         .flatten();
     let notice =
-        match crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid) {
+        match crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
+            .filter(|notice| !notice.passive_account_removed && !super::next_model::is_card(notice))
+        {
             // Its card asks the user for Restart. An open API failure in the transcript must not
             // plan a wait either, or the queued message says it waits for the account.
             Some(notice) if notice.exited_again() => return Ok(None),
@@ -1097,6 +1137,10 @@ pub(crate) fn plan_session(
         if !working && super::asleep::waits(&session) {
             drop(_gate);
             return super::asleep::plan(state, db, repo, snapshot, &project, &session, provider);
+        }
+        if has_to_go_on && time(recovery.get("nextAttemptAt")).is_none_or(|at| at <= now) {
+            let attempts = recovery["attempt"].as_u64().unwrap_or(0);
+            return claim_continuation(state, repo, db, &session, recovery, attempts, now);
         }
         return Ok(None);
     };
@@ -1173,9 +1217,41 @@ pub(crate) fn plan_session(
         {
             // An error recovery never retries because retries are off, whatever an earlier
             // recovery that ended left behind: announced once.
-            super::api_errors::announce_episode(state, repo, &session)?;
+            super::api_errors::announce_episode_for(state, repo, &session, |recovery| {
+                super::refused_request::note_reason(recovery, &notice)
+            })?;
         }
         return Ok(None);
+    }
+    if notice.chat_full() {
+        use super::refused_request::FullChat;
+        let answered_at = crate::session_chat_notice_progress::last_answer_at(&session);
+        return match super::refused_request::plan_full_chat(
+            &session,
+            &recovery,
+            &notice,
+            answered_at,
+            now,
+        ) {
+            FullChat::Wait => Ok(None),
+            FullChat::Stop(stopped) => {
+                save(state, repo, &session, stopped)?;
+                Ok(None)
+            }
+            FullChat::Compact(next) => {
+                let attempts = next["attempt"].as_u64().unwrap_or(0);
+                claim_continuation(state, repo, db, &session, next, attempts, now)
+            }
+        };
+    }
+    if notice.refused.is_some() {
+        let answered_at = crate::session_chat_notice_progress::last_answer_at(&session);
+        if let Some(stopped) =
+            super::refused_request::give_up_on_refusal(&mut recovery, &notice, answered_at, now)
+        {
+            save(state, repo, &session, stopped)?;
+            return Ok(None);
+        }
     }
     // Q3227 & GitHub #812: with no saved account on Switch accounts, Autopilot-off stays stopped
     // at the agent's own limit notice (and clears any wait left from before Autopilot turned off).
@@ -1195,10 +1271,80 @@ pub(crate) fn plan_session(
             crate::session_chat_notice::parse_notice_reset_at(&notice, transcript_limit_at, now)
         })
         .flatten();
+    let limited_at =
+        transcript_limit_at.or_else(|| time(Some(&Value::from(notice.detected_at.as_str()))));
+    let old_resumed_limit = notice.kind == "usageLimit"
+        && recovery["status"].as_str() == Some("resumed")
+        && recovery["trigger"].as_str() == Some("usageLimit")
+        && time(recovery.get("lastAttemptAt")).is_some_and(|tried| {
+            transcript_limit_at.is_some_and(|at| at < tried)
+                && now - tried < chrono::Duration::minutes(10)
+        });
+    // Record live usage-limit refusals against the account actually running this session BEFORE
+    // `stays_stopped` returns early, so an account's real limit always beats an older,
+    // better-looking reading even when auto-switching is off or only one account is saved.
+    let running_id = super::session_identity::running_account_id(
+        &registry,
+        provider,
+        &session,
+        &state.paths.home_dir,
+    )
+    .map(str::to_string);
+    let mut refusal_recorded = false;
+    if notice.kind == "usageLimit"
+        && hub_id.is_none()
+        && !old_resumed_limit
+        && session
+            .pointer("/runtimeSettings/accountSwitchAttempt")
+            .is_none()
+    {
+        if let (Some(id), Some(at), Some(reset)) = (
+            running_id.as_deref(),
+            limited_at,
+            notice_reset.map(|reset| reset.at).filter(|at| *at > now),
+        ) {
+            // After a switch the notice of the account it left stays in sight for a while.
+            let since_switch = time(session.pointer("/runtimeSettings/accountSwitch/updatedAt"))
+                .is_none_or(|switched| at > switched);
+            if since_switch {
+                let notice_text = [
+                    Some(notice.title.as_str()),
+                    notice.detail.as_deref(),
+                    notice.details.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
+                refusal_recorded = super::live_usage::refused_with_notice(
+                    Some(state),
+                    provider,
+                    id,
+                    &model,
+                    &notice_text,
+                    at,
+                    reset,
+                );
+            }
+        }
+    }
+    let updated_snapshot;
+    let snapshot = if refusal_recorded {
+        updated_snapshot = state.accounts.snapshot();
+        &updated_snapshot
+    } else {
+        snapshot
+    };
     let stays_stopped = stays_stopped_at_limit(&registry, provider, &policy);
+    // A coordinator's thread with a list goes on with its next model without a saved account too,
+    // or says on its card why it doesn't (next_model.rs).
+    let has_a_say = notice.kind == "usageLimit"
+        && hub_id.is_none()
+        && stays_stopped
+        && super::next_model::has_a_say(repo, &session);
     let autopilot_reset_wait = notice.kind == "usageLimit"
         && hub_id.is_none()
-        && autopilot_covered
+        && (autopilot_covered || has_a_say)
         && notice_reset.is_some()
         && stays_stopped;
     if notice.kind == "usageLimit" && hub_id.is_none() && stays_stopped && !autopilot_reset_wait {
@@ -1225,17 +1371,8 @@ pub(crate) fn plan_session(
     {
         return Ok(None);
     }
-    let limited_at =
-        transcript_limit_at.or_else(|| time(Some(&Value::from(notice.detected_at.as_str()))));
     // The limit stays in sight until the agent answers the Continue it was sent: not a new one.
-    if notice.kind == "usageLimit"
-        && recovery["status"].as_str() == Some("resumed")
-        && recovery["trigger"].as_str() == Some("usageLimit")
-        && time(recovery.get("lastAttemptAt")).is_some_and(|tried| {
-            transcript_limit_at.is_some_and(|at| at < tried)
-                && now - tried < chrono::Duration::minutes(10)
-        })
-    {
+    if old_resumed_limit {
         return Ok(None);
     }
     let connection_error =
@@ -1370,8 +1507,71 @@ pub(crate) fn plan_session(
         )
     })
     .flatten();
+    // A coordinator's thread goes on with the next model of its list, or says why it doesn't.
+    let list_accounts = super::next_model::Accounts {
+        registry: &registry,
+        snapshot,
+        provider,
+        current: current_id.as_deref(),
+        priority: policy.priority,
+        pool: workspace_pool.as_deref(),
+    };
+    // The account it is on has room again (the limit reset while it waited for the user, or while
+    // the computer slept): it continues there.
+    let own_room = match snapshot
+        .accounts
+        .iter()
+        .find(|a| Some(endpoint::account_id(a).as_str()) == current_id.as_deref())
+    {
+        Some(account) => {
+            has_room(account, &model, limited_at, now)
+                || limit_ran_out(account, &model, limited_at, message_resume_at, now)
+        }
+        None => message_resume_at.is_some_and(|at| at <= now),
+    };
+    let mut next_model = if matches!(target, SwitchTarget::None)
+        && !own_room
+        && notice.kind == "usageLimit"
+        && policy.enabled
+        && policy.at_limit == LimitAction::Switch
+    {
+        super::next_model::next(state, repo, &session, &model, Some(&list_accounts))?
+    } else {
+        super::next_model::Next::Nothing
+    };
+    if matches!(next_model, super::next_model::Next::Moving) {
+        return Ok(None);
+    }
+    if let super::next_model::Next::Go(steps) = next_model {
+        super::limit_wait::forget(state, repo, &session);
+        let from = model_label.as_deref();
+        let accounts = Some(&list_accounts);
+        let again = message_resume_at.unwrap_or(now + chrono::Duration::minutes(5));
+        let waiting = super::next_model::Waiting {
+            recovery: json!({
+                "status": "waiting",
+                "reason": notice.title,
+                "trigger": notice.kind,
+                "attempt": attempts,
+                "nextAttemptAt": again.to_rfc3339(),
+                "updatedAt": now.to_rfc3339(),
+                "errorText": notice.detail,
+                "noticeDetectedAt": notice.detected_at,
+                "noticeEvidence": notice.details,
+                "noticeResetAt": notice_reset.map(|reset| reset.at.to_rfc3339()),
+            }),
+            ..Default::default()
+        };
+        if super::next_model::go(
+            state, repo, &project, &session, from, accounts, steps, waiting,
+        )? {
+            return Ok(None);
+        }
+        next_model = super::next_model::Next::Nothing;
+    }
     let fall_back = alternative.as_ref().filter(|_| {
-        super::model_fallback::enabled(state)
+        !next_model.keeps_model()
+            && super::model_fallback::enabled(state)
             && crate::session_chat_model_selection::read_pending(db, pid, sid)
                 .is_none_or(|pending| pending.state == "failed")
     });
@@ -1413,7 +1613,9 @@ pub(crate) fn plan_session(
                 && recovery["noticeEvidence"].as_str() == notice.details.as_deref()));
     if recovery.is_null() || !same_waiting_notice {
         let last_attempt_at = recovery["lastAttemptAt"].clone();
+        let previous = std::mem::take(&mut recovery);
         recovery = json!({"status":"waiting","reason":notice.title,"trigger":notice.kind,"attempt":attempts,"nextAttemptAt":exact_next_at.to_rfc3339(),"updatedAt":now.to_rfc3339(),"lastAttemptAt":last_attempt_at,"errorText":notice.detail});
+        super::refused_request::carry_over(&previous, &mut recovery, &notice);
         if let Some(reset) = notice_reset {
             recovery["noticeDetectedAt"] = json!(notice.detected_at);
             recovery["noticeEvidence"] = json!(notice.details);
@@ -1473,7 +1675,14 @@ pub(crate) fn plan_session(
                 || current_id.is_none()
                 || autopilot_reset_wait
                 || named_reset_wait)
-            && super::limit_wait::enter_reset(&session, &mut recovery, next_at)
+            && super::limit_wait::enter_reset(
+                state,
+                repo,
+                &session,
+                &mut recovery,
+                next_at,
+                &next_model,
+            )
         {
             save(state, repo, &session, recovery)?;
         }
@@ -1594,7 +1803,7 @@ pub(crate) fn plan_session(
             let held_back = match &target {
                 SwitchTarget::HeldBack { name, left_at, .. } => Some(format!(
                     "Waiting for a new usage reading of {name} before moving back to it: this session left it at {}.",
-                    left_at.with_timezone(&chrono::Local).format("%-I:%M %p")
+                    crate::clock_text::moment(&left_at.with_timezone(&chrono::Local), "{time}")
                 )),
                 _ => None,
             };
@@ -1617,7 +1826,7 @@ pub(crate) fn plan_session(
                     .iter()
                     .filter(|a| {
                         a.provider == provider
-                            && a.auto_switchable()
+                            && a.takes_chats()
                             && super::workspace_pool::in_pool(&a.id, workspace_pool.as_deref())
                     })
                     .map(|a| {
@@ -1676,10 +1885,11 @@ pub(crate) fn plan_session(
                         current_id.as_deref(),
                         &model,
                         model_label.as_deref(),
-                        alternative.as_ref(),
+                        next_model.offers_same_agent().or(alternative.as_ref()),
                         workspace_pool.as_deref(),
                         now,
                     );
+                    super::next_model::add_card_facts(&mut wait, &next_model);
                     if let Some(pool) = &workspace_pool {
                         super::space_pool::add_card_facts(
                             &mut wait,
@@ -1735,11 +1945,28 @@ pub(crate) fn plan_session(
         }
         session = repo.get_session(pid, sid)?.unwrap_or(session);
     }
+    claim_continuation(state, repo, db, &session, recovery, attempts, now)
+}
+/// Claims `recovery`'s next continuation: the message waiting first, or the Continue prompt. `None`
+/// when a queued message needs the user's look first.
+fn claim_continuation(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    db: &rusqlite::Connection,
+    session: &Value,
+    mut recovery: Value,
+    attempts: u64,
+    now: DateTime<Utc>,
+) -> Result<Option<Plan>, DomainStateError> {
+    let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
+    else {
+        return Ok(None);
+    };
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(db, pid, sid);
     if queue.queue.iter().any(|p| p.state != "queued") {
         recovery["status"] = json!("needsAttention");
         recovery["reason"] = json!(QUEUED_MESSAGE_NEEDS_REVIEW);
-        save(state, repo, &session, recovery)?;
+        save(state, repo, session, recovery)?;
         return Ok(None);
     }
     let claim = uuid::Uuid::new_v4().to_string();
@@ -1752,7 +1979,7 @@ pub(crate) fn plan_session(
     recovery["previousAttemptAt"] = recovery["lastAttemptAt"].clone();
     recovery["lastAttemptAt"] = json!(now.to_rfc3339());
     recovery["healthySince"] = Value::Null;
-    save(state, repo, &session, recovery)?;
+    save(state, repo, session, recovery)?;
     let coordinator = session["runtimeSettings"]
         .as_object()
         .is_some_and(crate::agents::session_is_coordinator);
@@ -1782,7 +2009,7 @@ fn compaction_before_continue(state: &AppState, plan: &Plan) -> Option<&'static 
 }
 /// Waits until the compaction's turn has ended and the composer takes input again, up to 15
 /// minutes. False when the continuation is no longer ours (Stop, or another pass took it).
-async fn wait_for_compaction(
+pub(super) async fn wait_for_compaction(
     state: &Arc<AppState>,
     detector: &SessionChatOptionDetector,
     plan: &Plan,
@@ -1828,15 +2055,17 @@ async fn wait_for_compaction(
     true
 }
 pub(super) fn relevant(window: &UsageWindow, model: &str) -> bool {
-    window.model.as_ref().is_none_or(|m| {
-        !model.contains("claude")
-            && !model.contains("gpt")
-            && !model.contains("opus")
-            && !model.contains("sonnet")
-            && !model.contains("haiku")
-            || model.to_lowercase().contains(&m.to_lowercase())
-            || m.to_lowercase().contains(&model.to_lowercase())
-    })
+    window.model.as_ref().is_none_or(|m| model_counts(m, model))
+}
+/// Whether the own limit of the model named `m` counts for a session on `model`.
+pub(super) fn model_counts(m: &str, model: &str) -> bool {
+    !model.contains("claude")
+        && !model.contains("gpt")
+        && !model.contains("opus")
+        && !model.contains("sonnet")
+        && !model.contains("haiku")
+        || model.to_lowercase().contains(&m.to_lowercase())
+        || m.to_lowercase().contains(&model.to_lowercase())
 }
 pub(super) fn reading_time(account: &DiscoveredAccount) -> Option<DateTime<Utc>> {
     account
@@ -1844,6 +2073,14 @@ pub(super) fn reading_time(account: &DiscoveredAccount) -> Option<DateTime<Utc>>
         .as_ref()
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|t| t.with_timezone(&Utc))
+}
+/// When everything that limits a session on `model` was read. The limits of an account on a one-year
+/// token come one by one (long_token/usage.rs), so a new 5h number says nothing about Fable's week.
+pub(super) fn reading_time_for(account: &DiscoveredAccount, model: &str) -> Option<DateTime<Utc>> {
+    if account.long_token {
+        return super::long_token::usage::read_for(&endpoint::account_id(account), model);
+    }
+    reading_time(account)
 }
 /// CDXC:AgentProviders 2026-10-11 WHY:
 /// A switch target used to also need a usage reading under 5 minutes old, but cswap polls an idle account only every 5 to 10 minutes (`poll_policy.py`, kept under the usage endpoint's hourly budget), so a session at its limit sat on "Waiting for an eligible account to have capacity" until cswap next polled the target: G9ow7 waited 2m10s for slot 2's 11:54:15 reading although slot 2 was at 11% and 3%.
@@ -1869,7 +2106,7 @@ pub(super) fn has_room(
     now: DateTime<Utc>,
 ) -> bool {
     trusted_room(account, model)
-        && reading_time(account).is_some_and(|read| {
+        && reading_time_for(account, model).is_some_and(|read| {
             now - read < chrono::Duration::minutes(5) && limited_at.is_none_or(|at| read > at)
         })
 }
@@ -1885,11 +2122,18 @@ pub(super) fn limit_ran_out(
     named_reset: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> bool {
-    let full: Vec<_> = account
-        .usage
-        .iter()
-        .filter(|w| w.id != "spend" && relevant(w, model) && w.used_percent >= 100.)
-        .map(|w| time(w.resets_at.clone().map(Value::from).as_ref()))
+    let resets = if account.long_token {
+        super::long_token::usage::full_until(&endpoint::account_id(account), model)
+    } else {
+        account
+            .usage
+            .iter()
+            .filter(|w| w.id != "spend" && relevant(w, model) && w.used_percent >= 100.)
+            .map(|w| time(w.resets_at.clone().map(Value::from).as_ref()))
+            .collect()
+    };
+    let full: Vec<_> = resets
+        .into_iter()
         // One that had reset before the limit is an older limit's.
         .filter(|reset| !reset.is_some_and(|at| limited_at.is_some_and(|hit| at <= hit)))
         .collect();
@@ -1900,6 +2144,24 @@ pub(super) fn limit_ran_out(
         && full
             .iter()
             .all(|reset| reset.is_some_and(|at| at + margin <= now))
+}
+/// Whether an account on a one-year token had room when its usage was last known (its age is on
+/// the row). Such an account has no usage page to poll, so after a quiet hour it would never be
+/// picked again and chats would wait beside a free account.
+///
+/// CDXC:AgentProviders 2026-12-28 WHY:
+/// It counts only after every account with a current reading (`ranked_in_pool`). If it is full
+/// after all, Claude says so with the first message, which is a new reading, and the chat moves on.
+pub(super) fn last_known_room(account: &DiscoveredAccount, model: &str) -> bool {
+    account.long_token
+        && account.usage_stale
+        && account.status == "ready"
+        && reading_time(account).is_some()
+        && !account.usage.is_empty()
+        && account
+            .limits()
+            .filter(|w| relevant(w, model))
+            .all(|w| w.used_percent < 100.)
 }
 /// Where an automatic switch at a usage limit takes the session.
 #[derive(Debug, PartialEq)]
@@ -1977,7 +2239,7 @@ pub(super) fn switch_target_in_pool(
             .accounts
             .iter()
             .find(|d| endpoint::account_id(d) == from)
-            .and_then(reading_time)
+            .and_then(|d| reading_time_for(d, model))
             .is_some_and(|t| t > at);
         if read_since {
             return SwitchTarget::Move(account.id.clone());
@@ -2015,7 +2277,7 @@ pub(super) fn ranked_in_pool<'a>(
         .iter()
         .filter(|a| {
             a.provider == provider
-                && a.auto_switchable()
+                && a.takes_chats()
                 && Some(a.id.as_str()) != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
         })
@@ -2023,7 +2285,10 @@ pub(super) fn ranked_in_pool<'a>(
             snapshot
                 .accounts
                 .iter()
-                .find(|d| endpoint::account_id(d) == a.id && trusted_room(d, model))
+                .find(|d| {
+                    endpoint::account_id(d) == a.id
+                        && (trusted_room(d, model) || last_known_room(d, model))
+                })
                 .map(|d| (a, d))
         })
         .collect();
@@ -2061,10 +2326,20 @@ pub(super) fn ranked_in_pool<'a>(
                 (None, None) => std::cmp::Ordering::Equal,
             },
         };
-        order.then_with(|| a.id.cmp(&b.id))
+        let old = |u: &DiscoveredAccount| {
+            u.usage_stale
+                || u.long_token
+                    && reading_time_for(u, model)
+                        .is_some_and(|read| Utc::now() - read > chrono::Duration::minutes(15))
+        };
+        old(ua)
+            .cmp(&old(ub))
+            .then(order)
+            .then_with(|| a.id.cmp(&b.id))
     });
     rows.into_iter().map(|(a, _)| a).collect()
 }
+#[crate::one_copy]
 pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
     // A newly resumed CLI needs time to paint its composer. Waiting here has not sent any bytes.
     let detector = SessionChatOptionDetector::new(&state);
@@ -2073,6 +2348,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
     // What the recovery waited on, for the words the Continue prompt opens with.
     let mut trigger: Option<String> = None;
     let mut moved = false;
+    let mut before = super::refused_request::Before::Nothing;
     for _ in 0..30 {
         let row = {
             let Ok(db) = open_gxserver_database(&state.paths) else {
@@ -2102,6 +2378,11 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
                 .map(str::to_string)
         };
         moved = super::asleep::moved(&row);
+        if !plan.quota_wait {
+            before = super::refused_request::before_continuing(
+                &row["runtimeSettings"]["accountRecovery"],
+            );
+        }
         let agent = crate::session_chat_composer::session_chat_composer_agent_id(&row);
         let detection = detector
             .detect(&plan.project, &plan.session, agent.as_deref(), true)
@@ -2145,8 +2426,20 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             }
         }
     }
+    let mut compaction_failed = None;
+    if before == super::refused_request::Before::Compact {
+        use super::refused_request::Compacted;
+        match super::refused_request::compact(&state, &detector, &plan).await {
+            Compacted::Yes => {}
+            Compacted::NotOurs => return,
+            Compacted::Failed(error) => compaction_failed = Some(error),
+        }
+    }
+    let not_compacted = compaction_failed.is_some();
     let sent_at = json!(Utc::now().to_rfc3339());
-    let result = if let Some(prompt) = &plan.prompt {
+    let result = if let Some(error) = compaction_failed {
+        Err(error)
+    } else if let Some(prompt) = &plan.prompt {
         let owned = state.clone();
         let pid = plan.project.clone();
         let sid = plan.session.clone();
@@ -2177,7 +2470,10 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             &plan.session,
             prompt,
             &sender,
-            false,
+            crate::session_chat_queue::SessionChatQueueDeliveryOptions {
+                hold_when_composer_missing: false,
+                allow_paused: false,
+            },
         )
         .await
         .and_then(|d| {
@@ -2196,7 +2492,11 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             }
         })
     } else {
-        let prompt = continue_prompt(trigger.as_deref(), moved);
+        let prompt = continue_prompt(
+            trigger.as_deref(),
+            moved,
+            before != super::refused_request::Before::Nothing,
+        );
         super::api_errors::note_continuation(&plan.project, &plan.session, &plan.claim, &prompt);
         send_session_chat_message_internal(
             &state,
@@ -2257,6 +2557,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             // does not.
             let not_ready = super::continuation::not_ready(&error)
                 && (plan.prompt.is_none()
+                    || not_compacted
                     || error.code == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING);
             if not_ready && super::api_errors::is_connection_trigger(&recovery) {
                 // Nothing reached the agent: the try does not count.
@@ -2290,6 +2591,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             recovery["reason"] = json!(error.message);
         }
     }
+    super::refused_request::settle(&mut recovery, not_compacted);
     let _ = save(&state, &repo, &session, recovery);
     super::limit_wait::settle(&state, &repo, &plan.project, &plan.session);
 }
@@ -2302,9 +2604,39 @@ pub(crate) fn retry_now(
     db: &rusqlite::Connection,
     session: &Value,
 ) -> Result<(), DomainStateError> {
+    if session["projectId"].as_str().is_none() || session["sessionId"].as_str().is_none() {
+        return Ok(());
+    }
+    let plan = claim_by_hand(repo, db, session, |previous| {
+        let error_text = previous["errorText"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| {
+                super::api_errors::claude_open_failure(session).map(|failure| failure.text)
+            });
+        json!({
+            "trigger": crate::session_chat_notice::SESSION_CHAT_NOTICE_STREAM_ERROR,
+            "reason": "Retrying now.",
+            "errorText": error_text,
+        })
+    })?;
+    let state = Arc::new(state.clone());
+    tokio::spawn(async move { deliver(state, plan).await });
+    Ok(())
+}
+/// Claims the continuation the user asked for on a running session whose turn has ended, with the
+/// `fields` that say what it is. The caller holds `accounts.mutations` and delivers the plan.
+pub(super) fn claim_by_hand(
+    repo: &DomainRepository<'_>,
+    db: &rusqlite::Connection,
+    session: &Value,
+    fields: impl FnOnce(&Value) -> Value,
+) -> Result<Plan, DomainStateError> {
     let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
     else {
-        return Ok(());
+        return Err(DomainStateError::bad_request(
+            "This session no longer exists.",
+        ));
     };
     if session["lifecycleState"].as_str() != Some("running") {
         return Err(DomainStateError::bad_request(
@@ -2324,24 +2656,16 @@ pub(crate) fn retry_now(
         .get("accountRecovery")
         .cloned()
         .unwrap_or(Value::Null);
-    let error_text = previous["errorText"]
-        .as_str()
-        .map(str::to_string)
-        .or_else(|| super::api_errors::claude_open_failure(session).map(|failure| failure.text));
     let claim = uuid::Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     runtime.insert("accountRecoverySuppressed".into(), json!(false));
-    let mut recovery = json!({
-        "status": "retrying",
-        "trigger": crate::session_chat_notice::SESSION_CHAT_NOTICE_STREAM_ERROR,
-        "claim": claim,
-        "attempt": previous["attempt"].as_u64().unwrap_or(0),
-        "reason": "Retrying now.",
-        "errorText": error_text,
-        "previousAttemptAt": previous["lastAttemptAt"],
-        "lastAttemptAt": now,
-        "updatedAt": now,
-    });
+    let mut recovery = fields(&previous);
+    recovery["status"] = json!("retrying");
+    recovery["claim"] = json!(claim);
+    recovery["attempt"] = json!(previous["attempt"].as_u64().unwrap_or(0));
+    recovery["previousAttemptAt"] = previous["lastAttemptAt"].clone();
+    recovery["lastAttemptAt"] = json!(now);
+    recovery["updatedAt"] = json!(now);
     // A retry the user asked for continues the episode: no second failed notification.
     super::api_errors::reconcile_failure_notice(&previous, &mut recovery);
     runtime.insert("accountRecovery".into(), recovery);
@@ -2349,17 +2673,31 @@ pub(crate) fn retry_now(
     endpoint::update_session_members(repo, session, &runtime, members)?;
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(db, pid, sid);
     let coordinator = crate::agents::session_is_coordinator(&runtime);
-    let plan = Plan {
+    Ok(Plan {
         project: pid.into(),
         session: sid.into(),
         claim,
         prompt: queue.deliverable_head().map(|p| p.id.clone()),
         quota_wait: false,
         coordinator,
-    };
-    let state = Arc::new(state.clone());
-    tokio::spawn(async move { deliver(state, plan).await });
-    Ok(())
+    })
+}
+/// Sends `text` to the session `plan` continues, as recovery's own message.
+pub(super) async fn send_by_itself(
+    state: &Arc<AppState>,
+    plan: &Plan,
+    text: &str,
+) -> Result<(), DomainStateError> {
+    send_session_chat_message_internal(
+        state,
+        &plan.project,
+        &plan.session,
+        text,
+        &[],
+        SessionChatMessageSource::AutomaticRecovery,
+    )
+    .await
+    .map(|_| ())
 }
 /// The user used a reset (reset_used.rs): claims a usage-limit Continue for a running session whose
 /// turn has ended, whatever the schedule, Stop or the Continue automatically switch said, like

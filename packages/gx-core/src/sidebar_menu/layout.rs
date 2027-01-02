@@ -175,6 +175,14 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "Reopen Thread",
         "rotate-clockwise",
     ),
+    // Only for a worker whose coordinator could move away (`Move Coordinator…`).
+    toggle(
+        "stayHere",
+        "Keep on This Computer",
+        "device-desktop",
+        "Let It Move with Its Coordinator",
+        "device-desktop",
+    ),
     row("copy", "Copy", "copy"),
     row("tagAs", "Tag As", "tag"),
     keyed(
@@ -182,7 +190,6 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "sleepFocusedSession",
     ),
     keyed(row("fork", "Fork", "git-fork"), "forkSession"),
-    row("bringBackToParent", "Bring Back to Parent", "arrow-back-up"),
     keyed(row("fullReload", "Full Reload", "refresh"), "reloadSession"),
     row("switchAccount", "Switch Account", "switch-horizontal"),
     keyed(
@@ -197,6 +204,8 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("makeCoordinator", "Make Coordinator", COORDINATOR_ICON),
     row("postponeBy", "Postpone By", "clock"),
     keyed(confirmed(row("close", "Close", "x")), "closeFocusedSession"),
+    // The desktop's own (delete_chat.rs); the phone's menus don't have it.
+    confirmed(row("delete", "Delete", "trash")),
     // A spot's own.
     keyed(
         toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
@@ -280,6 +289,7 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("projectGroup", "Project Group", "folder"),
     row("spaces", "Spaces", "stack"),
     row("moveToWorkspace", "Move to Workspace", "switch-horizontal"),
+    toggle("mute", "Mute", "bell-off", "Unmute", "bell"),
     toggle("hide", "Hide", "eye-off", "Unhide", "eye"),
     row("history", "History", "history"),
     row("openFolder", "Open Folder", "folder-open"),
@@ -342,7 +352,6 @@ const SHARED_ROWS: &[&str] = &["coordinator", "markThreadDone", "copy", "tagAs"]
 const SHARED_MORE: &[&str] = &[
     "sleep",
     "fork",
-    "bringBackToParent",
     "fullReload",
     "switchAccount",
     "delayedSend",
@@ -400,6 +409,8 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
                 "claudeAi",
             ],
             more: &[
+                "links",
+                "stayHere",
                 "moveToGroup",
                 "moveToOtherProject",
                 "sleepBelow",
@@ -526,7 +537,6 @@ fn phone_chat_more() -> Vec<LayoutNode> {
                 "export",
                 "fullReload",
                 "sleep",
-                "bringBackToParent",
                 "closeAfterDone",
                 "makeCoordinator",
                 "postponeBy",
@@ -562,6 +572,9 @@ pub fn session_menu_layout(spot: SessionMenuSpot) -> Vec<LayoutNode> {
     layout.push(LayoutNode::More(more));
     layout.push(LayoutNode::Separator);
     layout.extend(nodes(SHARED_AFTER));
+    if matches!(spot, SessionMenuSpot::Sidebar | SessionMenuSpot::ChatBox) {
+        layout.push(LayoutNode::Row("delete"));
+    }
     layout
 }
 
@@ -602,6 +615,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
                 "organise",
                 nodes(&["projectGroup", "spaces", "moveToWorkspace"]),
             ),
+            Row("mute"),
             Row("hide"),
             More(nodes(&[
                 "history",
@@ -627,6 +641,7 @@ pub fn project_menu_layout(spot: ProjectMenuSpot) -> Vec<LayoutNode> {
             Row("projectFolders"),
             Submenu("organise", nodes(&["projectGroup"])),
             Row("files"),
+            Row("mute"),
             More(nodes(&[
                 "projectDetails",
                 "moveProjectUp",
@@ -886,7 +901,7 @@ mod project_layout_tests {
         }))
     }
 
-    /// Q4313 A: tiles, Copy ›, Organise ›, Hide, More ›, then the two Close rows.
+    /// Q4313 A: tiles, Copy ›, Organise ›, Mute, Hide, More ›, then the two Close rows.
     #[test]
     fn the_sidebar_project_menu_is_layout_a() {
         let every: Vec<&str> = ENTRIES.iter().map(|entry| entry.id).collect();
@@ -897,6 +912,7 @@ mod project_layout_tests {
                 "Copy › (Copy Path, Copy Remote URL)",
                 "Folders",
                 "Organise › (Project Group, Spaces, Move to Workspace)",
+                "Mute",
                 "Hide",
                 "More › (History, Open Folder, Open in, , , Clone on…, -, Sleep Inactive, Full Reload, Autopilot)",
                 "-",
@@ -946,6 +962,7 @@ mod project_layout_tests {
                 "Folders",
                 "Project Group",
                 "Files",
+                "Mute",
                 "More › (Details, Move Project Up, Move Project Down, Refresh Sessions, -, Sleep Inactive, Full Reload)",
                 "-",
                 "Close Inactive",

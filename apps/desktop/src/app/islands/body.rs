@@ -11,6 +11,7 @@ use super::view_pane::ViewPane;
 use crate::app::element::cef_surface::CefSurface;
 #[cfg(target_os = "macos")]
 use crate::app::native_chat::indicator_overlay::{hosted_chat, hosted_picture};
+use crate::app::native_chat::start_failure_card::StartFailureCard;
 use crate::app::native_chat::state::NativeChatView;
 
 #[derive(Clone)]
@@ -19,6 +20,8 @@ pub(crate) enum Body {
     Terminal(Entity<TerminalPane>),
     Page(Entity<PagePane>),
     View(Entity<ViewPane>),
+    /// The chat or terminal that was to be here did not start.
+    Failed(Entity<StartFailureCard>),
 }
 
 impl Body {
@@ -28,6 +31,7 @@ impl Body {
             Self::Terminal(pane) => pane.entity_id(),
             Self::Page(pane) => pane.entity_id(),
             Self::View(pane) => pane.entity_id(),
+            Self::Failed(card) => card.entity_id(),
         }
     }
 
@@ -37,6 +41,7 @@ impl Body {
             Self::Terminal(pane) => pane.clone().into(),
             Self::Page(pane) => pane.clone().into(),
             Self::View(pane) => pane.clone().into(),
+            Self::Failed(card) => card.clone().into(),
         }
     }
 
@@ -51,6 +56,7 @@ impl Body {
             Self::Terminal(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),
             Self::Page(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),
             Self::View(pane) => cx.observe(pane, move |stage, _, cx| changed(stage, cx)),
+            Self::Failed(card) => cx.observe(card, move |stage, _, cx| changed(stage, cx)),
         }
     }
 
@@ -63,8 +69,14 @@ impl Body {
         match self {
             Self::Page(_) => true,
             Self::View(pane) => pane.read(cx).is_page(),
-            Self::Chat(_) | Self::Terminal(_) => false,
+            Self::Chat(_) | Self::Terminal(_) | Self::Failed(_) => false,
         }
+    }
+
+    /// It is a web page that does not run yet, so there is a stand-in to see.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn lacks_its_page(&self, cx: &App) -> bool {
+        matches!(self, Self::View(pane) if pane.read(cx).lacks_its_page())
     }
 
     /// The web page it shows, while that runs.
@@ -72,7 +84,7 @@ impl Body {
         match self {
             Self::Page(pane) => pane.read(cx).page(),
             Self::View(pane) => pane.read(cx).page(),
-            Self::Chat(_) | Self::Terminal(_) => None,
+            Self::Chat(_) | Self::Terminal(_) | Self::Failed(_) => None,
         }
     }
 
@@ -83,6 +95,7 @@ impl Body {
             Self::Terminal(pane) => pane.read(cx).keyboard(cx),
             Self::Page(pane) => pane.read(cx).keyboard(cx),
             Self::View(pane) => pane.read(cx).keyboard(cx),
+            Self::Failed(card) => Some(card.read(cx).focus_handle()),
         }
     }
 
@@ -93,6 +106,7 @@ impl Body {
             Self::Terminal(pane) => pane.read(cx).painted_focused(),
             Self::Page(pane) => pane.read(cx).painted_focused(),
             Self::View(pane) => pane.read(cx).painted_focused(),
+            Self::Failed(card) => card.read(cx).painted_focused(),
         }
     }
 
@@ -103,23 +117,36 @@ impl Body {
             Self::Terminal(pane) => pane.read(cx).waits(),
             Self::Page(pane) => pane.read(cx).waits(),
             Self::View(pane) => pane.read(cx).waits(),
+            Self::Failed(_) => false,
         }
     }
 
     /// It fades in, which it tells nobody of, and a picture would keep the step it was taken in.
-    #[cfg(target_os = "macos")]
     pub(super) fn arrives(&self, cx: &App) -> bool {
         matches!(self, Self::Chat(chat) if chat.read(cx).transcript_arrives())
     }
 
+    /// Its rows are on their way to a new place, which a picture would not show.
+    pub(super) fn glides(&self, cx: &App) -> bool {
+        matches!(self, Self::Chat(chat) if chat.read(cx).glide.running())
+    }
+
+    /// The card this frame draws it in: its left edge in the window, its width, and the width it is
+    /// laid out for.
+    pub(super) fn lies_in(&self, left: f32, width: f32, laid_out: f32, cx: &App) {
+        if let Self::Chat(chat) = self {
+            chat.read(cx).glide.lies_in(left, width, laid_out);
+        }
+    }
+
     /// For who had it painted into a picture, which takes no input.
-    #[cfg(target_os = "macos")]
     pub(super) fn set_painted_focused(&self, focused: bool, cx: &App) {
         match self {
             Self::Chat(chat) => chat.read(cx).set_composer_painted_focused(focused),
             Self::Terminal(pane) => pane.read(cx).set_painted_focused(focused),
             Self::Page(pane) => pane.read(cx).set_painted_focused(focused),
             Self::View(pane) => pane.read(cx).set_painted_focused(focused),
+            Self::Failed(card) => card.read(cx).set_painted_focused(focused),
         }
     }
 
@@ -128,7 +155,7 @@ impl Body {
     pub(super) fn host(&self, view: AnyElement) -> AnyElement {
         match self {
             Self::Chat(chat) => hosted_chat(chat.entity_id(), view),
-            Self::Terminal(_) | Self::Page(_) | Self::View(_) => view,
+            Self::Terminal(_) | Self::Page(_) | Self::View(_) | Self::Failed(_) => view,
         }
     }
 
@@ -141,7 +168,15 @@ impl Body {
     ) -> AnyElement {
         match self {
             Self::Chat(chat) => hosted_picture(chat.entity_id(), by, picture),
-            Self::Terminal(_) | Self::Page(_) | Self::View(_) => picture,
+            Self::Terminal(_) | Self::Page(_) | Self::View(_) | Self::Failed(_) => picture,
+        }
+    }
+
+    /// A chat hushed for the overview says nothing of what changes in it, and its picture would
+    /// stand still while an agent answers.
+    pub(super) fn set_pictured(&self, pictured: bool, cx: &mut Context<IslandsStage>) {
+        if let Self::Chat(chat) = self {
+            chat.update(cx, |chat, _| chat.pictured = pictured);
         }
     }
 

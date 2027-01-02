@@ -13,6 +13,36 @@ import signal
 import subprocess
 import time
 
+ADDRESS = subprocess.check_output(["tailscale", "ip", "-4"], text=True).split()[0]
+
+ISOLATED_ENV_VARS = (
+    "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+    "APPDATA", "LOCALAPPDATA",
+    "GHOSTEX_HOME", "ghostex_SETTINGS_PATH", "GHOSTEX_GPUI_CEF_CACHE_DIR",
+    "GHOSTEX_COMPONENT_STORE_DIR", "GHOSTEX_ON_DEMAND_CACHE_DIR",
+    "GHOSTEX_AGENT_HOOK_STATE_DIR", "GHOSTEX_LIVE_PAGES_DIR", "GHOSTEX_TAILCAT_BIN",
+    "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", "GHOSTEX_GXSERVER_BASE_URL", "GHOSTEX_GXSERVER_DEV_PORT",
+    "GHOSTEX_SESSION_TOKEN", "GHOSTEX_SESSION_TOKEN_FILE", "GHOSTEX_GLOBAL_SESSION_REF", "GHOSTEX_SESSION_ID",
+    "GHOSTEX_NATIVE_SESSION_ID", "GHOSTEX_SESSION_STATE_FILE",
+    "GHOSTEX_PROMPT_HANDSHAKE_DIR", "GHOSTEX_QUICK_COMPACT_DIR",
+    "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_JOB_DIR",
+    "XSWAP_HOME", "T3CODE_HOME", "HERMES_HOME", "GROK_HOME", "COPILOT_HOME", "CURSOR_CONFIG_DIR",
+    "OPENCODE_CONFIG_DIR", "KIRO_HOME", "CODEBUDDY_CONFIG_DIR", "QODER_CONFIG_DIR",
+    "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "VIBE_HOME", "AUTOHAND_HOME", "SARVAM_HOME",
+    "FREEBUFF_CONFIG_DIR", "DSH_HOME", "AMP_DATA_DIR", "AMP_CONFIG_DIR", "GOOSE_CONFIG_DIR",
+    "MUX_ROOT", "HEX_APPLICATION_SUPPORT_DIR", "GOOGLE_WORKSPACE_CLI_CONFIG_DIR",
+    "ZMX_DIR", "ZMX_ROOT", "ZDOTDIR", "MISE_DATA_DIR", "ASDF_DATA_DIR", "ASDF_DIR",
+    "UV_TOOL_DIR", "VOXL_TLS_DIR",
+)
+
+
+def _clean_env(server):
+    env = {k: v for k, v in os.environ.items() if k not in ISOLATED_ENV_VARS}
+    env["GX_MESH_TEST_ID"] = server
+    env["GX_MESH_TEST_ADDRESS"] = ADDRESS
+    return env
+
+
 class Participant:
     def __init__(self, server, executable):
         self.server = server
@@ -20,7 +50,7 @@ class Participant:
             [executable, "private_mesh_participant", "--ignored", "--nocapture",
              "--test-threads=1"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, env=dict(os.environ, GX_MESH_TEST_ID=server))
+            text=True, env=_clean_env(server))
 
     def ready(self):
         for line in self.child.stdout:
@@ -97,6 +127,9 @@ class Participant:
     def call(self, target):
         return self.ask("call", target=target.server)
 
+    def relay(self, target, path, agent=False, **params):
+        return self.ask("relay", target=target.server, path=path, params=params, agent=agent)
+
 
 class Refused(Exception):
     pass
@@ -158,6 +191,25 @@ def exercise(a, b, c, d):
     passed("With the direct way blocked, the hub passes it on")
     b.ask("blockDirect", on=False)
 
+    project = b.relay(c, "/api/listProjects")["body"]["result"]["projects"][0]["projectId"]
+    for way in ("Direct", "Backup"):
+        b.ask("blockDirect", on=way == "Backup")
+        # The token file counts as an agent for "Only when I'm away", so the start says it is light.
+        start = dict(projectId=project, kind="agent", agentId="claude", title=way,
+                     startCheck=dict(light=True))
+        at_a_level = dict(start, launchSettings=dict(acceptAllMode="enabled"))
+        mine = b.relay(c, "/api/createSession", **at_a_level)
+        assert (mine["status"], mine["route"]) == (200, way), mine
+        assert b.relay(c, "/api/createSession", agent=True, **at_a_level)["status"] == 403
+        # B passes this one on, and C keeps the mark only from the user.
+        marked = dict(start, runtimeSettings=dict(gbot=dict(botId="B1")))
+        for agent in (False, True):
+            made = b.relay(c, "/api/createSession", agent=agent, **marked)
+            assert (made["status"], made["route"]) == (200, way), made
+            assert ("gbot" in made["body"]["result"]["session"]["runtimeSettings"]) != agent, made
+        passed(f"{way}: a level counts from the user, a start without one from anybody")
+    b.ask("blockDirect", on=False)
+
     c.change("access", server="SMc", on=False)
     until("C turned its own access off: B and A are refused",
           lambda: refused(b, c) and refused(a, c) and refused(c, a))
@@ -170,6 +222,28 @@ def exercise(a, b, c, d):
                    lambda: a.change("access", server="SMc", on=True))
     c.change("access", server="SMc", on=True)
     until("On again", lambda: reaches(b, c) and reaches(c, a))
+
+    old = dict(id="remote-old", name="Old VM", sshHost="192.0.2.7", disabled=True)
+    b.ask("save", rows=[old])
+    until("A switched-off saved computer that is none of them blocks none of them",
+          lambda: reaches(b, c) and reaches(c, b) and reaches(b, a) and reaches(a, b), 5)
+    b.ask("save", rows=[dict(old, computerServerId="SMc")])
+    until("One that is C blocks C, both ways", lambda: refused(b, c) and refused(c, b))
+    assert reaches(b, a) and reaches(a, b)
+    about = b.members()
+    assert about["SMc"]["blockedBy"] == "Old VM" and about["SMa"]["blockedBy"] is None
+    passed("and only C, and B says which entry does it")
+    # All four have this computer's one address, so an entry with nothing but that is each of them.
+    records = [json.loads(r["body"]) for r in b.status()["mesh"]["records"]["records"]]
+    first = next(r for r in records if "member" in r)
+    address = first["member"]["end"]["address"].rsplit(":", 1)[0]
+    b.ask("save", rows=[dict(old, sshHost=address)])
+    until("One that matches only by address blocks who is there",
+          lambda: refused(b, c) and refused(c, b) and refused(b, a))
+    b.ask("save", rows=[dict(old, id=7)])
+    until("One with a broken id blocks everyone", lambda: refused(b, c) and refused(a, b))
+    b.ask("save", rows=[])
+    until("Entry removed: C is back", lambda: reaches(b, c) and reaches(c, b))
 
     a.sleep()
     assert reaches(b, c, "Direct") and reaches(c, b, "Direct")
@@ -184,12 +258,10 @@ def exercise(a, b, c, d):
         ready = d.mesh("prepare")
         return ready["nonce"], c.click("add", ready=ready, on=True)
 
+    older, replaced = signed()
     nonce, genuine = signed()
-    expect_refused("Joining with another approval's nonce is refused",
-                   lambda: d.mesh("join", bundle=genuine["full"], nonce=[0] * 32))
-    expect_refused("and that used the approval up: the right one is late",
-                   lambda: d.mesh("join", bundle=genuine["full"], nonce=nonce))
-    nonce, genuine = signed()
+    expect_refused("A newer approval replaces the one before it",
+                   lambda: d.mesh("join", bundle=replaced["full"], nonce=older))
     forged = json.loads(json.dumps(genuine["bundle"]))
     record = forged["records"][0]
     record["signature"] = d.ask("sign", status=c.status(), click=dict(
@@ -205,6 +277,8 @@ def exercise(a, b, c, d):
     # The refusals above are worth something only if the very same record, untouched, gets in.
     nonce, genuine = signed()
     c.mesh("apply", bundle=genuine["bundle"])
+    expect_refused("A wrong nonce is refused and leaves the right one alone",
+                   lambda: d.mesh("join", bundle=genuine["full"], nonce=[0] * 32))
     d.mesh("join", bundle=genuine["full"], nonce=nonce)
     until("The same record with C's own signature and nonce: D reaches A and B",
           lambda: reaches(d, a) and reaches(d, b) and reaches(a, d))

@@ -43,9 +43,9 @@ impl Drop for BrowserSystemPlayerRequest {
     }
 }
 
-/// CDXC:Browser 2026-12-11 DECISION:
-/// User picked on issue #1563: clicking an MP4 in the Browser opens it in the system's default video player instead of a player stuck at 0:00. Ghostex's CEF is the standard build without licensed codecs, so H.264 and AAC never play in it (WebM, VP9, AV1 and Opus do). Any page navigation to a file Files also hands to the system app (`.mp4`, `.mov`, `.m4v`, `.m4a`, `.aac` and the like) is cancelled and given to the app, on macOS, Windows and Linux; a `<video>` inside a page is not a navigation and stays as it is.
-/// SEE-ALSO: `DocsFileKind::SystemApp` in app/native_docs/state.rs (the same formats), app/browser_system_player.rs (the opening).
+/// CDXC:Browser 2026-12-27 DECISION:
+/// User: "Please do the MP4. I need the MP4 to be working". Ghostex's CEF now has the H.264 and AAC decoders, so a link to an `.mp4`, `.m4v`, `.m4a` or `.aac` plays in the Browser. A navigation to a file it still can't play (`.avi`, `.mkv`, `.wmv` and the like) is cancelled and given to the system's default player, as the user picked on issue #1563, on macOS, Windows and Linux; a `<video>` inside a page is not a navigation and stays as it is. `.mov` goes to the player too: Chromium plays one inside a page but downloads one it is sent to.
+/// SEE-ALSO: `DocsFileKind::SystemApp` in app/native_docs/state.rs (the formats), app/browser_system_player.rs (the opening), stuck_video.rs (an `.mp4` whose format this computer can't play).
 /// CDXC:Browser 2026-12-12 WHY:
 /// Two marks in the link's fragment override the file name: `#gx-browser` (a Live page's thumbnail for a video behind a sign-in, server/src/visual_pages/videos/tile.rs) keeps the link out of the player so it opens in the reader's browser, where they are signed in, and `#gx-player` (a stuck video's tile on a website, stuck_video.rs) sends an address without a video file name to the player.
 pub(crate) fn system_player_media_url(url: &str) -> bool {
@@ -64,7 +64,8 @@ pub(crate) fn system_player_media_url(url: &str) -> bool {
         .path_segments()
         .and_then(|mut segments| segments.next_back())
         .unwrap_or_default();
-    crate::app::native_docs::state::plays_only_in_system_player(name)
+    crate::app::native_docs::state::file_extension(name) == "mov"
+        || crate::app::native_docs::state::plays_only_in_system_player(name)
 }
 
 /// Hands a navigation `system_player_media_url` matched to the app. True when it was one and the
@@ -590,7 +591,7 @@ pub(crate) fn cancel_external_app_navigation(
 /// The main frame's URL is its last committed one (`about:blank` or empty before the first
 /// commit) and stays put while the app-link navigation is pending, so it tells whether the tab
 /// ever showed a page.
-pub(super) fn browser_committed_a_page(browser: &cef::Browser) -> bool {
+pub(crate) fn browser_committed_a_page(browser: &cef::Browser) -> bool {
     browser.main_frame().is_some_and(|frame| {
         let url = CefString::from(&frame.url()).to_string();
         let url = url.trim();
@@ -672,12 +673,63 @@ wrap_resource_request_handler! {
     }
 }
 
+wrap_resource_request_handler! {
+    // Tells gxserver that a page opens in the app, where a download needs a real press
+    // (`press_allows_download`), so it may let the page start one. A browser can't send this
+    // header when a page navigates. SEE-ALSO: server/src/visual_pages/saves.rs `opened_in_app`.
+    pub(crate) struct GhostexPageResourceRequestHandler;
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            if let Some(request) = request {
+                request.set_header_by_name(
+                    Some(&CefString::from("X-Ghostex-App-Page")),
+                    Some(&CefString::from("1")),
+                    1,
+                );
+            }
+            ReturnValue::CONTINUE
+        }
+
+        // Every page an agent made is answered with a sandbox. A project of the user's own can
+        // use the same paths on this computer, so the path alone doesn't tell.
+        fn on_resource_response(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            response: Option<&mut cef::Response>,
+        ) -> c_int {
+            if let (Some(request), Some(response)) = (request, response) {
+                let policy =
+                    response.header_by_name(Some(&CefString::from("Content-Security-Policy")));
+                if CefString::from(&policy).to_string().contains("sandbox") {
+                    note_ghostex_page_host(&CefString::from(&request.url()).to_string());
+                }
+            }
+            0
+        }
+    }
+}
+
 /// The resource handler for a request only another app can open, so CEF calls
-/// `on_protocol_execution` for it; every other request keeps CEF's default handling.
+/// `on_protocol_execution` for it, or for a page of Ghostex's own; every other request keeps CEF's
+/// default handling.
 pub(crate) fn external_app_resource_request_handler(
     request: Option<&mut Request>,
 ) -> Option<ResourceRequestHandler> {
-    let url = CefString::from(&request?.url()).to_string();
+    let request = request?;
+    let url = CefString::from(&request.url()).to_string();
+    if request.resource_type() == cef::ResourceType::MAIN_FRAME && ghostex_page_path(&url).is_some()
+    {
+        return Some(GhostexPageResourceRequestHandler::new());
+    }
     external_app_link_scheme(&url).map(|_| GhostexExternalAppResourceRequestHandler::new())
 }
 

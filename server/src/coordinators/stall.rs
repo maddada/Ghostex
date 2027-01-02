@@ -444,6 +444,30 @@ pub fn watched_as_thread(project_id: &str, session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Since when a coordinator's thread is stuck by its supervisor's watch. A session Ghostex's restarts
+/// gave up on (`QuietOwner::Heal`) is not one: that has told the user itself.
+pub(super) fn thread_stuck_since(project_id: &str, session_id: &str) -> Option<i64> {
+    let key = (project_id.to_string(), session_id.to_string());
+    let maps = quiet_maps().lock().ok()?;
+    let quiet_of = |owner| {
+        maps.get(&owner)
+            .and_then(|map| map.get(&key))
+            .filter(|quiet| quiet.stuck)
+    };
+    if quiet_of(QuietOwner::Heal).is_some() {
+        return None;
+    }
+    quiet_of(QuietOwner::Threads).map(|quiet| quiet.quiet_since)
+}
+
+pub(super) fn any_session_stuck() -> bool {
+    quiet_maps().lock().is_ok_and(|maps| {
+        maps.values()
+            .flat_map(HashMap::values)
+            .any(|quiet| quiet.stuck)
+    })
+}
+
 /// Since when a stuck session has shown no output; `None` while it is not stuck.
 pub fn session_stuck_since(project_id: &str, session_id: &str) -> Option<i64> {
     session_quiet(project_id, session_id)
@@ -510,21 +534,25 @@ fn transcript_activity_at(
     transcript_activity(session, path).0
 }
 
-/// BLOCKING. `transcript_activity_at`, and the newest row the agent wrote itself (not Ghostex's
-/// nudge).
+/// BLOCKING (disk-only). `transcript_activity_at`, and the newest row the agent wrote itself (not
+/// Ghostex's nudge).
 fn transcript_activity(
     session: &Value,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> (Option<i64>, Option<i64>) {
-    let Some(agent) = super::delivery::resolve_thread_transcript(session, path) else {
+    let Some(agent) = super::delivery::resolve_thread_transcript_local(session, path) else {
         return (None, None);
     };
     let Some(path) = path.file() else {
         return (None, None);
     };
-    let page =
-        crate::session_chat_tail::read_session_chat_tail_page(agent, path, QUIET_TAIL_ROWS, None)
-            .ok();
+    let page = crate::session_chat_tail::read_session_chat_tail_page_local(
+        agent,
+        path,
+        QUIET_TAIL_ROWS,
+        None,
+    )
+    .ok();
     let messages: &[SessionChatMessage] = match page.as_deref() {
         Some(SessionChatTailPage::Page { messages, .. }) => messages.as_slice(),
         _ => &[],
@@ -706,16 +734,16 @@ fn moved_after(messages: &[SessionChatMessage], since: i64) -> bool {
         .any(|at| at > since)
 }
 
-/// BLOCKING. The newest rows of the thread's transcript, empty when it cannot be read.
+/// BLOCKING (disk-only). The newest rows of the thread's transcript, empty when it cannot be read.
 fn transcript_tail(
     session: &Value,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> Vec<SessionChatMessage> {
-    let agent = super::delivery::resolve_thread_transcript(session, path);
+    let agent = super::delivery::resolve_thread_transcript_local(session, path);
     agent
         .zip(path.file())
         .and_then(|(agent, path)| {
-            crate::session_chat_tail::read_session_chat_tail_page(
+            crate::session_chat_tail::read_session_chat_tail_page_local(
                 agent,
                 path,
                 LAST_ROW_TAIL_ROWS,
@@ -759,7 +787,7 @@ pub(super) fn describe_row(message: &SessionChatMessage) -> Option<String> {
             }
         }),
         SessionChatBlock::Text { text } => first_line(text).map(|line| format!("It wrote: {line}")),
-        SessionChatBlock::ImageRef { .. } => None,
+        SessionChatBlock::ImageRef { .. } | SessionChatBlock::SoundRef { .. } => None,
     })?;
     let mut line = line
         .chars()

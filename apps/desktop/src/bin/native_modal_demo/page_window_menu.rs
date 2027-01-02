@@ -123,6 +123,7 @@ impl Render for PageWindowMenuDemo {
             copy_reference: true,
             starred: Some(false),
             light: Some(light),
+            find: true,
             reload: true,
             ..PageOffers::default()
         };
@@ -141,7 +142,8 @@ impl Render for PageWindowMenuDemo {
             ink,
             lines,
             Some(more),
-            std::rc::Rc::new(|_, _| {}),
+            None,
+            std::rc::Rc::new(|_, _, _| {}),
         );
         if self.hover {
             // Copy reference under the pointer, drawn as the row's hover draws it.
@@ -230,7 +232,8 @@ impl Render for PageWindowMenuDemo {
                         ink,
                         sub_lines,
                         None,
-                        std::rc::Rc::new(|_, _| {}),
+                        Some("\u{2303}F".to_string()),
+                        std::rc::Rc::new(|_, _, _| {}),
                     )),
             )
     }

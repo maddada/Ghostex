@@ -4,10 +4,16 @@ pub(crate) mod clipboard_image;
 /// The web reads through GPUI Kit fields, apart from the Space editor's logo paste.
 #[allow(dead_code)]
 pub(crate) mod clipboard_read;
+/// The browser version draws only some of the views that use it.
+#[allow(dead_code)]
+pub(crate) mod clock;
+pub(crate) mod download_button;
 /// The shared drag ghost look; the web draws only some of the ghosts that use it.
 #[allow(dead_code)]
 pub(crate) mod drag_ghost;
 pub(crate) mod even_tabs;
+#[allow(dead_code)]
+pub(crate) mod file_dialog;
 pub(crate) mod floating_glass;
 pub(crate) mod frozen_glass;
 pub(crate) mod indicator_animation;
@@ -78,6 +84,7 @@ pub(crate) use agents_hub::*;
 pub(crate) use chrome_palette::*;
 pub(crate) use clipboard_read::*;
 pub(crate) use drag_ghost::*;
+pub(crate) use even_tabs::title_width;
 pub(crate) use floating_glass::*;
 pub(crate) use frozen_glass::*;
 pub(crate) use ids::*;

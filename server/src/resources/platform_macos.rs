@@ -151,6 +151,24 @@ pub(crate) fn sample_processes() -> Vec<SampledProcess> {
         ));
     }
 
+    {
+        let table: Vec<_> = raw_rows
+            .iter()
+            .map(|row| (row.0, row.1, row.5.as_str()))
+            .collect();
+        let mut commands =
+            crate::acp::shared_codex_processes::shared_codex_commands(&table, |pid| {
+                arguments
+                    .read(pid as i32)
+                    .and_then(|bytes| environment_value(bytes, SESSION_TAG))
+            });
+        for row in &mut raw_rows {
+            if let Some(session) = commands.remove(&row.0) {
+                row.7 = Some(session);
+            }
+        }
+    }
+
     let mut prev = PREV_CPU.lock().unwrap_or_else(|e| e.into_inner());
     let ps_cpu = if prev.is_empty() {
         seed_ps_cpu_map()

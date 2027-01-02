@@ -1,8 +1,8 @@
 //! One-click crash reports for the desktop app.
 //!
 //! A crash is saved on disk as it happens (`capture`: a panic on the main thread, an uncaught
-//! Objective-C exception) or read back at the next open from the file Ghostty's crash handler
-//! wrote (`native`). The next time Ghostex opens it shows the crash window
+//! Objective-C exception) or read back at the next open from the file the Mac app's crash catcher
+//! wrote (`catcher`, `native`). The next time Ghostex opens it shows the crash window
 //! (app/window/crash_report_modal/), and Send report posts the issue through gxserver's
 //! `/api/sendFeedback` to the feedback service, which files it on GitHub.
 //!
@@ -21,6 +21,8 @@
 //! app/window/feedback_modal/offline_issue.rs (`scrub_personal_data`).
 
 mod capture;
+#[cfg(target_os = "macos")]
+mod catcher;
 mod context;
 mod helper;
 mod native;
@@ -50,9 +52,15 @@ pub(crate) use record::{CrashRecord, SentCrash};
 pub(crate) use report::{CrashReport, build_report, summary_line};
 pub(crate) use system::{APP_VERSION, SystemFacts, os_description, read_system_facts};
 
-/// The feedback service gets 170 s from gxserver; a crash report has no images, so this is
-/// generous.
-const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+/// Before the app starts any other thread: a crash in native code from here on is offered at the
+/// next open. The panic hook and the exception handler catch the rest on every platform.
+#[cfg(target_os = "macos")]
+pub(crate) fn catch_native_crashes() {
+    native::start_catcher();
+}
+
+/// Longer than the 170 s gxserver gives the feedback service, so the window hears how it ended.
+const SEND_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Opt-in that lets a test copy post crash reports or feedback to a local/made-up
 /// `GHOSTEX_FEEDBACK_RELAY_URL` (never to the real feedback service).
@@ -65,7 +73,13 @@ const TEST_COPY_FEEDBACK_BLOCKED_CODE: &str = "testCopyFeedbackBlocked";
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CrashReportSendResult {
     Sent(SentCrash),
-    SavedLocally { message: String },
+    SavedLocally {
+        message: String,
+    },
+    /// It can't go out now: gxserver keeps it and sends it by itself (server/src/feedback/outbox.rs).
+    Kept {
+        message: String,
+    },
 }
 
 /// Whether `raw_url` points at a local loopback or RFC 2606/6761 reserved test address rather than
@@ -210,6 +224,12 @@ pub(crate) async fn send_report(
         }
         Err(error) => return Err(error.message),
     };
+    if answer["waiting"] == true {
+        record::clear_pending();
+        return Ok(CrashReportSendResult::Kept {
+            message: answer["message"].as_str().unwrap_or_default().to_string(),
+        });
+    }
     let (Some(issue_number), Some(issue_url)) =
         (answer["issueNumber"].as_u64(), answer["issueUrl"].as_str())
     else {

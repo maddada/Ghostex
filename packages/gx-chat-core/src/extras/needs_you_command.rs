@@ -26,6 +26,21 @@ pub fn display_command(raw: &str) -> String {
     trimmed.to_string()
 }
 
+/// The one line an Inbox row shows of a command of several lines (its first, with "…"), or `None`
+/// for a command of one line.
+///
+/// CDXC:SessionChat 2026-12-29 DECISION:
+/// Issue #3212: the user picked "Repair it" (Q3570). A command of several lines opens up on the opened card, so all of it can be read before it is run, and Copy copies all of it; Inbox rows stay exactly one line. Before, the row drew every line of the script and pushed the other rows out of sight, while the card cut each wide line.
+pub fn first_line(command: &str) -> Option<String> {
+    let mut lines = command
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    lines.next()?;
+    Some(format!("{first} \u{2026}"))
+}
+
 /// Whether `raw` is a Ghostex command allowed to run via the Needs you "Run it" button.
 pub fn can_run_command(raw: &str) -> bool {
     parse_runnable_command(raw).is_some()
@@ -55,7 +70,7 @@ pub fn parse_runnable_command(raw: &str) -> Option<Vec<String>> {
 
 /// Quote-aware tokenizer that rejects shell control operators, pipes, redirections, and variable or
 /// command substitutions so commands can never be chained or expanded.
-fn split_safe_words(input: &str) -> Option<Vec<String>> {
+pub(super) fn split_safe_words(input: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut in_token = false;
@@ -144,8 +159,9 @@ fn is_allowlisted_ghostex_args(args: &[String]) -> bool {
                 | "gh" | "gws" | "executor",
             ),
         ) => true,
+        ("connectors", Some("reconnect")) => is_connector_sign_in(args),
         ("cloud", Some("connect" | "providers" | "status" | "list" | "ls")) => true,
-        ("account-login", Some("claude" | "codex")) => true,
+        ("account-login", Some("claude" | "codex" | "grok")) => true,
         ("accounts", Some("status" | "list" | "hub")) => true,
         ("agent-cli", Some("status" | "install" | "update" | "add-to-path")) => true,
         ("agent-hooks", Some("status" | "install")) => true,
@@ -159,6 +175,40 @@ fn is_allowlisted_ghostex_args(args: &[String]) -> bool {
         ("move-project-folder", _) => args.iter().any(|arg| arg == "--resume"),
         ("gbots", Some("status" | "list" | "day-watch")) => true,
         _ => false,
+    }
+}
+
+/// Whether this is the command Ghostex itself puts on a "Sign in to …" row
+/// (server/src/connectors/agent/sign_in_row.rs), word for word.
+///
+/// CDXC:Connectors 2026-12-28 WHY:
+/// Its button says only "Sign in" and the command isn't shown, and any agent can put a command on a row. The CLI also takes `--server <address>`, which would have let a row called "Sign in to Linear" open whatever that address answers. So nothing but this exact shape runs or gets those words.
+fn is_connector_sign_in(args: &[String]) -> bool {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let ["connectors", "reconnect", id, "--workspace", workspace, "--wait", minutes, "--no-todo"] =
+        words.as_slice()
+    else {
+        return false;
+    };
+    let of = |text: &str, allowed: fn(&char) -> bool| {
+        !text.is_empty() && text.chars().all(|letter| allowed(&letter))
+    };
+    id.strip_prefix("srv-")
+        .is_some_and(|hex| of(hex, char::is_ascii_hexdigit))
+        && !workspace.starts_with('-')
+        && of(workspace, |letter| {
+            letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_' | '.')
+        })
+        && of(minutes, char::is_ascii_digit)
+}
+
+/// What the button of a runnable command says: "Sign in" for Ghostex's own sign-in rows, else
+/// nothing, and each app uses its own "Run it" words.
+pub fn run_label(raw: &str) -> &'static str {
+    if parse_runnable_command(raw).is_some_and(|args| is_connector_sign_in(&args)) {
+        "Sign in"
+    } else {
+        ""
     }
 }
 

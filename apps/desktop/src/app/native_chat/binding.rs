@@ -40,6 +40,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> Option<Entity<NativeChatView>> {
         let existing = self.native_chat_views.get(&session_id).cloned();
+        // Its tab has the key of its row, for which there is no session.
+        #[cfg(not(ghostex_web))]
+        if self
+            .workspace_terminal_session_key(session_id)
+            .is_some_and(|key| self.failed_start(&key).is_some())
+        {
+            return existing;
+        }
         if let Some(view) = &existing
             && (!view.read(cx).config.session_id.is_empty()
                 || self
@@ -53,7 +61,7 @@ impl GhostexGpuiApp {
             };
             if needs_remote {
                 let machine_id = view.read(cx).config.machine_id.clone();
-                if let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) {
+                if let Some(target) = self.gpui_remote_gxserver_chat_target(&machine_id) {
                     if let Some(base_url) = target.tunnel_origin() {
                         crate::app::gx_chat::set_endpoint(&machine_id, &base_url, &target.token);
                     }
@@ -106,7 +114,7 @@ impl GhostexGpuiApp {
                 key.remote_machine_id.clone(),
                 key.project_id.clone(),
                 key.session_id.clone(),
-                self.gpui_remote_gxserver_request_target(&key.remote_machine_id),
+                self.gpui_remote_gxserver_chat_target(&key.remote_machine_id),
             ),
         };
         NativeChatConfig {
@@ -241,6 +249,9 @@ impl GhostexGpuiApp {
                     // The header leaves the project out while the pill names it.
                     NativeChatEvent::WherePillProject => cx.notify(),
                     NativeChatEvent::PageBox(_) => {}
+                    // A popup keeps its keyboard, which on Linux this takes from any window, and the
+                    // main window its focus: hotkeys pressed there are not about the popup's chat.
+                    NativeChatEvent::ComposerFocused if this.session_popup_shows(session_id) => {}
                     NativeChatEvent::ComposerFocused => {
                         this.reclaim_gpui_root_for_chrome_input_focus();
                         if this.record_shell_focus_for_session_chat(session_id) == Some(true) {
@@ -554,7 +565,7 @@ impl GhostexGpuiApp {
                 cx,
             );
         }
-        let remote_target = self.gpui_remote_gxserver_request_target(&target_machine_id);
+        let remote_target = self.gpui_remote_gxserver_chat_target(&target_machine_id);
         let remote_key = GpuiWorkspaceTerminalSessionKey::Remote(GpuiRemoteAttachSessionKey {
             remote_machine_id: target_machine_id.clone(),
             project_id: target_project_id.clone(),
@@ -648,7 +659,7 @@ impl GhostexGpuiApp {
             true => ghostex_gx_core::SessionKey::local(&project_id, &session_id),
             false => ghostex_gx_core::SessionKey::remote(&machine_id, &project_id, &session_id),
         };
-        let remote = self.gpui_remote_gxserver_request_target(&machine_id);
+        let remote = self.gpui_remote_gxserver_chat_target(&machine_id);
         let config = NativeChatConfig {
             machine_id,
             project_id,

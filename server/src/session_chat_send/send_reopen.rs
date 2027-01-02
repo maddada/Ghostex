@@ -20,6 +20,7 @@ use crate::session_chat_send_requests::{send_once, SendRequestKey, SEND_REQUEST_
 const REOPEN_CHECKED: &str = "threadReopenChecked";
 const RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
 
+#[crate::one_copy]
 pub(crate) async fn handle_send_session_chat_message_from(
     state: &AppState,
     caller: &Principal,
@@ -92,7 +93,8 @@ pub(crate) async fn handle_send_session_chat_message_from(
             // replay it answers), before it is typed: its quotes check the record
             // (sender_mark.rs `note_accepted_user_send`); a refused or failed send withdraws it.
             let noted = super::sender_mark::note_accepted_user_send(&state.paths, &body);
-            let is_user_device = attempt_caller.is_user_device();
+            let raise_refusal =
+                crate::connected_computers::user_acted::raise_refusal(&attempt_caller);
             let response = match &compaction {
                 Some(compaction) => {
                     send_after_compaction(
@@ -101,7 +103,7 @@ pub(crate) async fn handle_send_session_chat_message_from(
                         request_id,
                         &body,
                         compaction,
-                        is_user_device,
+                        raise_refusal.as_deref(),
                     )
                     .await
                 }
@@ -111,7 +113,7 @@ pub(crate) async fn handle_send_session_chat_message_from(
                         endpoint_path,
                         request_id,
                         &body,
-                        is_user_device,
+                        raise_refusal.as_deref(),
                     )
                     .await
                 }
@@ -240,13 +242,14 @@ async fn plan_worker_compaction(
 
 /// Types the compact command now, then holds the message in the worker's queue, which types it
 /// once the compaction's turn ends and the input box is back.
+#[crate::one_copy]
 async fn send_after_compaction(
     state: &AppState,
     endpoint_path: String,
     request_id: String,
     body: &Value,
     compaction: &crate::carry_on_compaction::WorkerCompaction,
-    is_user_device: bool,
+    raise_refusal: Option<&str>,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -274,7 +277,7 @@ async fn send_after_compaction(
         endpoint_path.clone(),
         uuid::Uuid::new_v4().to_string(),
         &json!({ "params": compact }),
-        false,
+        super::send_http::NOT_RAISING,
     )
     .await;
     // A worker that would not take the command gets the message the usual way.
@@ -284,7 +287,7 @@ async fn send_after_compaction(
             endpoint_path,
             request_id,
             body,
-            is_user_device,
+            raise_refusal,
         )
         .await;
     }
@@ -346,6 +349,7 @@ fn message_text(body: &Value) -> String {
         .to_string()
 }
 
+#[crate::one_copy]
 async fn plan_reopen(
     state: &AppState,
     caller: &Principal,
@@ -371,6 +375,7 @@ async fn plan_reopen(
 /// (visual_pages/delivery.rs): the page's unguessable id is its grant and the answers are the
 /// user's own, so they reopen a done thread as the user's own doors do (`caller_may_reopen`).
 /// CDXC:Coordinators 2026-12-08 in visual_pages/thread_answers.rs.
+#[crate::one_copy]
 pub(crate) async fn plan_page_answer_reopen(
     state: &AppState,
     key: &SessionKey,
@@ -391,6 +396,7 @@ pub(crate) async fn plan_page_answer_reopen(
 
 /// Reopens the thread [`plan_page_answer_reopen`] planned once the answers were sent, with the
 /// delivery watch on them; true when it reopened.
+#[crate::one_copy]
 pub(crate) async fn apply_page_answer_reopen(
     state: &AppState,
     plan: ReopenPlan,
@@ -402,6 +408,7 @@ pub(crate) async fn apply_page_answer_reopen(
 }
 
 /// Reopens the planned thread and republishes it; true when it reopened.
+#[crate::one_copy]
 async fn run_reopen(
     state: &AppState,
     plan: ReopenPlan,

@@ -1173,12 +1173,10 @@ GHOSTTY_API void ghostty_config_free(ghostty_config_t GHOSTTY_NULLABLE);
 GHOSTTY_API ghostty_config_t GHOSTTY_NULLABLE ghostty_config_clone(ghostty_config_t);
 GHOSTTY_API void ghostty_config_load_cli_args(ghostty_config_t);
 GHOSTTY_API void ghostty_config_load_file(ghostty_config_t, const char*);
-GHOSTTY_API void ghostty_config_load_string(ghostty_config_t, const char*, uintptr_t);
 GHOSTTY_API void ghostty_config_load_default_files(ghostty_config_t);
 GHOSTTY_API void ghostty_config_load_recursive_files(ghostty_config_t);
 GHOSTTY_API void ghostty_config_finalize(ghostty_config_t);
 GHOSTTY_API bool ghostty_config_get(ghostty_config_t, void*, const char*, uintptr_t);
-GHOSTTY_API ghostty_string_s ghostty_config_to_string(ghostty_config_t);
 GHOSTTY_API ghostty_input_trigger_s ghostty_config_trigger(ghostty_config_t,
                                                               const char*,
                                                               uintptr_t);
@@ -1299,7 +1297,6 @@ GHOSTTY_API void ghostty_inspector_text(ghostty_inspector_t, const char*);
 GHOSTTY_API bool ghostty_inspector_metal_init(ghostty_inspector_t, void*);
 GHOSTTY_API void ghostty_inspector_metal_render(ghostty_inspector_t, void*, void*);
 GHOSTTY_API bool ghostty_inspector_metal_shutdown(ghostty_inspector_t);
-GHOSTTY_API ghostty_string_s ghostty_custom_shader_load_msl(const char*);
 #endif
 
 // APIs I'd like to get rid of eventually but are still needed for now.

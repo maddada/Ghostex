@@ -75,6 +75,14 @@ impl GhostexGpuiApp {
             let focused = self.islands_focused_shell_session();
             return focused.filter(|id| self.island_chat_view_for_shell_session(*id).is_some());
         }
+        // The card of a chat that did not start has no details, and is no place for another chat's.
+        #[cfg(not(ghostex_web))]
+        if self
+            .focused_agents_or_companion_shell_session_id()
+            .is_some_and(|tab| self.start_failure_in_tab(tab).is_some())
+        {
+            return None;
+        }
         let shows_chat = |session_id: &TerminalSessionId| {
             self.agents_chat_mode_sessions.contains(session_id)
                 && self.native_chat_views.contains_key(session_id)

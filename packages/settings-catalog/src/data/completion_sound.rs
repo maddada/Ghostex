@@ -65,12 +65,12 @@ pub const COMPLETION_SOUND_OPTIONS: J = J::Arr(&[
         ("value", J::Str("confirmation-004")),
     ]),
     J::Obj(&[
-        ("fileName", J::Str("notification-pop.mp3")),
+        ("fileName", J::Str("confirmation-002.mp3")),
         ("label", J::Str("Notification Pop")),
         ("value", J::Str("notification-pop")),
     ]),
     J::Obj(&[
-        ("fileName", J::Str("success-chime.mp3")),
+        ("fileName", J::Str("confirmation-004.mp3")),
         ("label", J::Str("Success Chime")),
         ("value", J::Str("success-chime")),
     ]),

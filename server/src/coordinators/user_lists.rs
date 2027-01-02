@@ -93,6 +93,7 @@ impl ThreadSessions {
         let mut left_out: HashSet<SessionKey> = this.threads.clone();
         let settings = [
             REMOTE_COORDINATOR_THREAD_KEY,
+            super::records::STARTED_BY_COORDINATOR_KEY,
             crate::agents::codex_lean::COORDINATOR_THREAD_KEY,
             crate::agents::subworker_links::REMOTE_SUBWORKER_KEY,
             OPENED_BY_AGENT_KEY,
@@ -137,13 +138,22 @@ impl ThreadSessions {
 }
 
 /// True when the session's own settings say a coordinator started it as a thread: one on another
-/// computer (`remoteCoordinatorThreadOf`) or `coordinator start-thread` (`coordinatorThread`).
+/// computer (`remoteCoordinatorThreadOf`), `startedByCoordinator`, or `coordinator start-thread`
+/// (`coordinatorThread`) (CDXC:Coordinators 2026-12-27 SAF-6).
 pub fn started_as_thread(session: &Value) -> bool {
     let runtime = session.get("runtimeSettings");
     let setting = |name: &str| runtime.and_then(|runtime| runtime.get(name));
     setting(REMOTE_COORDINATOR_THREAD_KEY)
         .and_then(Value::as_str)
         .is_some_and(|coordinator| !coordinator.trim().is_empty())
+        || setting(super::records::STARTED_BY_COORDINATOR_KEY).is_some_and(|started| {
+            started.as_bool() == Some(true)
+                || started.as_str().is_some_and(|s| !s.trim().is_empty())
+                || started
+                    .get("coordinatorSessionId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+        })
         || setting(crate::agents::codex_lean::COORDINATOR_THREAD_KEY).and_then(Value::as_bool)
             == Some(true)
 }

@@ -112,7 +112,14 @@ pub(crate) fn show_copied_indicator(cx: &mut App) {
 /// one without the pointer ever being on its row.
 pub(crate) fn show_copied_name_indicator(name: &str, cx: &mut App) {
     let name = ghostex_i18n::tr(name);
-    let label = ghostex_i18n::tr_args("Copied {name}", &[("name", name)]);
+    show_copied_notice(
+        ghostex_i18n::tr_args("Copied {name}", &[("name", name)]),
+        cx,
+    );
+}
+
+/// The same with the whole notice given.
+pub(crate) fn show_copied_notice(label: String, cx: &mut App) {
     // No wider than the words need (a wide script's letters take twice the room), so the window
     // covers as little as it can of what is under it.
     let text: f32 = label
@@ -267,7 +274,10 @@ fn pointer_position(cx: &mut App) -> Option<Point<Pixels>> {
         // view, which take the mouse events, and React pages copy from exactly there.
         let (mut x, mut y) = (0f64, 0f64);
         if unsafe { GhostexGpuiPointerScreenLocation(&mut x, &mut y) } {
-            return Some(point(px(x as f32), px(y as f32)));
+            return Some(point(
+                px(crate::app::app_zoom::from_system_points(x)),
+                px(crate::app::app_zoom::from_system_points(y)),
+            ));
         }
     }
     let window = cx.active_window()?;

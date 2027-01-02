@@ -94,6 +94,7 @@ async fn dispatch(state: &AppState, params: &Map<String, Value>) -> Result<Value
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             store::dismiss(id, message);
+            crate::notification_feed::standing_still::update_settled(state, id);
         }
         _ => return Err("Unknown updates action.".to_string()),
     }

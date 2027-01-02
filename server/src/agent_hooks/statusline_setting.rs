@@ -47,18 +47,25 @@ const CODEX_ITEM_ADDED_FILE: &str = "codex-model-footer-item.json";
 /// The last value read, kept for a read the system refuses.
 static LAST_KNOWN: Mutex<Option<bool>> = Mutex::new(None);
 
-/// The setting as saved: `None` while Ghostex's settings file can't be read (CDXC:AgentHooks
+/// The setting as it counts: off while agents in the terminal are hidden, `None` while Ghostex's settings file can't be read (CDXC:AgentHooks
 /// 2026-11-18, review of c33dcd576: a refused read is not "nothing configured", so it must not
 /// flip the configs to the default).
+///
+/// CDXC:Settings 2026-12-28 DECISION in packages/settings-catalog/src/agents_in_terminal.rs
+/// (`SEARCH_LINE`): with Rarely or Sometimes every chat is a normal chat, which reads its status
+/// without the helper, and this row is hidden. So the helper leaves Claude's settings and comes
+/// back with Daily; the switch itself keeps its value.
 fn read_saved_setting(paths: &GxserverPaths) -> Option<bool> {
     let saved = crate::shared_settings_file::read_shared_settings_checked(paths).ok()?;
-    let on = saved
-        .and_then(|settings| {
-            settings
+    let on = saved.is_none_or(|settings| {
+        settings
+            .as_object()
+            .is_none_or(ghostex_settings_catalog::agents_in_terminal::shown)
+            && settings
                 .get(READ_AGENT_LIVE_STATUS)
                 .and_then(Value::as_bool)
-        })
-        .unwrap_or(true);
+                .unwrap_or(true)
+    });
     *LAST_KNOWN
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(on);

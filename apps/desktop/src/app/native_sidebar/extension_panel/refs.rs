@@ -66,6 +66,7 @@ impl GhostexGpuiApp {
             .projects()
             .iter()
             .find(|project| project.project_id == project_id)?;
+        let muted = project.muted || project.muted_by_space;
         let mut facts = ProjectFacts {
             project_id: project_id.clone(),
             title: project.title.clone(),
@@ -81,6 +82,10 @@ impl GhostexGpuiApp {
             .filter(|session| session.project_id == project_id)
             .filter(|session| session.listed_in_sidebar())
         {
+            // A muted project's session counts, its dot does not (server/src/inbox_list/mutes.rs).
+            if muted {
+                continue;
+            }
             match session.activity.as_str() {
                 "working" => facts.working += 1,
                 "attention" => facts.attention += 1,
@@ -119,6 +124,9 @@ impl GhostexGpuiApp {
             .find(|title| !title.trim().is_empty())
             .cloned()
             .unwrap_or_else(|| session.title.clone());
+        let told = !loaded
+            .project(project_id)
+            .is_some_and(|project| project.muted || project.muted_by_space);
         Some(SessionFacts {
             sidebar_session_id: SessionKey {
                 machine: MachineId::Local,
@@ -127,9 +135,14 @@ impl GhostexGpuiApp {
             }
             .to_sidebar_session_id(),
             title,
-            activity: session.activity.as_str().to_string(),
-            question: session.awaiting_answer || session.pending_question_count > 0,
-            approval: session.awaiting_approval,
+            activity: (if told {
+                session.activity.as_str()
+            } else {
+                "idle"
+            })
+            .to_string(),
+            question: told && (session.awaiting_answer || session.pending_question_count > 0),
+            approval: told && session.awaiting_approval,
         })
     }
 

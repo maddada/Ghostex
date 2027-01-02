@@ -104,11 +104,13 @@ pub const VIEW_SCOPED_HOTKEY_IDS: &[&str] = &[
     "inboxSnooze",
     "inboxReply",
     "inboxOpenLink",
+    "inboxOpenChat",
     "inboxMarkRead",
     // Active only while Catch up's card shows.
     "catchUpLater",
     "catchUpRead",
     "catchUpOpenLink",
+    "catchUpFullPage",
     "catchUpReply",
     "catchUpDetails",
     "catchUpUndo",

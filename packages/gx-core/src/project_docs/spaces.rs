@@ -77,6 +77,7 @@ impl SpacesDocument {
             // Always written, `false` too: gxserver keeps a stored `true` for a write that leaves
             // the field out (an older client's), so Unhide has to say so.
             wire["hidden"] = json!(space.hidden);
+            wire["muted"] = json!(space.muted);
             // Always written, `null` too, for the same reason: gxserver keeps a stored logo for a
             // write without the field, so Remove logo has to say so.
             wire["logo"] = json!(space.logo);

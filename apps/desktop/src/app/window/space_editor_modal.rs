@@ -79,6 +79,22 @@ pub(crate) struct SpaceEditorIcon {
     pub(crate) asset: &'static str,
 }
 
+impl SpaceEditorIcon {
+    /// Its name in the app's language.
+    pub(crate) fn shown(&self) -> &'static str {
+        ghostex_i18n::tr(self.label)
+    }
+
+    pub(crate) fn score(&self, query: &str) -> f64 {
+        words_score(self.label, query)
+    }
+}
+
+/// How well `query` fits words of ours: as they are on the screen, or in English.
+pub(crate) fn words_score(english: &str, query: &str) -> f64 {
+    command_score(english, query).max(command_score(ghostex_i18n::tr(english), query))
+}
+
 macro_rules! icon {
     ($id:literal, $label:literal, $file:literal) => {
         SpaceEditorIcon {
@@ -486,12 +502,7 @@ impl GpuiSpaceEditorModalWindow {
             return rows.collect();
         }
         let mut scored: Vec<(usize, f64)> = rows
-            .map(|index| {
-                (
-                    index,
-                    command_score(SPACE_EDITOR_ICONS[index].label, &query),
-                )
-            })
+            .map(|index| (index, SPACE_EDITOR_ICONS[index].score(&query)))
             .filter(|(_, score)| *score > 0.0)
             .collect();
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -708,7 +719,7 @@ impl GpuiSpaceEditorModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SPACE_EDITOR_ICONS[icon].label),
+                            .child(SPACE_EDITOR_ICONS[icon].shown()),
                     ),
             )
             .child(
@@ -912,7 +923,7 @@ impl GpuiSpaceEditorModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(SPACE_EDITOR_ICONS[icon].label),
+                            .child(SPACE_EDITOR_ICONS[icon].shown()),
                     )
                     .when(checked, |this| {
                         this.child(div().ml_auto().flex_shrink_0().child(modal_icon(

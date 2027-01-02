@@ -7,7 +7,11 @@ use std::{
 
 use serde_json::Value;
 
-use crate::{domain::DomainStateError, platform::shell::command_shell};
+use crate::{
+    agent_cli::answers::{self, Question},
+    domain::DomainStateError,
+    platform::shell::command_shell,
+};
 
 #[cfg(not(windows))]
 use super::probing::normalize_gxserver_process_path;
@@ -32,6 +36,14 @@ pub(crate) fn zcode_settings_files(home: &Path) -> [PathBuf; 2] {
     [cli.join("setting.json"), cli.join("config.json")]
 }
 
+/// `zcode --help`, asked for the settings its first start writes: again each time they are missing.
+const FIRST_START: Question = Question {
+    id: "zcode-first-start",
+    stands: Duration::ZERO,
+    wait: Duration::from_secs(3),
+    can_mislead: true,
+};
+
 /// CDXC:AgentHooks 2026-09-15 WHY:
 /// ZCode only creates its model defaults and setup marker when config.json does not exist.
 /// Writing a hooks-only file first makes its runtime exit before /login is available.
@@ -42,9 +54,10 @@ pub(crate) fn ensure_zcode_config(
 ) -> Result<(), DomainStateError> {
     ensure_initialized(path, || {
         // An install-on-demand wrapper would install ZCode just to write its defaults (on_demand.rs).
-        if super::probing::resolve_probe_command("zcode", &hook_paths.home_dir).is_none() {
+        let program = super::probing::resolve_probe_command("zcode", &hook_paths.home_dir);
+        let Some(program) = program else {
             return;
-        }
+        };
         let shell = command_shell();
         let mut command = Command::new(&shell.executable);
         command.args(shell.profileless_script_args("zcode --help"));
@@ -62,7 +75,10 @@ pub(crate) fn ensure_zcode_config(
                 &hook_paths.home_dir,
             ),
         );
-        let _ = run_command_stdout_with_timeout(command, Duration::from_secs(10));
+        // A chat may be waiting for its hooks: a ZCode that hangs holds it up once, for a moment.
+        answers::ask(FIRST_START, program.as_ref(), move |limit| {
+            run_command_stdout_with_timeout(command, limit)
+        });
     })
 }
 

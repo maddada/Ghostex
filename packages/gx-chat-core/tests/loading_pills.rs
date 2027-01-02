@@ -370,7 +370,7 @@ fn the_model_pill_waits_for_the_agent_instead_of_naming_the_default() {
 fn the_view_chip_waits_for_the_chats_own_pick() {
     let mut core = ChatCore::new();
     let mut state = core.state().clone();
-    state.transcript_view.detailed_default = true;
+    state.transcript_view.default_level = "detailed";
     let chips = |state: &ghostex_gx_chat_core::ChatState| {
         let mut document = Default::default();
         ghostex_gx_chat_core::extras::document::document(state, &context(), &mut document);

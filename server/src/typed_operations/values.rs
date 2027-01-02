@@ -200,6 +200,7 @@ impl StringOrElse for String {
     }
 }
 
+#[crate::one_copy]
 pub(crate) async fn run_process_command(
     command: &ProcessCommand,
     context: &TypedOperationContext,
@@ -214,6 +215,7 @@ pub(crate) async fn run_process_command(
 
 /// [`run_process_command`] with its own time limit: the Beads view's reads and discovery give
 /// up long before the typed operations' two minutes, so a held Beads lock shows as busy.
+#[crate::one_copy]
 pub(crate) async fn run_process_command_with_timeout(
     command: &ProcessCommand,
     context: &TypedOperationContext,
@@ -240,7 +242,11 @@ pub(crate) async fn run_process_command_with_timeout(
         }
     }
 
-    let result = timeout(limit, child.wait_with_output()).await;
+    let result = timeout(
+        limit,
+        crate::platform::child_output::wait_with_output(child),
+    )
+    .await;
     let output = match result {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {

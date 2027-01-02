@@ -117,7 +117,6 @@ impl AgentsTab {
         &mut self,
         p: &SettingsPalette,
         agent: &AgentButton,
-        expanded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -153,14 +152,16 @@ impl AgentsTab {
                 .text_size(px(13.5))
                 .line_height(px(18.0))
                 .text_color(hsla(p.foreground))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         let note = |text: &str| {
             div()
                 .text_size(px(12.5))
                 .line_height(px(17.0))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
         };
         let (icon_path, icon_color, border) = match step {
             TurnOnStep::InstallCli => {
@@ -177,13 +178,11 @@ impl AgentsTab {
         match step {
             TurnOnStep::InstallCli => {
                 body = body
-                    .child(title(format!("{name} isn't installed on this computer")))
+                    .child(title(ghostex_i18n::tr_args("{name} isn't installed on this computer", &[("name", &name)])))
                     .child(note(
                         "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.",
                     ));
-                if expanded {
-                    body = body.child(note("Its CLI controls are in the open row below."));
-                } else if let Some(controls) = self.render_cli_controls(p, &cli_agent, window, cx) {
+                if let Some(controls) = self.render_cli_controls(p, &cli_agent, window, cx) {
                     body = body.child(controls);
                 }
                 if hook_matters {
@@ -218,7 +217,7 @@ impl AgentsTab {
                 let later_agent = agent_id.clone();
                 let auto = self.store.read(cx).values().bool(AUTO_INSTALL_HOOKS);
                 body = body
-                    .child(title(format!("Turn on session resume for {name}?")))
+                    .child(title(ghostex_i18n::tr_args("Turn on session resume for {name}?", &[("name", &name)])))
                     .child(note(
                         "The hook lets Ghostex reopen the exact conversation after sleep, reload or restart. It only writes session ids into Ghostex's own files.",
                     ))
@@ -279,9 +278,12 @@ impl AgentsTab {
             TurnOnStep::Installed => {
                 let hook_on = hook_agent_id(agent).is_some();
                 body = body.child(title(if hook_on {
-                    format!("{name} is installed; its session resume hook is being turned on")
+                    ghostex_i18n::tr_args(
+                        "{name} is installed; its session resume hook is being turned on",
+                        &[("name", &name)],
+                    )
                 } else {
-                    format!("{name} is installed")
+                    ghostex_i18n::tr_args("{name} is installed", &[("name", &name)])
                 }));
             }
         }

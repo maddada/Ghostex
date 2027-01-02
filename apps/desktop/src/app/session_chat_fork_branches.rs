@@ -104,12 +104,18 @@ impl GhostexGpuiApp {
             }
             None => gpui_combined_presentation_session_id(&project_id, &branch_session_id),
         };
-        // Opened for something that was asked in it (gx-chat-core extras/recent_menu.rs).
-        if let Some(at) = message["at"].as_i64()
-            && let Some(session) =
-                ghostex_gx_core::SessionKey::parse_sidebar_session_id(&sidebar_session_id)
+        // Opened for an Inbox item it sent (gx-chat-core extras/inbox_sender.rs): where that was, and
+        // the way back to the item. It opens as a click on its sidebar row does.
+        if let Some(session) =
+            ghostex_gx_core::SessionKey::parse_sidebar_session_id(&sidebar_session_id)
         {
-            self.show_moment_once_open(session, at, cx);
+            let asked_in = self.workspace_terminal_session_key(session_id);
+            let back = crate::app::native_chat::item_sender::WayBack::of(message, asked_in);
+            self.show_moment_once_open(session, message["at"].as_i64(), back, cx);
+        }
+        if message["read"] == true {
+            self.open_chat_to_read(sidebar_session_id, message["beside"] == true, cx);
+            return;
         }
         if message["inPlace"] == true {
             self.chat_goes_on_in_its_worktree(session_id, sidebar_session_id, cx);
@@ -428,7 +434,8 @@ impl GhostexGpuiApp {
 
     /// A click on a coordinator's thread row nested from another computer whose rows are last
     /// run's copy: connects to that computer, then focuses the row once it is live. `false` when
-    /// the row's computer is live (or is this one), and the click goes on as usual.
+    /// the row's computer is live (or is this one), and the click goes on as usual; also while it is
+    /// being connected, when the click is kept as on any other row (app/row_wait.rs).
     ///
     /// CDXC:RemoteMachines 2026-11-04 WHY:
     /// The nested row sits in this computer's live group, so the sidebar's guard for a stale machine's rows (`group.is_stale`) does not stop its click, which then focused a session on a computer the app was not connected to. It now takes the Workers list's path.
@@ -450,6 +457,7 @@ impl GhostexGpuiApp {
             .presentation()
             .loaded_live(&key.machine)
             .is_some()
+            || self.is_connecting_to(machine_id)
         {
             return false;
         }

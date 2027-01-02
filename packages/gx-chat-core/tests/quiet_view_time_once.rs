@@ -181,6 +181,13 @@ fn a_running_turn_that_ends_with_nothing_shuts_its_line() {
     ];
     let mut state = chat(rows.clone(), "default");
     state.session.server_working = true;
+    // Expand the last turn is off until someone turns it on: one line with the newest thought.
+    let line = only(&mut state);
+    assert!(line.running && !line.open && !line.empty, "{line:?}");
+    assert_eq!(line.text, "Working \u{b7} Short one.");
+    if let Some(settings) = state.transcript_view.quiet_view_settings.as_mut() {
+        settings.expand_last = true;
+    }
     let line = only(&mut state);
     assert!(line.running && line.open && !line.empty, "{line:?}");
 

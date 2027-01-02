@@ -14,9 +14,19 @@ pub const PINGS_READ: &str = "They stay here, but no longer count as new. Answer
 pub const PINGS_DISMISS: &str =
     "They go away without an answer, except permissions and secrets. You can undo it.";
 
-/// Approve all on Review (`inbox_review::approve_command`).
-pub const REVIEW_APPROVE: &str =
-    "Tells the agents to go ahead and merge what still waits. You can undo it.";
+/// Mark all seen on Review (`inbox_review::mark_all_seen`).
+pub const REVIEW_SEEN: &str =
+    "They leave this list, and no agent starts anything. You can undo it.";
+
+/// Merge everything on Pings, with how many it is (`inbox_dismiss_all::merge_of`).
+pub fn pings_merge(count: usize) -> String {
+    match count {
+        1 => "Tells the agent to merge the 1 that waits for your yes. You can undo it.".to_string(),
+        count => format!(
+            "Tells the agents to merge the {count} that wait for your yes. You can undo it."
+        ),
+    }
+}
 
 /// Clear all on Finished.
 pub const FINISHED_CLEAR: &str =
@@ -73,7 +83,7 @@ pub fn restore_tip(command: &serde_json::Value) -> &'static str {
     }
 }
 pub const DONE: &str = "It is done. Restore puts it back in your Inbox, unread.";
-pub const STAYS_APPROVED: &str = "You approved it and the agent was told, so it stays done.";
+pub const STAYS_APPROVED: &str = "You said to merge it and the agent was told, so it stays done.";
 pub const STAYS_ANSWERED: &str = "Your answer was sent, so it stays done.";
 /// [`STAYS_ANSWERED`] with what was answered, when it is known.
 pub fn stays_answered(answer: &str) -> String {
@@ -86,7 +96,7 @@ pub const STAYS_CLOSED: &str = "It is closed, so it stays done.";
 
 /// Queue all on Suggestions (`suggestion_queue::queue_all`).
 pub const SUGGESTIONS_QUEUE: &str =
-    "They wait in the queue at the chat box and go to the agent as one message, once it isn't busy. You can undo it.";
+    "Each one waits in the queue at the chat box and goes to the agent on its own, one after the other. You can undo it.";
 
 /// Dismiss all on Suggestions (server/src/session_needs_you/suggestions.rs keeps them away).
 pub const SUGGESTIONS_DISMISS: &str =

@@ -1,6 +1,9 @@
 //! CDXC:WebGpui 2026-09-22 WHY: the entries in this folder that are symlinks ARE the desktop app's source files, compiled here unchanged. Symlinks rather than `#[path]` attributes because rustc resolves the nested `mod` lines of a `#[path]`-loaded file as if it were a `mod.rs`, which breaks every desktop file that has a sibling directory (`consts.rs` + `consts/`). Real files in this folder are the web replacements for the desktop's native-only halves.
 mod agent_hooks_required_modal_lifecycle;
+#[allow(dead_code)] // The page makes no system calls that take points.
+pub(crate) mod app_zoom;
 pub(crate) mod chat_host;
+pub(crate) mod chat_sounds;
 /// The page has no full-window Claude; opening a session has nothing to turn off.
 pub(crate) mod claude_web;
 /// Ghostex Collab's guest mode: one shared chat, nothing else.
@@ -31,6 +34,8 @@ pub(crate) mod native_changes;
 pub(crate) mod native_chat;
 pub(crate) mod native_inbox;
 pub(crate) mod native_kanban;
+pub(crate) mod native_library;
+pub(crate) mod native_live_pages;
 pub(crate) mod native_media_gen;
 pub(crate) mod native_sidebar;
 pub(crate) mod native_storage;
@@ -39,6 +44,7 @@ pub(crate) mod notice_modal_host;
 pub(crate) mod owner_security;
 /// The chat box under a Live page (the desktop's file).
 pub(crate) mod page_change_box;
+pub(crate) mod page_pictures;
 /// The window panels' tween alone (the page has none of the desktop's panels), which the chat's
 /// docked Session details column slides on.
 #[allow(dead_code)]
@@ -47,6 +53,7 @@ pub(crate) mod panel_motion;
 pub(crate) mod project_file_trust;
 /// The rail at the window's left edge (the desktop's files; `web_host/sidebar_rail.rs` is its host).
 pub(crate) mod sidebar_rail;
+pub(crate) mod sound_player;
 #[allow(dead_code, unused_imports)]
 pub(crate) mod native_app_modal_lifecycle {
     use crate::app::helpers::*;

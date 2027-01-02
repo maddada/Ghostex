@@ -1,24 +1,13 @@
 //! Flattens the marks onto the picture for saving, copying and sending.
 //!
 //! The marks are written as one SVG the size of the picture and drawn by resvg (already used for
-//! Mermaid, with the system fonts loaded for text), then blended over the picture.
+//! Mermaid, with the fonts of svg_fonts.rs for text), then blended over the picture.
 
 use std::fmt::Write as _;
-use std::sync::{Arc, OnceLock};
 
 use image::RgbaImage;
 
 use super::model::{EditorDoc, Mark, Metrics};
-
-fn fontdb() -> Arc<resvg::usvg::fontdb::Database> {
-    static DB: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut db = resvg::usvg::fontdb::Database::new();
-        db.load_system_fonts();
-        Arc::new(db)
-    })
-    .clone()
-}
 
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -81,11 +70,7 @@ fn text_bounds(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{}</svg>"#,
         text_svg(at, text, color, metrics)
     );
-    let options = resvg::usvg::Options {
-        fontdb: fontdb(),
-        ..Default::default()
-    };
-    let tree = resvg::usvg::Tree::from_str(&svg, &options).ok()?;
+    let tree = resvg::usvg::Tree::from_str(&svg, &crate::svg_fonts::options()).ok()?;
     let bounds = tree.root().abs_bounding_box()?;
     Some((bounds.x(), bounds.y(), bounds.width(), bounds.height()))
 }
@@ -175,11 +160,7 @@ pub(crate) fn flatten(doc: &EditorDoc) -> RgbaImage {
 
 /// Draws `svg`, as big as `base`, over it.
 pub(crate) fn draw_svg(base: &mut RgbaImage, svg: &str) {
-    let options = resvg::usvg::Options {
-        fontdb: fontdb(),
-        ..Default::default()
-    };
-    let Ok(tree) = resvg::usvg::Tree::from_str(svg, &options) else {
+    let Ok(tree) = resvg::usvg::Tree::from_str(svg, &crate::svg_fonts::options()) else {
         return;
     };
     let Some(mut pixmap) = resvg::tiny_skia::Pixmap::new(base.width(), base.height()) else {

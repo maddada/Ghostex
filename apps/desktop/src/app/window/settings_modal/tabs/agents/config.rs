@@ -1,19 +1,20 @@
-//! Settings > Agents' Agent roles card at the top of the page (Default agent in default_agent.rs,
-//! the agent for Ghostex's own prompts, Quick tasks
-//! model with the exact command in its info tooltip, Custom Title Command, Remember the agent you
-//! pick; CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs) and the
-//! Defaults card below the agents (Lean Codex workers, Compact chats above). Agent approvals, Never stop for approvals
-//! and Trust project folders automatically moved to Settings > Permissions on 2026-12-06
+//! Settings > Agents' first card (New chats start with, in default_agent.rs), the For every agent
+//! card below the agents (Follow new model versions, Compact chats above, Offer to compact before
+//! sending) and the page's Power User Flags about the agents Ghostex starts: the agent for its own
+//! prompts, the Quick tasks model with the exact command in its info tooltip, Custom Title Command
+//! and Remember the agent you pick (CDXC:Settings 2026-12-09 in
+//! packages/settings-catalog/src/pages/agents.rs). Agent approvals, Never stop for approvals and
+//! Trust project folders automatically moved to Settings > Permissions on 2026-12-06
 //! (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs).
 use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    ButtonVariant, PageAction, RowSpec, SELECT_WIDTH, home_secret_folders_field, reset_key,
-    select_field, setting_row, settings_icon_button, settings_section, settings_select,
-    static_note, toggle_field, toggle_field_with,
+    ButtonVariant, Options, PageAction, RowSpec, SELECT_WIDTH, fitted_select_width,
+    home_secret_folders_field, reset_key, select_field, setting_row, settings_icon_button,
+    settings_section, settings_select, static_note, toggle_field, toggle_field_with,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::search::{TabSearch, should_show_setting};
+use super::super::super::search::{RowTier, TabSearch, should_show_setting};
 use super::AgentsTab;
 use super::default_agent::PROMPT_AGENT_LABEL;
 use super::icons;
@@ -69,6 +70,8 @@ const COMPACT_CHATS_ABOVE: &str = super::idle_compaction::SHARED_COMPACT_ABOVE;
 const COMPACT_BEFORE_SENDING_ABOVE: &str = "compactBeforeSendingAbove";
 const OFFER_COMPACT_BEFORE_SENDING: &str = "offerCompactBeforeSending";
 const NEVER: &str = "never";
+/// "Factory Droid (terminal only)" in the longest language fits.
+const PROMPT_AGENT_WIDTH_MAX: f32 = 300.0;
 /// A shadcn `Select` with this many items becomes the searchable dropdown.
 const SEARCHABLE_SELECT_ITEMS: usize = 8;
 
@@ -119,7 +122,7 @@ impl AgentsTab {
                 NEW_SESSION_AGENT_SCOPE,
                 RowSpec::new("Remember the agent you pick")
                     .description(
-                        "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent.",
+                        "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your default agent.",
                     )
                     .modified(scope != default_text(NEW_SESSION_AGENT_SCOPE)),
                 Some(reset_to(NEW_SESSION_AGENT_SCOPE)),
@@ -137,7 +140,7 @@ impl AgentsTab {
             rows.extend(self.render_default_agent(p, &values, &agents, window, cx));
         }
         if should_show_setting(&section, "defaultPromptAgent", self.row_tier) {
-            let description = "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here.";
+            let description = "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with the agent new chats start with, until you pick another one here.";
             let default_agent = values.string(super::default_agent::DEFAULT_AGENT);
             let prompt_options: Vec<DropdownOption> = agents
                 .iter()
@@ -157,14 +160,15 @@ impl AgentsTab {
                     DropdownOption::plain(
                         agent.agent_id.clone(),
                         if agent.agent_id == default_agent {
-                            format!("Default ({name})")
+                            ghostex_i18n::tr_args("Default ({name})", &[("name", &name)])
                         } else {
                             name
                         },
                     )
                 })
                 .collect();
-            if prompt_options.is_empty() {
+            let unknown = self.agents_unknown(cx);
+            if prompt_options.is_empty() && !unknown {
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
@@ -184,16 +188,22 @@ impl AgentsTab {
                     raw.trim().to_string()
                 };
                 let mut options = prompt_options;
-                // CDXC:AgentProviders 2026-06-19-08:58 (agents.tsx): a saved default the launcher registry does not know yet shows as unavailable instead of silently reading as Codex.
+                // CDXC:AgentProviders 2026-06-19-08:58 (agents.tsx): a saved default the launcher registry does not know yet shows as unavailable instead of silently reading as Codex. One that is off or hidden says so by its name.
                 if !options.iter().any(|option| option.value == selected) {
                     options.insert(
                         0,
                         DropdownOption::plain(
                             selected.clone(),
-                            format!("Unavailable ({selected})"),
+                            self.unlisted_agent_label(&selected, cx),
                         ),
                     );
                 }
+                let width = fitted_select_width(
+                    options.iter().map(|option| option.label.as_str()),
+                    SELECT_WIDTH,
+                    PROMPT_AGENT_WIDTH_MAX,
+                    window,
+                );
                 let control = if options.len() >= SEARCHABLE_SELECT_ITEMS {
                     self.dropdown(
                         p,
@@ -202,7 +212,7 @@ impl AgentsTab {
                         Some(&selected),
                         "",
                         true,
-                        Some(SELECT_WIDTH),
+                        Some(width),
                         false,
                         None,
                         |page, value, _window, cx| {
@@ -223,9 +233,9 @@ impl AgentsTab {
                         self,
                         p,
                         "defaultPromptAgent",
-                        &options,
+                        Options::said(&options),
                         &selected,
-                        Some(SELECT_WIDTH),
+                        Some(width),
                         false,
                         None,
                         |page: &mut Self, value, _window, cx| {
@@ -235,16 +245,21 @@ impl AgentsTab {
                         cx,
                     )
                 };
+                let mut spec = RowSpec::new(PROMPT_AGENT_LABEL)
+                    .description(description)
+                    .coming(unknown)
+                    .modified(if default_agent.is_empty() {
+                        raw != default
+                    } else {
+                        raw != default_agent
+                    });
+                if self.terminal_agent_hidden(&selected, cx) {
+                    spec = spec.hint("Runs only in a terminal, and Settings > General hides those");
+                }
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
-                    RowSpec::new(PROMPT_AGENT_LABEL)
-                        .description(description)
-                        .modified(if default_agent.is_empty() {
-                            raw != default
-                        } else {
-                            raw != default_agent
-                        }),
+                    spec,
                     Some(Rc::new(move |page: &mut Self, _window, cx| {
                         let reset = if default_agent.is_empty() {
                             default_text(DEFAULT_PROMPT_AGENT)
@@ -262,10 +277,16 @@ impl AgentsTab {
         if rows.is_empty() {
             return None;
         }
-        settings_section(p, "Agent roles", None, None, rows)
+        // On the page the card is one row that names itself (CDXC:Settings 2026-12-28 in
+        // roster.rs); the rows left for the fold need a heading.
+        let title = match self.row_tier {
+            Some(RowTier::PowerUserFlags) => "Agents Ghostex starts",
+            _ => "",
+        };
+        settings_section(p, title, None, None, rows)
     }
 
-    /// The Defaults card below the agent list.
+    /// For every agent, the card below Add an agent.
     pub(super) fn render_config(
         &mut self,
         p: &SettingsPalette,
@@ -318,7 +339,7 @@ impl AgentsTab {
                 COMPACT_CHATS_ABOVE,
                 RowSpec::new("Compact chats above")
                     .description(
-                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
+                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
                     )
                     .keyed(&values, COMPACT_CHATS_ABOVE),
                 Some(reset_key::<Self>(COMPACT_CHATS_ABOVE)),
@@ -395,7 +416,7 @@ impl AgentsTab {
         if rows.is_empty() {
             return None;
         }
-        settings_section(p, "Defaults", None, None, rows)
+        settings_section(p, "For every agent", None, None, rows)
     }
 
     /// Saves the row's pick: Never turns the offer off and keeps the size; the rest turn it on.

@@ -31,11 +31,42 @@ impl GhostexGpuiApp {
         let Some(intent) = self.sidebar_command_intent(command) else {
             return false;
         };
+        #[cfg(not(ghostex_web))]
+        if let SidebarUiIntent::ToggleGroupCollapsed { group_id } = &intent
+            && self.unfolds_project_swiped_past(group_id)
+        {
+            self.gx_store_update_sidebar_list(cx);
+            return true;
+        }
         self.gx_store_apply_sidebar_ui_intent(intent, cx);
         // Whether the command WAS one of the sidebar's own, not whether it changed anything: the
         // caller uses it to decide there is nothing left for the runtime to be told
         // (gx_store/sidebar_runtime_route.rs).
         true
+    }
+
+    /// The user unfolds the project they are in, or a session group of it. One the list drew folded
+    /// only because they swiped to it (gx-core `OpenedLast`) may be open already as they left it: then
+    /// there is nothing to toggle. Unfolding another project leaves the one they are in as it is.
+    #[cfg(not(ghostex_web))]
+    fn unfolds_project_swiped_past(&mut self, group_id: &str) -> bool {
+        let view = self.gx_store.sidebar_list.view();
+        let folded =
+            |group: &ghostex_gx_core::GroupView| group.core.collapsed && group.core.lane.is_none();
+        let owner = ghostex_gx_core::owner_project_group_id(group_id);
+        let owner = owner.unwrap_or_else(|| group_id.to_string());
+        let here = |group: &ghostex_gx_core::GroupView| {
+            group.core.is_active || group.holds_active_session_group
+        };
+        if !self.islands_on()
+            || !view.group(group_id).is_some_and(folded)
+            || !view.group(&owner).is_some_and(here)
+        {
+            return false;
+        }
+        self.islands_opened_group(&owner);
+        let left = &self.gx_store.sidebar_ui.state().collapse;
+        !left.collapsed_groups.contains(group_id)
     }
 
     fn sidebar_command_intent(&mut self, command: &Value) -> Option<SidebarUiIntent> {
@@ -152,8 +183,11 @@ impl GhostexGpuiApp {
                 machine_id: storage_id,
                 // Its projects only: a project's session groups, which follow it in the
                 // collection's ids, keep their own collapse.
-                group_ids: ghostex_gx_core::toggle_all_project_ids(
-                    &self.sidebar_collection_group_ids(collection_id),
+                group_ids: ghostex_gx_core::foldable_project_ids(
+                    ghostex_gx_core::collection_groups(
+                        &self.gx_store.sidebar_list.view().groups,
+                        &self.sidebar_collection_group_ids(collection_id),
+                    ),
                 ),
             })),
             _ => None,
@@ -222,14 +256,7 @@ impl GhostexGpuiApp {
 impl GhostexGpuiApp {
     /// The projects the machine draws, which Collapse All and Expand Previous act on, without their session groups.
     fn sidebar_drawn_project_group_ids(&self) -> Vec<String> {
-        ghostex_gx_core::toggle_all_project_ids(
-            self.gx_store
-                .sidebar_list
-                .view()
-                .groups
-                .iter()
-                .map(|group| &group.core.group_id),
-        )
+        ghostex_gx_core::foldable_project_ids(self.gx_store.sidebar_list.view().groups.iter())
     }
 
     /// The `<section key>:<collection id>` a collection's own state is stored under.
@@ -294,7 +321,7 @@ impl GhostexGpuiApp {
                     .unwrap_or_default(),
             })
             .filter_map(|group_id| view.group(&group_id))
-            .filter(|group| !group.core.collapsed)
+            .filter(|group| !group.is_folded())
             .flat_map(|group| {
                 group
                     .core
@@ -316,10 +343,7 @@ impl GhostexGpuiApp {
 
     fn sidebar_focused_row_id(&self) -> Option<String> {
         self.gx_store
-            .core
-            .focus()
-            .focused_session
-            .as_ref()
+            .session_in_front()
             .map(ghostex_gx_core::SessionKey::to_sidebar_session_id)
     }
 

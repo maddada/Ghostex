@@ -75,6 +75,10 @@ impl IslandsStage {
             .refresh_interval(cx)
             .map_or(1.0 / 120.0, |refresh| refresh.as_secs_f64());
         self.driver.advance(refresh);
+        if self.scene.dragging() {
+            self.note_tab_spots();
+        }
+        self.swipe_waits_for_page();
         self.driver.moving = self.scene.tick(self.driver.clock);
         if self.driver.moving {
             self.wake(window, cx);
@@ -86,6 +90,7 @@ impl IslandsStage {
             });
         }
         self.hush_while_sliding(cx);
+        self.tell_the_pictured(cx);
         self.hold_sizes_while_busy(cx);
         self.tell_when_still(cx);
         self.announce(cx);
@@ -124,6 +129,18 @@ impl IslandsStage {
             self.hushed = sliding;
             for body in self.bodies() {
                 body.hush(sliding, cx);
+            }
+        }
+    }
+
+    /// The chats go on saying what changes while the overview shows pictures of them
+    /// (`Body::set_pictured`).
+    fn tell_the_pictured(&mut self, cx: &mut Context<Self>) {
+        let pictured = self.scene.in_overview();
+        if pictured != self.pictured {
+            self.pictured = pictured;
+            for body in self.bodies() {
+                body.set_pictured(pictured, cx);
             }
         }
     }

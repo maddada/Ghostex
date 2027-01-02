@@ -98,6 +98,51 @@ pub(crate) fn handle_publish_visual_page_http(
                 .collect()
         })
         .unwrap_or_default();
+    // `ghostex show` can say that a page's one question went out as a buttons card (one_question.rs).
+    let mut stays_page = String::new();
+    if params.get("oneQuestionCard").and_then(Value::as_bool) == Some(true) {
+        match super::one_question::publish(
+            state,
+            caller,
+            &title,
+            html,
+            session_ref,
+            source,
+            &replaces,
+        ) {
+            Ok(card) => {
+                if let Some(about) = text("about") {
+                    let _ = super::card_pages::note_made(state, caller, about, &card.id, &title);
+                }
+                if let Some(purpose) =
+                    text("purpose").and_then(crate::coordinators::LinkPurpose::parse)
+                {
+                    super::store::note_page_purpose(&state.paths.root_dir, &card.id, purpose);
+                }
+                crate::telemetry::feature_used("live_page", "one_question_card", Some("cli"));
+                crate::library::note_published(&card.id);
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(
+                        request_id,
+                        json!({
+                            "id": &card.id,
+                            "title": title,
+                            "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{}", card.id),
+                            "questionCard": {
+                                "tag": card.tag,
+                                "answers": card.answers,
+                                "coordinator": card.coordinator,
+                                "linked": card.linked,
+                            },
+                        }),
+                    ),
+                );
+            }
+            Err(why) => stays_page = why,
+        }
+    }
     let outcome = match publish_page_detailed(
         state,
         Some(caller),
@@ -106,7 +151,7 @@ pub(crate) fn handle_publish_visual_page_http(
         session_ref,
         source,
         awaits_seen,
-        !keep_local,
+        keep_local,
         &replaces,
     ) {
         Ok(outcome) => outcome,
@@ -125,6 +170,9 @@ pub(crate) fn handle_publish_visual_page_http(
         }
     };
     let id = outcome.id;
+    // `ghostex show --about <page>#<card>`: the page a card asked for (card_pages.rs).
+    let about =
+        text("about").map(|about| super::card_pages::note_made(state, caller, about, &id, &title));
     // `ghostex show --purpose <word>`: what the page is for, read by a Finished card linking it
     // (coordinators/link_purpose.rs). An unknown word is refused by the CLI and ignored here.
     if let Some(purpose) = text("purpose").and_then(crate::coordinators::LinkPurpose::parse) {
@@ -158,11 +206,15 @@ pub(crate) fn handle_publish_visual_page_http(
         crate::achievements::note(state, "show-me");
     }
     super::picture_maker::published(&state.paths, &id);
+    crate::library::note_published(&id);
     let mut payload = json!({
         "id": &id,
         "title": title,
         "path": format!("{VISUAL_PAGE_ROUTE_PREFIX}{id}"),
     });
+    if !stays_page.is_empty() {
+        payload["staysPage"] = json!(stays_page);
+    }
     if outcome.forwarded_to_coordinator {
         payload["forwardedToCoordinator"] = json!(true);
         if let Some(coord_ref) = outcome.coordinator_ref {
@@ -191,6 +243,11 @@ pub(crate) fn handle_publish_visual_page_http(
         {
             payload["numbers"] = numbers;
         }
+    }
+    match about {
+        Some(Ok(())) => payload["aboutCard"] = json!(true),
+        Some(Err(why)) => payload["aboutProblem"] = json!(why),
+        None => {}
     }
     if !outcome.retired.is_empty() {
         payload["retired"] = Value::Array(outcome.retired);
@@ -271,10 +328,128 @@ pub(crate) fn publish_page(
         session_ref,
         source,
         awaits_seen,
-        true,
+        false,
         &[],
     )
     .map(|outcome| outcome.id)
+}
+
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User (Q3650 on #3244 follow-up): `ghostex show --keep-local` sends `keepLocal` so a worker of a
+/// lead (such as a sub-lead talking directly to the user) can keep a Live page in the chat that
+/// made it instead of forwarding it to its lead. Only for workers of a lead: threads of a
+/// coordinator keep going to the coordinator's Inbox and are refused with one clear line.
+const KEEP_LOCAL_COORDINATOR_REFUSAL: &str = "Refused: --keep-local is only for workers of a lead; coordinator threads always publish to their coordinator's Inbox.";
+
+fn resolve_worker_origin(
+    state: &Arc<AppState>,
+    caller_key: &(String, String),
+    keep_local: bool,
+) -> Result<Option<WorkerOrigin>, PublishError> {
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return Ok(None);
+    };
+    let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let (target_key, thread_title, is_lead) = if let Some(thread) =
+        crate::coordinators::read_thread(&db, &caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+            .filter(|t| !t.is_resolved())
+    {
+        if keep_local {
+            return Err(PublishError::Refused(
+                KEEP_LOCAL_COORDINATOR_REFUSAL.to_string(),
+            ));
+        }
+        let coord_key = thread.coordinator_key();
+        if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
+            return Ok(None);
+        }
+        let title = repo
+            .get_session(&caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+            .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| caller_key.1.clone());
+        (coord_key, title, false)
+    } else if let Some(link) =
+        crate::agents::lead_links::read_lead_link(&db, &caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+    {
+        if keep_local {
+            return Ok(None);
+        }
+        let lead_key = link.lead_key();
+        if repo
+            .get_session(&lead_key.0, &lead_key.1)
+            .ok()
+            .flatten()
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let title = repo
+            .get_session(&caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+            .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| caller_key.1.clone());
+        (lead_key, title, true)
+    } else {
+        // Automation runs configured with `reportTo` pointing at a live v2 coordinator
+        // forward `ghostex show` pages straight onto that coordinator's Inbox (#1459).
+        let Some(session) = repo
+            .get_session(&caller_key.0, &caller_key.1)
+            .ok()
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        let Some(target) = crate::automations::automation_reports_to_of(&session) else {
+            return Ok(None);
+        };
+        if target.project_id == caller_key.0 && target.session_id == caller_key.1 {
+            return Ok(None);
+        }
+        let coord_key = (target.project_id, target.session_id);
+        if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
+            return Ok(None);
+        }
+        if crate::automations::live_session_title(&repo, &coord_key.0, &coord_key.1).is_none() {
+            return Ok(None);
+        }
+        if keep_local {
+            return Err(PublishError::Refused(
+                KEEP_LOCAL_COORDINATOR_REFUSAL.to_string(),
+            ));
+        }
+        (
+            coord_key,
+            format!("Automation: {}", target.automation_name),
+            false,
+        )
+    };
+    let worker_ref = crate::ids::create_global_session_ref(
+        state.metadata.server_id.as_str(),
+        &caller_key.0,
+        &caller_key.1,
+    );
+    let target_ref = crate::ids::create_global_session_ref(
+        state.metadata.server_id.as_str(),
+        &target_key.0,
+        &target_key.1,
+    );
+    Ok(Some(WorkerOrigin {
+        worker_key: caller_key.clone(),
+        worker_ref,
+        thread_title,
+        target_key,
+        target_ref,
+        is_lead,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -286,7 +461,7 @@ fn publish_page_detailed(
     session_ref: Option<&str>,
     source: Option<&std::path::Path>,
     awaits_seen: bool,
-    route_worker_to_coordinator: bool,
+    keep_local: bool,
     replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
     // Here too, so an older `ghostex` or another computer's page cannot get past it.
@@ -299,87 +474,23 @@ fn publish_page_detailed(
             (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
             _ => None,
         });
+    if raw_publisher
+        .as_ref()
+        .is_some_and(|(project_id, _)| crate::autopilot::is_supervisor_project_id(project_id))
+    {
+        return Err(PublishError::Refused(
+            crate::autopilot::NOBODY_READS_THIS_CHAT.to_string(),
+        ));
+    }
     // Coordinators v2 and Leads: when an unresolved local worker thread or linked lead worker
     // publishes a validated page via `ghostex show`, publish it directly onto its parent
     // coordinator's Inbox or lead's chat (`sessionRef = target_ref`) with `fromThread` and
     // `replyToSessionRef` metadata so user answers route straight back to the worker.
-    let worker_origin: Option<WorkerOrigin> = if route_worker_to_coordinator {
-        raw_publisher.as_ref().and_then(|caller_key| {
-            let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-            let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-            let (target_key, thread_title, is_lead) = if let Some(thread) =
-                crate::coordinators::read_thread(&db, &caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-                    .filter(|t| !t.is_resolved())
-            {
-                let coord_key = thread.coordinator_key();
-                if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
-                    return None;
-                }
-                let title = repo
-                    .get_session(&caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| caller_key.1.clone());
-                (coord_key, title, false)
-            } else if let Some(link) =
-                crate::agents::lead_links::read_lead_link(&db, &caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-            {
-                let lead_key = link.lead_key();
-                repo.get_session(&lead_key.0, &lead_key.1).ok()??;
-                let title = repo
-                    .get_session(&caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| caller_key.1.clone());
-                (lead_key, title, true)
-            } else {
-                // Automation runs configured with `reportTo` pointing at a live v2 coordinator
-                // forward `ghostex show` pages straight onto that coordinator's Inbox (#1459).
-                let session = repo.get_session(&caller_key.0, &caller_key.1).ok()??;
-                let target = crate::automations::automation_reports_to_of(&session)?;
-                if target.project_id == caller_key.0 && target.session_id == caller_key.1 {
-                    return None;
-                }
-                let coord_key = (target.project_id, target.session_id);
-                if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
-                    return None;
-                }
-                crate::automations::live_session_title(&repo, &coord_key.0, &coord_key.1)?;
-                (
-                    coord_key,
-                    format!("Automation: {}", target.automation_name),
-                    false,
-                )
-            };
-            let worker_ref = crate::ids::create_global_session_ref(
-                state.metadata.server_id.as_str(),
-                &caller_key.0,
-                &caller_key.1,
-            );
-            let target_ref = crate::ids::create_global_session_ref(
-                state.metadata.server_id.as_str(),
-                &target_key.0,
-                &target_key.1,
-            );
-            Some(WorkerOrigin {
-                worker_key: caller_key.clone(),
-                worker_ref,
-                thread_title,
-                target_key,
-                target_ref,
-                is_lead,
-            })
-        })
-    } else {
-        None
+    // `keepLocal` suppresses forwarding ONLY for workers of a lead; coordinator threads (and
+    // coordinator-bound automations) are refused so their pages always reach the Inbox.
+    let worker_origin: Option<WorkerOrigin> = match raw_publisher.as_ref() {
+        Some(caller_key) => resolve_worker_origin(state, caller_key, keep_local)?,
+        None => None,
     };
     let effective_ref_owned: Option<String> = worker_origin
         .as_ref()
@@ -399,7 +510,9 @@ fn publish_page_detailed(
     } else {
         (html.to_string(), Vec::new())
     };
-    let tags = super::questions::page_tags(&final_html);
+    let parsed_questions = super::questions::parse_questions(&final_html);
+    let tags = super::questions::tags_of(&parsed_questions);
+    let asks = !parsed_questions.is_empty() || final_html.contains("ghostex.submit(");
     if let (Some(key), false) = (&publisher, tags.is_empty()) {
         if let Some(refusal) = taken_tag_refusal(state, key, &tags, source, replaces) {
             return Err(PublishError::Refused(refusal));
@@ -417,6 +530,7 @@ fn publish_page_detailed(
         source,
     )
     .map_err(PublishError::Io)?;
+    super::videos::prepare_copies(&final_html);
     if awaits_seen {
         let _ = note_awaits_seen(&state.paths.root_dir, &id);
         if shows_pictures(html) {
@@ -430,7 +544,7 @@ fn publish_page_detailed(
             "globalRef": origin.worker_ref,
             "title": origin.thread_title,
         });
-        let reply_ref = (!awaits_seen && !tags.is_empty()).then_some(origin.worker_ref.as_str());
+        let reply_ref = (!awaits_seen && asks).then_some(origin.worker_ref.as_str());
         let _ = note_thread_origin(&state.paths.root_dir, &id, from_thread, reply_ref);
         if !origin.is_lead {
             crate::coordinators::note_thread_page_published(
@@ -438,6 +552,7 @@ fn publish_page_detailed(
                 &id,
                 title,
                 awaits_seen,
+                asks,
                 &tags,
             );
         }
@@ -549,25 +664,47 @@ fn publish_page_detailed(
     let mut requested = replaced_ids
         .iter()
         .any(|old_id| is_requested_page(&state.paths.root_dir, old_id));
+    let replaced_titles: Vec<String> = replaced_ids
+        .iter()
+        .filter_map(|old_id| {
+            super::store::read_record(&state.paths.root_dir, old_id)
+                .and_then(|rec| rec.get("title").and_then(Value::as_str).map(str::to_string))
+        })
+        .collect();
     if let Some(key) = &publisher {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
             let is_lead_origin = worker_origin.as_ref().is_some_and(|origin| origin.is_lead);
             if !is_lead_origin {
                 let settled_by_worker = worker_origin.as_ref().is_some_and(|origin| {
-                    crate::coordinators::note_page_shown(
+                    crate::coordinators::note_page_shown_with_replaced(
                         &db,
                         &origin.worker_key,
                         title,
                         source,
                         &id,
+                        &replaced_titles,
                     )
                 });
                 let settled_by_owner = if !settled_by_worker {
-                    crate::coordinators::note_page_shown(&db, key, title, source, &id)
+                    crate::coordinators::note_page_shown_with_replaced(
+                        &db,
+                        key,
+                        title,
+                        source,
+                        &id,
+                        &replaced_titles,
+                    )
                 } else {
                     false
                 };
-                if settled_by_worker || settled_by_owner {
+                let settled_replaced = !replaced_titles.is_empty()
+                    && crate::coordinators::settle_replaced_coming_pages(
+                        &db,
+                        key,
+                        &replaced_titles,
+                        &id,
+                    );
+                if settled_by_worker || settled_by_owner || settled_replaced {
                     requested = true;
                 }
                 if requested {
@@ -575,8 +712,10 @@ fn publish_page_detailed(
                 }
             }
             if let Some(origin) = worker_origin.as_ref().filter(|origin| !origin.is_lead) {
-                let bucket = if awaits_seen || tags.is_empty() {
+                let bucket = if awaits_seen || !asks {
                     "Statuses".to_string()
+                } else if tags.is_empty() {
+                    "Pings".to_string()
                 } else {
                     let tag_summary = match tags.as_slice() {
                         [only] => only.clone(),
@@ -1258,7 +1397,7 @@ pub(crate) fn published_page_summary(
     }
 }
 
-fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
+pub(super) fn same_source_file(source: Option<&std::path::Path>, other: Option<&str>) -> bool {
     let (Some(left), Some(right)) = (source, other) else {
         return false;
     };

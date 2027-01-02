@@ -14,7 +14,7 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    ChangeSummary, ConnectionPhase, FocusState, MachineId, SidebarInputs, SidebarMenus,
+    ChangeSummary, ConnectionPhase, FocusState, MachineId, OpenedLast, SidebarInputs, SidebarMenus,
     SidebarSettings, SidebarView, SidebarViewModel, UnavailableState,
 };
 use serde_json::Value;
@@ -114,6 +114,10 @@ pub(crate) struct SidebarList {
     model: SidebarViewModel,
     /// What the store changed since the last update.
     changes: ChangeSummary,
+    /// A timer publishes the session list for the chats (`gx_store_publish_session_directory`).
+    directory_booked: bool,
+    /// An update waits for the drag to rest (drag_rest.rs).
+    pub(super) waits_for_drag: bool,
     /// Something besides the store moved (the sidebar's own state, the app's browser tabs, a new
     /// post of the values still mirrored).
     dirty: bool,
@@ -178,6 +182,8 @@ impl Default for SidebarList {
         Self {
             model: SidebarViewModel::default(),
             changes: ChangeSummary::default(),
+            directory_booked: false,
+            waits_for_drag: false,
             dirty: false,
             settings: None,
             shortcuts: None,
@@ -342,12 +348,19 @@ impl SidebarList {
 
     /// Whether an update would find nothing to do. Only the cheap signals are read here; the view
     /// model still decides what is actually rebuilt.
-    fn nothing_moved(&self, settings: &SidebarSettings, focus: &FocusState, now_ms: u64) -> bool {
+    fn nothing_moved(
+        &self,
+        settings: &SidebarSettings,
+        focus: &FocusState,
+        opened_last: &OpenedLast,
+        now_ms: u64,
+    ) -> bool {
         self.built
             && !self.dirty
             && self.changes.is_empty()
             && self.last_focus.as_ref() == Some(focus)
             && self.last_inputs.settings == *settings
+            && self.last_inputs.ui.opened_last == *opened_last
             && self
                 .model
                 .next_deadline_ms()
@@ -449,16 +462,44 @@ impl GhostexGpuiApp {
         self.gx_store_update_sidebar_list(cx);
     }
 
+    /// Hands the chats the session list, now or, when only live fields moved, with those that move
+    /// within the second.
+    fn gx_store_publish_session_directory(&mut self, cx: &mut gpui::Context<Self>) {
+        let waits = crate::app::gx_chat::session_directory::publish(
+            self.gx_store.core.presentation(),
+            self.gx_store.remote.tabs(),
+            Some(&self.gx_store.sidebar_list.changes.sessions_changed),
+        );
+        // The pill of an open Ghostex AI chat draws what the other computers' ones want. By id: the
+        // chat may be what is being updated right now.
+        if crate::app::gx_chat::session_directory::take_ghostex_ai_moved() {
+            for view in self.native_chat_views.values() {
+                gpui::App::notify(cx, view.entity_id());
+            }
+        }
+        let list = &mut self.gx_store.sidebar_list;
+        let Some(waits) = waits.filter(|_| !list.directory_booked) else {
+            return;
+        };
+        list.directory_booked = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(waits).await;
+            super::drag_rest::drag_rests(&this, None, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store.sidebar_list.directory_booked = false;
+                this.gx_store_publish_session_directory(cx);
+            });
+        })
+        .detach();
+    }
+
     /// Rebuilds the list if anything it reads moved, installs it when the renderer is on it, and
     /// books the next clock deadline. Cheap to call: an update with nothing changed returns at
     /// once.
     pub(crate) fn gx_store_update_sidebar_list(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store_publish_if_focus_moved(cx);
         // The chats name the other session on a message between agents from this list.
-        crate::app::gx_chat::session_directory::publish(
-            self.gx_store.core.presentation(),
-            self.gx_store.remote.tabs(),
-        );
+        self.gx_store_publish_session_directory(cx);
         // Script extensions' chat actions and slots, for each chat's own machine.
         crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
         let now_ms = now_ms();
@@ -471,17 +512,29 @@ impl GhostexGpuiApp {
             .sidebar_list
             .note_machine_state(loaded, now_ms);
 
-        let settings = self.gx_store.sidebar_list.settings();
+        #[cfg_attr(ghostex_web, allow(unused_mut))]
+        let mut settings = self.gx_store.sidebar_list.settings();
+        #[cfg(not(ghostex_web))]
+        self.gx_store_settle_space_start(&mut settings);
         let settings = self.gx_store_manual_order_seed(settings, loaded, cx);
+        let joined = self
+            .gx_store
+            .core
+            .set_project_joining(ghostex_gx_core::ProjectJoining::of(&settings));
+        if !joined.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&joined);
+        }
+        let opened_last = self.islands_opened_last();
         // Nothing the list reads moved: the burst carried no change it draws, no click or channel
         // post marked it, focus stands where it did, no row's own clock has run out, and the settings
         // read the same. Returning here is what keeps a pump that changed nothing free, rather
         // than re-assembling the inputs and comparing them field by field inside the view model.
-        if self
-            .gx_store
-            .sidebar_list
-            .nothing_moved(&settings, self.gx_store.core.focus(), now_ms)
-        {
+        if self.gx_store.sidebar_list.nothing_moved(
+            &settings,
+            self.gx_store.core.focus(),
+            &opened_last,
+            now_ms,
+        ) {
             self.gx_store.sidebar_list.counters.idle += 1;
             return;
         }
@@ -501,6 +554,10 @@ impl GhostexGpuiApp {
         self.gx_store_notification_feeds_store_changed(cx);
         self.gx_store_inbox_store_changed(cx);
         self.gx_store_quick_access_store_changed(true, cx);
+        // Compute before `std::mem::take(&mut last_inputs)` replaces `last_inputs` with Default;
+        // otherwise every desktop update compared against `SidebarSettings::default()` and saw
+        // `settings_moved == true`.
+        let settings_moved = self.gx_store.sidebar_list.last_inputs.settings != settings;
         let mut inputs = std::mem::take(&mut self.gx_store.sidebar_list.last_inputs);
         let unavailable = self.gx_store.sidebar_list.unavailable;
         let machine_tabs = self.gx_store_window_machine_tabs(&inputs);
@@ -509,6 +566,7 @@ impl GhostexGpuiApp {
             &mut inputs,
             &mut store.sidebar_list.inputs_cache,
             store.sidebar_ui.state(),
+            opened_last.clone(),
             ui_generation,
             settings,
             &store.runtime_facts,
@@ -518,7 +576,6 @@ impl GhostexGpuiApp {
         );
         inputs.host.start_failure = self.gx_store.sidebar_list.start_failure.clone();
         self.gx_store_indicators_changed(&changes, &inputs, cx);
-        let settings_moved = self.gx_store.sidebar_list.last_inputs.settings != inputs.settings;
         let last_update = LastUpdate {
             changes_empty: changes.is_empty(),
             sessions_changed: changes.sessions_changed.len(),
@@ -580,9 +637,12 @@ impl GhostexGpuiApp {
                 list.counters.view_changes += 1;
             }
             list.last_inputs = inputs;
+            list.last_inputs.ui.worker_order = list.model.worker_order();
             list.last_built_at_ms = now_ms;
             list.built = true;
         }
+        #[cfg(not(ghostex_web))]
+        self.gx_store_count_space_start(cx);
         // Keep the adaptive sidebar clock in sync with armed Delayed Send / Close After Done
         // timers across snapshots, deltas and local delayed-send mutations.
         self.gx_store_sync_armed_actions_clock(cx);
@@ -609,6 +669,7 @@ impl GhostexGpuiApp {
                 &mut inputs,
                 &mut store.sidebar_list.inputs_cache,
                 store.sidebar_ui.state(),
+                opened_last,
                 ui_generation,
                 settings,
                 &store.runtime_facts,
@@ -628,11 +689,15 @@ impl GhostexGpuiApp {
             if !prune_retired.is_empty() {
                 super::defer_background_drop(prune_retired, cx);
             }
-            self.gx_store.sidebar_list.last_inputs = inputs;
-            self.gx_store.sidebar_list.dirty = false;
+            let list = &mut self.gx_store.sidebar_list;
+            list.last_inputs = inputs;
+            list.last_inputs.ui.worker_order = list.model.worker_order();
+            list.dirty = false;
             cx.notify();
         }
+        self.refresh_move_coordinator(cx);
         self.gx_store_book_sidebar_deadline(cx);
+        self.gx_store_book_worker_resort(cx);
         // Everything the session changed while this app was not the writer is still owed, so a
         // state restored mid-run writes it rather than waiting for the next click.
         self.gx_store_write_owed_sidebar_ui_state(cx);
@@ -663,13 +728,25 @@ impl GhostexGpuiApp {
         self.gx_store_replay_held_sidebar_reveal(cx);
         // A new session in Drafts opens it; this may rebuild the list, re-entering here once.
         self.gx_store_open_arrived_drafts(cx);
-        let carry_moved = self
-            .gx_store
-            .sidebar_list
-            .installed_carry
-            .map(|(key, _)| key)
-            != Some(self.gx_store_sidebar_carry_key());
-        if !changed && !carry_moved {
+        let carry_moved = self.gx_store.sidebar_list.installed_carry
+            != Some((
+                self.gx_store_sidebar_carry_key(),
+                self.gx_store.menu_host.generation(),
+            ));
+        // CDXC:Sidebar 2026-12-28 WHY:
+        // Some store and settings changes alter only the built menus without changing `SidebarView`
+        // itself — for example adding or renaming an unused custom tag ("Show only tagged" and
+        // "Tag Sessions"), adding or removing a Cloud Box with no drawn sessions ("Cloud Box
+        // Sessions"), editing a collection/Space/workspace outside the active view, changing a
+        // menu-only setting, or reloading a machine whose capabilities changed. Skipping install
+        // when `changed` is false left those menus stale until an unrelated sidebar update arrived.
+        let menu_inputs_moved = changes.side_state.custom_session_tags
+            || changes.side_state.project_collections
+            || changes.side_state.spaces
+            || changes.cloud_boxes_changed
+            || !changes.machines_reloaded.is_empty()
+            || settings_moved;
+        if !changed && !carry_moved && !menu_inputs_moved {
             return;
         }
         if !changed {
@@ -719,7 +796,6 @@ impl GhostexGpuiApp {
             autopilot_available: false,
             autopilot_mode: false,
             autopilot_needs_you: false,
-            gbots_available: false,
             gbots_mode: false,
             automations_row: false,
             automations_today: 0,
@@ -959,6 +1035,7 @@ impl GhostexGpuiApp {
         let wait = Duration::from_millis(deadline.saturating_sub(now_ms())).max(MIN_DEADLINE_WAIT);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
+            super::drag_rest::drag_rests(&this, None, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if this.gx_store.sidebar_list.deadline_booked != Some(deadline) {
                     return;

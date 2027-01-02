@@ -90,6 +90,60 @@ impl SessionUsage {
     }
 }
 
+/// A Codex that Native chats share (acp/codex_share/).
+///
+/// CDXC:MemoryGuard 2026-12-28 WHY: it is below no session, so when it was the one that grew, the guard found it in no session's usage and stopped the biggest of the others instead, which freed nothing. It is measured by itself, without the commands it runs: those carry their chat's tag and are that session's.
+#[derive(Clone, Debug)]
+pub(crate) struct SharedCodexUsage {
+    /// What names it: the same after a restart.
+    pub(crate) group: String,
+    /// Our program that owns it. Asked to end (SIGTERM), it tells the chats why and ends Codex.
+    pub(crate) program: Member,
+    pub(crate) total: u64,
+    /// The program, its Codex and what serves all chats.
+    pub(crate) members: Vec<Member>,
+}
+
+/// Every shared Codex of one scan, biggest first.
+pub(crate) fn shared_codex_usage(rows: &[ProcessRow]) -> Vec<SharedCodexUsage> {
+    use crate::acp::shared_codex_processes::{sharing_programs, without_commands};
+    let table: Vec<_> = rows
+        .iter()
+        .map(|row| (row.pid, row.ppid, row.command.as_str()))
+        .collect();
+    let by_pid: HashMap<u32, &ProcessRow> = rows.iter().map(|row| (row.pid, row)).collect();
+    let member = |pid: u32| {
+        by_pid.get(&pid).map(|row| Member {
+            pid,
+            start: row.start,
+        })
+    };
+    let mut found: Vec<SharedCodexUsage> = sharing_programs(&table)
+        .into_iter()
+        .filter_map(|pid| {
+            // `ghostex acp-codex-share serve <group>`; the one that only starts it ends at once.
+            let mut words = by_pid.get(&pid)?.command.split_whitespace().skip(2);
+            if words.next()? != "serve" {
+                return None;
+            }
+            let members: Vec<Member> = without_commands(&table, pid, |below| {
+                by_pid.get(&below).and_then(|row| row.session_tag.clone())
+            })
+            .into_iter()
+            .filter_map(member)
+            .collect();
+            Some(SharedCodexUsage {
+                group: words.next()?.to_string(),
+                program: member(pid)?,
+                total: members.iter().map(|it| memory_bytes(it.pid)).sum(),
+                members,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| b.total.cmp(&a.total));
+    found
+}
+
 /// The executable's name in a command line: `vitest` for `node /x/.bin/vitest run`, `next` for
 /// `node …/next dev`, else the program itself.
 fn label_of(command: &str) -> String {

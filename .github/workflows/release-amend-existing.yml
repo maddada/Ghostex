@@ -191,7 +191,7 @@ jobs:
         run: node tooling/release-gpui/check-ghostty-zig-pin.mjs
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Restore release-test prerequisites
         run: |
           git submodule update --init --depth 1 .dependencies/code-server
@@ -371,8 +371,9 @@ jobs:
     if: ${{ needs.prepare.outputs.job_macos == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-macos.yml
     with:
@@ -386,8 +387,9 @@ jobs:
     if: ${{ needs.prepare.outputs.job_linux_x64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
-      contents: write
+      contents: read
       id-token: write
     uses: ./.github/workflows/release-gpui-linux.yml
     with:
@@ -400,6 +402,7 @@ jobs:
     if: ${{ needs.prepare.outputs.job_wsl_x64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
       contents: read
       id-token: write
@@ -413,6 +416,7 @@ jobs:
     if: ${{ needs.prepare.outputs.job_wsl_arm64 == 'build' }}
     needs: prepare
     permissions:
+      actions: read
       attestations: write
       contents: read
       id-token: write
@@ -501,6 +505,9 @@ jobs:
       - android
       - gxserver_wsl_windows_x64
       - gxserver_wsl_windows_arm64
+    permissions:
+      actions: read
+      contents: write
     uses: ./.github/workflows/release-gpui-publish.yml
     with:
       version: ${{ inputs.version }}

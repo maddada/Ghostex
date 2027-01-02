@@ -453,6 +453,7 @@ pub(super) fn spawn_and_init_opencode(
             }
             if gen_exit.load(Ordering::Acquire) == my_gen {
                 let mut s = st_exit.lock().unwrap_or_else(|p| p.into_inner());
+                crate::acp::out_of_memory::agent_output_ended(s.working);
                 s.child_exited = true;
                 s.working = false;
             }

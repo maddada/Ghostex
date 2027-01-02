@@ -1,15 +1,15 @@
-//! The Agents page: the Agent roles card at the top (Default agent, the agent for Ghostex's own prompts, Quick tasks model and
-//! its custom command, Remember the agent you pick), the Agents card (a summary line when
-//! something needs fixing, one row per agent with an on/off switch, drag to order, the "More
-//! agents" grid of agents that are off and never used, the one-time tidy-up offer and "Add custom
-//! agent"), the Defaults card and the Session resume hooks card. How agents ask before acting is
-//! on Settings > Permissions (tabs/permissions.rs).
+//! The Agents page: Needs you while an agent doesn't work, New chats start with, one row per agent
+//! with its model, what it may do and its switch (drag to order), Add an agent, For every agent,
+//! Agents in the terminal while those show, and the page's Power User Flags. A row's arrow opens
+//! the agent's own page (own_page.rs). How agents ask before acting is on Settings > Agent
+//! Permissions (tabs/permissions.rs).
 //!
-//! With a remote machine picked at the top (../machine_picker.rs) the page shows that machine's
+//! With another computer picked in the title (../machine_picker.rs) the page shows that computer's
 //! agent CLIs instead (remote_machine.rs).
 //!
-//! Like the React tab panel, the page forgets its view state (open rows, the form, CLI answers,
-//! a dragged order) when another page is shown; hook status belongs to the modal and stays.
+//! The page forgets its view state (the open agent, the form, a dragged order) when another page is
+//! shown. Its last answers stay while the app runs, so it opens with them and nothing moves when
+//! the new ones come (still.rs).
 mod chips;
 mod claude_context;
 mod cli;
@@ -19,34 +19,44 @@ mod config;
 mod default_agent;
 mod default_model_picker;
 mod editor;
+mod groups;
 mod hooks_card;
 mod idle_compaction;
 mod inline_input;
+mod kept_list;
 pub(crate) mod logos;
 mod memory;
+mod menus;
 pub(crate) mod model;
-mod more_settings;
+mod own_page;
 mod panel;
 mod pi_messages;
 mod remote_hooks;
 mod remote_machine;
 mod roster;
 mod roster_data;
+mod row_controls;
 mod select;
 mod skills;
 mod status;
+mod still;
 mod turn_on;
 
-use super::super::fields::{FieldStates, SettingsPage, push_power_user_flags};
+pub(crate) use roster_data::know_agents;
+
+use super::super::fields::{
+    FieldStates, OpenMenu, SettingsPage, keep_answer, push_power_user_flags,
+};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::{RowTier, should_show_section};
 use super::super::store::{SettingsStore, SettingsStoreEvent};
+use super::extensions::cards::page_column_width;
 use super::{machine_picker, windows_link_notice};
 use gpui::{
-    AnyView, App, AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, Window, div,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
+    Pixels, Render, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use serde_json::json;
@@ -58,6 +68,7 @@ use std::rc::Rc;
 mod icons {
     pub(super) const ALERT_TRIANGLE: &str = "modals/settings/alert-triangle.svg";
     pub(super) const CHEVRON_DOWN: &str = "modals/settings/chevron-down.svg";
+    pub(super) const CHEVRON_RIGHT: &str = "modals/settings/chevron-right.svg";
     pub(super) const CIRCLE_CHECK_FILLED: &str = "modals/settings/circle-check-filled.svg";
     pub(super) const CIRCLE_X: &str = "modals/settings/circle-x.svg";
     pub(super) const CODE_DOTS: &str = "modals/settings/code-dots.svg";
@@ -102,11 +113,17 @@ pub(crate) struct AgentsTab {
     /// `agentHookStatusLoading` of the modal host: set when a hook request is posted, cleared when
     /// a complete `agentHookStatus` arrives.
     hook_status_loading: bool,
-    /// Agent ids whose row is expanded (CDXC:AgentHooks 2026-08-28: every row starts collapsed).
-    expanded: Vec<String>,
-    /// Agent ids whose open row shows its More settings (more_settings.rs).
-    more_open: Vec<String>,
-    /// A search found a row of Claude Code's Context group, so its panel shows open
+    /// The agent whose own page shows, and the search it was opened from (own_page.rs).
+    open_agent: Option<(String, String)>,
+    /// Its program row shows its details (cli.rs `render_program`).
+    program_details: bool,
+    /// Where the list was scrolled to when an agent's page opened.
+    list_scroll: gpui::Point<Pixels>,
+    /// How wide the list was drawn last, which decides whether a row takes one line or two.
+    list_width: Rc<Cell<Option<Pixels>>>,
+    /// Which ⋯ menu is open (fields/more_menu.rs).
+    open_menu: Option<OpenMenu>,
+    /// A search found a row only Claude has, so Claude's page shows
     /// (claude_context.rs `search_opens_claude`).
     search_opens_claude: bool,
     /// A search found Messages sent while it works, so OMP's and Pi's panels show open
@@ -128,24 +145,37 @@ pub(crate) struct AgentsTab {
     /// gxserver's remembered per-agent last-used model (`agentModelPins`, family -> model id).
     agent_model_pins: HashMap<String, String>,
     roster_seq: u64,
+    /// Nothing is known of `roster` yet and it is on its way: the page shows what the app knows by
+    /// itself (model.rs `agents_known_first`), and skeletons for what only the roster says.
+    roster_unread: bool,
+    /// gxserver answered on this visit, with a roster or without one, or the read failed.
+    roster_answered: bool,
+    /// `roster` was read on this visit; until then it is what was known last (kept_list.rs).
+    roster_fresh: bool,
+    /// Its answer takes long or failed, so what waits for it is dimmed.
+    roster_late: bool,
+    roster_reading: bool,
+    /// An agent changed while the list was being read (`roster_changed`).
+    roster_again: bool,
+    /// Why the last read of it failed.
+    roster_error: Option<String>,
     /// The `hud.agents` the roster was read against; a change re-reads it.
     roster_hud_signature: Option<String>,
     /// Switches flipped here whose write has not come back yet.
     pending_enabled: HashMap<String, bool>,
+    /// The same for What it may do, so a pick shows at once.
+    pending_modes: HashMap<String, String>,
     /// The inline step a row shows right after it was turned on (install its CLI, or the
     /// one-time resume hook question).
     turn_on: HashMap<String, turn_on::TurnOnStep>,
     /// CLI agents whose resume hook installs once their CLI install finishes.
     hook_after_cli: HashSet<String>,
-    /// The Name and Command inputs of expanded rows, keyed by input id.
+    /// The Name and Command inputs of an agent's page, keyed by input id.
     inline_inputs: HashMap<SharedString, Entity<InputState>>,
-    /// "More agents" is open.
-    more_agents_open: bool,
-    /// The Session resume hooks card's ⋯ menu is open, and where its trigger was last drawn.
-    hooks_menu_open: bool,
-    hooks_menu_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Inline inputs whose text was saved and has not come back from gxserver yet.
     inline_committed: HashMap<SharedString, String>,
+    /// The saved value of each of these inputs, as it was drawn last.
+    inline_saved: HashMap<SharedString, String>,
     /// Claude's and Codex's memory on the picked computer (memory.rs).
     memory: memory::MemoryState,
     /// Which Agent Sync agent each row is and whether it sees the Ghostex skill (skills.rs).
@@ -181,6 +211,8 @@ pub(crate) struct AgentsTab {
     /// page body's (no Power User Flags) or the flags fold's. `None` draws every row (a remote
     /// machine's page).
     row_tier: Option<RowTier>,
+    /// What this visit to the page was drawn with first (still.rs).
+    held: still::Held,
 }
 
 impl AgentsTab {
@@ -204,18 +236,24 @@ impl AgentsTab {
             |page: &mut Self, store, event: &SettingsStoreEvent, cx| {
                 match event {
                     SettingsStoreEvent::HostPayload(kind) if kind == "agentHookStatus" => {}
+                    // An agent was deleted, or Undo brought it back, or this page, another window
+                    // or another program saved one.
+                    SettingsStoreEvent::HostPayload(kind) if kind == "agentRosterChanged" => {
+                        page.roster_changed(cx);
+                        return;
+                    }
                     _ => return,
                 }
                 {
                     // A partial post of the host's provider walk says `complete: false`.
-                    let complete = store
-                        .read(cx)
-                        .host_payload("agentHookStatus")
-                        .and_then(|payload| payload.get("complete"))
-                        .and_then(serde_json::Value::as_bool)
-                        != Some(false);
-                    if complete {
+                    let status = store.read(cx).host_payload("agentHookStatus").cloned();
+                    if status.as_ref().is_none_or(still::status_complete) {
                         page.hook_status_loading = false;
+                        if let Some(status) = status
+                            && model::HookStatus::parse(&status).error_message.is_none()
+                        {
+                            keep_answer(still::PAGE, None, still::HOOKS, status);
+                        }
                     }
                     cx.notify();
                 }
@@ -236,8 +274,11 @@ impl AgentsTab {
             fields: FieldStates::default(),
             active: false,
             hook_status_loading: false,
-            expanded: Vec::new(),
-            more_open: Vec::new(),
+            open_agent: None,
+            program_details: false,
+            list_scroll: Default::default(),
+            list_width: Rc::new(Cell::new(Some(px(page_column_width(window))))),
+            open_menu: None,
             search_opens_claude: false,
             search_opens_pi: false,
             search_opens_idle_compaction: Vec::new(),
@@ -248,15 +289,21 @@ impl AgentsTab {
             roster: None,
             agent_model_pins: HashMap::new(),
             roster_seq: 0,
+            roster_unread: false,
+            roster_answered: false,
+            roster_fresh: false,
+            roster_late: false,
+            roster_reading: false,
+            roster_again: false,
+            roster_error: None,
             roster_hud_signature: None,
             pending_enabled: HashMap::new(),
+            pending_modes: HashMap::new(),
             turn_on: HashMap::new(),
             hook_after_cli: HashSet::new(),
             inline_inputs: HashMap::new(),
             inline_committed: HashMap::new(),
-            more_agents_open: false,
-            hooks_menu_open: false,
-            hooks_menu_trigger: Rc::new(Cell::new(None)),
+            inline_saved: HashMap::new(),
             memory: Default::default(),
             skills: Default::default(),
             confirming_uninstall_hooks: false,
@@ -276,6 +323,7 @@ impl AgentsTab {
             remote_hooks_loading: false,
             default_model_pickers: HashMap::new(),
             default_agent_facts: Default::default(),
+            held: Default::default(),
         };
         page.follow_machine(cx);
         page.sync_active(window, cx);
@@ -303,25 +351,26 @@ impl AgentsTab {
         if !active {
             // The Add custom agent form stays: only its Cancel or Add agent forgets it
             // (CDXC:Settings 2026-10-16 in settings_modal/restore.rs).
-            self.expanded.clear();
-            self.more_open.clear();
+            self.leave_agent();
             self.draft_agent_ids = None;
             self.roster_hud_signature = None;
             self.pending_enabled.clear();
+            self.pending_modes.clear();
             self.turn_on.clear();
             self.inline_inputs.clear();
             self.inline_committed.clear();
+            self.inline_saved.clear();
             self.confirming_uninstall_hooks = false;
             self.compact_sizes_open = false;
-            self.hooks_menu_open = false;
-            // Read again on the next visit: a file may have changed meanwhile.
-            self.reset_memory();
-            self.reset_skill_agents();
+            // The next visit reads everything again and starts with the last answers (`recall`).
             self.cli_reset();
             self.dropdowns.clear();
             self.last_targeted_section = None;
             return;
         }
+        self.recall(cx);
+        // The app's own answer, so it is there for the first picture.
+        self.default_agent_refresh(cx);
         // Like the React effects, the requests go out after the page is mounted.
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |page, cx| {
@@ -342,8 +391,8 @@ impl AgentsTab {
                     page.request_hook_status(cx);
                 }
                 page.cli_list_refresh(cx);
-                page.default_agent_refresh(cx);
                 page.roster_refresh(cx);
+                page.watch_kept_list(cx);
                 machine_picker::request_machine_states(&page.store, cx);
             });
         })
@@ -362,18 +411,16 @@ impl AgentsTab {
             return;
         }
         self.shown_machine = machine;
-        self.expanded.clear();
-        self.more_open.clear();
-        self.reset_memory();
-        self.reset_skill_agents();
-        self.cli_reset();
+        self.leave_agent();
+        self.recall(cx);
         self.cli_list_refresh(cx);
-        self.remote_hooks = None;
         self.remote_hooks_error = None;
         self.remote_hooks_loading = false;
-        self.hooks_menu_open = false;
         if self.shown_machine.is_some() {
             self.request_hook_status(cx);
+        } else {
+            self.roster_refresh(cx);
+            self.watch_kept_list(cx);
         }
     }
 
@@ -442,7 +489,11 @@ impl AgentsTab {
             .update(cx, |store, cx| store.update_setting(key, value, cx));
     }
 
-    /// The preview binary's page states (`preview_state`): open rows, the editor, the confirmation.
+    fn preview_agent(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        self.open_agent(agent_id, cx);
+    }
+
+    /// The preview binary's page states (`preview_state`): an open agent, the editor, the confirmation.
     fn apply_preview_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.preview_applied {
             return;
@@ -452,24 +503,24 @@ impl AgentsTab {
             return;
         };
         match state.as_str() {
-            "agents-expanded" => self.expanded = vec!["codex".into(), "claude".into()],
-            "agents-more-settings" => {
-                self.expanded = vec!["claude".into()];
-                self.more_open = self.expanded.clone();
-            }
-            "agents-off" | "machines-memory-codex" => self.expanded = vec!["codex".into()],
-            "machines-memory" | "machines-memory-remote" => self.expanded = vec!["claude".into()],
+            "agents-expanded"
+            | "agents-list-claude"
+            | "agents-more-settings"
+            | "machines-memory"
+            | "machines-memory-remote" => self.preview_agent("claude", cx),
+            "agents-off" | "machines-memory-codex" => self.preview_agent("codex", cx),
             "agents-antigravity" | "agents-antigravity-agent-flag" => {
-                self.expanded = vec!["antigravity".into()]
+                self.preview_agent("antigravity", cx)
             }
-            "agents-antigravity-custom" => self.expanded = vec!["agy-reviewer".into()],
-            "agents-clis" => {
-                self.expanded = vec!["zcode".into(), "claude".into(), "pi".into(), "grok".into()]
+            "agents-antigravity-custom" => self.preview_agent("agy-reviewer", cx),
+            "agents-clis" => self.preview_agent("zcode", cx),
+            "agents-cli-running" => self.preview_agent("qoder", cx),
+            "agents-cli-pacman" => {
+                self.preview_agent("claude", cx);
+                self.program_details = true;
             }
-            "agents-cli-running" => self.expanded = vec!["qoder".into()],
-            "agents-cli-pacman" => self.expanded = vec!["claude".into(), "codex".into()],
             "agents-cli-failed" | "agents-native" | "agents-terminal" => {
-                self.expanded = vec!["grok".into()]
+                self.preview_agent("grok", cx)
             }
             "agents-editor-new" => self.open_editor(None, window, cx),
             "agents-editor-acp" | "agents-editor-acp-checked" => {
@@ -481,12 +532,12 @@ impl AgentsTab {
                     self.check_acp_command(cx);
                 }
             }
-            "agents-editor-edit" => self.expanded = vec!["codex".into()],
+            "agents-editor-edit" => self.preview_agent("codex", cx),
             "agents-acp-works-like" => {
-                self.expanded = vec!["custom-my-agent".into()];
+                self.preview_agent("custom-my-agent", cx);
                 self.pending_open_dropdown = Some("agent-works-like-custom-my-agent".to_string());
             }
-            "agents-acp-turned-plain" => self.expanded = vec!["custom-my-agent".into()],
+            "agents-acp-turned-plain" => self.preview_agent("custom-my-agent", cx),
             "agents-default-dropdown" => {
                 self.pending_open_dropdown = Some("defaultAgentId".to_string())
             }
@@ -524,26 +575,6 @@ impl SettingsPage for AgentsTab {
     fn field_states(&mut self) -> &mut FieldStates {
         &mut self.fields
     }
-
-    /// CDXC:AgentLauncher 2026-10-14 DECISION:
-    /// User: "let's not allow dragging to reorder on any agent here in the list that's expanded. when trying to drag we first collapse it then allow dragging". A drag that starts on an expanded agent row closes the row, and the drag then carries the closed row; the drag list waits one measured frame so the lifted row and its slot are the closed height. Other open rows stay open.
-    fn reorder_prepare_lift(&mut self, list: &str, index: usize, cx: &mut Context<Self>) -> bool {
-        if list != roster::LIST {
-            return false;
-        }
-        let Some(agent_id) = self
-            .ordered_agents(cx)
-            .get(index)
-            .map(|agent| agent.agent_id.clone())
-        else {
-            return false;
-        };
-        if !self.expanded.contains(&agent_id) {
-            return false;
-        }
-        self.toggle_expanded(&agent_id, cx);
-        true
-    }
 }
 
 impl Render for AgentsTab {
@@ -568,20 +599,34 @@ impl Render for AgentsTab {
             .extend(memory::search_opens(&search));
         let agent_list_search = search.section("agentList");
         if agent_list_search.is_searching
-            && agent_list_search
-                .visible_keys
-                .contains(panel::CODEX_SHOW_GHOSTEX_CHATS)
+            && [
+                panel::CODEX_SHOW_GHOSTEX_CHATS,
+                panel::CODEX_SHARED_BY_NATIVE_CHATS,
+            ]
+            .iter()
+            .any(|key| agent_list_search.visible_keys.contains(*key))
         {
             self.search_opens_idle_compaction.push("codex");
         }
         self.search_opens_session_mode = agent_list_search.is_searching
-            && (agent_list_search.visible_keys.contains("agentSessionMode")
-                || agent_list_search
-                    .visible_keys
-                    .contains("agentDefaultModels")
-                || agent_list_search
-                    .visible_keys
-                    .contains("agentDefaultEfforts"));
+            && agent_list_search.visible_keys.contains("agentSessionMode");
+        // An agent's own page stays until the search changes: then the results show.
+        let moved_on = self
+            .open_agent
+            .as_ref()
+            .is_some_and(|(_, query)| query != self.store.read(cx).search_query());
+        if moved_on {
+            self.leave_agent();
+            self.store.update(cx, |store, _| store.blocks_changed());
+        }
+        if self.shown_machine.is_none() {
+            self.roster_follow_hud(cx);
+            self.ensure_skill_agents(cx);
+        }
+        if let Some(page) = self.render_own_page(&p, window, cx) {
+            return div().size_full().child(page).into_any_element();
+        }
+        self.say_what_is_unread(&p, cx);
         let mut blocks: Vec<PageBlock> = Vec::new();
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();
@@ -641,6 +686,8 @@ impl Render for AgentsTab {
             .list
             .values()
             .any(|state| state.can_create_symlinks);
+        let notice_leads = self.notice_leads();
+        let mut late_notice = None;
         if windows && !links_work {
             let remote_name = self
                 .shown_machine
@@ -654,11 +701,16 @@ impl Render for AgentsTab {
                 remote_name.as_deref(),
                 cx,
             ) {
-                blocks.push(PageBlock::section("windowsLinkNotice", notice));
+                let notice = PageBlock::section("windowsLinkNotice", notice);
+                if notice_leads {
+                    blocks.push(notice);
+                } else {
+                    late_notice = Some(notice);
+                }
             }
         }
         if self.shown_machine.is_some() {
-            if let Some(section) = self.render_remote_agents(&p, window, cx) {
+            if let Some(section) = self.render_remote_agents(&p, cx) {
                 blocks.push(PageBlock::section(ROSTER_ANCHOR, section));
             }
             if should_show_section(&search.section(HOOKS_ANCHOR), None)
@@ -666,6 +718,7 @@ impl Render for AgentsTab {
             {
                 blocks.push(PageBlock::section(HOOKS_ANCHOR, section));
             }
+            blocks.extend(late_notice);
             let dialog = self.render_uninstall_hooks_dialog(&p, window, cx);
             return div()
                 .size_full()
@@ -676,20 +729,36 @@ impl Render for AgentsTab {
                     blocks,
                     cx,
                 ))
-                .children(dialog);
+                .children(dialog)
+                .into_any_element();
         }
         // CDXC:AgentLauncher 2026-10-06 DECISION: User: "ok implement the plan": the agents come first, the Defaults card (today's Config) below them, and the bulk hook tools in their own card at the bottom.
         // CDXC:AgentLauncher 2026-12-09 DECISION: User (Q975, option A): the Agent roles card (Default Prompt Agent, Quick tasks model, Remember the agent you pick) now sits above the agents; the rest of the order above stands (CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs).
+        // CDXC:Settings 2026-12-28 DECISION in roster.rs (layout A): Needs you leads while something
+        // is wrong; Add an agent and For every agent follow the list.
         self.row_tier = Some(RowTier::Everyday);
+        if !search.tab.is_searching
+            && let Some(section) = self.render_needs_you(&p, window, cx)
+        {
+            blocks.push(PageBlock::section("needsYou", section));
+        }
         if should_show_section(&search.section(config::AGENT_ROLES), None)
             && let Some(section) = self.render_agent_roles(&p, &search, window, cx)
         {
             blocks.push(PageBlock::section(config::AGENT_ROLES, section));
         }
-        if (self.editor.is_some() || should_show_section(&search.section("agentList"), None))
-            && let Some(section) = self.render_roster(&p, window, cx)
-        {
+        let list_shown = should_show_section(&search.section("agentList"), None);
+        if list_shown && let Some(section) = self.render_roster(&p, window, cx) {
             blocks.push(PageBlock::section(ROSTER_ANCHOR, section));
+        }
+        let add_shown = !search.tab.is_searching
+            || search
+                .section("agentList")
+                .visible_keys
+                .contains("addCustomAgent");
+        if self.editor.is_some() || (list_shown && add_shown) {
+            let section = self.render_add_agent(&p, window, cx);
+            blocks.push(PageBlock::section("addAgent", section));
         }
         if should_show_section(&search.section("config"), None)
             && let Some(section) = self.render_config(&p, &search, window, cx)
@@ -743,6 +812,7 @@ impl Render for AgentsTab {
             );
             push_power_user_flags(&self.store, &p, tab, &mut blocks, flag_blocks, cx);
         }
+        blocks.extend(late_notice);
         self.row_tier = None;
         let dialog = self
             .render_uninstall_hooks_dialog(&p, window, cx)
@@ -757,5 +827,6 @@ impl Render for AgentsTab {
                 cx,
             ))
             .children(dialog)
+            .into_any_element()
     }
 }

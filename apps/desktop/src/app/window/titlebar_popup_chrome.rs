@@ -71,6 +71,29 @@ pub(crate) fn own_gpui_popup_window(window: &mut Window, owner: *mut std::ffi::c
     own_popup_hwnd(handle.hwnd.get() as *mut std::ffi::c_void, owner);
 }
 
+/// `own_gpui_popup_window` for a dialog: it opens over Ghostex's other windows.
+///
+/// CDXC:AppModal 2026-12-31 WHY:
+/// `own_popup_window` stacks a pop-up right over its owner, so under everything that already lies over the owner. A dialog asked for in Settings, which the main window owns too, opened behind Settings: Update in Settings › Updates seemed to do nothing on Windows. Only while Ghostex is the app the user is in, so a dialog never covers another app.
+#[cfg(target_os = "windows")]
+pub(crate) fn own_gpui_dialog_window(
+    window: &mut Window,
+    owner: *mut std::ffi::c_void,
+    cx: &gpui::App,
+) {
+    own_gpui_popup_window(window, owner);
+    if !crate::app::window_activation::may_take_keyboard(cx) {
+        return;
+    }
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    windows_chrome::raise_in_band(handle.hwnd.get() as windows_chrome::Hwnd);
+}
+
 /// `own_gpui_popup_window` for a pop-up known by its HWND: a reused frosted host shown again over
 /// an owner whose band may have changed while it was hidden (`frosted_host.rs`).
 #[cfg(target_os = "windows")]
@@ -154,6 +177,15 @@ mod windows_chrome {
                 SetWindowPos(popup, above_owner, 0, 0, 0, 0, flags);
             }
         }
+    }
+
+    /// To the top of the band the window is in, topmost or not, without activating it.
+    pub(super) fn raise_in_band(hwnd: Hwnd) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos,
+        };
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        unsafe { SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, flags) };
     }
 
     pub(super) fn make_popup_window_non_activating(hwnd: Hwnd) {

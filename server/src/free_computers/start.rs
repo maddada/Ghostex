@@ -67,7 +67,7 @@ pub(super) fn own_seen() -> Seen {
         Some(own) if now_ms() - own.read_at < super::peers::OLD_AFTER_MS => Seen::Reading {
             state: own.using,
             since: own.since,
-            memory_free: own.readings.memory_free,
+            memory_free: Some(own.readings.memory_free),
             storage_free: own.readings.storage_free,
         },
         _ => Seen::Silent,

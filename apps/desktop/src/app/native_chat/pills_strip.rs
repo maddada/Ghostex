@@ -54,20 +54,18 @@ use web_time::Instant;
 fn view_chip_icon(id: &str) -> &'static str {
     match id {
         "summary" => "titlebar/list-check.svg",
-        // Quiet View's chip (gx-chat-core `transcript/quiet_view.rs` `view_chip`).
-        "quiet" => "titlebar/eye-off.svg",
-        "full" => "titlebar/eye.svg",
         _ => "titlebar/list-details.svg",
     }
 }
 
-/// The strip's height (unscaled): a pill's 25px with 5px above and below, and its 1px hairline.
-const STRIP_HEIGHT: f32 = 25.0 + 2.0 * 5.0;
-/// The strip's side padding (unscaled), inside the chat box's border: the gap between the box's
-/// edge and its first and last pill. The Inbox bar above the box (work_cards/
-/// `work_dock_header`) keeps its content this far in from its own border too, so its Inbox label
-/// and the pills under it share one edge.
-pub(super) const STRIP_PAD_X: f32 = 10.0;
+/// The space (unscaled) between the strip's pills and its edges, the same on all four sides: above
+/// and below them, and from the chat box's border to its first and last pill.
+///
+/// CDXC:SessionChat 2027-01-01 DECISION:
+/// User, of this strip's 10px at the sides against 5px above and below: "i want this stuff top of the chat box to be placed in a better way so less margin from left / right side so it's eqaul from all sides".
+pub(super) const STRIP_PAD: f32 = 5.0;
+/// The strip's height (unscaled) without its 1px hairline: a pill with `STRIP_PAD` above and below.
+pub(super) const STRIP_HEIGHT: f32 = super::chat_pills::PILL_HEIGHT + 2.0 * STRIP_PAD;
 
 /// The width of the fade at an edge that hides pills (unscaled).
 pub(super) const PILLS_FADE: f32 = 24.0;
@@ -108,8 +106,6 @@ pub(super) struct PillsStripCells {
     /// A hidden page's pill's widths (unscaled) at its three tiers, known before it is drawn
     /// (minimized_pages.rs).
     presets: Rc<RefCell<HashMap<String, (f32, f32, f32)>>>,
-    /// Room (unscaled) kept at the row's end for a page pill's floating x when that pill is last.
-    end_room: Rc<Cell<f32>>,
     /// Which page pills drop their title and how many of the last pills wait in the "+N" pill.
     plan: Rc<RefCell<StripPlan>>,
     /// The where pill's width at each of its tiers (unscaled), known before it is drawn.
@@ -135,6 +131,8 @@ pub(super) struct PillsStripCells {
     shown: Cell<bool>,
     change: Cell<Option<(Option<Instant>, bool, u64)>>,
     changes: Cell<u64>,
+    /// The strip came or went while the chat was out of sight, if it did.
+    pub(super) at_once: Cell<bool>,
     /// The change whose end already has a redraw booked.
     settle_booked: Cell<Option<u64>>,
 }
@@ -590,6 +588,7 @@ impl NativeChatView {
         let mut pills: Vec<(StripItem, AnyElement)> = self
             .armed_action_items(p, cx)
             .into_iter()
+            .chain(self.way_back_pill(p, cx))
             .chain(self.previous_question_icon_pill(p, cx))
             .map(|pill| (StripItem::Fixed, pill))
             .collect();
@@ -653,7 +652,7 @@ impl NativeChatView {
                     .gap(px(5.0 * s))
                     .px(px(8.0 * s))
                     .py(px(2.0 * s))
-                    .rounded_full()
+                    .rounded(px(super::chat_pills::PILL_RADIUS * s))
                     // A pill's height (its border included), quieter: a faint fill, no outline.
                     .border(px(s))
                     .border_color(gpui::transparent_black())
@@ -752,7 +751,7 @@ impl NativeChatView {
                 .h(px(super::chat_pills::PILL_HEIGHT * s))
                 .px(px(8.0 * s))
                 .py(px(2.0 * s))
-                .rounded_full()
+                .rounded(px(super::chat_pills::PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(if active {
                     p.foreground.opacity(0.28)
@@ -837,6 +836,7 @@ impl NativeChatView {
             || self.boost_pill_shown()
             || self.native_switch_chip_shown()
             || self.coordinator_v2_chip_shown()
+            || self.way_back.is_some()
         {
             return true;
         }
@@ -885,9 +885,10 @@ impl NativeChatView {
         let shown = self.pills_strip_shown();
         let cells = &self.pills_strip;
         // CDXC:SessionChat 2026-12-27 WHY: a chat's first draw has no rows and mostly no pills yet, so the strip slid open right after the text came and pushed it up 36px, each time a chat was opened (user: "it's like shifting the session transcript down a bit then up every time"). What a chat opens with is there at once; only a strip that comes or goes later eases.
-        let chat_opens = !self.composer_overlay_active
-            && (self.list.item_count() > 0
-                || self.transcript_loading_stage(&self.snapshot).is_some());
+        let chat_opens = cells.at_once.take()
+            || self.first_rows
+                && (self.list.item_count() > 0
+                    || self.transcript_loading_stage(&self.snapshot).is_some());
         if cells.shown.replace(shown) != shown {
             let generation = cells.changes.get() + 1;
             cells.changes.set(generation);
@@ -981,8 +982,8 @@ impl NativeChatView {
             .map(|pill| (StripItem::Fixed, pill))
             .chain(pills)
             .collect();
-        // A page pill's floating x overhangs its corner; at the row's end the row keeps room for it,
-        // which the fit counts (`pills_strip_fit`).
+        // A page pill's floating x overhangs its corner; at the row's end it hangs into the strip's
+        // own side padding, so the pill still ends where any other does.
         let end_room = match scrolling.last() {
             Some((StripItem::Page, _))
                 if !crate::app::window::round_close_button::close_buttons_on_left() =>
@@ -991,7 +992,6 @@ impl NativeChatView {
             }
             _ => 0.0,
         };
-        self.pills_strip.end_room.set(end_room);
         let row = div()
             .flex()
             .items_center()
@@ -1019,7 +1019,7 @@ impl NativeChatView {
                     .relative()
                     .h(px(STRIP_HEIGHT * s))
                     .flex_shrink_0()
-                    .px(px(STRIP_PAD_X * s))
+                    .px(px(STRIP_PAD * s))
                     .flex()
                     .items_center()
                     .gap(px(BAND_GAP * s))
@@ -1035,6 +1035,7 @@ impl NativeChatView {
                             .flex_1()
                             .min_w_0()
                             .h_full()
+                            .mr(px(-end_room * s))
                             .overflow_hidden()
                             .flex()
                             .items_center()
@@ -1159,7 +1160,6 @@ impl NativeChatView {
         let plan = cells.plan.clone();
         let overflow_width = cells.overflow_width.clone();
         let presets = cells.presets.clone();
-        let end_room = cells.end_room.get();
         let where_widths = cells.where_widths.get();
         let button = cells.remote_screen_room.get();
         let labels = cells.labels.get();
@@ -1191,7 +1191,7 @@ impl NativeChatView {
                     .filter(|width| *width > 0.0)
                     .map(|width| width + BAND_GAP)
                     .sum();
-                let room = f32::from(band.size.width) / s - 2.0 * STRIP_PAD_X - end_room - pinned;
+                let room = f32::from(band.size.width) / s - 2.0 * STRIP_PAD - pinned;
                 let fixed: Vec<f32> = items
                     .borrow()
                     .iter()

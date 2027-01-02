@@ -9,9 +9,8 @@
 
 use ghostex_gx_core::protocol::PresentationSnapshot;
 use ghostex_gx_core::{
-    plan_manual_order_seed, ConnectionUpdate, Core, Event, MachineId, ProjectSessionOrder,
-    SessionSortMode, SidebarInputs, SidebarSettings, SidebarViewModel,
-    PROJECT_SESSION_ORDER_SETTING_KEY,
+    plan_manual_order_seed, Core, MachineId, ProjectSessionOrder, SessionSortMode, SidebarInputs,
+    SidebarSettings, SidebarViewModel, PROJECT_SESSION_ORDER_SETTING_KEY,
 };
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -80,19 +79,8 @@ fn recent_order(
     // Every project, not one workspace's.
     snapshot.sidebar_workspaces = None;
     let now_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
-    let mut core = Core::new();
-    core.handle_batch(
-        [
-            Event::SnapshotRead {
-                machine: MachineId::Local,
-                server_id: server_id.to_string(),
-                snapshot: Box::new(snapshot),
-            },
-            Event::Connection {
-                machine: MachineId::Local,
-                update: ConnectionUpdate::Live,
-            },
-        ],
+    let core = Core::reading(
+        [(MachineId::Local, server_id.to_string(), snapshot)],
         now_ms,
     );
     let mut inputs = SidebarInputs::default();

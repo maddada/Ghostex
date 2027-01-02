@@ -22,7 +22,7 @@ use crate::app::helpers::work_area_frame::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::app::model::runtime_state::*;
 use crate::app::native_sidebar::navigation::SIDEBAR_TOP_ROW_BUTTON_WIDTH;
-use crate::app::native_sidebar::project_tile::{glass_tile, project_picture};
+use crate::app::native_sidebar::project_tile::{glass_tile, project_picture, row_square};
 
 impl GhostexGpuiApp {
     /// CDXC:Titlebar 2026-09-20 DECISION:
@@ -195,12 +195,17 @@ impl GhostexGpuiApp {
             // CDXC:Titlebar 2026-09-20 DECISION:
             // User: the Update button sits on the left just before the project name, so showing or hiding it only moves the project name and never shifts Back/Forward.
             // This supersedes the 2026-09-19 wording, which placed it after the compact view dropdown; the view panel's tab strip replaced that dropdown.
-            .when(
-                self.update_available
-                    || self.update_downloading
-                    || !self.updates_badge_items().is_empty(),
-                |this| this.child(self.render_titlebar_update_button(cx)),
-            )
+            .when(self.titlebar_update_button_shown(), |this| {
+                this.child(self.render_titlebar_update_button(cx))
+            })
+            // Right of it (whats_new_lifecycle.rs).
+            .when(crate::whats_new::seen::button_due(), |this| {
+                this.child(
+                    div()
+                        .ml(px(4.0))
+                        .child(self.render_whats_new_button(!compact, cx)),
+                )
+            })
             .child(
                 h_flex()
                     .h(px(TITLEBAR_CONTROL_HEIGHT))
@@ -282,10 +287,12 @@ impl GhostexGpuiApp {
         let light = chrome_uses_light_appearance();
         if tile.is_some() {
             let name = crate::app::screenshot_mode::masked_string(self.project_name.clone());
-            return Some(glass_tile(tile.as_ref(), &name, light, 16.0));
+            return Some(row_square(16.0, |size| {
+                glass_tile(tile.as_ref(), &name, light, size)
+            }));
         }
         let image = gpui_project_icon_image_from_data_url(project.project_icon_data_url.as_ref()?)?;
-        Some(project_picture(image, light, 16.0))
+        Some(row_square(16.0, |size| project_picture(image, light, size)))
     }
 
     /// The sidebar's bell, drawn in the header right of Toggle sidebar while the sidebar is hidden

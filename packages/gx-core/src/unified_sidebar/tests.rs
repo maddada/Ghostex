@@ -45,6 +45,7 @@ fn view_of(row: SessionRow) -> SessionView {
         nesting: Default::default(),
         machine_fold: None,
         thread_of: None,
+        crew_working: false,
     }
 }
 
@@ -86,6 +87,8 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
             moved_to: None,
         }),
         holds_active_session_group: false,
+        only_coordinator: None,
+        nothing_to_unfold: false,
     }
 }
 

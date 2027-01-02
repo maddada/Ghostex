@@ -160,8 +160,15 @@ fn write_saved_prefs(path: &Path, text: &str) {
 pub(crate) enum ExportTranscriptStage {
     Options,
     Exporting,
-    Done { can_reveal: bool, path: String },
-    Failed { message: String },
+    Done {
+        can_reveal: bool,
+        path: String,
+        /// The other computer the file is on.
+        computer: Option<String>,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 /// The computer's count for the History hint (`/api/countSessionTranscriptTurns`).
@@ -318,12 +325,17 @@ impl GpuiExportTranscriptModalWindow {
         ok: bool,
         path: Option<String>,
         can_reveal: bool,
+        computer: Option<String>,
         error: Option<String>,
         cx: &mut Context<Self>,
     ) {
         match (ok, path) {
             (true, Some(path)) => {
-                self.stage = ExportTranscriptStage::Done { can_reveal, path };
+                self.stage = ExportTranscriptStage::Done {
+                    can_reveal,
+                    path,
+                    computer,
+                };
             }
             _ => {
                 self.stage = ExportTranscriptStage::Failed {
@@ -859,10 +871,15 @@ impl GpuiExportTranscriptModalWindow {
         );
         let right = if show_result {
             let copied = self.copied;
+            let computer = match &self.stage {
+                ExportTranscriptStage::Done { computer, .. } => computer.as_deref(),
+                _ => None,
+            };
+            let copy_label = ghostex_gx_core::copy_path::copy_path_row(computer);
             modal_action_button(
                 &p,
                 "export-transcript-copy",
-                if copied { "Path Copied" } else { "Copy Path" },
+                if copied { "Path Copied" } else { &copy_label },
                 Some(
                     modal_icon(
                         if copied { ICON_CHECK_BUTTON } else { ICON_COPY },

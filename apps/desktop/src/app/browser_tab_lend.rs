@@ -298,13 +298,13 @@ impl GhostexGpuiApp {
                 // agent that doesn't know it.
                 let _ = this.update(cx, |this, cx| {
                     this.browser_tab_lends.retain(|kept| *kept != lend);
-                    this.gx_store_create_toast(
+                    this.dispatch_gpui_workspace_action_toast(
                         "error",
                         "Tab not lent",
-                        Some(&format!(
+                        &format!(
                             "{} could not be told about this tab: {error}",
                             lend.agent_title
-                        )),
+                        ),
                         cx,
                     );
                     cx.notify();

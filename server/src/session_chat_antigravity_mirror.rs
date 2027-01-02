@@ -607,6 +607,11 @@ impl BackgroundTasks {
 /// CDXC:SessionChat 2026-11-24 WHY:
 /// agy keeps a prompt's pictures out of its text: the step's `media` lists each one (`mime_type`, and `uri`, the path of the copy it saved under `brain/<id>/.user_uploaded/`). The mirror kept only the text, so a picture sent from the chat vanished from the message once the transcript row replaced the local echo (found testing Native Antigravity on Linux).
 fn antigravity_user_images(record: &Map<String, Value>) -> Vec<String> {
+    antigravity_media(record, "image/")
+}
+
+/// The files of one kind a step's `media` lists, as absolute paths.
+fn antigravity_media(record: &Map<String, Value>, kind: &str) -> Vec<String> {
     let Some(Value::Array(media)) = record.get("media") else {
         return Vec::new();
     };
@@ -616,7 +621,7 @@ fn antigravity_user_images(record: &Map<String, Value>) -> Vec<String> {
         .filter(|item| {
             item.get("mime_type")
                 .and_then(Value::as_str)
-                .is_some_and(|mime| mime.starts_with("image/"))
+                .is_some_and(|mime| mime.starts_with(kind))
         })
         .filter_map(|item| extract_string(item.get("uri")))
         .map(|uri| {
@@ -723,6 +728,10 @@ fn mirror_rows_for_step(
                 || record.get("error").is_some_and(|error| !error.is_null());
             if step_failed || antigravity_tool_output_is_error(&output) {
                 extra.insert("isError".into(), Value::Bool(true));
+            }
+            let sounds = antigravity_media(record, "audio/");
+            if !sounds.is_empty() {
+                extra.insert("sounds".into(), Value::from(sounds));
             }
             row("tool", extra).into_iter().collect()
         }
@@ -930,7 +939,20 @@ struct AntigravityMirrorState {
     output_hash: DefaultHasher,
 }
 
-static MIRROR_STATES: Mutex<Option<HashMap<String, AntigravityMirrorState>>> = Mutex::new(None);
+static MIRROR_STATES: Mutex<
+    Option<HashMap<String, std::sync::Arc<Mutex<AntigravityMirrorState>>>>,
+> = Mutex::new(None);
+
+fn session_mirror_state(session_id: &str) -> Option<std::sync::Arc<Mutex<AntigravityMirrorState>>> {
+    let mut guard = MIRROR_STATES.lock().ok()?;
+    let states = guard.get_or_insert_with(HashMap::new);
+    Some(
+        states
+            .entry(session_id.to_string())
+            .or_insert_with(|| std::sync::Arc::new(Mutex::new(AntigravityMirrorState::default())))
+            .clone(),
+    )
+}
 
 /// Row by row, so rows added later give the hash the whole mirror has.
 fn hash_rows(hasher: &mut DefaultHasher, rows: &[u8]) {
@@ -1033,10 +1055,13 @@ pub(crate) fn compress_inactive_mirrors(
         if !metadata.is_file() || !is_older(&metadata, Since::Modified, MIRROR_GZIP_MIN_AGE, now) {
             continue;
         }
-        let Ok(mut states_guard) = MIRROR_STATES.lock() else {
+        let Some(state_lock) = session_mirror_state(session_id) else {
             continue;
         };
-        // Re-check under the mirror lock so an active sync cannot race with compression.
+        let Ok(mut state) = state_lock.lock() else {
+            continue;
+        };
+        // Re-check under the per-session mirror lock so an active sync cannot race with compression.
         let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
@@ -1065,11 +1090,7 @@ pub(crate) fn compress_inactive_mirrors(
         match compressed {
             Ok(gz_len) => {
                 if fs::remove_file(&path).is_ok() {
-                    if let Some(states) = states_guard.as_mut() {
-                        if let Some(state) = states.get_mut(session_id) {
-                            state.output_len = 0;
-                        }
-                    }
+                    state.output_len = 0;
                     tally.files += 1;
                     tally.bytes += plain_len.saturating_sub(gz_len);
                 }
@@ -1094,9 +1115,8 @@ fn sync_antigravity_transcript_mirror(
     let mirror_path = antigravity_mirror_dir().join(format!("{session_id}.jsonl"));
     let gz_path = compressed_mirror_path(&mirror_path);
 
-    let mut states_guard = MIRROR_STATES.lock().ok()?;
-    let states = states_guard.get_or_insert_with(HashMap::new);
-    let state = states.entry(session_id.to_string()).or_default();
+    let state_lock = session_mirror_state(session_id)?;
+    let mut state = state_lock.lock().ok()?;
     let raw_path = raw_hint
         .filter(|path| path.is_file())
         .map(Path::to_path_buf)
@@ -1161,7 +1181,7 @@ fn sync_antigravity_transcript_mirror(
         rows = MirrorRows::default();
         let mut output = rows.of_steps(&steps.bytes, errors);
         output.extend(rows.errors_after(errors));
-        write_mirror(&mirror_path, &output, state, mirror_exists)?;
+        write_mirror(&mirror_path, &output, &state, mirror_exists)?;
         state.output_len = output.len();
         state.output_hash = DefaultHasher::new();
         hash_rows(&mut state.output_hash, &output);

@@ -25,7 +25,7 @@
 
 use serde_json::{json, Value};
 
-use crate::extras::{inbox_menu, row_snooze, work_cards, work_source};
+use crate::extras::{inbox_dismiss_all, inbox_menu, row_snooze, work_cards, work_source};
 use crate::questions::approval_text::plain_visible;
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::questions::model_switch::is_model_switch;
@@ -33,7 +33,7 @@ use crate::state::{ChatContext, ChatState};
 
 use super::{answers, ask_rows, caught_up_statuses, note_status_id, status_id, text, why};
 
-/// What a client sends with the reader's own words (`text`) or ticks (`picks`) in it;
+/// What a client sends with the reader's own words (`text`), ticks (`picks`) or both in it;
 /// [`reply_command`] turns it into the row's own command.
 pub const REPLY: &str = "inboxReply";
 
@@ -151,7 +151,7 @@ fn dismiss_of(row: &Value) -> Value {
         return Value::Null;
     }
     let label = match text(row, "dismissLabel") {
-        "" => "Dismiss",
+        "" => "Discard",
         label => label,
     };
     json!({ "label": label, "command": row["dismiss"] })
@@ -166,8 +166,14 @@ fn menu_of(row: &Value) -> Value {
         return Value::Null;
     };
     let mut rows = rows.clone();
+    // The sender's row is made from the item's own `openThread` there, which a phone from before 2026-12-28
+    // doesn't know either.
     rows.retain(|entry| {
-        entry["action"] != inbox_menu::FOR_AGENTS && entry["action"] != inbox_menu::DISMISS_WHY
+        let action = &entry["action"];
+        action != inbox_menu::FOR_AGENTS
+            && action != inbox_menu::DISMISS_WHY
+            && action != inbox_menu::RATE
+            && action != "openThread"
     });
     if !rows.iter().any(|entry| entry["action"] == "showInChat") {
         let elsewhere = "Use elsewhere";
@@ -288,6 +294,19 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     if let (Some(held), true) = (held, allows.is_object()) {
         allows["why"] = json!(held);
     }
+    // Which level asked. The window-wide Inbox has no "Stop asking" of its own: gxserver runs its
+    // rows, and only the user's own press may loosen a chat (questions/approval_why.rs).
+    let level = [&approval["approvalWhy"], &row["approvalWhy"]]
+        .into_iter()
+        .find_map(|why| why["text"].as_str().map(|line| (line, why)));
+    if let (Some((line, why)), true) =
+        (level, allows.is_object() && text(&allows, "why").is_empty())
+    {
+        allows["why"] = json!(match why["stopLabel"].is_string() {
+            true => format!("{line} Open the chat to stop the asking."),
+            false => line.to_string(),
+        });
+    }
     let urgent = is_approval || is_urgent(state, row);
     let (asked, rest) = title_and_rest(text(row, "title"));
     // One ticked in a menu: its choices, sent together through its Reply.
@@ -307,7 +326,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     } else {
         Vec::new()
     };
-    json!({
+    let mut item = json!({
         "id": text(row, "key"),
         "kind": kind,
         "finished": false,
@@ -333,6 +352,9 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "page": page,
         "answers": if is_approval { answers::with_roles(found.list) } else { found.list },
         "multiple": row["multiple"] == true,
+        // Ticks and words go together (`reply_command`); a Ghostex that doesn't say so drops the words.
+        "takesNote": row["multiple"] == true,
+        "asksMerge": asks_merge(row),
         "choices": choices,
         "urgent": urgent,
         "body": if is_approval { String::new() } else { body_of(row) },
@@ -370,7 +392,12 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         },
         "pageRows": if secret.is_object() { Value::Null } else { page_rows(row) },
         "secret": secret,
-    })
+    });
+    // What the phone's Merge everything presses, which reads no labels itself.
+    if let Some(merge) = inbox_dismiss_all::merge_of(&item).cloned() {
+        item["merge"] = merge;
+    }
+    with_sender(item, row)
 }
 
 /// Its Reply is under the item itself: a client from before secret requests would open a box here
@@ -409,7 +436,7 @@ fn secret_of(state: &ChatState, row: &Value) -> Value {
     })
 }
 
-/// The row's own command for the words (`text`) or ticks (`picks`) a client sent with [`REPLY`],
+/// The row's own command for the words (`text`), ticks (`picks`) or both a client sent with [`REPLY`],
 /// as the chat's Reply box and Choices menu send them (apps/desktop/src/app/native_chat/
 /// reply_popover.rs `apply_reply`, work_actions.rs `send_ask_picks`). `None` when its row is gone.
 pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> Option<Value> {
@@ -421,7 +448,8 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    if id.is_empty() || (words.is_empty() && picks.is_empty()) {
+    let comment = sent["comment"] == true;
+    if id.is_empty() || (words.is_empty() && picks.is_empty() && !comment) {
         return None;
     }
     if let Some((_, prompt)) = open_prompt(state).filter(|(own, _)| own == id) {
@@ -444,9 +472,14 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
             return None;
         }
         command["picks"] = json!(picks);
+        if !words.is_empty() {
+            command["note"] = json!(words);
+        }
         return Some(command);
     }
-    let reply = if row["reply"].is_object() {
+    let reply = if comment {
+        &row["suggestion"]["comment"]
+    } else if row["reply"].is_object() {
         &row["reply"]
     } else {
         &row["suggestion"]["reply"]
@@ -491,6 +524,18 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
     (!tag.is_empty()).then(
         || json!({ "type": "inlineAnswerText", "form": reply["form"], "tag": tag, "text": words }),
     )
+}
+
+/// An answer's command with the reader's `note` where it takes it: an agent's question card takes
+/// words beside its option (server/src/session_chat_send/ask_answer_keys.rs), the others the note as it is.
+pub fn with_note(command: &Value) -> Value {
+    let mut command = command.clone();
+    if command["type"] == "answer" {
+        if let Some(note) = command.as_object_mut().and_then(|own| own.remove("note")) {
+            command["answer"]["selections"][0]["other"] = note;
+        }
+    }
+    command
 }
 
 /// The question card's id and its prompt, while the agent waits on one.
@@ -550,6 +595,7 @@ fn question_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let title = card_title(&prompt)?;
     let (title, rest) = title_and_rest(&title);
     let only = one_question(&prompt);
+    let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let answers = only.map_or(Value::Null, |question| {
         answers::numbered(question.options.iter().enumerate().map(|(index, option)| {
             json!({
@@ -560,13 +606,13 @@ fn question_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
                     "type": "answer",
                     "answer": { "kind": "question", "selections": [{ "indices": [index] }] },
                 },
+                "takesNote": words,
             })
         }))
     });
     if let Some(question) = only.filter(|_| prompt.is_permission_card()) {
         return Some(permission_card(state, context, &id, question, answers));
     }
-    let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let detail = match prompt.questions().len() {
         0 | 1 => cut(rest),
         count => format!("{count} questions"),
@@ -652,6 +698,17 @@ fn card(
     })
 }
 
+/// Who sent the item when it was not the chat that lists it, what opens that chat, and when it was
+/// sent, for the jump to it (`inbox_sender`).
+fn with_sender(mut item: Value, row: &Value) -> Value {
+    item["sentAt"] = row["sentAt"].clone();
+    if row["sender"]["own"] == false {
+        item["sender"] = row["sender"].clone();
+        item["openThread"] = row["openThread"].clone();
+    }
+    item
+}
+
 /// A row's link that is no Live page (those open as themselves), for the bar's Open.
 fn link_of(row: &Value) -> Value {
     let action = &row["statusAction"];
@@ -660,6 +717,11 @@ fn link_of(row: &Value) -> Value {
         return Value::Null;
     }
     json!({ "label": action["label"], "url": url })
+}
+
+/// Whether its row says Merge? (`row_asks`).
+fn asks_merge(row: &Value) -> bool {
+    super::super::row_asks::asks(row) == Some(super::super::row_asks::Asks::Merge)
 }
 
 fn finished(state: &ChatState, row: &Value) -> Value {
@@ -696,6 +758,9 @@ fn finished(state: &ChatState, row: &Value) -> Value {
             Value::Null
         },
     });
+    if asks_merge(row) {
+        out["asksMerge"] = json!(true);
+    }
     // For review: listed under its own heading by a client that knows it (`inbox_review`); an older
     // one shows it among the finished, with its plain Seen.
     if review.is_object() {
@@ -709,10 +774,38 @@ fn finished(state: &ChatState, row: &Value) -> Value {
             "approve": review["approve"],
         });
     }
-    out
+    with_sender(out, row)
 }
 
-/// A suggestion: Queue it or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
+/// The words of a suggestion's Comment + queue: [`REPLY`] with `comment`, which `reply_command` turns
+/// into the row's own.
+fn comment_of(id: &str, comment: &Value) -> Value {
+    if !comment.is_object() {
+        return Value::Null;
+    }
+    json!({
+        "label": comment["label"],
+        "hint": comment["hint"],
+        "words": comment["words"],
+        "command": { "type": REPLY, "id": id, "comment": true },
+    })
+}
+
+/// The choices of a suggestion's Rating menu, `null` from a gxserver that takes none. Beside its
+/// own `menu`, where a phone from before them would draw a row that does nothing.
+fn rate_of(row: &Value) -> Value {
+    let Some(choices) = row[inbox_menu::RATE].as_array() else {
+        return Value::Null;
+    };
+    choices
+        .iter()
+        .map(|choice| {
+            json!({ "id": choice["id"], "label": choice["label"], "checked": choice["checked"] })
+        })
+        .collect()
+}
+
+/// A suggestion: Queue it, with a comment or without, or Dismiss, and Reply, as its card in the chat has them. One from a gxserver
 /// that takes no answer to it has only its Seen.
 fn suggestion(state: &ChatState, row: &Value) -> Value {
     let id = status_id(row);
@@ -730,12 +823,15 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
     } else {
         json!([{ "label": "Seen", "command": row["seen"], "tone": "primary" }])
     };
-    json!({
+    let item = json!({
         "id": id,
         "kind": "suggestion",
         "suggestionType": row["suggestionType"],
-        // "3 times +1", when other agents came across it too.
+        // "x3 +1", when other agents came across it too.
         "count": row["count"],
+        // Its rating ("p1", or empty), and the choices of its menu: `updateInbox` `op: "rate"`.
+        "priority": row["priority"],
+        "rate": rate_of(row),
         "finished": false,
         "title": row["title"],
         "from": why::from(state, row, "", why::Item::Suggestion),
@@ -743,6 +839,10 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "unread": true,
         "page": page_of(row),
         "answers": answers,
+        // Beside Queue it. Apart from the answers, which an older client presses as they are.
+        "comment": comment_of(id, &own["comment"]),
+        // The same for Queue & Pause, which only the row has.
+        "pause": own["pause"],
         "read": row["seen"],
         "body": body_of(row),
         "why": why::asked(state, row),
@@ -752,15 +852,19 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "pageMenu": row["pageMenu"],
         "reference": reference_of(row),
         "reply": if own["reply"].is_object() {
-            reply_of(
+            let mut reply = reply_of(
                 id,
                 text(&own["reply"], "name"),
                 text(&own["reply"], "title"),
-            )
+            );
+            // Add to Chat: what goes into the box of its chat. An older client writes in place.
+            reply["pill"] = own["reply"]["pill"].clone();
+            reply
         } else {
             Value::Null
         },
-    })
+    });
+    with_sender(item, row)
 }
 
 /// `{pings, finished, snoozed, suggestions}` of this chat, or `None` when it has none of them.

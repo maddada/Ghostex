@@ -144,6 +144,11 @@ pub(crate) fn centre_modal_canvas(width: f32) -> f32 {
 }
 
 impl GhostexGpuiApp {
+    /// Whether a dialog is open on the page (the desktop's `first_run_onboarding.rs`).
+    pub(crate) fn has_open_app_modal(&self) -> bool {
+        self.native_app_modal.is_some()
+    }
+
     /// The desktop's door into every app modal, for the dialogs the page can show.
     pub(crate) fn open_app_modal_from_bridge(&mut self, message: Value, cx: &mut Context<Self>) {
         let Some(kind) = message
@@ -463,7 +468,8 @@ impl GhostexGpuiApp {
 
     /// The desktop's helper of the same name (native_app_modal_lifecycle.rs): every chat's floating
     /// controls step down while a dialog is open over the page.
-    pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::App) {
+    pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::Context<Self>) {
+        self.hand_toasts_to_settings(self.web_host.toasts.view.clone(), cx);
         crate::app::native_chat::frosted_overlay_window::set_app_modal_over_chat(
             self.native_app_modal.is_some() || self.settings_window.is_some(),
             cx,

@@ -77,6 +77,7 @@ mod sidebar_bulk;
 mod sidebar_clock;
 mod sidebar_close_confirm;
 pub(crate) use sidebar_close_confirm::close_confirm_mode;
+mod mute;
 mod sidebar_close_project;
 mod sidebar_drag;
 mod sidebar_drop_queue;
@@ -99,6 +100,7 @@ mod web_commands;
 pub(crate) mod web_transport;
 mod work_links;
 mod work_mode;
+mod worker_resort;
 mod workspace_groups;
 mod workspace_return;
 mod workspaces;
@@ -111,15 +113,16 @@ pub(crate) use computer_icons::computer_picked_short_name;
 pub(crate) use create::AskedFrom;
 pub(crate) use host::GxStoreHost;
 pub(crate) use inbox::{
-    InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings, can_sweep,
-    done_words, offered, queued_in,
+    AS_WORDS, InboxItemRef, InboxSweep, InboxWrite, PageAsk, SnoozeSection, can_read_pings,
+    can_sweep, done_words, inbox_answer_can_be_undone, inbox_chat_opened, merge_picks, offered,
+    queued_in, sweep_count, watch_inbox_page,
 };
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, write_agent_choices,
 };
 #[allow(unused_imports)]
-pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
+pub(crate) use quick_access_search::{QUICK_ACCESS_SEARCH_TYPES, why_unanswered};
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]
 pub(crate) use rpc_types::GxRpcError;

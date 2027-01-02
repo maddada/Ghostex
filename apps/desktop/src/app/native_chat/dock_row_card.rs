@@ -4,7 +4,8 @@
 //! the lead and buttons in its bar.
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::dock_ask_modal::{PANEL_PAD_X, title_markdown};
+use super::dock_ask_modal::title_markdown;
+use super::floating_card::{CARD_PAD_X, CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_WIDTH};
 use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use gpui::prelude::FluentBuilder as _;
@@ -13,9 +14,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use serde_json::Value;
-
-/// The panel's width, which the foot's item pills fit half of.
-const PANEL_WIDTH: f32 = super::dock_ask_modal::PANEL_WIDTH;
 
 /// The title's size in Catch up, whose card has the room of a page.
 pub(super) const CATCH_UP_TITLE_SIZE: f32 = 20.0;
@@ -112,7 +110,7 @@ impl NativeChatView {
         let (title_size, title_line) = if look.in_catch_up {
             (CATCH_UP_TITLE_SIZE, CATCH_UP_TITLE_LINE)
         } else {
-            (PROSE_SIZE + 2.0, PROSE_LINE_HEIGHT + 3.0)
+            (CARD_TITLE_SIZE, CARD_TITLE_LINE)
         };
         // CDXC:Coordinators 2026-12-21 DECISION: Keep the status chip off the title
         // line so a long status cannot force individual words to wrap. (The floating panel's sits
@@ -122,21 +120,32 @@ impl NativeChatView {
         let word = super::inbox_statuses::suggestion_word(&row);
         let mark = (!look.in_catch_up).then(|| {
             let mark = Self::panel_mark(icon, color, &availability, p);
-            if word.is_empty() {
+            let rating = super::row_rest::rating_mark(
+                format!("dock-card-rating:{key}"),
+                &row,
+                px(14.0 * s),
+                p.foreground,
+                p.muted,
+                p.light,
+            );
+            if word.is_empty() && rating.is_none() {
                 return mark;
             }
-            // What a suggestion is about, beside its icon as on its row.
+            // Its rating and what it is about, beside its icon as on its row.
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.0 * s))
                 .child(mark)
-                .child(
-                    div()
-                        .text_size(px(14.0 * s))
-                        .text_color(p.muted)
-                        .child(word),
-                )
+                .children(rating)
+                .when(!word.is_empty(), |line| {
+                    line.child(
+                        div()
+                            .text_size(px(14.0 * s))
+                            .text_color(p.muted)
+                            .child(word),
+                    )
+                })
                 .into_any_element()
         });
         let head = div()
@@ -144,7 +153,7 @@ impl NativeChatView {
             .flex_col()
             .flex_shrink_0()
             .gap(px(4.0 * s))
-            .when(!look.in_catch_up, |head| head.px(px(PANEL_PAD_X * s)))
+            .when(!look.in_catch_up, |head| head.px(px(CARD_PAD_X * s)))
             .pb(px(10.0 * s))
             .child(
                 div()
@@ -161,7 +170,7 @@ impl NativeChatView {
                         p,
                         super::rich_markdown::TextLook {
                             color: if look.in_catch_up { p.foreground } else { body },
-                            semibold: false,
+                            semibold: !look.in_catch_up,
                             size: title_size,
                             line_height: title_line,
                             arrow: true,
@@ -268,6 +277,13 @@ impl NativeChatView {
                 p,
                 cx,
             )));
+        }
+        // Which level asked, and the notice of "Stop asking in this chat" (approval_why.rs).
+        let why = self.approval_why(&row["approvalWhy"], &format!("dock-ask:{key}"), p, cx);
+        if let Some(why) = why {
+            let lead = if first_body { body_lead } else { 8.0 };
+            column = column.child(div().w_full().min_w_0().mt(px(lead * s)).child(why));
+            first_body = false;
         }
         // How often a suggestion came up, and in which thread last.
         let found_by = text(&row, "foundBy");
@@ -456,17 +472,19 @@ impl NativeChatView {
             .filter(|_| !look.in_catch_up)
             .cloned()
             .unwrap_or_default();
-        let mut lead: Vec<AnyElement> = self
-            .item_pill_elements(
+        let stop = self.stop_asking_button(&row["approvalWhy"], &format!("dock-ask:{key}"), p, cx);
+        let mut lead: Vec<AnyElement> = stop.into_iter().collect();
+        lead.extend(
+            self.item_pill_elements(
                 &format!("dock-ask:{key}"),
                 &pills,
-                pill_fit(pill_widths(&pills, p, cx), PANEL_WIDTH / 2.0),
+                pill_fit(pill_widths(&pills, p, cx), CARD_WIDTH / 2.0),
                 p,
                 cx,
             )
             .into_iter()
-            .map(|pill| self.row_card_closes(look, pill, cx))
-            .collect();
+            .map(|pill| self.row_card_closes(look, pill, cx)),
+        );
         lead.extend(thread_chips.iter().enumerate().map(|(index, chip)| {
             let logo = self.work_thread_logo(chip, &format!("dock-ask:{key}:t{index}"), p, cx);
             self.row_card_closes(look, logo, cx)

@@ -326,6 +326,7 @@ pub(crate) fn stayed_card(project_id: &str, session_id: &str) -> Option<SessionC
 }
 
 /// A button of the card.
+#[crate::one_copy]
 pub(crate) async fn answer_stayed(
     state: &AppState,
     params: &Map<String, Value>,

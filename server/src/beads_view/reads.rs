@@ -47,6 +47,7 @@ pub(crate) fn workspace_mode(info: &WorkspaceInfo) -> &'static str {
 
 /// CDXC:ProjectBoard 2026-11-11 WHY:
 /// Embedded Dolt lets one bd process at a time open a workspace and a waiting bd never gives up, so the Board's 8-second poll, the Beads view and agents' own bd calls slowed each other down. Every Ghostex bd call for a workspace now takes that workspace's one lock, and the reads the Board repeats are answered from the cache until the change token moves, with replies built by the same code from the same bd output, so they are what bd's output always gave. Without bd or without a workspace, calls run exactly as before.
+#[crate::one_copy]
 pub(crate) async fn run_beads_action_in_workspace(
     action: &str,
     params: &Map<String, Value>,

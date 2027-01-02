@@ -278,6 +278,21 @@ impl NotificationFeedsHost {
         self.feeds.insert(machine, message);
     }
 
+    /// The notice about these pages' new answers is closed here at once; the computer's next feed
+    /// says the same.
+    fn close_page_answers(&mut self, machine: &MachineId, pages: &[String]) {
+        let notices = self
+            .feeds
+            .get_mut(machine)
+            .and_then(|feed| feed.get_mut("pageAnswers"))
+            .and_then(Value::as_array_mut);
+        for notice in notices.into_iter().flatten() {
+            if pages.iter().any(|page| notice["pageId"] == page.as_str()) {
+                notice["closed"] = Value::Bool(true);
+            }
+        }
+    }
+
     fn overlaid_feed(&self, machine: &MachineId) -> Option<Cow<'_, Value>> {
         let raw = self.feeds.get(machine)?;
         let seen = self.optimistically_seen.get(machine);
@@ -409,8 +424,10 @@ impl NotificationFeedsHost {
             }
             if changed {
                 let unread = |item: &&Value| item.get("read") != Some(&Value::Bool(true));
-                let unseen =
-                    |item: &&Value| unread(item) && item.get("seen") != Some(&Value::Bool(true));
+                let unseen = |item: &&Value| {
+                    ghostex_gx_core::counts_in_bell(item)
+                        && item.get("seen") != Some(&Value::Bool(true))
+                };
                 let unread_count = items.iter().filter(unread).count() as u64;
                 let unseen_count = items.iter().filter(unseen).count() as u64;
                 let next_still_unread = next_unread_id.as_deref().is_some_and(|next| {
@@ -442,6 +459,32 @@ pub(in crate::app::gx_store) type NotificationFeedRoute =
     Option<Option<GpuiRemoteGxserverRequestTarget>>;
 
 impl GhostexGpuiApp {
+    /// The notice about new answers to these pages of `machine` was closed or clicked
+    /// (native_sidebar/page_answers_notice.rs). The Inbox keeps its line until they are seen.
+    pub(crate) fn gx_store_close_page_answers(
+        &mut self,
+        machine: MachineId,
+        pages: Vec<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(route) = self.gx_store_notification_feed_route(&machine) else {
+            return;
+        };
+        self.gx_store
+            .notifications
+            .close_page_answers(&machine, &pages);
+        self.gx_store_publish_notification_feeds(cx);
+        cx.spawn(async move |this, cx| {
+            let params = serde_json::json!({ "action": "closePageAnswers", "pageIds": pages });
+            if let Some(message) = super::feed::update_notification_feed(route, params).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_store_notification_feed(machine, message, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn gx_store_mark_notification_item_seen(
         &mut self,
         machine: &MachineId,

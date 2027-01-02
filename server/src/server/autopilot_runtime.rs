@@ -93,18 +93,27 @@ struct Pilot {
     acted: Vec<(Kind, i64)>,
     /// The idle stretch (its last turn's end) already carried on.
     carried_on: Option<i64>,
-    /// When Autopilot last told it to carry on, for the check-up.
+    /// When a "carry on" last reached it, for the check-up.
     carried_on_at: Option<i64>,
+    /// When a "carry on" last failed to reach it, and whether an open card refused it: that stretch
+    /// isn't tried again, so the check-up takes over.
+    carry_on_failed: Option<(i64, bool)>,
+    /// When the background job it waits on was last seen running, in this idle stretch or before.
+    job_ran_at: Option<i64>,
     /// The quiet stretch acted on, what was done and when.
     quiet: Option<(i64, Kind, i64)>,
     /// The quiet stretch already left for the user.
     quiet_parked: Option<i64>,
+    /// When it was left, for the check-up.
+    quiet_parked_at: Option<i64>,
     /// The self-heal give-up already acted on.
     gave_up_seen: Option<i64>,
     /// When the session was last seen at a usage limit Autopilot could not switch away from.
     limit_parked: bool,
     /// Caps already logged, so a capped session is parked once.
     capped: Option<Kind>,
+    /// When a cap last held an action back, for the check-up.
+    capped_at: Option<i64>,
     /// An action is running for this session.
     busy: bool,
     /// It waits on a background job and is carried on once its idle round is over: no automatic
@@ -317,6 +326,7 @@ fn now_ms() -> i64 {
 pub(crate) fn start_autopilot_runtime(state: Arc<AppState>) {
     let _ = autopilot::read_config(&state.paths);
     super::autopilot_judge::restore_title_at_start(&state);
+    super::autopilot_judge::quiet_own_chat_at_start(&state);
     let memory = Arc::new(Mutex::new(Memory::default()));
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
@@ -410,10 +420,14 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         if supervisor.as_ref() == Some(&key) {
             let pilot = memory.pilots.entry(key.clone()).or_default();
             covered.insert(key.clone());
-            if sweep
-                && !pilot.busy
-                && effective_lifecycle_state(session) == "running"
-                && shows_update_prompt(session)
+            let running = effective_lifecycle_state(session) == "running";
+            if let Some(waits) = (sweep && running)
+                .then(|| super::autopilot_answers::waits_on_own_card(state, session, &key))
+                .flatten()
+            {
+                super::autopilot_judge::note_own_card(&key, waits, now);
+            }
+            if sweep && !pilot.busy && running && shows_update_prompt(session)
             {
                 pilot.busy = true;
                 plans.push(Plan {
@@ -476,7 +490,17 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         plan.project = text_field(project, "name");
         if let Some(kind) = plan_kind(&plan.act) {
             if pilot.count(kind, now) >= kind.cap() {
-                if pilot.capped == Some(kind) {
+                let again = pilot.capped == Some(kind);
+                let last_done = pilot
+                    .acted
+                    .iter()
+                    .filter(|(done, _)| *done == kind)
+                    .map(|(_, at)| *at)
+                    .max();
+                if !again || pilot.capped_at < last_done {
+                    pilot.capped_at = Some(now);
+                }
+                if again {
                     continue;
                 }
                 pilot.capped = Some(kind);
@@ -569,6 +593,8 @@ fn checkup(
     now_iso: &str,
 ) {
     let history = super::autopilot_checkup::recent_history(state, now);
+    let waiting = super::autopilot_judge::waiting_sessions();
+    let handed = super::autopilot_judge::handed_sessions(now);
     for session in sessions {
         let key = (
             text_field(session, "projectId"),
@@ -581,21 +607,31 @@ fn checkup(
             continue;
         };
         if pilot.busy
+            || waiting.contains(&key)
             || pilot.count(Kind::Checkup, now) >= Kind::Checkup.cap()
             || crate::accounts::reset_used::waits_at_usage_limit(state, session)
         {
             continue;
         }
+        let mut seen = history.get(&key).copied().unwrap_or_default();
+        // A wake that ended without a decision on it was a look too.
+        seen.judged_at = seen.judged_at.max(handed.get(&key).copied());
+        let capped = pilot
+            .capped
+            .zip(pilot.capped_at)
+            .map(|(kind, at)| (kind.words(), at, pilot.count(kind, now) >= kind.cap()));
         let found = super::autopilot_checkup::look(
             super::autopilot_checkup::Look {
                 session,
                 gate: &mut pilot.gate,
                 idle_path: &mut pilot.idle_path,
-                parked_quiet: pilot.quiet_parked.is_some(),
-                capped: pilot.capped.map(Kind::words),
+                parked_at: pilot.quiet_parked_at,
+                capped,
                 carried_on_at: pilot.carried_on_at,
+                carry_on_failed: pilot.carry_on_failed,
+                job_ran_at: pilot.job_ran_at,
             },
-            history.get(&key).copied().unwrap_or_default(),
+            seen,
             period_ms,
             now,
             now_iso,
@@ -603,6 +639,15 @@ fn checkup(
         let Some((why, detail)) = found else {
             continue;
         };
+        // Finished work and a question handed over that still waits need no second look.
+        let waiting = crate::session_needs_you::open_tags(session);
+        if work_is_closed(state, &key)
+            || autopilot::asked_about(&state.paths, &key.0, &key.1)
+                .iter()
+                .any(|asked| waiting.contains(&asked.tag))
+        {
+            continue;
+        }
         pilot.acted.push((Kind::Checkup, now));
         super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
             title: text_field(session, "title"),
@@ -773,8 +818,14 @@ fn candidate(
     if lifecycle != "running" && !(lifecycle == "sleeping" && recent()) {
         return false;
     }
-    // The supervisor is Autopilot's own: its wakes, not the rules, keep it going.
-    if supervisor == Some(key) {
+    // The supervisor is Autopilot's own: its wakes, not the rules, keep it going. One that was
+    // replaced stays as it is: told to carry on, it would work on beside the one in charge.
+    if supervisor == Some(key)
+        || autopilot::is_supervisor_session_in_project(
+            autopilot::is_supervisor_project_id(&key.0),
+            session,
+        )
+    {
         return false;
     }
     config.covers(
@@ -1007,6 +1058,7 @@ fn decide(
                 }),
                 _ => {
                     pilot.quiet_parked = Some(since);
+                    pilot.quiet_parked_at = Some(now);
                     plan(
                         "frozen",
                         format!(
@@ -1091,6 +1143,20 @@ fn decide(
     if !running && reason != IdleWaitReason::TurnCutOff {
         return None;
     }
+    // CDXC:Autopilot 2026-12-29 WHY:
+    // A running job must leave this idle stretch open. It used to be marked as carried on although nothing was sent, so the check-up woke the supervisor for a session that waited as it should (92 of 94 such wakes on one computer had no message behind them), and the reminder never came when the job later died.
+    if reason == IdleWaitReason::JobRunning {
+        pilot.job_ran_at = Some(now);
+        return None;
+    }
+    // Its agent takes a finished job's result by itself: the waits below count from the job's end.
+    let waits_since = ended_at.max(pilot.job_ran_at.unwrap_or(ended_at));
+    if matches!(reason, IdleWaitReason::Queued(_))
+        && now - waits_since < coordinators::test_scaled(SETTLE_MS)
+    {
+        pilot.recheck = true;
+        return None;
+    }
     let about_a_job = matches!(
         reason,
         IdleWaitReason::SaidWaiting | IdleWaitReason::Queued(_)
@@ -1103,7 +1169,7 @@ fn decide(
     // "I wait on a background job" with no running job in sight: the job may be one Ghostex can't
     // see (started detached), so it gets the coordinator's idle round before it counts as done.
     // Queued results prove it ended and go at once.
-    if reason == IdleWaitReason::SaidWaiting && now - ended_at < coordinators::idle_round_ms() {
+    if reason == IdleWaitReason::SaidWaiting && now - waits_since < coordinators::idle_round_ms() {
         pilot.nudge_due = true;
         return None;
     }
@@ -1123,7 +1189,6 @@ fn decide(
         }
     }
     pilot.carried_on = Some(ended_at);
-    pilot.carried_on_at = Some(now);
     let (rule, saw, text) = match reason {
         IdleWaitReason::Queued(count) => (
             "parked-job-finished",
@@ -1280,14 +1345,16 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             })
             .await;
             // What no rule could move gets a look from the supervisor: it may know what to tell it.
-            super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
-                key: key.clone(),
-                title: plan.title.clone(),
-                project: plan.project.clone(),
-                why: "Ghostex's rules couldn't keep it moving and left it for the user."
-                    .to_string(),
-                detail: format!("What Ghostex saw: {}", plan.saw),
-            });
+            if !work_is_closed(&state, &key) {
+                super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
+                    key: key.clone(),
+                    title: plan.title.clone(),
+                    project: plan.project.clone(),
+                    why: "Ghostex's rules couldn't keep it moving and left it for the user."
+                        .to_string(),
+                    detail: format!("What Ghostex saw: {}", plan.saw),
+                });
+            }
             finish(&memory, &key, None, now, |_| {});
             return;
         }
@@ -1465,11 +1532,22 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             }
         }
     };
+    let carries_on = matches!(
+        plan.act,
+        Act::Send {
+            interrupt: false,
+            ..
+        }
+    );
     match result {
         Ok(did) => {
             log(&state, &plan, &did, Outcome::Done);
             let quiet = plan.quiet_since;
             finish(&memory, &key, kind, now, |pilot| {
+                if carries_on {
+                    pilot.carried_on_at = Some(now);
+                    pilot.carry_on_failed = None;
+                }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
                     pilot.quiet = Some((since, kind, now));
@@ -1500,6 +1578,9 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             // next step is judged by whether the agent wrote anything.
             let quiet = plan.quiet_since;
             finish(&memory, &key, kind, now, |pilot| {
+                if carries_on {
+                    pilot.carry_on_failed = Some((now, waiting));
+                }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
                     pilot.quiet = Some((since, kind, now));
@@ -1539,7 +1620,10 @@ pub(super) async fn answer_with_picks(
             .and_then(|stored| {
                 crate::session_chat_interactive::parse_stored_session_chat_prompt(&stored)
             })
-            .filter(|prompt| !crate::model_switch_question::is_model_switch_question(prompt))
+            .filter(|prompt| {
+                !crate::model_switch_question::is_model_switch_question(prompt)
+                    && !crate::media::is_media_card(prompt)
+            })
     };
     if let Some(crate::session_chat_interactive::SessionChatInteractivePrompt::Question {
         questions,
@@ -1597,6 +1681,7 @@ pub(super) async fn answer_with_picks(
 }
 
 /// Answers the session's prompt through the chat's own answer path.
+#[crate::one_copy]
 pub(super) async fn answer(
     state: &AppState,
     key: &SessionKey,
@@ -1753,6 +1838,7 @@ pub(super) async fn send_text(
 
 /// The send `ghostex agents send` makes (typed now, taken by a busy agent at its next input
 /// boundary, a sleeping one woken for it); `interrupt` stops the running turn first.
+#[crate::one_copy]
 async fn send(
     state: &AppState,
     key: &SessionKey,
@@ -2000,6 +2086,26 @@ mod nudge_due_tests {
             &text_field(session, "projectId"),
             &text_field(session, "sessionId"),
         )
+    }
+
+    #[test]
+    fn a_replaced_supervisor_is_not_told_to_carry_on() {
+        let key = ("P1".to_string(), "G1".to_string());
+        let config = AutopilotConfig {
+            enabled: true,
+            ..AutopilotConfig::default()
+        };
+        let covered = |mark: Value| {
+            let session = json!({
+                "projectId": key.0, "sessionId": key.1, "kind": "agent", "agentId": "claude",
+                "lifecycleState": "running", "lastActiveAt": crate::presentation::now_iso(),
+                "runtimeSettings": { autopilot::SUPERVISOR_LAUNCH_KEY: mark },
+            });
+            let project = json!({ "projectId": key.0, "path": "/nowhere" });
+            candidate(&session, &config, &project, &key, None, now_ms())
+        };
+        assert!(covered(json!(false)));
+        assert!(!covered(json!(true)));
     }
 
     #[tokio::test]

@@ -458,10 +458,8 @@ pub(crate) const TITLEBAR_ICON_TERMINAL: &str = "titlebar/terminal-2.svg";
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) const TITLEBAR_ICON_WINDOW_MINIMIZE: &str = "titlebar/window-minimize.svg";
 
-#[cfg(not(ghostex_web))]
 pub(crate) const TITLEBAR_ICON_WINDOW_MAXIMIZE: &str = "titlebar/window-maximize.svg";
 
-#[cfg(not(ghostex_web))]
 pub(crate) const TITLEBAR_ICON_WINDOW_RESTORE: &str = "titlebar/window-restore.svg";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -808,8 +806,7 @@ pub(crate) const TITLEBAR_POPUP_ACTION_PREVIEW_TEXT_SIZE: f32 = 11.0;
 
 pub(crate) const TITLEBAR_ACTION_UNCONFIGURED_PREVIEW: &str = "Set the command";
 
-pub(crate) const TITLEBAR_UPDATE_AVAILABLE_TOOLTIP: &str =
-    "Update Ghostex! All your sessions will continue running.";
+pub(crate) const TITLEBAR_UPDATE_AVAILABLE_TOOLTIP: &str = "Update Ghostex.";
 
 pub(crate) const BROWSER_ICON_RELOAD: &str = "titlebar/reload.svg";
 

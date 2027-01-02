@@ -107,6 +107,7 @@ pub(crate) fn session_identity_environment_keys() -> Vec<&'static str> {
         crate::coordinators::COORDINATOR_ROLE_ENV,
         crate::coordinators::COORDINATOR_SESSION_ENV,
         crate::coordinators::COORDINATOR_GENERATION_ENV,
+        crate::coordinators::WORKER_SESSION_ENV,
         // Which Codex history a session's chats belong to (codex_workers/launch.rs).
         ghostex_paths::codex_workers::HISTORY_ENV,
         "GHOSTEX_GLOBAL_SESSION_REF",
@@ -116,9 +117,12 @@ pub(crate) fn session_identity_environment_keys() -> Vec<&'static str> {
         "GHOSTEX_NATIVE_SESSION_ID",
         "GHOSTEX_SESSION_ID",
         "GHOSTEX_SESSION_STATE_FILE",
-        // A session's own token (crate::security) and ACP host channel secret: each session's
-        // start sets its own, so none may leak across sessions.
+        // A session's own token (crate::security) and ACP host channel secret, by file and as the
+        // value older sessions have: each session's start names its own files, so none may leak
+        // across sessions.
+        crate::security::SESSION_TOKEN_FILE_ENV,
         crate::security::SESSION_TOKEN_ENV,
+        crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV,
         crate::acp::channel::ACP_CHANNEL_SECRET_ENV,
         "GHOSTEX_WORKSPACE_ID",
         "GHOSTEX_WORKSPACE_ROOT",
@@ -155,8 +159,10 @@ pub(crate) fn agent_cli_session_identity_environment_keys() -> Vec<&'static str>
         "CLAUDE_CODE_MESSAGING_TOKEN",
         "CLAUDE_CODE_SESSION_ATTENDED",
         "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_SESSION_KIND",
         "CLAUDE_CODE_SSE_PORT",
         "CLAUDE_EFFORT",
+        "CLAUDE_JOB_DIR",
         "CLAUDE_PID",
         "EMPRYO_PROJECT_DIR",
     ]
@@ -197,6 +203,8 @@ mod tests {
         let keys = session_identity_environment_keys();
         assert!(keys.contains(&"GHOSTEX_SESSION_ID"));
         assert!(keys.contains(&"CLAUDE_CODE_CHILD_SESSION"));
+        assert!(keys.contains(&"CLAUDE_CODE_SESSION_KIND"));
+        assert!(keys.contains(&"CLAUDE_JOB_DIR"));
         assert!(keys.contains(&"GHOSTEX_COORDINATOR_ROLE"));
         assert!(keys.contains(&"GHOSTEX_COORDINATOR_SESSION"));
     }

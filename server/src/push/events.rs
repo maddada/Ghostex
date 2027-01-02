@@ -273,7 +273,7 @@ fn enqueue_row_alert(
     kind: AlertKind,
     route: PushRoute,
 ) {
-    if crate::flow_agent::is_flow_chat(session) {
+    if crate::flow_agent::is_flow_chat(session) || crate::autopilot::never_asks(session) {
         return;
     }
     let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -299,6 +299,10 @@ fn enqueue_row_alert(
     let project = projects.iter().find(|project| {
         project.get("projectId").and_then(Value::as_str) == Some(text("projectId"))
     });
+    // A muted project tells no phone anything (inbox_list/mutes.rs).
+    if project.is_some_and(crate::inbox_list::is_muted) {
+        return;
+    }
     let agent_id = session
         .get("agentId")
         .and_then(Value::as_str)

@@ -79,6 +79,13 @@ pub(super) fn call(
         mark_older(&computer.server_id);
         return Err(Failed::Older);
     }
+    if code == "answerTooBig" || status.as_u16() == 413 {
+        let limit_mib = ghostex_pair_route::MESSAGE_LIMIT / (1024 * 1024);
+        return Err(Failed::Refused(format!(
+            "{}'s connector answer was too large to send over the computer link (limit: {limit_mib} MiB). Ask for fewer items or a smaller range.",
+            computer.name
+        )));
+    }
     if status.is_server_error() && message.is_empty() {
         return Err(Failed::Away(offline_message(&computer.name)));
     }

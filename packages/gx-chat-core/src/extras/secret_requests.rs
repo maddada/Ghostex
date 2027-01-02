@@ -198,14 +198,14 @@ fn reply_of(row: &Value) -> Value {
     })
 }
 
-/// The open requests as rows of the Inbox's Pings, oldest first, each with when it was asked. A row
+/// The open requests as rows of the Inbox's Pings, newest first, each with when it was asked. A row
 /// names its card (`requestId`), which opens floating from it (CDXC:Inbox 2026-12-26 in
 /// `notice_rows`; it replaces the card this drew in the row's place).
 ///
 /// CDXC:Secrets 2026-12-25 DECISION:
 /// User, of the card that stood apart above the chat box: "let's please show these secret requests as a
 /// new type of ping that appears top of "pings" area". An open request is a ping of its own kind,
-/// first of all pings, the oldest first when there are several. It is listed and counted once: in
+/// first of all pings, the newest first when there are several (CDXC:Inbox 2027-01-01 in `work_cards::dock`). It is listed and counted once: in
 /// Pings, in Catch up and in the Inbox of every project, for a worker thread in its coordinator's.
 /// Your own agent's has no Dismiss (it is stopped on it); a thread's does since 2026-12-27
 /// (`relayed_approvals::dismiss_command`). An Inbox folded to a line opens for it. Since
@@ -244,6 +244,16 @@ pub(crate) fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
                 "requestId": id,
                 "title": text(row, "label"),
                 "thread": text(row, "fromThreadTitle").trim(),
+                "asker": if text(row, "fromSessionId").is_empty() {
+                    Value::Null
+                } else {
+                    json!({
+                        "projectId": text(row, "fromProjectId"),
+                        "sessionId": text(row, "fromSessionId"),
+                        "title": text(row, "fromThreadTitle"),
+                    })
+                },
+                "askedAt": at,
                 "detail": [],
                 "buttons": [],
                 "busy": false,
@@ -256,7 +266,7 @@ pub(crate) fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
             (at, shown)
         })
         .collect();
-    rows.sort_by_key(|(at, _)| *at);
+    rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     rows
 }
 

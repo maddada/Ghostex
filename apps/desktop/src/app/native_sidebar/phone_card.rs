@@ -431,8 +431,8 @@ impl GhostexGpuiApp {
         &self,
         id: &'static str,
         icon: &'static str,
-        title: &'static str,
-        detail: &'static str,
+        title: impl Into<gpui::SharedString>,
+        detail: impl Into<gpui::SharedString>,
         buttons: [gpui::Stateful<gpui::Div>; 2],
         appearance: &SidebarAppearance,
     ) -> AnyElement {
@@ -471,7 +471,7 @@ impl GhostexGpuiApp {
                             .text_size(px(12.5 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
-                            .child(title),
+                            .child(title.into()),
                     ),
             )
             .child(
@@ -479,7 +479,7 @@ impl GhostexGpuiApp {
                     .mt(px(3.0 * scale))
                     .pl(px(20.0 * scale))
                     .text_color(appearance.muted)
-                    .child(detail),
+                    .child(detail.into()),
             )
             .child(
                 h_flex()

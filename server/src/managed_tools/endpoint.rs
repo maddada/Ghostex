@@ -20,6 +20,7 @@ fn error(message: impl ToString) -> DomainStateError {
     DomainStateError::bad_request(message.to_string())
 }
 
+#[crate::one_copy]
 pub(crate) async fn dispatch(
     gx_paths: &GxserverPaths,
     params: &Map<String, Value>,

@@ -129,6 +129,10 @@ pub struct ResourceEntry {
     /// for an icon (`extras::inbox_review`). Older gxservers and clients leave it out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_pictures: bool,
+    /// One of the page's choices merges the work, so its Inbox row says Merge?
+    /// (`extras::row_asks`). Older gxservers and clients leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_to_merge: bool,
     /// When the reader answered, marked seen, dismissed, or opened this resource (epoch ms), so
     /// Inbox `Recent` orders and retains rows by when the user handled them instead of when the
     /// agent originally posted them (`CDXC:Coordinators 2026-12-09`, W172). Older clients ignore
@@ -393,6 +397,7 @@ impl IndexView {
             let mut untagged_questions = false;
             let mut requested = false;
             let mut has_pictures = false;
+            let mut asks_to_merge = false;
             let mut settled_at_ms: Option<i64> = None;
             let mut replaced_by: Option<ReplacedPageRef> = None;
             let mut withdrawn_by_user = false;
@@ -500,6 +505,7 @@ impl IndexView {
                         None => parse_ok = false,
                     },
                     "hasPictures" => has_pictures = v.as_bool() == Some(true),
+                    "asksToMerge" => asks_to_merge = v.as_bool() == Some(true),
                     "settledAtMs" => match v {
                         Value::Null => {}
                         _ => match v.as_i64() {
@@ -599,6 +605,7 @@ impl IndexView {
                 untagged_questions,
                 requested,
                 has_pictures,
+                asks_to_merge,
                 settled_at_ms,
                 replaced_by,
                 withdrawn_by_user,

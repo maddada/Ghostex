@@ -8,6 +8,8 @@
 //! packages/gx-core/src/sidebar_view/drop_landing.rs,
 //! apps/desktop/src/app/native_sidebar/drag.rs, apps/desktop/src/app/native_sidebar/section_move.rs.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{json, Value};
 
 use crate::core::Core;
@@ -325,10 +327,11 @@ fn plan_drawn_manual_move(
     if at == from || messages.is_empty() {
         return Some(None);
     }
+    let drawn: HashSet<&String> = section.session_ids.iter().collect();
     let order: Vec<&String> = rows
         .iter()
         .map(|(id, _)| id)
-        .filter(|id| section.session_ids.contains(id))
+        .filter(|id| drawn.contains(id))
         .collect();
     let index = order.iter().position(|id| *id == session_id)?;
     let mut planned = command.clone();
@@ -359,25 +362,25 @@ fn is_in_manual_order(section: crate::sidebar_view::SectionId) -> bool {
     use crate::sidebar_view::SectionId;
     matches!(
         section,
-        SectionId::Working | SectionId::Sessions | SectionId::Threads
+        SectionId::Working | SectionId::Sessions | SectionId::Terminals | SectionId::Threads
     )
 }
 
-/// Working then Sessions, as drawn, so a row that later starts or stops working keeps its place
+/// Working, Sessions, then Terminals, as drawn, so a row that later starts or stops working keeps its place
 /// among the others.
 pub(super) fn drawn_manual_rows(
     group: &crate::sidebar_view::GroupCore,
 ) -> Vec<(String, Option<i64>)> {
+    let rows = group.sessions.iter().map(|session| &session.row);
+    let rows: HashMap<&str, _> = rows
+        .map(|row| (row.sidebar_session_id.as_str(), row))
+        .collect();
     let sections = group.sections.iter();
     sections
         .filter(|section| is_in_manual_order(section.id))
         .flat_map(|section| section.session_ids.iter())
         .filter_map(|id| {
-            let row = &group
-                .sessions
-                .iter()
-                .find(|session| session.row.sidebar_session_id == *id)?
-                .row;
+            let row = rows.get(id.as_str())?;
             (!row.is_pinned && !row.is_chief).then(|| (id.clone(), row.sidebar_order))
         })
         .collect()
@@ -465,6 +468,12 @@ pub fn plan_section_move(
         .iter()
         .find(|row| row.sidebar_session_id == session_id)?
         .is_pinned;
+    // Whether a row is a terminal or a chat is not the drag's to change.
+    if matches!(to, "sessions" | "terminals")
+        && (to == "terminals") != is_plain_terminal(model, session_id)
+    {
+        return None;
+    }
     // A coordinator's thread is never pinned or parked, so Pinned and Parked take no drop of one
     // (CDXC:Coordinators 2026-11-25 in server/src/coordinators/thread_shelves.rs).
     if matches!(to, "pinned" | "parked") && stays_under_coordinator(model, session_id) {
@@ -504,7 +513,7 @@ pub fn plan_section_move(
                 }
             }
         }
-        "sessions" => {
+        "sessions" | "terminals" => {
             if parked {
                 messages.push(set_parked(session_id, false));
             }
@@ -518,6 +527,18 @@ pub fn plan_section_move(
         _ => return None,
     }
     Some(messages)
+}
+
+/// Whether the list draws `session_id` as a plain terminal (`SessionRow::is_plain_terminal`).
+fn is_plain_terminal(model: &SidebarViewModel, session_id: &str) -> bool {
+    model
+        .view()
+        .groups
+        .iter()
+        .flat_map(|group| group.core.sessions.iter())
+        .any(|session| {
+            session.row.sidebar_session_id == session_id && session.row.is_plain_terminal
+        })
 }
 
 /// Whether the list draws `session_id` as a coordinator's thread (`SessionRow::stays_under_coordinator`).

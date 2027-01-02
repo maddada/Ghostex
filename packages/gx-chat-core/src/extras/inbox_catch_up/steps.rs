@@ -34,6 +34,8 @@ pub struct Step {
     pub back: bool,
     /// Until when it can be taken back; `None` for as long as the run is open.
     pub until_ms: Option<i64>,
+    /// How long that was when it was done, for the countdown on its Undo.
+    pub wait_ms: i64,
 }
 
 impl Step {
@@ -49,6 +51,7 @@ impl Step {
             fresh: Vec::new(),
             back: false,
             until_ms: None,
+            wait_ms: 0,
         }
     }
 
@@ -64,6 +67,16 @@ impl Step {
 
     fn can_undo(&self, now_ms: i64) -> bool {
         self.until_ms.is_none_or(|until| now_ms < until)
+    }
+
+    /// Whether every item of it was snoozed or dismissed, which can still be brought back after its
+    /// answer went out.
+    fn closed(&self, settled: &[(String, String)]) -> bool {
+        self.ids.iter().all(|id| {
+            settled
+                .iter()
+                .any(|(known, how)| known == id && matches!(&**how, "snoozed" | "dismissed"))
+        })
     }
 }
 
@@ -92,6 +105,7 @@ pub(super) fn note(state: &mut ChatState, context: &ChatContext, mut step: Step)
         step.until_ms = Some(context.now_millis() + super::super::inbox_review::undo_ms(context));
     }
     let run = &state.extras.panels.inbox_catch_up;
+    step.wait_ms = (step.until_ms).map_or(0, |until| until - context.now_millis());
     step.fresh = run.fresh.clone();
     step.back = run.back;
     state.extras.panels.inbox_catch_up.steps.push(step);
@@ -128,11 +142,7 @@ pub(super) fn went_out(state: &mut ChatState, item: &str) {
             && step.until_ms.is_some()
             && step.ids.iter().any(|id| id == item)
         {
-            let closed = step.ids.iter().all(|id| {
-                (run.settled.iter())
-                    .any(|(known, how)| known == id && matches!(&**how, "snoozed" | "dismissed"))
-            });
-            step.until_ms = (!closed).then_some(0);
+            step.until_ms = (!step.closed(&run.settled)).then_some(0);
         }
     }
 }
@@ -157,12 +167,14 @@ pub(super) fn take(state: &mut ChatState, context: &ChatContext) -> Option<Step>
 }
 
 /// `(undo, done)` of the run's document. `done` is the notice: `{what, title, undo}`, its `undo`
-/// `null` once the step went out. `undo` is `{label, command}` for a renderer that only draws what
+/// `null` once the step went out, and with `undoUntilMs` and `undoWaitMs` when that runs out: until
+/// when, and how long that was. `undo` is `{label, command}` for a renderer that only draws what
 /// can be taken back. `typed` is the row it answered and the words, which a renderer puts back in
 /// its Reply box.
 pub(super) fn values(
     steps: &[Step],
-    typed: Option<(&str, String)>,
+    settled: &[(String, String)],
+    typed: Option<(&str, (String, Option<String>))>,
     past: &Past,
     now_ms: i64,
 ) -> (Value, Value) {
@@ -172,9 +184,10 @@ pub(super) fn values(
     let comes_back = !step.is_out() || step.ids.iter().all(|id| past.way_back(id).is_some());
     let command = if step.can_undo(now_ms) && comes_back {
         let mut command = json!({ "type": "inboxCatchUp", "op": "undo" });
-        if let Some((row, words)) = typed {
+        if let Some((row, (words, draft))) = typed {
             command["row"] = json!(row);
             command["typed"] = json!(words);
+            command["draft"] = json!(draft);
         }
         command
     } else {
@@ -189,6 +202,12 @@ pub(super) fn values(
         };
         json!({ "label": label, "command": command })
     };
-    let done = json!({ "what": step.what, "title": step.title, "undo": command });
+    let runs_out = (step.until_ms)
+        .filter(|_| !command.is_null() && !(step.took == Took::Held && step.closed(settled)));
+    let mut done = json!({ "what": step.what, "title": step.title, "undo": command });
+    if let Some(until_ms) = runs_out {
+        done["undoUntilMs"] = json!(until_ms);
+        done["undoWaitMs"] = json!(step.wait_ms);
+    }
     (undo, done)
 }

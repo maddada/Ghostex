@@ -298,7 +298,7 @@ impl GhostexGpuiApp {
         let root = on::<NewTerminalTab>(root, cx, Self::islands_new_terminal);
         let root = on::<SplitFocusedTerminalRight>(root, cx, Self::islands_new_terminal);
         let root = on::<SplitFocusedTerminalDown>(root, cx, Self::islands_new_terminal);
-        let root = on::<NewBrowserTab>(root, cx, |this, cx| this.islands_new_page(None, cx));
+        let root = on::<NewBrowserTab>(root, cx, Self::islands_new_tab);
         let root = on::<OpenCommandPane>(root, cx, Self::islands_terminal);
         let root = on::<MergeAllTabs>(root, cx, |this, cx| {
             this.islands_run_hotkey("mergeAllTabs", cx);
@@ -349,7 +349,7 @@ impl GhostexGpuiApp {
             (None, "createSession" | "splitMore" | "splitMoreDown" | "splitSessionRight") => {
                 self.islands_new_terminal(cx);
             }
-            (None, "openBrowserPane") => self.islands_new_page(None, cx),
+            (None, "openBrowserPane") => self.islands_new_tab(cx),
             (None, "openCommandsPanel" | "openCommandsPanelSecondKey") => {
                 self.islands_terminal(cx);
             }
@@ -432,6 +432,33 @@ impl GhostexGpuiApp {
             let leaves = free && key == "escape" && !keys.modified();
             return leaves && self.islands_leave_inbox(cx);
         }
+        // An empty pane has its cards for the arrows, Enter, Delete and their own keys.
+        if free
+            && !overview
+            && !keys.modified()
+            && let Some(pane) = self.focused_island_picker()
+            && self.view_picker_key(Some(pane.0), key, window, cx)
+        {
+            return true;
+        }
+        // The keyboard's menu key, or Shift+F10 where no text field or program has the keys.
+        let menu_key = key == "menu" && !keys.modified();
+        let menu_key = menu_key || free && key == "f10" && keys.shift && !command && !keys.alt;
+        if menu_key && !overview {
+            // The app has this key in hand, and the menu asks it what there is to open.
+            let stage = stage.clone();
+            window.defer(cx, move |window, cx| {
+                stage.update(cx, |stage, cx| stage.new_pane_menu_by_key(window, cx));
+            });
+            return true;
+        }
+        if free
+            && !overview
+            && !keys.modified()
+            && stage.update(cx, |stage, cx| stage.empty_project_key(key, cx))
+        {
+            return true;
+        }
         let action = if with_option_too {
             with_command_and_option(key, keys.shift)
         } else if with_shift_only {
@@ -443,6 +470,25 @@ impl GhostexGpuiApp {
         };
         if let Some(action) = action {
             self.islands_act(action, cx);
+            return true;
+        }
+        // From the key press that opened the pane on, which the window follows a frame later. Until
+        // then Enter would send what stands in the chat from before.
+        let moves_next = self.keyboard_moves_next();
+        let takes = match moves_next {
+            true if overview => false,
+            true => {
+                self.island_takes_key(event)
+                    || self.island_keeps_key(event, window, cx)
+                    || self.waking_terminal_keeps_key(event, window, cx)
+            }
+            false => {
+                free && !overview
+                    && (self.island_types_ahead(event)
+                        || self.waking_terminal_keeps_key(event, window, cx))
+            }
+        };
+        if takes {
             return true;
         }
         // Typing goes to the island that last had the focus.
@@ -457,7 +503,12 @@ impl GhostexGpuiApp {
             if stage.update(cx, |stage, cx| stage.unblur(cx)) {
                 self.islands_reconcile(cx);
             }
-            return self.wake_focused_island_terminal(cx);
+            if !self.wake_focused_island_terminal(cx) {
+                return false;
+            }
+            // It may be the first letter of a command, which would be another one without it.
+            self.waking_terminal_keeps_key(event, window, cx);
+            return true;
         }
         false
     }

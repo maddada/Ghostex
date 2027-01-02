@@ -72,6 +72,7 @@ const FAMILY_RULES = [
   ['cargo-check', /^cargo-check-/u],
   ['cef', /^cef-/u],
   ['zig', /^zig-/u],
+  // Nothing makes these since 2026-12-26, so what is left of them may go.
   ['ghosttykit', /^warm-ghosttykit-/u],
   ['gradle', /^(?:react-native-android-gradle|android-gradle)-/u],
   ['ccache', /^react-native-android-ccache-/u],
@@ -92,7 +93,6 @@ export const PROTECTED_FAMILIES = new Set([
   'cargo-check',
   'cef',
   'zig',
-  'ghosttykit',
   'gradle',
   'ccache',
   'tailcat-bridge',

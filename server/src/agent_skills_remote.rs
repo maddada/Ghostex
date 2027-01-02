@@ -412,7 +412,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// The key the signed skill list is checked with: Ghostex's component signing key (a debug
 /// build reads `GHOSTEX_COMPONENT_SIGNING_PUBLIC_KEY` for tests, as components do).
 fn signing_public_key() -> Option<[u8; 32]> {
-    crate::components::signing_public_key()
+    ghostex_first_use::signature::public_key()
 }
 
 fn collect_local_sha256s(

@@ -2,6 +2,36 @@ use super::model::{Provider, Registry};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+fn match_account_by_identity<'a>(
+    registry: &'a Registry,
+    provider: Provider,
+    identity: &str,
+) -> Option<&'a str> {
+    let accounts = || {
+        registry
+            .accounts
+            .iter()
+            .filter(|account| account.provider == provider)
+    };
+    // An exact identity first, so a legacy workspace-only Codex identity never takes a session that a member's own account matches.
+    accounts()
+        .find(|account| !identity.is_empty() && account.identity == identity)
+        .or_else(|| {
+            accounts().find(|account| {
+                super::codex_identity::identity_matches(provider, &account.identity, identity)
+            })
+        })
+        .map(|account| account.id.as_str())
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b
+        || std::fs::canonicalize(a)
+            .ok()
+            .zip(std::fs::canonicalize(b).ok())
+            .is_some_and(|(a, b)| a == b)
+}
+
 /// CDXC:AgentProviders 2026-09-09 WHY:
 /// Imported and older CLI sessions can use a saved login without a Ghostex accountId binding.
 /// Resolve display stats by the configured home's login identity, never by the default account or transcript folder's slot number; shared history can cross account homes.
@@ -20,37 +50,123 @@ pub(crate) fn display_account_id<'a>(
         return Some(id);
     }
     let root = configured_home(session, provider)?;
+    // A shared-history Claude Swap session links its `projects/` folder into `~/.claude/projects`,
+    // so an unbound transcript path cannot identify which slot actually ran it.
+    if provider == Provider::Claude
+        && session
+            .pointer("/runtimeSettings/externalAgentHome")
+            .and_then(Value::as_str)
+            .is_none()
+        && std::fs::symlink_metadata(root.join("projects"))
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return None;
+    }
     let identity = login_identity(provider, &root, home)?;
-    let accounts = || {
-        registry
-            .accounts
-            .iter()
-            .filter(|account| account.provider == provider)
+    match_account_by_identity(registry, provider, &identity)
+}
+
+/// The saved account a session actually runs on: its `accountId`, else the account of a
+/// non-default profile folder (`configured_home`), never a match through the computer's default
+/// `~/.claude` or `~/.codex` folder.
+///
+/// CDXC:AgentProviders 2026-12-29 WHY:
+/// GitHub #3251: a chat with no `accountId` that runs plain `claude` (Ghostex AI, Autopilot
+/// supervisor, chats from before an account was added) uses the computer's own `~/.claude` login,
+/// not any Claude Swap slot. `display_account_id` matched `~/.claude.json` to a saved account for
+/// usage display, so Reconnect renewed that saved account's slot instead of `~/.claude` (or
+/// skipped signing in when the slot worked), and `login_expired` marked the saved account "Needs
+/// sign-in" although only `~/.claude` had expired. Keep `display_account_id` for read-only usage
+/// display; sign-in, marks and holds use this.
+pub(crate) fn running_account_id<'a>(
+    registry: &'a Registry,
+    provider: Provider,
+    session: &'a Value,
+    home: &Path,
+) -> Option<&'a str> {
+    if let Some(id) = session
+        .pointer("/runtimeSettings/accountId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    {
+        return Some(id);
+    }
+    let root = configured_home(session, provider)?;
+    // A shared-history Claude Swap session links its `projects/` folder into `~/.claude/projects`,
+    // so an unbound transcript path cannot identify which slot actually ran it.
+    if provider == Provider::Claude
+        && session
+            .pointer("/runtimeSettings/externalAgentHome")
+            .and_then(Value::as_str)
+            .is_none()
+        && std::fs::symlink_metadata(root.join("projects"))
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return None;
+    }
+    let default_home = match provider {
+        Provider::Claude => ghostex_paths::agent_homes::claude_default_home(home),
+        Provider::Codex => ghostex_paths::agent_homes::codex_default_home(home),
+        Provider::Grok => super::usage_only::grok::grok_home(),
     };
-    // An exact identity first, so a legacy workspace-only Codex identity never takes a session that a member's own account matches.
-    accounts()
-        .find(|account| !identity.is_empty() && account.identity == identity)
-        .or_else(|| {
-            accounts().find(|account| {
-                super::codex_identity::identity_matches(provider, &account.identity, &identity)
-            })
-        })
-        .map(|account| account.id.as_str())
+    if same_folder(&root, &default_home) {
+        return None;
+    }
+    let identity = login_identity(provider, &root, home)?;
+    match_account_by_identity(registry, provider, &identity)
+}
+
+/// The Codex login in the folder `root`, by name.
+pub(crate) fn codex_login_identity(root: &Path, home: &Path) -> Option<String> {
+    login_identity(Provider::Codex, root, home)
+}
+
+/// The short-lived status hook can only use the label. It has no persistent Keychain cache.
+pub(crate) fn claude_label(root: &Path, home: &Path) -> Option<String> {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return None;
+    }
+    let path = if root == ghostex_paths::agent_homes::claude_default_home(home) {
+        ghostex_paths::agent_homes::claude_json_path(home)
+    } else {
+        root.join(".claude.json")
+    };
+    super::claude_json_cache::read_claude_json_summary(&path)?.login_identity()
+}
+
+/// A private launch must be safe under both the label-based and live-login versions of cswap.
+/// Bypass the display cache here. The launch itself also asks cswap to require a session.
+pub(super) fn is_shared_claude_login(home: &Path, slot: &super::claude_resets::ClaudeSlot) -> bool {
+    if !crate::agent_data_access::sign_ins_allowed() {
+        // Only cswap itself can do the final check when Ghostex cannot inspect logins.
+        return false;
+    }
+    let identity = slot.identity();
+    let root = super::claude_resets::swap_root(home);
+    let label = claude_label(&ghostex_paths::agent_homes::claude_default_home(home), home);
+    if label.as_ref() == Some(&identity) {
+        return true;
+    }
+    super::claude_resets::forget_keychain_reads();
+    let (live, _) = resolve_default_claude_identity_with(
+        &root,
+        label,
+        || super::restore::default_login(home),
+        |num, email| super::restore::saved_login_in_root(&root, num, email),
+    );
+    live.as_ref() == Some(&identity)
 }
 
 pub(crate) fn login_identity(provider: Provider, root: &Path, home: &Path) -> Option<String> {
     if !crate::agent_data_access::sign_ins_allowed() {
         return None;
     }
+    if provider == Provider::Grok {
+        return super::grok_homes::identity_in(root);
+    }
     if provider == Provider::Claude {
         let is_default = root == ghostex_paths::agent_homes::claude_default_home(home);
-        let path = if is_default {
-            ghostex_paths::agent_homes::claude_json_path(home)
-        } else {
-            root.join(".claude.json")
-        };
-        let labelled = super::claude_json_cache::read_claude_json_summary(&path)
-            .and_then(|summary| summary.login_identity());
+        let labelled = claude_label(root, home);
         if is_default {
             return resolve_default_claude_identity(home, labelled);
         }
@@ -97,13 +213,20 @@ pub(crate) fn transcript_login_identity(
     session: &Value,
     home: &Path,
 ) -> Option<String> {
+    // Every Grok account shares its conversations: where one lies says nothing about the login.
+    if provider == Provider::Grok {
+        return None;
+    }
     let root = transcript_home(session, provider)?;
     if provider == Provider::Claude
         && root == ghostex_paths::agent_homes::claude_default_home(home)
         && session
             .pointer("/runtimeSettings/accountCommand")
             .and_then(Value::as_str)
-            .is_some_and(|command| command.contains("--share-history"))
+            .is_some_and(|command| {
+                // `--no-share-history` too: a chat from before its account was kept apart.
+                command.contains("-share-history")
+            })
     {
         return None;
     }
@@ -121,6 +244,7 @@ fn command_home(session: &Value, provider: Provider) -> Option<PathBuf> {
     let variable = match provider {
         Provider::Codex => "CODEX_HOME=",
         Provider::Claude => "CLAUDE_CONFIG_DIR=",
+        Provider::Grok => "GROK_HOME=",
     };
     let command = session
         .pointer("/runtimeSettings/agentCommand")
@@ -164,6 +288,11 @@ fn configured_home(session: &Value, provider: Provider) -> Option<PathBuf> {
     {
         return Path::new(root).is_absolute().then(|| PathBuf::from(root));
     }
+    // Every Grok account writes to the same conversations, so only the command names its folder.
+    if provider == Provider::Grok {
+        return command_home(session, provider)
+            .or_else(|| Some(super::usage_only::grok::grok_home()));
+    }
     transcript_home(session, provider)
 }
 
@@ -177,7 +306,7 @@ fn transcript_home(session: &Value, provider: Provider) -> Option<PathBuf> {
         return None;
     }
     let directory = match provider {
-        Provider::Codex => "sessions",
+        Provider::Codex | Provider::Grok => "sessions",
         Provider::Claude => "projects",
     };
     let home = transcript
@@ -219,7 +348,7 @@ fn transcript_home(session: &Value, provider: Provider) -> Option<PathBuf> {
 /// triggering `forget_keychain_reads()` before reading so a switch from A to B is never shadowed
 /// by a stale kept macOS Keychain read. The cache lock is never held across Keychain or file I/O.
 const DEFAULT_CLAUDE_MEMO_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
-type DefaultClaudeKey = (Option<String>, Option<LoginStamp>, Option<LoginStamp>);
+type DefaultClaudeKey = (Option<String>, bool, Option<LoginStamp>, Option<LoginStamp>);
 type DefaultClaudeCacheMap = std::collections::HashMap<
     (PathBuf, PathBuf),
     (DefaultClaudeKey, std::time::Instant, Option<String>),
@@ -237,6 +366,7 @@ fn file_stamp(path: &Path) -> Option<LoginStamp> {
 fn default_claude_key(home: &Path, swap_root: &Path, labelled: Option<&str>) -> DefaultClaudeKey {
     (
         labelled.map(str::to_string),
+        swap_root.join("pin-proxy").exists(),
         file_stamp(&swap_root.join("sequence.json")),
         file_stamp(
             &ghostex_paths::agent_homes::claude_default_home(home).join(".credentials.json"),
@@ -254,7 +384,7 @@ fn resolve_default_claude_identity(home: &Path, labelled: Option<String>) -> Opt
         labelled,
         std::time::Instant::now(),
         super::claude_resets::forget_keychain_reads,
-        || read_default_claude_live_credentials(home),
+        || super::restore::default_login(home),
         |num, email| super::restore::saved_login_in_root(&swap_root, num, email),
     )
 }
@@ -268,7 +398,7 @@ fn resolve_default_claude_identity_cached(
     now: std::time::Instant,
     mut forget_keychain: impl FnMut(),
     read_live: impl FnMut() -> Result<Option<String>, ()>,
-    read_saved: impl FnMut(&str, &str) -> Result<super::restore::SavedLogin, ()>,
+    read_saved: impl FnMut(&str, &str) -> Result<Option<String>, ()>,
 ) -> Option<String> {
     let entry_key = (home.to_path_buf(), swap_root.to_path_buf());
     let key = default_claude_key(home, swap_root, labelled.as_deref());
@@ -285,12 +415,16 @@ fn resolve_default_claude_identity_cached(
     forget_keychain();
     let (resolved, cacheable) =
         resolve_default_claude_identity_with(swap_root, labelled, read_live, read_saved);
-    if cacheable {
+    // A locked Keychain can take seconds per call. Retry sooner than a confirmed match,
+    // but do not clear all kept reads again on every status refresh.
+    let ttl = if cacheable {
+        DEFAULT_CLAUDE_MEMO_TTL
+    } else {
+        std::time::Duration::from_secs(60)
+    };
+    {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(
-            entry_key,
-            (key, now + DEFAULT_CLAUDE_MEMO_TTL, resolved.clone()),
-        );
+        guard.insert(entry_key, (key, now + ttl, resolved.clone()));
     }
     resolved
 }
@@ -299,12 +433,12 @@ fn resolve_default_claude_identity_with(
     swap_root: &Path,
     labelled: Option<String>,
     mut read_live: impl FnMut() -> Result<Option<String>, ()>,
-    mut read_saved: impl FnMut(&str, &str) -> Result<super::restore::SavedLogin, ()>,
+    mut read_saved: impl FnMut(&str, &str) -> Result<Option<String>, ()>,
 ) -> (Option<String>, bool) {
     let live = match read_live() {
         Ok(Some(text)) => text,
         Ok(None) => return (labelled, true),
-        // Locked / timed-out Keychain: fall back to the label without caching so unlocking recovers.
+        // Locked / timed-out Keychain: retry the label after a short delay.
         Err(()) => return (labelled, false),
     };
     let Ok(raw) = std::fs::read(swap_root.join("sequence.json")) else {
@@ -341,7 +475,11 @@ fn resolve_default_claude_identity_with(
     });
 
     let mut ruled_out = std::collections::HashSet::new();
-    if let Some((acct_uuid, org_uuid)) = live_credential_account_ids(&live) {
+    // After cswap-pin has run, embedded IDs may belong to the pin. Like cswap, use
+    // the login lineage without matching or excluding slots by those IDs.
+    if let Some((acct_uuid, org_uuid)) =
+        live_credential_account_ids(&live).filter(|_| !swap_root.join("pin-proxy").exists())
+    {
         let fits = |account: &Value| -> Option<bool> {
             let own_uuid = account
                 .get("uuid")
@@ -403,7 +541,7 @@ fn resolve_default_claude_identity_with(
             return false;
         };
         match read_saved(num, email) {
-            Ok(super::restore::SavedLogin::Present(saved)) => {
+            Ok(Some(saved)) => {
                 saved == live || credential_lineage_fingerprint(&saved).as_deref() == Some(&live_fp)
             }
             Ok(_) => false,
@@ -437,35 +575,6 @@ fn resolve_default_claude_identity_with(
         labelled
     };
     (fallback, cacheable)
-}
-
-fn read_default_claude_live_credentials(home: &Path) -> Result<Option<String>, ()> {
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(user) = std::env::var("USER") {
-            if !user.is_empty() {
-                match super::claude_resets::keychain_read("Claude Code-credentials", &user) {
-                    Ok(Some(text)) if !text.trim().is_empty() => return Ok(Some(text)),
-                    Ok(_) => {}
-                    Err(()) => {
-                        let path = ghostex_paths::agent_homes::claude_default_home(home)
-                            .join(".credentials.json");
-                        if let Some(text) = std::fs::read_to_string(path)
-                            .ok()
-                            .filter(|text| !text.trim().is_empty())
-                        {
-                            return Ok(Some(text));
-                        }
-                        return Err(());
-                    }
-                }
-            }
-        }
-    }
-    let path = ghostex_paths::agent_homes::claude_default_home(home).join(".credentials.json");
-    Ok(std::fs::read_to_string(path)
-        .ok()
-        .filter(|text| !text.trim().is_empty()))
 }
 
 fn live_credential_account_ids(credentials: &str) -> Option<(String, String)> {
@@ -510,10 +619,71 @@ fn credential_lineage_fingerprint(credentials: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod default_identity_tests {
     use super::*;
     use base64::Engine;
     use serde_json::json;
+
+    #[test]
+    fn a_locked_keychain_is_retried_after_a_minute() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let cache = std::sync::Mutex::new(DefaultClaudeCacheMap::new());
+        let start = std::time::Instant::now();
+        let mut reads = 0;
+        for elapsed in [0, 59, 61] {
+            resolve_default_claude_identity_cached(
+                &cache,
+                home,
+                home,
+                None,
+                start + std::time::Duration::from_secs(elapsed),
+                || {},
+                || {
+                    reads += 1;
+                    Err(())
+                },
+                |_, _| unreachable!(),
+            );
+        }
+        assert_eq!(reads, 2);
+    }
+
+    #[test]
+    fn private_launch_refuses_both_the_label_and_the_live_default_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let root = super::super::claude_resets::swap_root(home);
+        let default_dir = ghostex_paths::agent_homes::claude_default_home(home);
+        std::fs::create_dir_all(&default_dir).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("sequence.json"),
+            json!({"accounts":{
+                "1":{"uuid":"a","email":"a@example.com","organizationUuid":"org"},
+                "2":{"uuid":"b","email":"b@example.com","organizationUuid":"org"}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            ghostex_paths::agent_homes::claude_json_path(home),
+            json!({"oauthAccount":{
+                "emailAddress":"b@example.com","organizationUuid":"org"
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let live = json!({"claudeAiOauth":{"accountUuid":"a","organizationUuid":"org","refreshToken":"made-up"}}).to_string();
+        std::fs::write(default_dir.join(".credentials.json"), &live).unwrap();
+        let slot = |n: &str| super::super::claude_resets::ClaudeSlot::read(home, n).unwrap();
+        assert!(is_shared_claude_login(home, &slot("1")));
+        assert!(is_shared_claude_login(home, &slot("2")));
+        std::fs::create_dir(root.join("pin-proxy")).unwrap();
+        write_slot(&root, "2", "b@example.com", &live);
+        assert!(!is_shared_claude_login(home, &slot("1")));
+        assert!(is_shared_claude_login(home, &slot("2")));
+    }
 
     fn write_slot(swap_root: &Path, slot: &str, email: &str, creds: &str) {
         let dir = swap_root.join("credentials");
@@ -578,7 +748,7 @@ mod tests {
                 label,
                 std::time::Instant::now(),
                 || {},
-                || read_default_claude_live_credentials(home),
+                || super::super::restore::default_login(home),
                 |num, email| super::super::restore::saved_login_in_root(&swap_root, num, email),
             )
         };
@@ -765,14 +935,14 @@ mod tests {
                     let mut kc = kc.borrow_mut();
                     kc.slot_reads += 1;
                     if let Some(cached) = kc.cached_slots.get(num) {
-                        return Ok(super::super::restore::SavedLogin::Present(cached.clone()));
+                        return Ok(Some(cached.clone()));
                     }
                     match kc.real_slots.get(num).cloned() {
                         Some(fresh) => {
                             kc.cached_slots.insert(num.to_string(), fresh.clone());
-                            Ok(super::super::restore::SavedLogin::Present(fresh))
+                            Ok(Some(fresh))
                         }
-                        None => Ok(super::super::restore::SavedLogin::Absent),
+                        None => Ok(None),
                     }
                 },
             )
@@ -881,6 +1051,97 @@ mod tests {
             )
             .as_deref(),
             Some("bob-second@example.com:org-b")
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::model::SavedAccount;
+    use serde_json::json;
+
+    fn claude_account(id: &str, email: &str, org: &str) -> SavedAccount {
+        SavedAccount {
+            id: id.into(),
+            provider: Provider::Claude,
+            selector: "1".into(),
+            identity: format!("{email}:{org}"),
+            name: email.into(),
+            color: String::new(),
+            indicator: String::new(),
+            show_in_titlebar: false,
+            eligible: true,
+            shared_history: true,
+            disabled: None,
+            user_disabled: false,
+            rigid: false,
+            login_expired_at: None,
+            login_confirmed_at: None,
+            signed_in_at: None,
+            synced: None,
+            sign_in_ignored: false,
+            keep_apart: false,
+        }
+    }
+
+    #[test]
+    fn running_account_id_treats_default_claude_folder_as_own_login_while_display_keeps_match() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        std::fs::write(
+            home.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"one@example.com","organizationUuid":"org-1"}}"#,
+        )
+        .unwrap();
+        let default_transcript = home.join(".claude/projects/demo/s1.jsonl");
+        std::fs::create_dir_all(default_transcript.parent().unwrap()).unwrap();
+        std::fs::write(&default_transcript, "").unwrap();
+
+        let slot_home = home.join(".local/share/claude-swap/sessions/account-1");
+        let slot_transcript = slot_home.join("projects/demo/s2.jsonl");
+        std::fs::create_dir_all(slot_transcript.parent().unwrap()).unwrap();
+        std::fs::write(
+            slot_home.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"one@example.com","organizationUuid":"org-1"}}"#,
+        )
+        .unwrap();
+        std::fs::write(&slot_transcript, "").unwrap();
+
+        let mut registry = Registry::default();
+        registry
+            .accounts
+            .push(claude_account("claude:1", "one@example.com", "org-1"));
+
+        let default_session = json!({
+            "runtimeSettings": { "agentSessionPath": default_transcript }
+        });
+        assert_eq!(
+            display_account_id(&registry, Provider::Claude, &default_session, home),
+            Some("claude:1")
+        );
+        assert_eq!(
+            running_account_id(&registry, Provider::Claude, &default_session, home),
+            None
+        );
+
+        let bound_session = json!({
+            "runtimeSettings": {
+                "accountId": "claude:1",
+                "agentSessionPath": default_transcript,
+            }
+        });
+        assert_eq!(
+            running_account_id(&registry, Provider::Claude, &bound_session, home),
+            Some("claude:1")
+        );
+
+        let slot_session = json!({
+            "runtimeSettings": { "agentSessionPath": slot_transcript }
+        });
+        assert_eq!(
+            running_account_id(&registry, Provider::Claude, &slot_session, home),
+            Some("claude:1")
         );
     }
 }

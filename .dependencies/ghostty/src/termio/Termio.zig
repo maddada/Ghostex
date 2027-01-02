@@ -558,19 +558,8 @@ pub fn resize(
         }
     }
 
-    // Mail the renderer so that it can update the GPU and re-render.
-    // Bounded push (Ghostex patch 2026-07-11): this runs on the io thread,
-    // and the renderer mailbox is drained only by the renderer thread — which
-    // Surface.deinit stops and joins BEFORE the io thread, without draining
-    // the mailbox on exit. A backlogged resize processed in that window would
-    // block forever and deadlock the io-thread join. A dropped resize is
-    // recovered by the next resize or render pass.
-    if (self.renderer_mailbox.push(global.io(), .{ .resize = size }, .{ .ns = std.time.ns_per_s }) == 0) {
-        log.warn(
-            "renderer mailbox full for over 1s; dropping resize to avoid deadlock",
-            .{},
-        );
-    }
+    // Mail the renderer so that it can update the GPU and re-render
+    _ = self.renderer_mailbox.push(global.io(), .{ .resize = size }, .{ .forever = {} });
     self.renderer_wakeup.notify() catch {};
 }
 
@@ -627,11 +616,11 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
         // Clear our selection
         self.terminal.screens.active.clearSelection();
 
-        // Clear our scrollback
-        if (history) self.terminal.eraseDisplay(.scrollback, false);
-
         // If we're not at a prompt, we just delete above the cursor.
         if (!self.terminal.cursorIsAtPrompt()) {
+            // Clear our scrollback
+            if (history) self.terminal.eraseDisplay(.scrollback, false);
+
             if (self.terminal.screens.active.cursor.y > 0) {
                 self.terminal.screens.active.eraseActive(
                     self.terminal.screens.active.cursor.y - 1,
@@ -656,12 +645,13 @@ pub fn clearScreen(self: *Termio, td: *ThreadData, history: bool) !void {
 
         // At a prompt, we want to first fully clear the screen, and then after
         // send a FF (0x0C) to the shell so that it can repaint the screen.
-        // Mark the current row as a not a prompt so we can properly
-        // clear the full screen in the next eraseDisplay call.
-        // TODO: fix this
-        // self.terminal.markSemanticPrompt(.command);
-        // assert(!self.terminal.cursorIsAtPrompt());
+        //
+        // Here a complete erase scrolls the screen into the scrollback
+        // rather than erasing it (see Terminal.eraseDisplay), so the
+        // scrollback must be erased after the screen. Erasing it first
+        // would leave the screen behind in the scrollback.
         self.terminal.eraseDisplay(.complete, false);
+        if (history) self.terminal.eraseDisplay(.scrollback, false);
     }
 
     // If we reached here it means we're at a prompt, so we send a form-feed.

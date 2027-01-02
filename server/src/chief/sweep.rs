@@ -156,19 +156,7 @@ fn renamed_title(title: &str) -> Option<String> {
     }
     super::OLD_CHIEF_TITLES.iter().find_map(|old| {
         let started = title.strip_prefix(old)?.strip_prefix(" \u{b7} ")?;
-        chrono::NaiveTime::parse_from_str(started.split(", ").nth(1)?, "%H:%M").ok()?;
-        let day = started.split(", ").next()?;
-        let mut parts = day.split(' ');
-        let (date, month) = (parts.next()?, parts.next()?);
-        (parts.next().is_none()
-            && date
-                .parse::<u32>()
-                .is_ok_and(|date| (1..=31).contains(&date))
-            && [
-                "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            ]
-            .contains(&month)
-            && started.split(", ").count() == 2)
+        super::session::is_started_day(started)
             .then(|| format!("{} \u{b7} {started}", super::CHIEF_TITLE))
     })
 }

@@ -64,6 +64,8 @@ pub(super) struct PumpOutcome {
     pub(super) spaces_changed: bool,
     /// One or more sidebar / side-panel extension documents changed (`extensionPanelsChanged`).
     pub(super) extension_panels_changed: bool,
+    /// An extension was installed, updated, removed or switched on or off.
+    installed_extensions_changed: bool,
     /// Script extensions' chat actions or slots changed (`chatExtensionsChanged`).
     pub(super) chat_extensions_changed: bool,
     /// A full snapshot replaced this computer's machine.
@@ -234,6 +236,8 @@ pub(crate) struct GxStoreHost {
     pub(super) flow_sign_ins: super::flow_sign_ins::FlowSignInsHost,
     /// The Unified sidebar's per-machine lists, alive only while it is selected (unified_sidebar.rs).
     pub(crate) unified_sidebar: super::unified_sidebar::UnifiedSidebarHost,
+    /// The minute tick over the unfolded coordinators runs (worker_resort.rs).
+    pub(super) worker_resort_runs: bool,
     /// The drafts each sidebar last drew, to open Drafts for a new one (draft_arrivals.rs).
     pub(crate) draft_arrivals: super::draft_arrivals::DraftArrivalsHost,
     /// The collection a project move just created, which the renderer opens its Rename on. Held
@@ -249,6 +253,12 @@ pub(crate) struct GxStoreHost {
     /// Per-coordinator / per-computer caches, in-flight deduplication and active-modal handle for
     /// instant Goal & Instructions, Memory, Playbook, and Control panel opens (`coordinator_actions.rs`).
     pub(crate) coordinator_cache: super::coordinator_actions::CoordinatorModalCache,
+    /// The coordinator Move Coordinator… is about (`coordinator_move.rs`).
+    pub(crate) coordinator_move: Option<super::coordinator_move::CoordinatorMove>,
+    /// Moves that lost their connection half way (`coordinator_move_finish.rs`).
+    pub(super) coordinator_moves_left: super::coordinator_move_finish::MovesLeft,
+    /// How many coordinators' workers this app is bringing now.
+    pub(super) coordinator_crews_on_the_way: usize,
     #[cfg(target_os = "windows")]
     pub(crate) terminal_title_settle:
         super::terminal_lifecycle::terminal_events::TerminalTitleSettle,
@@ -312,6 +322,7 @@ impl GxStoreHost {
         // `outcome.extension_panels_changed` (GitHub #1344).
         let mut sidebar_changes = output.changes.clone();
         sidebar_changes.side_state.extension_panels = false;
+        sidebar_changes.side_state.installed_extensions = false;
         sidebar_changes.side_state.chat_extensions = false;
         if !sidebar_changes.is_empty() {
             self.sidebar_list.note_changes(&sidebar_changes);
@@ -348,6 +359,7 @@ impl GxStoreHost {
             project_collections_changed: output.changes.side_state.project_collections,
             spaces_changed: output.changes.side_state.spaces,
             extension_panels_changed: output.changes.side_state.extension_panels,
+            installed_extensions_changed: output.changes.side_state.installed_extensions,
             chat_extensions_changed: output.changes.side_state.chat_extensions,
             local_reloaded: output
                 .changes
@@ -448,7 +460,11 @@ impl GhostexGpuiApp {
         // The sidebar's own state and this computer's stored rows, read before the first frame so
         // it is drawn settled (local_last_seen.rs); then the asynchronous read, which only acts
         // when that one failed and books the retries.
+        #[cfg(not(ghostex_web))]
+        self.restore_failed_starts(cx);
         self.gx_store_warm_start(cx);
+        #[cfg(not(ghostex_web))]
+        self.stand_failed_rows(cx);
         self.gx_store_restore_sidebar_ui(cx);
         // A machine may already have connected before the store came up, and the machine tabs are
         // built here whether or not one has. The first time, the remote computers' last-seen
@@ -517,12 +533,16 @@ impl GhostexGpuiApp {
         }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
+                super::drag_rest::drag_rests(&this, super::drag_rest::LONGEST, cx).await;
+                super::pump_yield::wait_for_turn(cx).await;
                 while wakes.try_recv().is_ok() {}
+                let started = Instant::now();
                 let alive = this.update(cx, |this, cx| {
                     if this.gx_store_pump(cx) {
                         this.gx_store_client_thread_ended(generation, cx);
                     }
                 });
+                super::pump_yield::finish_turn(started.elapsed(), cx);
                 if alive.is_err() {
                     return;
                 }
@@ -571,7 +591,7 @@ impl GhostexGpuiApp {
     /// Applies what the client delivered and follows up on it. Repaints only when the focused or
     /// visible sessions moved, because focus is the only store state the screen reads so far.
     /// Returns `true` when the client's thread is gone.
-    fn gx_store_pump(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+    pub(super) fn gx_store_pump(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         let outcome = self.gx_store.pump();
         let renderer_commands = std::mem::take(&mut self.gx_store.pending_renderer_commands);
         if !renderer_commands.is_empty() {
@@ -633,6 +653,9 @@ impl GhostexGpuiApp {
         // Without this notify, `extensionPanelsChanged` landed in the store with neither
         // `gx_store_after_pump` nor `gx_store_update_sidebar_list` requesting a frame, so panel
         // taps sat unpainted until an unrelated event repainted the window (GitHub #1344).
+        if outcome.installed_extensions_changed {
+            self.extensions_changed(cx);
+        }
         if outcome.extension_panels_changed {
             self.note_extension_panels_update_received();
             notify = true;
@@ -645,7 +668,7 @@ impl GhostexGpuiApp {
         self.gx_store_place_added_project(cx);
         // The list reads the store, so it is brought up to date once per burst rather than per
         // event, and does nothing at all when the burst changed nothing it draws.
-        self.gx_store_update_sidebar_list(cx);
+        self.gx_store_update_sidebar_list_after_drag(cx);
         // A draft whose first message started its agentbox box leaves Chat View for its terminal.
         self.leave_chat_view_for_unavailable_sessions(cx);
         outcome.thread_ended

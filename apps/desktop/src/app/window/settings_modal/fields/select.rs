@@ -7,6 +7,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::row::{CONTROL_HEIGHT, PageAction, RowSpec, setting_row, settings_icon, tooltip_text};
+use super::steady::Off;
 use super::{FieldStates, SettingsPage};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -19,6 +20,39 @@ use std::rc::Rc;
 
 /// Row height inside the popup (`min-height: 2rem`).
 const POPUP_ROW_HEIGHT: f32 = 32.0;
+
+/// What a dropdown or a segmented control offers. The labels are Ghostex's own words and are
+/// translated where they are drawn, unless they are [`Options::said`].
+#[derive(Clone, Copy)]
+pub(crate) struct Options<'a> {
+    pub(super) list: &'a [SettingOption],
+    said: bool,
+}
+
+impl<'a> Options<'a> {
+    /// Options with names among them (a project, a microphone, an account): every label stays as
+    /// it is given, so words of ours come translated.
+    pub(crate) fn said(list: &'a [SettingOption]) -> Self {
+        Self { list, said: true }
+    }
+
+    /// The label of `option` as its list shows it.
+    pub(super) fn shown(&self, option: &SettingOption) -> SharedString {
+        match self.said {
+            true => option.label.clone().into(),
+            false => tr_text(option.label.clone()),
+        }
+    }
+}
+
+impl<'a, T: AsRef<[SettingOption]> + ?Sized> From<&'a T> for Options<'a> {
+    fn from(list: &'a T) -> Self {
+        Self {
+            list: list.as_ref(),
+            said: false,
+        }
+    }
+}
 
 pub(crate) struct SelectState {
     pub(crate) select: ModalSelect,
@@ -74,14 +108,14 @@ fn close_select<V: SelectOwner>(page: &mut V, cx: &mut Context<V>) {
 /// User: select rows carry no check mark. The selected row is marked by a different background instead, so the popup can match the trigger width exactly.
 /// The trigger and, while open, its popup. `on_change` runs with the chosen option's value.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select<V: SelectOwner>(
+pub(crate) fn settings_select<'a, V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: &[SettingOption],
+    options: impl Into<Options<'a>>,
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
@@ -107,14 +141,14 @@ pub(crate) fn settings_select<V: SelectOwner>(
 type SelectChange<V> = Rc<dyn Fn(&mut V, String, &mut Window, &mut Context<V>)>;
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
+pub(crate) fn settings_select_in_dialog<'a, V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: &[SettingOption],
+    options: impl Into<Options<'a>>,
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
@@ -124,15 +158,16 @@ pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
         page,
         p,
         id.into(),
-        options,
+        options.into(),
         None,
         &[],
         None,
         value,
         width,
-        disabled,
+        disabled.into(),
         disabled_reason,
         3,
+        None,
         Rc::new(on_change),
         window,
         cx,
@@ -149,8 +184,11 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
     options: &[(SettingOption, Option<String>)],
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
+    // Words the closed dropdown shows in grey instead of the picked option's: what applies while
+    // the option itself says "Same for every agent".
+    quiet: Option<SharedString>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -161,15 +199,16 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
         page,
         p,
         id.into(),
-        &plain,
+        (&plain).into(),
         Some(&descriptions),
         &[],
         None,
         value,
         width,
-        disabled,
+        disabled.into(),
         disabled_reason,
         1,
+        quiet,
         Rc::new(on_change),
         window,
         cx,
@@ -181,15 +220,15 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
 ///
 /// CDXC:Release 2026-10-22 WHY: the body lives in `settings_select_shared`, generic over the page only; generic over the change handler too it was copied into the release binary once per call site (11 copies plus 12 inlined into `select_field`, about 0.29 MB).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
+pub(crate) fn settings_select_with_unavailable<'a, V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: &[SettingOption],
+    options: impl Into<Options<'a>>,
     unavailable: &[String],
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
@@ -199,15 +238,16 @@ pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
         page,
         p,
         id.into(),
-        options,
+        options.into(),
         None,
         unavailable,
         None,
         value,
         width,
-        disabled,
+        disabled.into(),
         disabled_reason,
         1,
+        None,
         Rc::new(on_change),
         window,
         cx,
@@ -217,11 +257,11 @@ pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
 /// [`settings_select`] whose open list ends with a quiet line that can't be picked (`footer`):
 /// Settings › Dictation's machine picker says "Only connected machines shown" there.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_with_footer<V: SelectOwner>(
+pub(crate) fn settings_select_with_footer<'a, V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: &[SettingOption],
+    options: impl Into<Options<'a>>,
     footer: SharedString,
     value: &str,
     width: Option<f32>,
@@ -233,15 +273,16 @@ pub(crate) fn settings_select_with_footer<V: SelectOwner>(
         page,
         p,
         id.into(),
-        options,
+        options.into(),
         None,
         &[],
         Some(footer),
         value,
         width,
-        false,
+        Off::No,
         None,
         1,
+        None,
         Rc::new(on_change),
         window,
         cx,
@@ -253,28 +294,36 @@ fn settings_select_shared<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: SharedString,
-    options: &[SettingOption],
+    options: Options<'_>,
     descriptions: Option<&[Option<String>]>,
     unavailable: &[String],
     footer: Option<SharedString>,
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    off: Off,
     disabled_reason: Option<SharedString>,
     popup_priority: usize,
+    quiet: Option<SharedString>,
     on_change: SelectChange<V>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let unavailable: Vec<String> = unavailable.to_vec();
-    let selected = options.iter().position(|option| option.value == value);
-    if page.select_fields().pending_open_select.as_ref() == Some(&id) {
+    let selected = options.list.iter().position(|option| option.value == value);
+    let disabled = off.dimmed();
+    if !off.waits() && page.select_fields().pending_open_select.as_ref() == Some(&id) {
         page.select_fields().pending_open_select = None;
         toggle_select(page, &id, selected, window, cx);
     }
     let label = selected
-        .map(|index| ghostex_i18n::tr(&options[index].label).to_string())
+        .map(|index| &options.list[index].label)
+        .map(|label| match options.said {
+            true => label.clone(),
+            false => ghostex_i18n::tr(label).to_string(),
+        })
         .unwrap_or_else(|| value.to_string());
+    let is_quiet = quiet.is_some();
+    let label = quiet.map_or(label, |quiet| ghostex_i18n::tr(&quiet).to_string());
     let (open, focus, trigger_bounds, highlight) = {
         let state = page.select_fields().select_state(&id, cx);
         (
@@ -287,17 +336,23 @@ fn settings_select_shared<V: SelectOwner>(
     let focused = focus.is_focused(window);
     let p = *p;
     let key_id = id.clone();
-    let key_options: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+    let key_options: Vec<String> = options
+        .list
+        .iter()
+        .map(|option| option.value.clone())
+        .collect();
     let key_labels: Vec<String> = options
+        .list
         .iter()
         .map(|option| {
             // A hotkey's icons come before its words (the Spaces swipe keys), or are all it has.
-            let words = option.label.trim_start_matches(|character: char| {
+            let label = options.shown(option);
+            let words = label.trim_start_matches(|character: char| {
                 ghostex_settings_catalog::key_icons::is_key_icon(character)
                     || character.is_whitespace()
             });
             if words.is_empty() {
-                ghostex_settings_catalog::key_icons::key_words(&option.label).to_lowercase()
+                ghostex_settings_catalog::key_icons::key_words(&label).to_lowercase()
             } else {
                 words.to_lowercase()
             }
@@ -329,19 +384,26 @@ fn settings_select_shared<V: SelectOwner>(
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .line_height(px(20.0))
-        .text_color(hsla(p.foreground))
+        .text_color(hsla(if is_quiet { p.muted } else { p.foreground }))
         .when(disabled, |this| this.opacity(0.5))
         .when_some(disabled_reason.filter(|_| disabled), |this, reason| {
             this.tooltip(tooltip_text(reason))
         })
         .when(!disabled, |this| {
-            let click_id = id.clone();
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(p.raised_hover)))
-                .on_press(cx, move |page, window, cx| {
-                    toggle_select(page, &click_id, selected, window, cx);
-                })
-                .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
+        })
+        .when(off.waits(), |this| {
+            // Also not the row behind it.
+            this.on_click(|_, _, app| app.stop_propagation())
+        })
+        .when(!off.locked(), |this| {
+            let click_id = id.clone();
+            this.on_press(cx, move |page, window, cx| {
+                toggle_select(page, &click_id, selected, window, cx);
+            })
+            .on_key_down(cx.listener(
+                move |page, event: &KeyDownEvent, window, cx| {
                     let key = event.keystroke.key.as_str();
                     let count = key_options.len();
                     let state = page.select_fields().select_state(&key_id, cx);
@@ -391,7 +453,8 @@ fn settings_select_shared<V: SelectOwner>(
                         ModalSelectKey::Ignored => {}
                     }
                     cx.notify();
-                }))
+                },
+            ))
         })
         .child(
             div()
@@ -411,7 +474,7 @@ fn settings_select_shared<V: SelectOwner>(
         .min_w_0()
         .on_children_prepainted(capture_child_bounds(trigger_bounds.clone(), 0))
         .child(trigger);
-    if !open {
+    if !open || off.waits() {
         return wrapper.into_any_element();
     }
     let Some(bounds) = trigger_bounds.get() else {
@@ -421,7 +484,7 @@ fn settings_select_shared<V: SelectOwner>(
         list.iter()
             .any(|desc| desc.as_deref().is_some_and(|s| !s.is_empty()))
     });
-    let rows = options.iter().enumerate().map(|(index, option)| {
+    let rows = options.list.iter().enumerate().map(|(index, option)| {
         let is_selected = selected == Some(index);
         let highlighted = highlight == Some(index);
         let pickable = !unavailable.contains(&option.value);
@@ -442,7 +505,7 @@ fn settings_select_shared<V: SelectOwner>(
                         .text_size(px(13.5))
                         .line_height(px(18.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(tr_text(option.label.clone())),
+                        .child(options.shown(option)),
                 )
                 .child(
                     div()
@@ -460,13 +523,13 @@ fn settings_select_shared<V: SelectOwner>(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(tr_text(option.label.clone()))
+                .child(options.shown(option))
                 .into_any_element()
         };
         div()
             .id((SharedString::from(format!("{id}-option")), index))
             .role(gpui::Role::ListBoxOption)
-            .aria_label(tr_text(option.label.clone()))
+            .aria_label(options.shown(option))
             .aria_selected(is_selected)
             .w_full()
             .flex_shrink_0()
@@ -571,13 +634,13 @@ fn settings_select_shared<V: SelectOwner>(
 /// `SelectField`: a setting row with a select; `width` is the row's trigger width (`None` for
 /// the standard 12rem).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn select_field<V: SettingsPage>(
+pub(crate) fn select_field<'a, V: SettingsPage>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
-    options: &[SettingOption],
+    options: impl Into<Options<'a>>,
     value: &str,
     width: Option<f32>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,

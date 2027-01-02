@@ -91,6 +91,10 @@ fn private_dirs(paths: &GxserverPaths) -> Vec<std::path::PathBuf> {
         paths.app_state_dir.join("grokbot"),
         // Each workspace's gh and gws sign-ins (connectors/cli/tools.rs `config_dir`).
         paths.root_dir.join("connectors").join("cli"),
+        // Per-chat saved long connector answers (connectors/agent/long_answer.rs).
+        paths
+            .app_data_dir
+            .join(crate::connectors::CONNECTOR_ANSWERS_DIR),
         // The Antigravity usage read's own home and status (accounts/usage_only/antigravity.rs
         // `FOLDER`).
         paths.app_cache_dir.join("antigravity-usage"),

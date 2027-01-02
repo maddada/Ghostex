@@ -23,10 +23,6 @@ impl CardDeck for NativeChatView {
         list::LIST_WIDTH
     }
 
-    fn whole_tip(&self) -> &'static str {
-        "Fill the window"
-    }
-
     fn redraw_deck(&mut self, cx: &mut Context<Self>) {
         self.notify_composer(cx);
     }

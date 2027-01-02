@@ -240,6 +240,12 @@ pub(crate) fn first_line_for_log(message: &str) -> String {
 /// line of its error.
 pub(crate) fn failed_start_reason(err: &AcpStartupError) -> String {
     let label = agent_label(&err.family);
+    if crate::accounts::apart::private_launch_refused(&err.message) {
+        return format!(
+            "{label} couldn't start because {}.",
+            crate::accounts::apart::MAIN_LOGIN
+        );
+    }
     if super::agent_updating::timed_out(&err.message) {
         return super::agent_updating::timed_out_detail(label);
     }

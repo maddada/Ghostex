@@ -41,8 +41,9 @@ mod time;
 pub(crate) use project::without_credentials;
 pub(crate) use runs::{
     agent_note, approval_for as run_approval_for, ask_approved, ask_denied, ask_is_moot, ask_words,
-    begin_early as begin_early_run, can_run, hold_raises, may_raise, one_line, own_raise,
-    raise_asked, raise_refusal, raise_request, starter, Asked, Starter, Told,
+    begin_early as begin_early_run, can_run, cloud_run_outcome_from_paths, hold_raises, may_raise,
+    one_line, open_cloud_runs_for_db, open_cloud_runs_from_paths, own_raise, raise_asked,
+    raise_refusal, raise_request, starter, Asked, OpenCloudRun, Starter, Told,
 };
 pub(crate) use scheduler::start_cloud_boxes_scheduler;
 

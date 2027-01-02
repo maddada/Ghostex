@@ -112,6 +112,9 @@ pub(crate) fn project_kept(
 /// when it is sent again. One whose card is not here any more, or that holds no words of the
 /// user's (Do it, Approved), keeps its whole text, which the agent needs.
 pub(crate) fn for_editing(state: &ChatState, text: String) -> String {
+    if card_reply::is_queued(&text) {
+        return text;
+    }
     pill_and_words(state, &text).unwrap_or(text)
 }
 

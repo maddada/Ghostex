@@ -203,6 +203,153 @@ fn numbered_custom_id(id: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
+/// Exact sentence in the built-in `cloud-box` Boost prompt asking coordinators to remind the user
+/// to run them on an always-on computer (`packages/gx-chat-core/src/extras/boosts.rs`).
+const CLOUD_BOX_STAY_ON_SENTENCE: &str = " If you are a coordinator, remind me once in my Inbox to run you on a computer of my own that stays on.";
+
+/// Metadata key prefix recording that a coordinator has already received the cloud-box stay-on
+/// hint, so it is emitted at most once per coordinator (CDXC:Boosts 2026-12-27 SAF-5).
+const CLOUD_BOX_STAY_ON_NOTED_PREFIX: &str = "coordinatorCloudBoxStayOnNoted:";
+
+/// True when this computer is an always-on desktop/server rather than a battery-powered laptop
+/// (SAF-5). Cached once per process; returns `false` when uncertain so laptops keep the hint.
+pub(crate) fn host_is_always_on_desktop() -> bool {
+    static ALWAYS_ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALWAYS_ON.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let kind = std::fs::read_to_string(path.join("type")).unwrap_or_default();
+                    if !kind.trim().eq_ignore_ascii_case("Battery") {
+                        continue;
+                    }
+                    // Ignore peripheral/HID batteries (wireless mice/keyboards set scope=Device).
+                    let scope = std::fs::read_to_string(path.join("scope")).unwrap_or_default();
+                    if scope.trim().eq_ignore_ascii_case("Device") {
+                        continue;
+                    }
+                    return false;
+                }
+                // Check DMI chassis type if readable so laptops with missing/unloaded battery
+                // drivers are not misclassified as desktops.
+                if let Ok(raw) = std::fs::read_to_string("/sys/class/dmi/id/chassis_type") {
+                    if let Ok(code) = raw.trim().parse::<u16>() {
+                        // SMBIOS portable/laptop/notebook/handheld/tablet/convertible codes.
+                        if matches!(code, 8 | 9 | 10 | 11 | 14 | 30 | 31 | 32) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+            false
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(output) = std::process::Command::new("pmset")
+                .args(["-g", "batt"])
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+            else {
+                return false;
+            };
+            output.status.success()
+                && !String::from_utf8_lossy(&output.stdout).contains("InternalBattery")
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            false
+        }
+    })
+}
+
+/// Session-aware variant of [`expand_and_built_in`]: suppresses the `cloud-box` Boost's
+/// always-on-computer reminder only while constructing the `cloud-box` Boost prompt (never
+/// altering user-authored or quoted text), when this host is already an always-on desktop, when
+/// the target session is not a coordinator, or after the coordinator has already received it once
+/// (SAF-5).
+pub(crate) fn expand_and_built_in_for_session(
+    paths: &GxserverPaths,
+    db: Option<&rusqlite::Connection>,
+    session_key: Option<(&str, &str)>,
+    raw_text: &str,
+    expanded_text: &str,
+) -> (Vec<&'static str>, String) {
+    let raw_has = raw_text.contains("](boost:") && !raw_text.trim_start().starts_with(['/', '!']);
+    let expanded_has =
+        expanded_text.contains("](boost:") && !expanded_text.trim_start().starts_with(['/', '!']);
+    if !raw_has && !expanded_has {
+        return (Vec::new(), expanded_text.to_string());
+    }
+    let saved = read(paths);
+    let mut built_in = Vec::new();
+    if raw_has {
+        for (id, _) in core::boosts_in(raw_text) {
+            let Some(boost) = core::boost(&id) else {
+                continue;
+            };
+            if prompt_of(&saved, boost.id).is_some_and(|prompt| !prompt.trim().is_empty()) {
+                built_in.push(boost.id);
+            }
+        }
+    }
+    let keep_cloud_box_stay_on_hint = |prompt: &str| -> String {
+        if !prompt.contains(CLOUD_BOX_STAY_ON_SENTENCE) {
+            return prompt.to_string();
+        }
+        let keep_hint = if host_is_always_on_desktop() {
+            false
+        } else if let (Some(db), Some((project_id, session_id))) = (db, session_key) {
+            let is_coord = crate::coordinators::read_coordinator(db, project_id, session_id)
+                .ok()
+                .flatten()
+                .is_some();
+            if !is_coord {
+                false
+            } else {
+                let meta_key = format!("{CLOUD_BOX_STAY_ON_NOTED_PREFIX}{project_id}:{session_id}");
+                let already_noted = crate::coordinators::read_metadata(db, &meta_key)
+                    .ok()
+                    .is_some_and(|v| v.get("notedAt").and_then(Value::as_str).is_some());
+                if already_noted {
+                    false
+                } else {
+                    let _ = crate::coordinators::write_metadata(
+                        db,
+                        &meta_key,
+                        &json!({ "notedAt": crate::coordinators::now_iso() }),
+                    );
+                    true
+                }
+            }
+        } else {
+            true
+        };
+        if keep_hint {
+            prompt.to_string()
+        } else {
+            prompt.replace(CLOUD_BOX_STAY_ON_SENTENCE, "")
+        }
+    };
+    let with_prompts = if expanded_has {
+        core::with_boosts(expanded_text, |id| {
+            prompt_of(&saved, id).map(|prompt| {
+                if id == "cloud-box" {
+                    keep_cloud_box_stay_on_hint(&prompt)
+                } else {
+                    prompt
+                }
+            })
+        })
+    } else {
+        expanded_text.to_string()
+    };
+    (built_in, with_prompts)
+}
+
 /// Expands Boost prompts onto `expanded_text` (both Ghostex's built-in Boosts and the user's own)
 /// and returns ONLY the active built-in Ghostex Boost IDs from `raw_text` for telemetry.
 /// User-created Boosts still expand into the agent prompt as normal, but are never returned for

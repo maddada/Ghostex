@@ -82,8 +82,23 @@ impl NativeChatView {
         self.paste_attachments(&clipboard, PasteInto::Reply(input), window, cx);
     }
 
-    pub(super) fn reply_paste_started(&mut self, cx: &mut Context<Self>) {
-        self.reply_popover.pending += 1;
+    /// Whether `input` is the field of the Reply card that is open now.
+    fn reply_card_is_open(&self, input: &Entity<TextareaState>) -> bool {
+        let field = self.reply_popover.input.as_ref();
+        self.reply_popover.handle.is_some()
+            && (field.and_then(|kept| kept.upgrade())).is_some_and(|kept| kept == *input)
+    }
+
+    /// Each card counts its own pictures from 0: one of a card that closed meanwhile is not counted
+    /// here nor in [`Self::finish_reply_attachments`].
+    pub(super) fn reply_paste_started(
+        &mut self,
+        input: &Entity<TextareaState>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reply_card_is_open(input) {
+            self.reply_popover.pending += 1;
+        }
         self.reply_popover.attach_error = None;
         cx.notify();
     }
@@ -98,20 +113,16 @@ impl NativeChatView {
         mut error: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.reply_popover.pending = self.reply_popover.pending.saturating_sub(1);
-        // The card closed while the picture was saved: it goes into the session's Reply draft,
-        // at its end, and the card opens with it next time.
-        let open = self.reply_popover.handle.is_some()
-            && self
-                .reply_popover
-                .input
-                .as_ref()
-                .and_then(|kept| kept.upgrade())
-                .is_some_and(|kept| kept == input);
+        // The card closed while the picture was saved: it goes at the end of the draft
+        // that card wrote to, and it opens with it next time.
+        let open = self.reply_card_is_open(&input);
+        if open {
+            self.reply_popover.pending = self.reply_popover.pending.saturating_sub(1);
+        }
         let (original, start, end) = if open {
             (original, start, end)
         } else {
-            let kept = self.kept_session_reply();
+            let kept = self.kept_field_reply(self.reply_field_row(&input).as_deref());
             let len = kept.encode_utf16().count();
             (kept, len, len)
         };
@@ -135,7 +146,10 @@ impl NativeChatView {
                 ))
             }) {
                 Some((text, caret)) if open => self.set_reply_text(&input, text, caret, cx),
-                Some((text, _)) => self.keep_session_reply(&text, cx),
+                Some((text, _)) => {
+                    let row = self.reply_field_row(&input);
+                    self.keep_field_reply(row, &text, cx)
+                }
                 None => {
                     error =
                         Some("The picture could not be added. Please paste it again.".to_string())
@@ -156,7 +170,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         // Kept at once, whatever happens to the card next.
-        self.keep_session_reply(&text, cx);
+        self.keep_field_reply(None, &text, cx);
         let Some(handle) = self.reply_popover.handle else {
             return;
         };
@@ -208,8 +222,8 @@ impl NativeChatView {
 
     /// Dictate's words for the Reply card's field: at the place it was aimed at while the field
     /// still shows that text, else at its caret, spaced from their neighbours while Insert with
-    /// spacing is on. When the card is gone they go at the end of the session's Reply draft, which
-    /// the next Reply card opens with. Answers whether they were taken.
+    /// spacing is on. When the card is gone they go at the end of the draft it wrote to, which
+    /// it opens with next time. Answers whether they were taken.
     pub(super) fn insert_reply_dictation(
         &mut self,
         text: &str,
@@ -224,13 +238,13 @@ impl NativeChatView {
             .and_then(|input| input.upgrade())
             .filter(|_| self.reply_popover.handle.is_some())
         else {
-            let kept = self.kept_session_reply();
+            let kept = self.kept_field_reply(None);
             let next = if kept.trim().is_empty() {
                 text.trim().to_string()
             } else {
                 format!("{} {}", kept.trim_end(), text.trim())
             };
-            self.keep_session_reply(&next, cx);
+            self.keep_field_reply(None, &next, cx);
             return true;
         };
         let (shown, selected) = {

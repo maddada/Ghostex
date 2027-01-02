@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types)]
 
-use std::ffi::{c_int, c_void};
+use std::ffi::{c_char, c_int, c_void};
 
 pub type GhosttyResult = c_int;
 pub const GHOSTTY_SUCCESS: GhosttyResult = 0;
@@ -154,10 +154,26 @@ pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF: GhosttyRenderStateR
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR: GhosttyRenderStateRowCellsData = 5;
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR: GhosttyRenderStateRowCellsData = 6;
 
+/// screen.h `GhosttyCellsView`: the packed cells of one row, borrowed from the render state until its next update.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyCellsView {
+    pub ptr: *const GhosttyCell,
+    pub len: usize,
+}
+
 pub type GhosttyCellData = c_int;
+pub const GHOSTTY_CELL_DATA_CODEPOINT: GhosttyCellData = 1;
+pub const GHOSTTY_CELL_DATA_CONTENT_TAG: GhosttyCellData = 2;
+pub const GHOSTTY_CELL_DATA_STYLE_ID: GhosttyCellData = 6;
 pub const GHOSTTY_CELL_DATA_WIDE: GhosttyCellData = 3;
 pub const GHOSTTY_CELL_DATA_HAS_HYPERLINK: GhosttyCellData = 7;
 pub const GHOSTTY_CELL_DATA_SEMANTIC_CONTENT: GhosttyCellData = 9;
+
+/// screen.h `GhosttyCellContentTag`: what a cell's content bits hold.
+pub type GhosttyCellContentTag = c_int;
+pub const GHOSTTY_CELL_CONTENT_CODEPOINT: GhosttyCellContentTag = 0;
+pub const GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME: GhosttyCellContentTag = 1;
 
 /// screen.h `GhosttyCellSemanticContent` (OSC 133 cell classification).
 pub type GhosttyCellSemanticContent = c_int;
@@ -779,6 +795,17 @@ impl GhosttyRenderStateColors {
 
 unsafe extern "C" {
     pub fn ghostty_color_palette_default(out: *mut GhosttyColorRgb);
+    pub fn ghostty_color_parse(
+        value: *const c_char,
+        len: usize,
+        out: *mut GhosttyColorRgb,
+    ) -> GhosttyResult;
+    pub fn ghostty_color_parse_palette_entry(
+        value: *const c_char,
+        len: usize,
+        out_index: *mut u8,
+        out_rgb: *mut GhosttyColorRgb,
+    ) -> GhosttyResult;
     pub fn ghostty_terminal_new(
         allocator: *const c_void,
         terminal: *mut GhosttyTerminal,

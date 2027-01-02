@@ -87,6 +87,12 @@ impl Transport {
             return;
         };
         self.followed.insert(key.to_string());
+        // A Live page's "Ask for changes" box never displays the transcript, so it must not start
+        // a server chat follower (which saves inline tool screenshots) for an unopened chat. If
+        // the chat itself IS open, `receive` still fans its live frames out to `followed`.
+        if identity.page_box.is_some() {
+            return;
+        }
         streams.follow(
             machine(identity),
             &identity.project_id,
@@ -97,6 +103,9 @@ impl Transport {
 
     /// `Effect::Reconnect`: asks gxserver for a fresh authoritative snapshot of the conversation.
     pub(super) fn refresh(&mut self, identity: &ChatIdentity) {
+        if identity.page_box.is_some() {
+            return;
+        }
         if let Some(streams) = self.streams.as_mut() {
             streams.refresh(
                 machine(identity),
@@ -111,11 +120,15 @@ impl Transport {
         if !self.followed.remove(key) {
             return;
         }
-        // A page box and its chat follow one conversation: the last of them lets it go.
+        if identity.page_box.is_some() {
+            return;
+        }
+        // A page box never holds its own server subscription; only real chat views keep it alive.
         let conversation = identity.conversation_key();
         let still_followed = self.followed.iter().any(|other| {
-            ChatIdentity::from_retention_key(other)
-                .is_some_and(|other| other.conversation_key() == conversation)
+            ChatIdentity::from_retention_key(other).is_some_and(|other| {
+                other.page_box.is_none() && other.conversation_key() == conversation
+            })
         });
         if still_followed {
             return;

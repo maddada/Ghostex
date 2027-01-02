@@ -193,7 +193,7 @@ export function assertLiveDependencyAlignment({ liveAssets, mutate, packedShaByN
   const live = liveAssetDigestMap(liveAssets);
   const mutateSet = new Set(mutate);
   for (const [name, sha] of Object.entries(packedShaByName ?? {})) {
-    const productId = name.startsWith('gxserver-linux-') ? name.replace(/\.tar\.gz$/u, '') : null;
+    const productId = name.startsWith('gxserver-linux-') ? name.replace(/\.tar\.(?:gz|xz)$/u, '') : null;
     if (!productId || mutateSet.has(productId)) continue;
     const recorded = live.get(name);
     if (!recorded?.digest) {

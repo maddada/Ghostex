@@ -34,6 +34,11 @@ pub struct LoadedPresentation {
     /// with this flag set, every revisioned frame is refused while it is, and only a full stream
     /// snapshot may replace it, which `apply_snapshot` already does whatever the revision says.
     pub last_seen: bool,
+    /// These rows came from a read over a computer's link, not from its stream.
+    ///
+    /// CDXC:RemoteMachines 2026-12-28 WHY:
+    /// The other computer leaves the notes and the git origin's login out of a list it sends over a link (server/src/connected_computers/link_reply.rs), under the same revision as its own full list. A saved computer's stream carries on with the link's rows (apps/desktop/src/app/gx_store/linked.rs), so `presentationSnapshotCurrent` for them would leave every note missing, and saving the then empty Note dialog would write over the real one. Such rows are never current: the stream sends the whole list once.
+    pub from_read: bool,
     pub generated_at: String,
     pub capabilities: Option<PresentationCapabilities>,
     pub auto_settle_after_days: Tri<f64>,
@@ -203,6 +208,7 @@ impl LoadedPresentation {
             server_id,
             revision: snapshot.revision,
             last_seen: false,
+            from_read: false,
             generated_at: snapshot.generated_at,
             capabilities: snapshot.capabilities,
             auto_settle_after_days: snapshot.auto_settle_after_days,

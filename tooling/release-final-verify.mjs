@@ -34,6 +34,7 @@ import {
   verifyReleaseProvenanceAgainstAssets,
 } from './release-gpui/publish-provenance.mjs';
 import { validatePlan } from './release-gpui/plan.mjs';
+import { loadSizeBudgets } from './release-gpui/size-guard.mjs';
 import { caskVersion, findOpenPullRequest, officialCask } from './release-gpui/publish-homebrew-cask.mjs';
 
 /*
@@ -47,7 +48,7 @@ import { caskVersion, findOpenPullRequest, officialCask } from './release-gpui/p
 
 const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const githubRepo = 'maddada/Ghostex';
-export const MAX_RELEASE_DMG_BYTES = 300 * 1024 * 1024;
+export const MAX_RELEASE_DMG_BYTES = loadSizeBudgets().ceilings['macos-arm64.dmg'].maxBytes;
 const subrepoCandidates = ['apps/mobile/app', '.dependencies/zmx'];
 
 function usage() {

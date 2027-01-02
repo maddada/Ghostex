@@ -553,6 +553,14 @@ fn rows_only_of_with_local_lookups(
             {
                 return None;
             }
+            // Neither the tray, the menu bar nor a phone's Live Activity lists a muted project.
+            let muted = match allow_local_lookups {
+                true => crate::inbox_list::is_muted(project),
+                false => project["muted"] == true,
+            };
+            if muted {
+                return None;
+            }
             let presentation = crate::presentation::project_presentation_session_with_local_lookups(
                 project,
                 "group",
@@ -689,9 +697,13 @@ fn read_remote(
     started_epoch: u64,
 ) -> (Option<(Vec<Value>, Vec<Value>)>, u64) {
     let mut attempt_epoch = started_epoch;
-    let Some(projects) = peer_rpc(computer, "/api/listProjects", json!({}), &mut attempt_epoch)
-        .and_then(|value| value.get("projects")?.as_array().cloned())
-    else {
+    let Some(projects) = peer_rpc(
+        computer,
+        "/api/listProjects",
+        json!({ "mutes": true }),
+        &mut attempt_epoch,
+    )
+    .and_then(crate::inbox_list::take_marked_projects) else {
         return (None, attempt_epoch);
     };
     let Some(sessions) = peer_rpc(

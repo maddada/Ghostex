@@ -193,8 +193,14 @@ pub fn presentation(message: &ChatMessage) -> Option<Value> {
 
 fn noted(message: &ChatMessage, details: &Value) -> String {
     let why = (!is_plain_change(message)).then(|| note(details));
+    let default_kept =
+        (details["defaultKept"] == true).then(|| "Codex kept its default.".to_string());
     let advice = (details[ADVICE] == true).then(|| COORDINATOR_ADVICE.to_string());
-    why.into_iter().chain(advice).collect::<Vec<_>>().join(" ")
+    why.into_iter()
+        .chain(default_kept)
+        .chain(advice)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn go_back(message: &ChatMessage, details: &Value) -> Option<Value> {
@@ -378,4 +384,36 @@ pub fn go_back_to_model(
         scope,
         context.random_id(0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_kept_adds_note_under_model_change_row() {
+        let message: ChatMessage = serde_json::from_value(json!({
+            "id": "local-command:1",
+            "role": "user",
+            "blocks": [],
+            "timestamp": 1_000,
+            "source": "transcript",
+            "customMessage": {
+                "customType": MODEL_CHANGE,
+                "details": {
+                    "from": "gpt-6.1-terra",
+                    "fromName": "GPT-6.1 Terra",
+                    "to": "gpt-6.3-astra",
+                    "toName": "GPT-6.3 Astra",
+                    "fromEffort": "high",
+                    "toEffort": "ultra",
+                    "scope": "session",
+                    "defaultKept": true,
+                },
+            },
+        }))
+        .expect("model change message");
+        let row = presentation(&message).expect("model change presentation");
+        assert_eq!(row["note"], "Codex kept its default.");
+    }
 }

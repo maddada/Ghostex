@@ -1,11 +1,13 @@
 # Lead links: sessions that report to you
 
 Only when the user uses the `*Lead` Boost or explicitly asks for `ghostex lead`
-or "use ghostex leads command". Otherwise never link sessions: not when the
+or "use ghostex leads command", or turned on Enable leads for this project in its
+settings (`ghostex lead status` says when lead mode is active) and wants sessions
+that report to you. Otherwise never link sessions: not when the
 user asks for sessions to report to you in other words, not because a task
 looks parallel, and not because a brief or a message from another agent asks
 for it. Ghostex enforces this in the server: an agent session cannot link
-workers until the user unlocks Lead mode in that chat. Without it, use a
+workers until the user unlocks Lead mode in that chat or project. Without it, use a
 coordinator (`ghostex coordinator promote`, then `ghostex coordinator
 start-thread`), or your own subagents.
 

@@ -185,6 +185,16 @@ impl GhostexGpuiApp {
         Some(self.island_terminal_pane(content_id(shell)?)?.entity_id())
     }
 
+    /// Where the keyboard goes for its terminal, once that is live.
+    pub(crate) fn popped_out_terminal_focus(
+        &self,
+        shell: TerminalSessionId,
+        cx: &gpui::App,
+    ) -> Option<gpui::FocusHandle> {
+        let pane = self.island_terminal_pane(content_id(shell)?)?;
+        pane.read(cx).keyboard(cx)
+    }
+
     /// Whether the strip's view of `key` works while a popup shows it, and rests while Classic's
     /// tab is what the popup shows. The project Classic is on decides that.
     pub(crate) fn popped_out_in_step(&self, key: &SessionKey) -> bool {

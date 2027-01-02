@@ -14,7 +14,9 @@ use crate::support_logs;
 use crate::windows_terminal_backend;
 
 mod remote_files;
-pub(crate) use remote_files::open_remote_source_file;
+pub(crate) use remote_files::{
+    gpui_chat_file_url_path, gpui_remote_chat_file_place, open_remote_source_file,
+};
 
 pub(crate) struct GpuiResolvedSessionChatFile {
     pub(crate) file_path: PathBuf,
@@ -33,12 +35,19 @@ pub(crate) enum GpuiSessionChatFileResolutionError {
     NotFile,
 }
 
+#[derive(Clone)]
 pub(crate) struct GpuiSessionChatFileResolutionContext {
     project_id: String,
     project_path: PathBuf,
     working_directory: Option<PathBuf>,
     /// Folders of files the chat's tool calls named, newest first (GitHub #1583).
     near_folders: Vec<PathBuf>,
+}
+
+impl GpuiSessionChatFileResolutionContext {
+    pub(crate) fn project_id(&self) -> &str {
+        &self.project_id
+    }
 }
 
 impl GpuiSessionChatFileResolutionContext {
@@ -204,7 +213,7 @@ pub(crate) fn resolve_session_chat_file(
     })
 }
 
-fn session_chat_file_resolution_error_message(
+pub(crate) fn session_chat_file_resolution_error_message(
     error: GpuiSessionChatFileResolutionError,
 ) -> &'static str {
     match error {

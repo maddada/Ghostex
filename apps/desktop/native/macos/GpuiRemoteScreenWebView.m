@@ -4,7 +4,7 @@
 
 /*
  CDXC:RemoteScreen 2026-11-27 WHY:
- The remote screen's viewer (the screen helper's own page, through gxserver's ticket proxy) decodes H.264 with WebCodecs, and Ghostex's CEF is a stock build without H.264 (measured in a test copy on 2026-11-27: VideoDecoder.isConfigSupported is false for every avc1 profile, true for VP8, VP9 and AV1). WKWebView decodes H.264 in hardware, so the window shows the viewer in the system web view, a plain child of the window's GPUI view that fills it. It stays on the viewer's own address: any other navigation or new window is refused, so a page that went wrong cannot become a browser here. It takes the keyboard when made and whenever its window becomes key, since every key belongs to the remote computer.
+ The remote screen's viewer (the screen helper's own page, through gxserver's ticket proxy) decodes H.264 with WebCodecs, and Ghostex's CEF was a stock build without H.264 until 2026-12-27 (measured in a test copy on 2026-11-27: VideoDecoder.isConfigSupported is false for every avc1 profile, true for VP8, VP9 and AV1). WKWebView decodes H.264 in hardware, so the window shows the viewer in the system web view, a plain child of the window's GPUI view that fills it. It stays on the viewer's own address: any other navigation or new window is refused, so a page that went wrong cannot become a browser here. It takes the keyboard when made and whenever its window becomes key, since every key belongs to the remote computer.
  SEE-ALSO: apps/desktop/src/app/window/remote_screen/web_view.rs (the Rust side and the Windows WebView2 twin), native/macos/GpuiIntroVideoWebView.m (the same shape for the intro video).
 */
 typedef void (*GhostexRemoteScreenHeard)(void *context, const char *message);

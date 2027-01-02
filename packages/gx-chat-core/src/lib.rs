@@ -76,6 +76,7 @@ pub mod screen_mask;
 pub mod session;
 pub mod state;
 pub mod transcript;
+mod turn;
 mod wire;
 
 pub use crate::action::{ActionKind, UserAction};
@@ -91,7 +92,7 @@ pub use crate::document::{
     RowDetails, TerminalTail, TerminalTailNotice, TranscriptItem, ViewState, WorkTally,
     WorkingCard, WorkingStrip,
 };
-pub use crate::effect::{Effect, HostRequest, OpenTarget, RequestKind, StorageWrite};
+pub use crate::effect::{Effect, HostRequest, OpenTarget, PageStep, RequestKind, StorageWrite};
 pub use crate::event::{
     ChatSettings, ComposerBootRead, ConnectionUpdate, Event, KnownSession, Measurement,
     OpenRowDetail, StartConfig, StorageKey, StorageRecord,

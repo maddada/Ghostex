@@ -163,6 +163,56 @@ fn short_label(window: &UsageWindow) -> String {
 /// How long `switchSession` waits for the in-place restart (and with `force`, the "." after it) to report success or failure.
 const SWITCH_WAIT: Duration = Duration::from_secs(90);
 
+fn email_of(snapshot: &Snapshot, account: &SavedAccount) -> String {
+    snapshot
+        .accounts
+        .iter()
+        .find(|found| endpoint::account_id(found) == account.id)
+        .map(|found| found.email.clone())
+        .filter(|email| !email.is_empty())
+        .unwrap_or_else(|| {
+            account
+                .identity
+                .split(':')
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        })
+}
+
+/// The saved `provider` account `wanted` names: its id, its number or its email.
+pub(crate) fn account_named<'a>(
+    registry: &'a Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    wanted: &str,
+) -> Option<&'a SavedAccount> {
+    let accounts = || {
+        registry
+            .accounts
+            .iter()
+            .filter(|account| account.provider == provider)
+    };
+    accounts()
+        .find(|account| account.id == wanted)
+        .or_else(|| accounts().find(|account| account.selector == wanted))
+        .or_else(|| {
+            accounts().find(|account| email_of(snapshot, account).eq_ignore_ascii_case(wanted))
+        })
+}
+
+/// The id of the saved Claude account `wanted` names, as [`account_named`] reads it.
+pub(crate) fn saved_claude_account(db: &rusqlite::Connection, wanted: &str) -> Option<String> {
+    let registry = super::store::read(db).ok()?;
+    account_named(
+        &registry,
+        &super::runtime::current_snapshot(),
+        Provider::Claude,
+        wanted,
+    )
+    .map(|account| account.id.clone())
+}
+
 /// CDXC:AgentProviders 2026-11-04 WHY:
 /// `switch-account` and `coordinator start-thread --account` name an account the same way (its number, email or id) and refuse the same ones (turned off, or not signed in on this computer), listing the accounts that would work, so the two never disagree about which account a session may use.
 /// CDXC:Coordinators 2026-11-22 DECISION:
@@ -185,19 +235,7 @@ pub(crate) fn resolve_ready_account<'a>(
             .iter()
             .find(|found| endpoint::account_id(found) == account.id)
     };
-    let email = |account: &SavedAccount| {
-        discovered(account)
-            .map(|found| found.email.clone())
-            .filter(|email| !email.is_empty())
-            .unwrap_or_else(|| {
-                account
-                    .identity
-                    .split(':')
-                    .next()
-                    .unwrap_or_default()
-                    .to_string()
-            })
-    };
+    let email = |account: &SavedAccount| email_of(snapshot, account);
     let ready = |account: &SavedAccount| {
         snapshot.accounts.iter().any(|found| {
             found.provider == provider
@@ -227,7 +265,7 @@ pub(crate) fn resolve_ready_account<'a>(
     let working = || {
         let rows: Vec<String> = accounts
             .iter()
-            .filter(|account| account.auto_switchable() && ready(account))
+            .filter(|account| account.takes_chats() && ready(account))
             .map(|account| describe(account))
             .collect();
         if rows.is_empty() {
@@ -239,23 +277,13 @@ pub(crate) fn resolve_ready_account<'a>(
             format!("Accounts that would work: {}.", rows.join("; "))
         }
     };
-    let target = accounts
-        .iter()
-        .find(|account| account.id == wanted)
-        .or_else(|| accounts.iter().find(|account| account.selector == wanted))
-        .or_else(|| {
-            accounts
-                .iter()
-                .find(|account| email(account).eq_ignore_ascii_case(wanted))
-        })
-        .copied()
-        .ok_or_else(|| {
-            DomainStateError::bad_request(format!(
-                "No saved {} account matches \"{wanted}\". {}",
-                provider.id(),
-                working()
-            ))
-        })?;
+    let target = account_named(registry, snapshot, provider, wanted).ok_or_else(|| {
+        DomainStateError::bad_request(format!(
+            "No saved {} account matches \"{wanted}\". {}",
+            provider.id(),
+            working()
+        ))
+    })?;
     if target.user_disabled {
         return Err(DomainStateError::bad_request(format!(
             "Account {} ({}) is turned off in Settings > Accounts; turn it on there to use it. {}",
@@ -282,18 +310,29 @@ pub(crate) fn resolve_ready_account<'a>(
     Ok((target, email(target)))
 }
 
-/// Moves a session to the account named by `account` (cswap/xswap number, email or id) through
-/// `select`, then waits for the restart to finish so the caller learns whether it worked.
+/// Moves a session to the account named by `account` (cswap/xswap number, email or id), or to
+/// this computer's own login when `useOwnLogin` is true, through `select`, then waits for the
+/// restart to finish so the caller learns whether it worked.
 pub(super) fn switch_session(
     state: &AppState,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
+    let use_own_login = params.get("useOwnLogin").and_then(Value::as_bool) == Some(true);
     let wanted = params
         .get("account")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|text| !text.is_empty() && text.len() < 512)
-        .ok_or_else(|| DomainStateError::bad_request("account is required."))?;
+        .filter(|text| !text.is_empty() && text.len() < 512);
+    if use_own_login && wanted.is_some() {
+        return Err(DomainStateError::bad_request(
+            "Choose either account or useOwnLogin, not both.",
+        ));
+    }
+    if !use_own_login && wanted.is_none() {
+        return Err(DomainStateError::bad_request(
+            "account or useOwnLogin is required.",
+        ));
+    }
     let snapshot = state.accounts.refresh(&state.paths.home_dir, false);
     let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
@@ -302,34 +341,78 @@ pub(super) fn switch_session(
     let project = repository
         .get_project(session["projectId"].as_str().unwrap_or_default())?
         .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
-    let provider = launch::provider(&project, &session).ok_or_else(|| {
+    let provider = launch::account_provider(&project, &session).ok_or_else(|| {
         DomainStateError::bad_request(
-            "This session is not a Claude or Codex session, so it has no account to switch.",
+            "This session is not a Claude, Codex or Grok session, so it has no account to switch.",
         )
     })?;
+    let user_asked = params
+        .get(super::usage_only::USER_ASKED)
+        .and_then(Value::as_bool)
+        == Some(true);
     let user_named = params.get("userNamed").and_then(Value::as_bool) == Some(true);
-    let (target, target_email) =
-        resolve_ready_account(&registry, &snapshot, provider, wanted, user_named)?;
     let previous = session
         .pointer("/runtimeSettings/accountId")
         .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
         .map(str::to_string);
-    let account = json!({
-        "id": target.id,
-        "provider": provider,
-        "number": target.selector,
-        "email": target_email,
-        "name": target.name,
-    });
-    let failed_switch_to_target = session
-        .pointer("/runtimeSettings/accountSwitch/phase")
-        .and_then(Value::as_str)
-        == Some("failed")
-        && session
-            .pointer("/runtimeSettings/accountSwitch/toAccountId")
+    let (target_id, account, failed_switch_to_target, unchanged) = if use_own_login {
+        if provider == Provider::Grok {
+            return Err(DomainStateError::bad_request(
+                "Grok chats don't have a separate computer login to switch to. Pick a saved Grok account instead.",
+            ));
+        }
+        if !user_asked && !user_named {
+            return Err(DomainStateError::bad_request(
+                "An agent may move a session to this computer's login only when the user asked for it. If the user asked for it, run again with --user-named.",
+            ));
+        }
+        let account = json!({
+            "id": Value::Null,
+            "provider": provider,
+            "useOwnLogin": true,
+            "name": "This computer's login",
+        });
+        let failed = session
+            .pointer("/runtimeSettings/accountSwitch/phase")
             .and_then(Value::as_str)
-            == Some(target.id.as_str());
-    if previous.as_deref() == Some(target.id.as_str()) && !failed_switch_to_target {
+            == Some("failed")
+            && session
+                .pointer("/runtimeSettings/accountSwitch/toOwnLogin")
+                .and_then(Value::as_bool)
+                == Some(true);
+        (None, account, failed, previous.is_none())
+    } else {
+        let wanted = wanted.unwrap_or_default();
+        let (target, target_email) = resolve_ready_account(
+            &registry,
+            &snapshot,
+            provider,
+            wanted,
+            user_named || user_asked,
+        )?;
+        if !user_named && super::named_by::is_agent(params) {
+            super::space_pool::refuse_move_outside(&db, &registry, &session, provider, &target.id)?;
+        }
+        let account = json!({
+            "id": target.id,
+            "provider": provider,
+            "number": target.selector,
+            "email": target_email,
+            "name": target.name,
+        });
+        let failed = session
+            .pointer("/runtimeSettings/accountSwitch/phase")
+            .and_then(Value::as_str)
+            == Some("failed")
+            && session
+                .pointer("/runtimeSettings/accountSwitch/toAccountId")
+                .and_then(Value::as_str)
+                == Some(target.id.as_str());
+        let unchanged = previous.as_deref() == Some(target.id.as_str());
+        (Some(target.id.clone()), account, failed, unchanged)
+    };
+    if unchanged && !failed_switch_to_target {
         return Ok(
             json!({ "status": "unchanged", "account": account, "session": summary(&session) }),
         );
@@ -344,7 +427,19 @@ pub(super) fn switch_session(
             == "working";
     let mut select = params.clone();
     select.insert("operation".into(), json!("select"));
-    select.insert("accountId".into(), json!(target.id));
+    // Its rules are asked above, `--user-named` included.
+    select.remove(super::named_by::BY_AGENT);
+    select.remove("account");
+    match target_id {
+        Some(id) => {
+            select.remove("useOwnLogin");
+            select.insert("accountId".into(), json!(id));
+        }
+        None => {
+            select.remove("accountId");
+            select.insert("useOwnLogin".into(), json!(true));
+        }
+    }
     select.insert("force".into(), json!(force));
     endpoint::dispatch(state, &select)?;
     // `select` restarts a live agent in place on its own thread; a sleeping session only changes

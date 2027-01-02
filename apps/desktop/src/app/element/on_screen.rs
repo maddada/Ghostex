@@ -18,7 +18,7 @@ use gpui::{
 type Build = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 /// How far past what is on screen rows are built, so Tab always finds the next one.
-const PAST: Pixels = px(72.0);
+pub(super) const PAST: Pixels = px(72.0);
 
 /// The scroll whose rows follow the keyboard, kept by the view that draws the list.
 #[derive(Clone, Default)]
@@ -56,31 +56,35 @@ impl OnScreen {
         self.follows = Some((scroll.clone(), follows.clone()));
         self
     }
+}
 
-    fn follow(&self, focus: &FocusHandle, row: Bounds<Pixels>, window: &Window) {
-        let Some((scroll, follows)) = &self.follows else {
-            return;
-        };
-        if !window.last_input_was_keyboard() {
-            return;
-        }
-        let before = follows.0.replace(Some(focus.downgrade()));
-        if before.is_some_and(|before| before == *focus) {
-            return;
-        }
-        let view = scroll.bounds();
-        let mut offset = scroll.offset();
-        if row.top() < view.top() {
-            offset.y += view.top() - row.top();
-        } else if row.bottom() > view.bottom() {
-            offset.y -= row.bottom() - view.bottom();
-        } else {
-            return;
-        }
-        offset.y = offset.y.clamp(-scroll.max_offset().y, px(0.0));
-        scroll.set_offset(offset);
-        window.request_animation_frame();
+/// Scrolls the list to `row` when the keyboard went into it.
+pub(super) fn follow_focus(
+    scroll: &ScrollHandle,
+    follows: &FollowsFocus,
+    focus: &FocusHandle,
+    row: Bounds<Pixels>,
+    window: &Window,
+) {
+    if !window.last_input_was_keyboard() {
+        return;
     }
+    let before = follows.0.replace(Some(focus.downgrade()));
+    if before.is_some_and(|before| before == *focus) {
+        return;
+    }
+    let view = scroll.bounds();
+    let mut offset = scroll.offset();
+    if row.top() < view.top() {
+        offset.y += view.top() - row.top();
+    } else if row.bottom() > view.bottom() {
+        offset.y -= row.bottom() - view.bottom();
+    } else {
+        return;
+    }
+    offset.y = offset.y.clamp(-scroll.max_offset().y, px(0.0));
+    scroll.set_offset(offset);
+    window.request_animation_frame();
 }
 
 impl IntoElement for OnScreen {
@@ -135,8 +139,9 @@ impl Element for OnScreen {
         }
         let mut row = (self.build.take()?)(window, cx);
         row.layout_as_root(bounds.size.into(), window, cx);
-        if let Some(focus) = row.prepaint_at(bounds.origin, window, cx) {
-            self.follow(&focus, bounds, window);
+        let focus = row.prepaint_at(bounds.origin, window, cx);
+        if let (Some(focus), Some((scroll, follows))) = (focus, &self.follows) {
+            follow_focus(scroll, follows, &focus, bounds, window);
         }
         Some(row)
     }

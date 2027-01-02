@@ -64,6 +64,7 @@ On Linux it runs:
 Every Rust build in the repository has no debug info and no symbol table, and on Windows the linker writes no `.pdb` (`CDXC:Build 2026-10-11 DECISION` in the root `.cargo/config.toml`). A panic still logs its message and file:line; backtrace frames print as `<unknown>`.
 
 - **A crate with a section of its own in a `local-start/` file loses that setting**, because cargo then drops the repository-wide `strip`. gxserver gets it back in `server/local-start/stripped.toml`, which the macOS and Linux scripts leave out for `--debug-info` (a `--config` file wins over the environment that flag sets).
+- **The app of a local start keeps its symbol table** (user decision 2026-12-27, Q16): the freeze detector writes the names of the stuck functions to `gpui-freezes.log` from it.
 
 When the user asks for crash-debugging info, build with it for that one build:
 

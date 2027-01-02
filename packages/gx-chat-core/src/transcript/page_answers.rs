@@ -792,7 +792,6 @@ pub fn answers_below<'a>(
     for item in items {
         let opener: Option<&Value> = match item {
             TranscriptItem::Message { message } => Some(message),
-            TranscriptItem::Summary { user, .. } => Some(user),
             _ => None,
         };
         if let (Some(reply), Some(row)) = (last_reply, opener) {
@@ -818,7 +817,6 @@ pub fn answers_below<'a>(
         last_reply = match item {
             TranscriptItem::Message { message } if message["role"] == "assistant" => Some(message),
             TranscriptItem::CompletedWork { final_message, .. } => final_message.as_deref(),
-            TranscriptItem::Summary { final_message, .. } => final_message.as_deref(),
             _ => None,
         };
     }

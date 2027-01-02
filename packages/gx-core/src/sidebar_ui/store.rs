@@ -217,12 +217,25 @@ impl SidebarUiStore {
                 changed(SidebarPersistSet::collapse())
             }
             SidebarUiIntent::ToggleCoordinatorCollapsed { sidebar_session_id } => {
+                // Folded and unfolded, it lists the first ten again (CDXC:Coordinators 2026-12-31 in
+                // sidebar_view/worker_order.rs).
+                let listed_all = self
+                    .state
+                    .collapse
+                    .expanded_coordinator_older_threads
+                    .remove(&sidebar_session_id);
                 toggle(
                     &mut self.state.collapse.expanded_coordinators,
                     sidebar_session_id,
                 );
-                // Never stored: coordinators start folded on every launch.
-                outcome(true, SidebarPersistSet::default())
+                // The fold is never stored: coordinators start folded on every launch.
+                outcome(
+                    true,
+                    match listed_all {
+                        true => SidebarPersistSet::collapse(),
+                        false => SidebarPersistSet::default(),
+                    },
+                )
             }
             SidebarUiIntent::ToggleCoordinatorOlderThreads { sidebar_session_id } => {
                 toggle(
@@ -409,11 +422,22 @@ impl SidebarUiStore {
     /// `SetSectionSpace` against a named one; they are one function because the follow and the
     /// renderer's command must not be able to disagree about what writing a Space means.
     fn set_section_space(&mut self, section_key: String, space_id: String) -> SidebarUiOutcome {
-        let previous = self
-            .state
-            .collapse
+        let collapse = &mut self.state.collapse;
+        let previous = collapse
             .selected_space_by_section
-            .insert(section_key, space_id.clone());
+            .insert(section_key.clone(), space_id.clone());
+        if previous.as_deref() != Some(space_id.as_str()) {
+            let recent = collapse
+                .recent_spaces_by_section
+                .entry(section_key)
+                .or_default();
+            // The one left counts too, so the first switch after an update keeps it in the row.
+            for id in previous.iter().chain([&space_id]) {
+                recent.retain(|held| held != id);
+                recent.insert(0, id.clone());
+            }
+            recent.truncate(crate::sidebar_view::MAX_RECENT_SPACE_IDS);
+        }
         outcome(
             previous.as_deref() != Some(space_id.as_str()),
             SidebarPersistSet::collapse(),
@@ -457,30 +481,13 @@ impl SidebarUiStore {
     /// `toggleProjects`: collapse every drawn project when any is expanded, else put back the ones
     /// that were expanded last time, falling back to every drawn project.
     fn toggle_all_projects(&mut self, input: ToggleAllProjectsInput) -> SidebarUiOutcome {
-        let collapsed = &mut self.state.collapse.collapsed_groups;
-        let expanded: Vec<String> = input
-            .group_ids
-            .iter()
-            .filter(|group_id| !collapsed.contains(*group_id))
-            .cloned()
-            .collect();
-        let mut moved = false;
-        if expanded.is_empty() {
-            let restore = self
-                .previous_expanded_groups
-                .get(&input.machine_id)
-                .cloned()
-                .unwrap_or(input.group_ids);
-            for group_id in restore {
-                moved |= collapsed.remove(&group_id);
-            }
-        } else {
+        let moved = crate::fold_all::toggle_fold_all(
+            &mut self.state.collapse.collapsed_groups,
+            input.group_ids,
             self.previous_expanded_groups
-                .insert(input.machine_id, expanded);
-            for group_id in input.group_ids {
-                moved |= collapsed.insert(group_id);
-            }
-        }
+                .entry(input.machine_id)
+                .or_default(),
+        );
         outcome(moved, SidebarPersistSet::collapse())
     }
 }

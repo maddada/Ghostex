@@ -325,14 +325,25 @@ pub(crate) fn thread_ask_of(
     })
 }
 
-/// Sends `message` to the chat of `key`, which it wakes. Returns whether it opened a closed thread
-/// again.
+/// A message [`tell`] put in line.
+pub(super) struct Told {
+    /// It opened a closed thread again.
+    pub reopened: bool,
+    /// Its queue row.
+    pub prompt_id: String,
+}
+
+/// Sends `message` to the chat of `key`, which it wakes. The user's own words (`from_user`) reach
+/// an agent in the middle of its turn; anyone else's wait for the end of it. `note` runs in the
+/// same transaction as the queue row (its id), so both are there after a restart or neither is.
 pub(super) fn tell(
     db: &Connection,
     repository: &DomainRepository<'_>,
     key: &SessionKey,
     message: &str,
-) -> Result<bool, DomainStateError> {
+    from_user: bool,
+    note: impl FnOnce(&Connection, &str) -> Result<(), DomainStateError>,
+) -> Result<Told, DomainStateError> {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let reopen_plan = crate::coordinators::prepare_reopen(db, repository, key, now_ms, |_| true)
         .ok()
@@ -345,11 +356,24 @@ pub(super) fn tell(
         .is_some_and(|session| {
             crate::presentation::effective_lifecycle_state(&session) != "running"
         });
-    crate::session_chat_queue::enqueue_session_chat_prompt(db, &key.0, &key.1, message, wakes)?;
-    Ok(reopen_plan.is_some_and(|plan| {
+    let row = crate::session_chat_queue::with_write_tx(db, |db| {
+        use crate::session_chat_queue::{enqueue_answer, enqueue_session_chat_prompt};
+        let row = if from_user {
+            enqueue_answer(db, &key.0, &key.1, message)?
+        } else {
+            enqueue_session_chat_prompt(db, &key.0, &key.1, message, wakes)?
+        };
+        note(db, &row.id)?;
+        Ok(row)
+    })?;
+    let reopened = reopen_plan.is_some_and(|plan| {
         crate::coordinators::apply_reopen(db, repository, &plan, Some((message, None, now_ms)))
             .unwrap_or(false)
-    }))
+    });
+    Ok(Told {
+        reopened,
+        prompt_id: row.id,
+    })
 }
 
 /// After the answer request went through: routes the user's answer directly to the worker thread
@@ -358,12 +382,14 @@ pub(super) fn tell(
 /// passive digest note and echo-suppression token on the coordinator. A dismiss (`cancel`) stays
 /// silent for both coordinator and worker thread (`session_chat_dismissed::record`) without
 /// reopening it. Returns `Some((thread_key, reopened))` when the answer was forwarded to a
-/// deliverable worker thread (GitHub #1499, Q1064 `reopen-and-keep-open`).
+/// deliverable worker thread (GitHub #1499, Q1064 `reopen-and-keep-open`). `from_user` is false for
+/// an answer an agent or Ghostex itself recorded.
 pub(crate) fn forward_answer(
     db: &Connection,
     repository: &crate::domain::DomainRepository<'_>,
     ask: &ThreadAsk,
     params: &Map<String, Value>,
+    from_user: bool,
 ) -> Option<(SessionKey, bool)> {
     crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
         .ok()
@@ -393,8 +419,13 @@ pub(crate) fn forward_answer(
     if answer.is_empty() {
         return None;
     }
+    let answer = &ghostex_gx_protocol::answer_with_note(answer, text("note"));
     let message = format!("{}: {answer}", ask.tag);
-    let reopened = tell(db, repository, &ask.thread, &message).ok()?;
+    let told = tell(db, repository, &ask.thread, &message, from_user, |_, _| {
+        Ok(())
+    })
+    .ok()?;
+    let reopened = told.reopened;
     crate::coordinators::record_forwarded_ask_echo(
         &ask.coordinator,
         &ask.item_ref,
@@ -483,7 +514,7 @@ mod tests {
         });
         let params = params.as_object().unwrap();
         let ask = thread_ask_of(&db, "/api/coordinatorWork", params).expect("the worker's own");
-        let forwarded = forward_answer(&db, &repository, &ask, params);
+        let forwarded = forward_answer(&db, &repository, &ask, params, true);
 
         assert_eq!(forwarded, Some(((project.clone(), worker.clone()), true)));
         let queue = crate::session_chat_queue::read_session_chat_queue_snapshot_with(

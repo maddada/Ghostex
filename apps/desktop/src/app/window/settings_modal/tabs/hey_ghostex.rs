@@ -6,13 +6,16 @@
 use super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, HotkeyRecorder, HotkeyRecorderHost, RowCardTone, RowSpec,
     hotkey_recorder_field, normalize_hotkey_text, row_card, setting_row, settings_button,
-    toggle_field_with, with_row_card,
+    settings_segmented, toggle_field_with, with_row_card,
 };
 use super::super::palette::SettingsPalette;
 use super::super::store::store_host_message;
 use super::hey_ghostex_shortcut;
 use super::voice_agent::VoiceAgentTab;
-use ghostex_settings_catalog::help::{HEY_GHOSTEX_SETTING as SETTING, HEY_GHOSTEX_SHORTCUT};
+use ghostex_settings_catalog::help::{
+    HEY_GHOSTEX_PAUSE, HEY_GHOSTEX_PICKED_WAIT, HEY_GHOSTEX_SETTING as SETTING,
+    HEY_GHOSTEX_SHORTCUT,
+};
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use serde_json::json;
 
@@ -62,6 +65,14 @@ impl VoiceAgentTab {
             ));
         }
         self.hey_ghostex_shortcut_rows(p, visible, &mut rows, cx);
+        // Both are about talking, which a card opened by its shortcut takes too.
+        if on || self.store.read(cx).values().bool(SHORTCUT_ON) {
+            for (key, _) in [HEY_GHOSTEX_PAUSE, HEY_GHOSTEX_PICKED_WAIT] {
+                if visible(key) {
+                    rows.push(self.hey_ghostex_wait_row(p, key, cx));
+                }
+            }
+        }
         if on && visible(SET_UP_AGAIN) {
             let (title, subtitle, _) = Self::catalog_row(SET_UP_AGAIN).unwrap_or_default();
             let button = settings_button(
@@ -85,6 +96,37 @@ impl VoiceAgentTab {
             ));
         }
         rows
+    }
+
+    /// How long it waits before it goes on by itself.
+    fn hey_ghostex_wait_row(
+        &mut self,
+        p: &SettingsPalette,
+        key: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (title, subtitle, options) = Self::catalog_row(key).unwrap_or_default();
+        let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+        let value = self.store.read(cx).values().choice(key, &allowed);
+        let control = settings_segmented(
+            p,
+            key,
+            &options,
+            Some(value.as_str()),
+            move |page: &mut Self, value, _window, cx| {
+                page.store
+                    .update(cx, |store, cx| store.update_setting(key, json!(value), cx));
+            },
+            cx,
+        );
+        setting_row(
+            p,
+            key,
+            RowSpec::new(title).description(subtitle).dependent(),
+            None,
+            control,
+            cx,
+        )
     }
 
     /// CDXC:HeyGhostex 2026-12-26 DECISION: User (Q3006): "when we enable it we need to show that it can be changed right there so they click to change it in that same settings please (not even have to switch the place they are in settings)". So it is here and not on the Hotkeys page.

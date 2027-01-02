@@ -74,6 +74,9 @@ pub fn resolve_cli_session_selector(selector: &str, flags: &Flags) -> CliResult<
      * behavior as attach/focus so agents can address another visible sidebar
      * thread without knowing its raw runtime id.
      */
+    if let Some(session) = find_open_by_global_ref(selector, flags) {
+        return Ok(session);
+    }
     let session_list = sessions::fetch_session_list(flags, false)?;
     resolve_one_listed_session(selector, &session_list, flags)
 }
@@ -83,6 +86,9 @@ pub fn resolve_cli_session_selector(selector: &str, flags: &Flags) -> CliResult<
 ///
 /// CDXC:Coordinators 2026-10-01 WHY: coordinators close finished threads and later reopen or message them, so these verbs must find a closed session. Live sessions are matched first because a title or alias selector that names one live session today must not turn ambiguous when an old closed session shares its title.
 pub fn resolve_live_or_closed_session(selector: &str, flags: &Flags) -> CliResult<Value> {
+    if let Some(session) = find_open_by_global_ref(selector, flags) {
+        return Ok(session);
+    }
     let live = sessions::fetch_session_list(flags, false)?;
     if !resolve_listed_sessions(selector, &live, flags)?.is_empty() {
         return resolve_one_listed_session(selector, &live, flags);
@@ -310,6 +316,41 @@ pub fn find_one_by_id(selector: &str, flags: &Flags) -> Option<Value> {
         flags,
     )?;
     (matches.len() == 1).then(|| matches[0].clone())
+}
+
+/// The open session a full global ref names, without listing every open session; `None` sends the
+/// caller to its usual list, which also words the errors.
+///
+/// CDXC:Cli 2026-12-29 WHY: agents name each other by global ref (`agents send`, `coordinator
+/// status --coordinator`), and each such command listed every open session to find that one row
+/// (the numbers are at `onlySessions` in server/route_http/sessions.rs).
+///
+/// Only for a ref of the computer the flags name: the lookup follows the ref to its own computer,
+/// while the list stays on the flags' computer and answers that it has no such session.
+pub fn find_open_by_global_ref(selector: &str, flags: &Flags) -> Option<Value> {
+    let selector = selector.trim();
+    if !crate::ghostex_cli::rpc::is_gxserver_global_session_ref(selector)
+        || selector.split(':').next() != flags_server_id(flags).as_deref()
+    {
+        return None;
+    }
+    find_one_by_id(selector, flags).filter(|session| !is_stopped_session(session))
+}
+
+/// The server id of the computer `flags` name, when that needs no question to a gxserver: this
+/// computer's, or a `--computer` given by its id.
+fn flags_server_id(flags: &Flags) -> Option<String> {
+    let set = |value: Option<String>| {
+        value
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let server =
+        set(flags.text("server")).or_else(|| set(std::env::var("GHOSTEX_GXSERVER_SERVER").ok()));
+    if server.is_some_and(|server| server != "local") {
+        return None;
+    }
+    set(flags.text("computer")).or_else(crate::ghostex_cli::rpc::local_gxserver_server_id)
 }
 
 /// `find_one_by_id` for a caller that applies its own rules first: the candidate rows, or `None`

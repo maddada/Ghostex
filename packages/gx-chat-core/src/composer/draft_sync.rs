@@ -30,6 +30,9 @@ pub const DRAFT_PUSH_TIMER: &str = "composer.draftPush";
 /// React pushed after every rendered edit. The phone reaches gxserver through one SSH exec per
 /// call, so a short pause stands in for "every edit" without an exec per keystroke; a blur still
 /// pushes at once.
+///
+/// CDXC:SessionSleep 2026-12-28 WHY:
+/// The first character of a message is pushed without the pause: gxserver starts a sleeping chat's agent when its draft is saved (server/src/session_draft_start.rs), and someone who types a short message without pausing would otherwise send it before that start had begun.
 pub const DRAFT_PUSH_IDLE_MS: f64 = 1_000.0;
 
 /// What the cross-device draft rules remember between events.
@@ -88,11 +91,17 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
         cancel_pending_push(state);
         return;
     }
+    // The first character goes at once: gxserver starts a sleeping chat on it. Not while a send is
+    // on its way, whose own save would swallow it (`push_after_pause`).
+    let begins = state.composer.text.trim().is_empty()
+        && !text.trim().is_empty()
+        && state.composer.submitting.is_none();
     state.composer.draft_sync.pending_push = Some((text.to_string(), version.clone()));
-    state
-        .core
-        .timers
-        .arm(DRAFT_PUSH_TIMER, context.now_ms, DRAFT_PUSH_IDLE_MS);
+    state.core.timers.arm(
+        DRAFT_PUSH_TIMER,
+        context.now_ms,
+        if begins { 0.0 } else { DRAFT_PUSH_IDLE_MS },
+    );
 }
 
 /// Whether `text` stays out of the draft gxserver keeps (for other devices and its Recovered list,
@@ -104,6 +113,30 @@ pub fn edited(state: &mut ChatState, text: &str, version: Option<&Value>, contex
 /// A key pasted into the chat box by mistake was saved as the session's draft a second after typing paused, before the warning at Send (`secret_like.rs`) could stop it, so it reached gxserver, every other device's draft offer and the local recovery records. While the text holds a key, or a piece of one left while it is deleted, it is not saved to gxserver; a masked copy is not saved there either, because gxserver keeps each draft revision's text and refuses a send (and files a conflict in Recovered with the new text) when that revision is saved again with different text. A Send the user confirms carries the text itself.
 pub fn keeps_out_of_drafts(text: &str) -> bool {
     crate::composer::secret_like::has_key_fragment(text)
+}
+
+/// The chat's computer takes drafts again after a time over a link that doesn't carry them: what
+/// was typed meanwhile is pushed after the usual pause. `true` when there is something to push.
+pub fn carried_again(state: &mut ChatState, now_ms: f64) -> bool {
+    let text = state.composer.text.clone();
+    let version = state.composer.version.as_ref();
+    let Some(version) = version.and_then(|version| serde_json::to_value(version).ok()) else {
+        return false;
+    };
+    if text.trim().is_empty()
+        || !state.composer.boot_read
+        || crate::composer::page_box::is_page_box(state)
+        || keeps_out_of_drafts(&text)
+        || already_synced(state, &version)
+    {
+        return false;
+    }
+    state.composer.draft_sync.pending_push = Some((text, version));
+    state
+        .core
+        .timers
+        .arm(DRAFT_PUSH_TIMER, now_ms, DRAFT_PUSH_IDLE_MS);
+    true
 }
 
 /// Drops the push waiting for the pause: a blur save, a send or a handoff carries the text itself.

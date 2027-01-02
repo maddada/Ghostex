@@ -108,7 +108,7 @@ pub(crate) async fn handle_select_session_chat_model_http(
                     &project_id,
                     &session_id,
                     level,
-                    false,
+                    Some(crate::acp::channel::RAISE_REFUSED),
                 )
                 .await
                 {
@@ -134,6 +134,10 @@ pub(crate) async fn handle_select_session_chat_model_http(
         crate::session_chat_model_selection::enqueue_for_caller(state, &params, is_user_device)
     } else {
         let immediate = select_session_chat_model(state, &params, is_user_device).await;
+        if immediate.is_ok() {
+            crate::session_chat_model_selection::keep_picked_level(state, &params, is_user_device)
+                .await;
+        }
         if immediate.is_ok() && !project_id.is_empty() && !session_id.is_empty() {
             // A successful non-deferred pick also clears any earlier failed deferred pick so the
             // session's queue is not left blocked behind it.
@@ -278,9 +282,14 @@ pub(crate) async fn select_session_chat_model(
             }
             // Remember the pick as this session's choice and (unless session-only) as the agent's
             // default for new chats and threads, matching Terminal mode.
-            if let Err(error) =
-                persist_session_chat_model_resume(state, &target, &model, &effort, session_only)
-            {
+            if let Err(error) = persist_session_chat_model_resume(
+                state,
+                &target,
+                &model,
+                &effort,
+                session_only,
+                false,
+            ) {
                 log_picker(
                     LogLevel::Warn,
                     "sessionChatModelResumeCommandUnchanged",
@@ -389,6 +398,7 @@ pub(crate) async fn select_session_chat_model(
                 picked_model,
                 result["effort"].as_str().unwrap_or_default(),
                 result["scope"].as_str() == Some("session"),
+                false,
             ) {
                 log_picker(
                     LogLevel::Warn,
@@ -553,9 +563,9 @@ pub(crate) async fn select_session_chat_model(
         }],
     )
     .await;
-    let outcome = take_job_outcome(job_id);
-    match (send, outcome) {
-        (_, Some(Err(error))) => return Err(error),
+    let job_result = take_job_result(job_id);
+    let default_kept = match (send, job_result) {
+        (_, Some((Err(error), _))) => return Err(error),
         (Err(error), _) => {
             return Err(DomainStateError {
                 code: TERMINAL_UNREACHABLE_CODE,
@@ -567,8 +577,14 @@ pub(crate) async fn select_session_chat_model(
                 "The session's terminal queue dropped the model change before it ran.",
             ));
         }
-        (Ok(()), Some(Ok(()))) => {}
-    }
+        (Ok(()), Some((Ok(()), default_kept))) => default_kept,
+    };
+    let effective_session_only = session_only || default_kept;
+    let effective_scope = if effective_session_only {
+        crate::session_chat_model_selection::SCOPE_SESSION
+    } else {
+        scope.as_str()
+    };
     // Publish the completed selection promptly and recheck slower footer repaints.
     crate::session_chat_options::schedule_session_chat_option_redetect(
         state,
@@ -582,9 +598,14 @@ pub(crate) async fn select_session_chat_model(
     // session-only pick would silently mean "until this pane sleeps", and a default-changing pick
     // on a session launched with --model/--effort would snap back to its launch flags.
     // SEE-ALSO: server/src/agents/session_command.rs with_agent_model_options, server/src/agents/launch_plan.rs.
-    if let Err(error) =
-        persist_session_chat_model_resume(state, &target, &model, &effort, session_only)
-    {
+    if let Err(error) = persist_session_chat_model_resume(
+        state,
+        &target,
+        &model,
+        &effort,
+        effective_session_only,
+        default_kept,
+    ) {
         log_picker(
             LogLevel::Warn,
             "sessionChatModelResumeCommandUnchanged",
@@ -626,9 +647,20 @@ pub(crate) async fn select_session_chat_model(
             "sessionId": target.session_id,
             "model": model,
             "effort": effort,
-            "scope": scope,
+            "scope": effective_scope,
+            "defaultKept": default_kept,
         }),
         None,
     );
-    Ok(json!({ "ok": true, "model": model, "effort": effort, "scope": scope }))
+    if default_kept {
+        return Ok(json!({
+            "ok": true,
+            "model": model,
+            "effort": effort,
+            "scope": effective_scope,
+            "defaultKept": true,
+            "notice": codex_default_kept_notice(&effort),
+        }));
+    }
+    Ok(json!({ "ok": true, "model": model, "effort": effort, "scope": effective_scope }))
 }

@@ -6,9 +6,9 @@ set -euo pipefail
 # background while server/package-remote-linux.mjs builds gxserver, then hands
 # the result to build-linux-app.sh through GHOSTEX_GPUI_USE_PREBUILT_RUST=1.
 # Release packaging (`linux-stage.sh --phase build-desktop`, `build-linux-app.sh`,
-# and `warm-rust-build-cache.yml`) runs this without GHOSTEX_LOCAL_START, keeping
-# the plain release profile and the exact same two binaries (skipping the eight
-# demo, smoke and Windows binaries that `--bins` used to compile).
+# and `warm-rust-build-cache.yml`) runs this without GHOSTEX_LOCAL_START, with
+# release-size.toml and the exact same two binaries (skipping the eight demo,
+# smoke and Windows binaries that `--bins` used to compile).
 #
 # CDXC:Build 2026-11-14 WHY: Linux local starts compiled the desktop crate as a
 # full opt-level 3 release with every demo binary (about 185 s for a one-line
@@ -29,10 +29,9 @@ GPUI_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # Must match build-linux-app.sh: cef-dll-sys reruns its build script (and
 # downloads CEF into OUT_DIR) whenever CEF_PATH differs between builds.
-export CEF_PATH="${CEF_PATH:-$GPUI_DIR/build/cef-cache}"
 # shellcheck source=cef-distribution.sh
 source "$SCRIPT_DIR/cef-distribution.sh"
-ghostex_prepare_versioned_cef_path "$CEF_PATH" >/dev/null
+ghostex_prepare_cef "${CEF_PATH:-$GPUI_DIR/build/cef-cache}" "$(uname -m)-unknown-linux-gnu"
 
 cargo_args=(build --release --bin ghostex-gpui --bin ghostex-gpui-cef-helper)
 if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
@@ -44,6 +43,8 @@ if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
 	if [[ "${GHOSTEX_START_OPTIMIZED:-0}" != "1" ]]; then
 		cargo_args+=(--config "$GPUI_DIR/local-start/opt0.toml")
 	fi
+else
+	cargo_args+=(--config "$GPUI_DIR/release-size.toml")
 fi
 case "$(printf '%s' "${GHOSTEX_CARGO_TIMINGS:-0}" | tr '[:upper:]' '[:lower:]')" in
 1 | true | yes | on)

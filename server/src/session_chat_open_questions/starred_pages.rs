@@ -41,6 +41,36 @@ pub(crate) fn starred_and_removed_pages(
     Ok((starred, removed))
 }
 
+/// Every page that is starred in some chat, in lower case, for the Live page search. Read from every
+/// session's row (some 20 ms with 2,500 of them), so it is kept until a star changes; one that
+/// arrives another way (a chat moved here with its stars) shows after [`ALL_STARRED_KEPT_FOR`].
+pub(crate) fn starred_pages_of_all_chats(
+    db: &rusqlite::Connection,
+) -> std::sync::Arc<HashSet<String>> {
+    let mut kept = all_starred()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, ids)) = kept.as_ref() {
+        if at.elapsed() < ALL_STARRED_KEPT_FOR {
+            return ids.clone();
+        }
+    }
+    let ids = std::sync::Arc::new(
+        starred_and_removed_pages(db).map_or_else(|_| HashSet::new(), |(starred, _)| starred),
+    );
+    *kept = Some((std::time::Instant::now(), ids.clone()));
+    ids
+}
+
+const ALL_STARRED_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+type AllStarred = Option<(std::time::Instant, std::sync::Arc<HashSet<String>>)>;
+
+fn all_starred() -> &'static Mutex<AllStarred> {
+    static ALL: Mutex<AllStarred> = Mutex::new(None);
+    &ALL
+}
+
 const STARRED_CACHE_LIMIT: usize = 512;
 
 fn starred_cache() -> &'static Mutex<HashMap<(std::path::PathBuf, String, String), Vec<String>>> {
@@ -146,6 +176,9 @@ pub(crate) fn set_starred(
         }
     }
     write_id_list(state, &db, project_id, session_id, STARRED_KEY, &ids)?;
+    if let Ok(mut kept) = all_starred().lock() {
+        *kept = None;
+    }
     if let Ok(mut cache) = starred_cache().lock() {
         let key = (
             state.paths.state_db_file.clone(),

@@ -9,13 +9,15 @@
 //! section between Pings and Finished (Q2480), Finished's button never clearing it (Q2481), an item
 //! leaving only when its button is pressed, not when it is opened (Q2482), questions staying as
 //! they are (Q2484), and "one button to approve all" where approving means go ahead: the agents are
-//! told and merge what was waiting (Q2485).
+//! told and merge what was waiting (Q2485). That last part is superseded by CDXC:Inbox 2026-12-30 in
+//! merge_asks.rs: Review is only for looking, its button says Seen, and what is ready to merge asks
+//! under Pings.
 //!
 //! Ghostex decides first ([`settle_why`]): a Live page or a pull request that is still open is
 //! always for review. The agent tags the rest with `--review "<what to check>"`, which is refused
 //! without words, and "Nothing to check" takes an item back out and tells the agent.
 //!
-//! An approval waits out the Inbox's Undo here, not in the client, so closing the app never loses
+//! `approve` still comes from apps and phones from before then. It waits out the Inbox's Undo here, not in the client, so closing the app never loses
 //! it and an undone one is never told.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/inbox_review.rs (the section and its commands).
 
@@ -42,7 +44,7 @@ const MAX_WAIT_MS: i64 = 90_000;
 /// What is added to the client's `waitMs`, for an Undo pressed at the last moment on a slow link.
 const UNDO_TRIP_MS: i64 = 2_000;
 
-/// The wait of an approval: as long as its Undo shows, none while Unsend is off.
+/// The wait of an approval: as long as its Undo shows, none for a client that shows no Undo.
 fn wait_of(params: &Map<String, Value>) -> i64 {
     match params.get("waitMs").and_then(Value::as_i64) {
         None => UNDO_WAIT_MS,
@@ -58,7 +60,7 @@ const KEPT_APPROVALS: usize = 50;
 const MAX_ITEMS: usize = 200;
 const MAX_WHAT_CHARS: usize = 300;
 
-/// One press of Approve or Approve all.
+/// One press of Merge, or of an older app's Approve or Approve all.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Approval {
@@ -67,6 +69,10 @@ pub(crate) struct Approval {
     /// The message on its way; `None` once it landed, was undone or gave up.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) delivery: Option<AnswerDelivery>,
+    /// What an app from before 2026-12-30 approved that waits for no merge: the agent is told it was
+    /// seen, with its next message.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) seen: Vec<String>,
     /// Undone, also when the Undo got here before the approval it is for.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) undone: bool,
@@ -132,6 +138,25 @@ fn is_open(link: &str) -> bool {
     })
 }
 
+/// Whether pull request `link` can be merged on the user's word: open, not a draft, in a repository
+/// they may merge in, and with no failing checks or changes asked for, which its agent has to see to
+/// first. `None` while that is not known: after a start, only what was kept of the last read is, and
+/// a pull request read alone doesn't say who may merge it.
+pub(super) fn is_ready(link: &str) -> Option<bool> {
+    let info = crate::work_mode::cached_work_pull_request("", link)?;
+    let pr = crate::coordinators::item_pr(link)?;
+    let ready = pr["state"]
+        .as_str()
+        .is_some_and(|state| state.eq_ignore_ascii_case("open"))
+        && pr["checks"] != "failing"
+        && pr["review"] != "changesRequested";
+    if ready {
+        info.viewer_can_merge
+    } else {
+        Some(false)
+    }
+}
+
 /// Whether a pull request the status links has not been read yet, so it may still move to Review.
 pub(crate) fn awaits_pull_request(note: &StatusNote) -> bool {
     note.review_why.is_empty()
@@ -143,7 +168,9 @@ pub(crate) fn awaits_pull_request(note: &StatusNote) -> bool {
 
 /// Why a status is for review, worked out again from what is known now: `notMerged`, `page`,
 /// `asked` (the agent's own tag) or "" (it goes under Finished). A pull request whose state was not
-/// read yet says nothing, so finished work never flashes as not merged. Returns whether it moved.
+/// read yet says nothing, so finished work never flashes as not merged. One that is ready to merge
+/// waits for the user's yes (`awaits_merge`, asked by merge_asks.rs); a draft does not, nor what the
+/// agent marked as only to look at. Returns whether anything changed.
 pub(crate) fn settle_why(note: &mut StatusNote) -> bool {
     let why = if note.review_cleared || note.is_suggestion() {
         ""
@@ -160,8 +187,17 @@ pub(crate) fn settle_why(note: &mut StatusNote) -> bool {
     } else {
         ""
     };
-    let moved = note.review_why != why;
+    let ready: Vec<Option<bool>> = (note.pull_requests.iter())
+        .map(|link| is_ready(link))
+        .collect();
+    // What was asked stays asked until a read says otherwise.
+    let awaits_merge = !note.review_cleared
+        && !note.is_suggestion()
+        && !note.look_only
+        && (ready.contains(&Some(true)) || note.awaits_merge && ready.contains(&None));
+    let moved = note.review_why != why || note.awaits_merge != awaits_merge;
     note.review_why = why.to_string();
+    note.awaits_merge = awaits_merge;
     moved
 }
 
@@ -179,7 +215,8 @@ fn watched() -> std::sync::MutexGuard<'static, Vec<String>> {
 }
 
 /// The unread statuses with pull requests, checked against what the links pass just read: one that
-/// was merged moves down to Finished by itself. Blocking.
+/// is ready asks under Pings (merge_asks.rs), one that was merged moves down to Finished by itself.
+/// Blocking.
 pub(crate) fn settle_pull_requests(state: &AppState) {
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
@@ -187,7 +224,6 @@ pub(crate) fn settle_pull_requests(state: &AppState) {
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let mut links: Vec<String> = Vec::new();
     for (project_id, session_id, record) in records_with_pull_requests(&db) {
-        let mut moves = false;
         for note in record
             .statuses
             .iter()
@@ -199,26 +235,28 @@ pub(crate) fn settle_pull_requests(state: &AppState) {
                     links.push(link.clone());
                 }
             }
-            moves |= settle_why(&mut note.clone());
         }
-        if !moves {
+        let key = (project_id.clone(), session_id.clone());
+        if !super::merge_asks::settle(&db, &key, &mut record.clone()) {
             continue;
         }
+        crate::session_chat_open_questions::read_up_to_date(
+            state,
+            &db,
+            &repository,
+            &project_id,
+            &session_id,
+        );
         let _lock = store::write_lock();
         let Ok(session) = session_of(&repository, &project_id, &session_id) else {
             continue;
         };
         let mut record = NeedsYouRecord::of(&session);
-        let mut moved = false;
-        for note in record
-            .statuses
-            .iter_mut()
-            .filter(|note| note.seen_at.is_empty())
-        {
-            moved |= settle_why(note);
-        }
+        let moved = super::merge_asks::settle(&db, &key, &mut record);
         if moved && store::write(&db, &project_id, &session_id, &record).is_ok() {
             changed(state, &db, &repository, &project_id, &session_id, &record);
+            drop(_lock);
+            super::merge_asks::alert(state, &repository, &key);
         }
     }
     *watched() = links;
@@ -351,7 +389,11 @@ fn described(
         about.extend(
             note.pull_requests
                 .iter()
-                .filter(|link| is_open(link))
+                .filter(|link| match note.awaits_merge {
+                    // What a yes to it is for.
+                    true => is_ready(link) == Some(true),
+                    false => is_open(link),
+                })
                 .cloned(),
         );
         let about = if about.is_empty() {
@@ -390,12 +432,17 @@ fn described(
     ))
 }
 
-const APPROVED: &str = "The user approved ";
-const GO_AHEAD: &str = "Go ahead: merge what is still waiting to be merged. Pass it on to the thread it came from when it has one.";
+/// How a Merge starts. Apps and phones find the chip of the message by it and [`GO_AHEAD_START`]
+/// (gx-chat-core transcript/card_reply.rs), so neither changes.
+pub(super) const APPROVED: &str = "The user approved ";
+pub(super) const GO_AHEAD_START: &str = "Go ahead: merge what is still waiting to be merged.";
+const GO_AHEAD: &str = "Go ahead: merge what is still waiting to be merged. That is only the pull requests named above. Pass it on to the thread it came from when it has one.";
 
-/// Whether `text` is an approval's message: an answer, so a coordinator logs no new request for it.
+/// Whether `text` is an approval's message or another answer to a merge question, so a coordinator
+/// logs no new request for it.
 pub(crate) fn is_approval_message(text: &str) -> bool {
-    text.starts_with(APPROVED) && text.contains(GO_AHEAD)
+    text.starts_with(APPROVED) && text.contains(GO_AHEAD_START)
+        || super::merge_asks::is_message(text)
 }
 
 fn message_for(items: &[String]) -> String {
@@ -415,8 +462,9 @@ fn message_for(items: &[String]) -> String {
 
 /// `/api/coordinatorBoard {item: "review", op, ids, approval}`:
 ///
-/// - `approve`: tells the agent the user approved `ids` (statuses by `S3`, pages by id) once the
-///   Undo ran out. The client takes the rows away itself with their own Seen calls.
+/// - `approve`: an older app's Approve on `ids` (statuses by `S3`, pages by id). The agent hears of
+///   the ones that wait for a merge once the Undo ran out, and that the others were seen with its
+///   next message. The client takes the rows away itself with their own Seen calls.
 /// - `undoApprove`: drops that message, `tooLate` when it already went out.
 /// - `opened`: the user opened a status's link; it stays, dimmed.
 /// - `nothingToCheck` / `check`: moves `ids` down to Finished, or back.
@@ -459,32 +507,61 @@ pub(super) fn handle(
             if record.approvals.iter().any(|known| known.id == approval) {
                 return Ok(json!({ "approval": approval }));
             }
-            let mut items: Vec<String> = Vec::new();
+            // Only what waits for a merge is a yes, whatever word an older app's button had (CDXC:Inbox
+            // 2026-12-30 in merge_asks.rs).
+            let (mut items, mut seen): (Vec<String>, Vec<String>) = Default::default();
             for id in &ids {
+                let waits = (record.statuses.iter())
+                    .find(|note| note.id.eq_ignore_ascii_case(id) && note.awaits_merge);
+                // Left alone, neither a yes nor seen: its question under Pings is where it is
+                // answered, once, also when this app still shows it from before; and right after a
+                // start it is not known yet what a yes would be for.
+                if waits.is_some_and(|note| {
+                    let ready = |link: &String| is_ready(link) == Some(true);
+                    record.is_asked(note) || !note.pull_requests.iter().any(ready)
+                }) {
+                    continue;
+                }
                 if let Some(item) = described(state, &record, &project_id, &session_id, id) {
-                    if !items.contains(&item) {
-                        items.push(item);
+                    let merges = waits.is_some();
+                    let (list, item) = if merges {
+                        (&mut items, item)
+                    } else {
+                        (
+                            &mut seen,
+                            format!("{item} (seen in Review, no yes to anything)"),
+                        )
+                    };
+                    if !list.contains(&item) {
+                        list.push(item);
                     }
                 }
             }
-            if items.is_empty() {
+            if items.is_empty() && seen.is_empty() {
                 return Err(bad("There is nothing left to approve there."));
             }
+            let tells = !items.is_empty();
             record.approvals.push(Approval {
                 id: approval.clone(),
-                delivery: Some(AnswerDelivery {
+                delivery: tells.then(|| AnswerDelivery {
                     message: message_for(&items),
                     request_id: format!("approval-{project_id}-{session_id}-{approval}"),
                     next_at: now_ms() + wait_of(params),
                     ..AnswerDelivery::default()
                 }),
+                seen: seen.clone(),
                 undone: false,
             });
             prune_approvals(&mut record);
             store::write(db, &project_id, &session_id, &record)?;
+            for name in &seen {
+                crate::session_chat_dismissed::record(db, &project_id, &session_id, name);
+            }
             drop(_lock);
-            start((project_id, session_id, approval.clone()));
-            Ok(json!({ "approval": approval, "items": items.len() }))
+            if tells {
+                start((project_id, session_id, approval.clone()));
+            }
+            Ok(json!({ "approval": approval, "items": items.len() + seen.len() }))
         }
         "undoApprove" => {
             let too_late = match record
@@ -493,7 +570,9 @@ pub(super) fn handle(
                 .find(|known| known.id == approval)
             {
                 Some(known) => {
+                    let quiet = known.delivery.is_none() && !known.seen.is_empty();
                     let sent = !known.undone
+                        && !quiet
                         && known
                             .delivery
                             .as_ref()
@@ -501,6 +580,12 @@ pub(super) fn handle(
                     if !sent {
                         known.delivery = None;
                         known.undone = true;
+                        crate::session_chat_dismissed::forget(
+                            db,
+                            &project_id,
+                            &session_id,
+                            &known.seen,
+                        );
                     }
                     sent
                 }
@@ -546,6 +631,11 @@ pub(super) fn handle(
                     {
                         note.review_cleared = clear;
                         settle_why(note);
+                        // Back from Recent, where it went by itself (news.rs), to stay.
+                        if !clear && note.news == super::news::News::Waited {
+                            note.seen_at.clear();
+                            note.news = super::news::News::No;
+                        }
                     }
                 } else if clear {
                     keep(&mut record.review_cleared_pages, id);
@@ -557,6 +647,7 @@ pub(super) fn handle(
                 let name: String = name.chars().take(140).collect();
                 told.push(format!("{name}: nothing to check, no need for Review"));
             }
+            super::merge_asks::settle(db, &(project_id.clone(), session_id.clone()), &mut record);
             store::write(db, &project_id, &session_id, &record)?;
             changed(state, db, repository, &project_id, &session_id, &record);
             for name in &told {
@@ -596,7 +687,34 @@ fn prune_approvals(record: &mut NeedsYouRecord) {
     });
 }
 
-type Job = (String, String, String);
+/// Puts `message`, the user's answer to a merge question, on its way: retried as an approval is,
+/// with a ping when it can't get through. The caller writes `record` and then calls [`send`].
+pub(super) fn queue_answer(
+    record: &mut NeedsYouRecord,
+    (project_id, session_id): (&str, &str),
+    tag: &str,
+    message: String,
+) -> Job {
+    let id = format!("merge-{tag}-{}", now_ms());
+    record.approvals.push(Approval {
+        id: id.clone(),
+        delivery: Some(AnswerDelivery {
+            message,
+            request_id: format!("approval-{project_id}-{session_id}-{id}"),
+            next_at: now_ms(),
+            ..AnswerDelivery::default()
+        }),
+        ..Approval::default()
+    });
+    prune_approvals(record);
+    (project_id.to_string(), session_id.to_string(), id)
+}
+
+pub(super) fn send(job: Job) {
+    start(job);
+}
+
+pub(super) type Job = (String, String, String);
 
 static STATE: OnceLock<(Weak<AppState>, tokio::runtime::Handle)> = OnceLock::new();
 
@@ -635,6 +753,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
         let paths = state.paths.clone();
         let jobs = tokio::task::spawn_blocking(move || {
             super::review_old::sort_once(&state);
+            crate::session_chat_open_questions::put_back_lost_opens_once(&state);
             let Ok(db) = crate::storage::open_gxserver_database(&paths) else {
                 return Vec::new();
             };
@@ -738,9 +857,9 @@ fn settle(state: &AppState, (project_id, session_id, id): &Job, failure: Option<
             &repository,
             project_id,
             session_id,
-            "Approval not sent",
+            "Answer not sent",
             &format!(
-                "The agent did not hear what you approved. {reason} Tell it again in the chat."
+                "The agent did not hear your answer about a merge. {reason} Tell it again in the chat."
             ),
         );
     }

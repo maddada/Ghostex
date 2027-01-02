@@ -45,9 +45,11 @@ pub(super) fn build(
             nesting: Default::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         })
         .collect();
     GroupBuild {
+        worker_order: Default::default(),
         core: Arc::new(GroupCore {
             group_id: format!("project:{project}"),
             storage_id: project.to_string(),
@@ -105,6 +107,9 @@ fn view_of(
     let any = || true;
     assemble(AssembleInput {
         placed: &Default::default(),
+        listed_in: &Default::default(),
+        active_facts: &Default::default(),
+        ghostex_ai_not_drawn: &[],
         plans: &plans,
         builds: &builds,
         meta: &meta,

@@ -77,6 +77,16 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "programStatus", &[p("programStatus")]);
     insert_js(&mut map, "createdAt", &[p("createdAt"), s("createdAt")]);
     insert_js(&mut map, "forkedFromSessionId", &[p("forkedFromSessionId")]);
+    // A live session can still be missing from the presentation snapshot.
+    let parent_key = crate::side_chats::PARENT_KEY;
+    if let Some(parent) = p(parent_key)
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .or_else(|| crate::side_chats::parent_of(session))
+    {
+        map.insert(parent_key.to_string(), Value::String(parent));
+    }
     insert_js(&mut map, "isDraft", &[p("isDraft")]);
     insert_js(&mut map, "globalRef", &[s("globalRef")]);
     // The refs it had before a move to another project, which a selector still names
@@ -171,6 +181,8 @@ pub(super) fn to_cli_session(
         "backgroundWorkDetectedAt",
         &[p("backgroundWorkDetectedAt")],
     );
+    // The quiet dot of a coordinator with news (server/src/coordinators/unseen_news.rs).
+    insert_js(&mut map, "unseenNewsAt", &[p("unseenNewsAt")]);
     // The red waiting-for-approval dot (CDXC:SessionStatus 2026-10-27 in server/src/session_approval.rs); absent when false.
     insert_js(&mut map, "awaitingApproval", &[p("awaitingApproval")]);
     // What it waits on is snoozed: its dots stay quiet (server/src/session_snoozed_waits.rs).
@@ -235,6 +247,11 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "isMainCoordinator", &[p("isMainCoordinator")]);
     insert_js(
         &mut map,
+        "mainCoordinatorPickedAt",
+        &[p("mainCoordinatorPickedAt")],
+    );
+    insert_js(
+        &mut map,
         "startedByCoordinator",
         &[p("startedByCoordinator")],
     );
@@ -262,6 +279,8 @@ pub(super) fn to_cli_session(
         "coordinatorSessionId",
         &[p("coordinatorSessionId")],
     );
+    // That coordinator only stands in for the worker's own, closed one (coordinators/left_workers.rs).
+    insert_js(&mut map, "coordinatorStandsIn", &[p("coordinatorStandsIn")]);
     insert_js(
         &mut map,
         "coordinatorThreadState",

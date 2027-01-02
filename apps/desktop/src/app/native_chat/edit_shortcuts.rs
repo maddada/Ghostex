@@ -79,6 +79,11 @@ pub(super) enum ComposerLineCommand {
     CopyDown,
     Delete,
     ExpandSelection,
+    /// Tab while Tab indents (`tab_indents` in keyboard.rs): spaces at the caret, or the selected
+    /// lines or the caret's list item moved in as a whole.
+    Indent,
+    /// Shift+Tab: one indent off every selected line. No edit when none has one.
+    Outdent,
 }
 
 /// The terminal editing chords the composer answers itself, as the command
@@ -154,6 +159,7 @@ fn line_edit(
     text: &str,
     selection: std::ops::Range<usize>,
     command: ComposerLineCommand,
+    one_indent: &str,
 ) -> Option<LineEdit> {
     let (sel_start, sel_end) = (selection.start, selection.end);
     let (start, end) = selected_lines(text, sel_start, sel_end);
@@ -212,6 +218,57 @@ fn line_edit(
                 select: start..next_end,
             })
         }
+        ComposerLineCommand::Indent
+            if selection.is_empty()
+                && !ghostex_gx_chat_core::composer::auto_list::caret_in_list_item(
+                    text, sel_start,
+                ) =>
+        {
+            Some(LineEdit {
+                replace: Some((sel_start..sel_start, one_indent.to_owned())),
+                select: shifted(one_indent.len() as isize),
+            })
+        }
+        ComposerLineCommand::Indent | ComposerLineCommand::Outdent => {
+            let mut changed = String::new();
+            let mut select = selection.clone();
+            let mut at = start;
+            for (index, line) in lines.split('\n').enumerate() {
+                if index > 0 {
+                    changed.push('\n');
+                }
+                // The selection's ends move with the text they stand in.
+                if command == ComposerLineCommand::Indent {
+                    if !line.is_empty() {
+                        changed.push_str(one_indent);
+                        for (end, was) in
+                            [(&mut select.start, sel_start), (&mut select.end, sel_end)]
+                        {
+                            if was >= at {
+                                *end += one_indent.len();
+                            }
+                        }
+                    }
+                    changed.push_str(line);
+                } else {
+                    let indent = if line.starts_with('\t') {
+                        1
+                    } else {
+                        line.len() - line.trim_start_matches(' ').len()
+                    };
+                    let removed = indent.min(one_indent.len());
+                    for (end, was) in [(&mut select.start, sel_start), (&mut select.end, sel_end)] {
+                        *end -= was.saturating_sub(at).min(removed);
+                    }
+                    changed.push_str(&line[removed..]);
+                }
+                at += line.len() + 1;
+            }
+            (changed != lines).then(|| LineEdit {
+                replace: Some((start..end, changed)),
+                select,
+            })
+        }
     }
 }
 
@@ -234,7 +291,7 @@ fn clipboard_range(
     let Some(LineEdit {
         replace: Some((removed, _)),
         ..
-    }) = line_edit(text, selection, ComposerLineCommand::Delete)
+    }) = line_edit(text, selection, ComposerLineCommand::Delete, "")
     else {
         return None;
     };
@@ -369,6 +426,7 @@ impl NativeChatView {
             .or_else(|| {
                 self.search_input
                     .iter()
+                    .chain(self.inbox_search_input())
                     .chain(self.files_links_input.iter())
                     .chain(self.boost_filter.iter())
                     .chain(self.sign_in_code.field.iter().map(|(_, input, _)| input))
@@ -389,9 +447,9 @@ impl NativeChatView {
         command: ComposerLineCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(input) = self.input.clone() else {
-            return;
+            return false;
         };
         let (text, selection) = {
             let input = input.read(cx);
@@ -401,10 +459,10 @@ impl NativeChatView {
             || !text.is_char_boundary(selection.start)
             || !text.is_char_boundary(selection.end)
         {
-            return;
+            return false;
         }
-        let Some(edit) = line_edit(&text, selection, command) else {
-            return;
+        let Some(edit) = line_edit(&text, selection, command, super::keyboard::tab_indent()) else {
+            return false;
         };
         input.update(cx, |input, cx| {
             if let Some((range, insert)) = &edit.replace {
@@ -418,6 +476,7 @@ impl NativeChatView {
             }
             input.set_selected_range(edit.select, cx);
         });
+        true
     }
 
     /// The chords of `composer_terminal_chord` in the composer. Returns whether the draft changed.
@@ -574,7 +633,13 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if REPLAYING.with(Cell::get) || keystroke.key == "escape" {
+        if REPLAYING.with(Cell::get) {
+            return false;
+        }
+        if self.background_key_for_card(keystroke, window, cx) {
+            return true;
+        }
+        if keystroke.key == "escape" {
             return false;
         }
         let Some(secret) = self.open_secret_field() else {
@@ -658,6 +723,7 @@ impl NativeChatView {
             .chain(self.form_inputs.values().map(|entry| &entry.input))
             .map(|input| input.focus_handle(cx))
             .chain(self.search_input.iter().map(|input| input.focus_handle(cx)))
+            .chain(self.inbox_search_input().map(|input| input.focus_handle(cx)))
             .chain(
                 self.files_links_input
                     .iter()

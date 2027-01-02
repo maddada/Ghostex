@@ -1,19 +1,47 @@
-use super::project_tile::{ProjectMark, ROW_SIZE, project_icon_element};
+use super::project_tile::{ProjectMark, project_mark_tile};
 use crate::app::helpers::gpui_sidebar_command_icon_asset_path;
+use crate::data_url_image::sharp_picture;
 use gpui::{
     AnyElement, Bounds, Hsla, IntoElement, ParentElement, Pixels, Point, Styled, Window, div, px,
     rgb,
 };
 use serde_json::{Value, json};
 
+/// Where the row's Spaces stand, before the zoom (selectors.rs, `tab_places` in space_tabs.rs).
+#[derive(Clone, Copy)]
+pub(crate) struct SpaceTabPlaces {
+    /// From one tab's start to the next one's: the tabs spread over their row, so it follows the
+    /// sidebar's width.
+    pub(crate) pitch: f32,
+    /// A tab's own width.
+    pub(crate) tab: f32,
+    /// From the sidebar's inset to the first Space the user can move.
+    pub(crate) leading: f32,
+    /// The names the tabs show beside their icons (space_row_fit.rs).
+    pub(crate) names: super::space_row_fit::TabNames,
+}
+
+impl SpaceTabPlaces {
+    /// Where the Space at `index` starts, from the first one's start, and how wide its tab is.
+    fn span(&self, index: usize) -> (f32, f32) {
+        let start = index as f32 * self.pitch;
+        match self.names {
+            super::space_row_fit::TabNames::Picked { index: wide, width } => (
+                start + if index > wide { width - self.tab } else { 0.0 },
+                if index == wide { width } else { self.tab },
+            ),
+            _ => (start, self.tab),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct SpaceDragPreview {
     pub(crate) visible_ids: Vec<String>,
-    /// From one Space tile's start to the next's, before the zoom: the tiles stretch across their
-    /// row (CDXC:Spaces 2026-11-11 DECISION in selectors.rs), so it follows the sidebar's width.
-    pub(crate) pitch: f32,
-    /// What the computers and their hairline take before the first Space tile, before the zoom.
-    pub(crate) leading: f32,
+    /// Every Space in the user's order, the ones only the list shows too, so a move in the row
+    /// moves the dragged one alone.
+    pub(crate) order: Vec<String>,
+    pub(crate) places: SpaceTabPlaces,
     pub(crate) icon: String,
     /// The Space's uploaded logo, drawn in place of `icon`.
     pub(crate) logo: Option<String>,
@@ -41,17 +69,20 @@ pub(crate) fn space_tile_mark(
     scale: f32,
 ) -> AnyElement {
     if let Some((mark, light)) = project {
-        let scale = scale * SPACE_LOGO_SIZE / ROW_SIZE;
         return div()
             .opacity(opacity)
-            .child(project_icon_element(Some(mark), "", *light, scale))
+            .child(project_mark_tile(
+                Some(mark),
+                "",
+                *light,
+                SPACE_LOGO_SIZE * scale,
+            ))
             .into_any_element();
     }
     if let Some(image) = logo.and_then(super::images::sidebar_image) {
-        return gpui::img(image)
-            .size(px(SPACE_LOGO_SIZE * scale))
-            .rounded(px(4.0 * scale))
+        return div()
             .opacity(opacity)
+            .child(sharp_picture(image, 4.0 * scale, |_| 0.0).size(px(SPACE_LOGO_SIZE * scale)))
             .into_any_element();
     }
     if icon == ghostex_gx_protocol::SPACE_COLOR_TILE_ICON {
@@ -103,19 +134,20 @@ impl SpaceDragPreview {
         bounds: Bounds<Pixels>,
         scale: f32,
     ) -> Option<Value> {
-        let pitch = self.pitch;
+        let places = self.places;
         let left = if target_kind == "space-row" {
-            bounds.left() + px((super::navigation::SIDEBAR_SIDE_INSET + self.leading) * scale)
+            bounds.left() + px((super::navigation::SIDEBAR_SIDE_INSET + places.leading) * scale)
         } else {
             let index = self
                 .visible_ids
                 .iter()
                 .position(|id| id == target_id)
                 .or_else(|| (target_id == "other").then_some(self.visible_ids.len()))?;
-            bounds.left() - px(index as f32 * pitch * scale)
+            bounds.left() - px(places.span(index).0 * scale)
         };
         let candidate = self.visible_ids.iter().enumerate().find(|(index, _)| {
-            pointer.x < left + px(((pitch - 4.0) / 2.0 + *index as f32 * pitch) * scale)
+            let (start, width) = places.span(*index);
+            pointer.x < left + px((start + width / 2.0) * scale)
         });
         let (target_index, target_id, after) = match candidate {
             Some((index, id)) => (index, id, false),
@@ -132,7 +164,7 @@ impl SpaceDragPreview {
         }
         Some(
             json!({"type": "moveSpace", "spaceId": source_id, "targetSpaceId": target_id,
-            "visibleSpaceIds": self.visible_ids, "position": if after { "after" } else { "before" }}),
+            "visibleSpaceIds": self.order, "position": if after { "after" } else { "before" }}),
         )
     }
 }

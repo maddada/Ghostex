@@ -62,7 +62,7 @@ pub(crate) fn is_asset_route(path: &str) -> bool {
     page_and_hash(path).is_some()
 }
 
-fn page_and_hash(path: &str) -> Option<(String, String)> {
+pub(super) fn page_and_hash(path: &str) -> Option<(String, String)> {
     let (id, hash) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)?
         .split_once(ASSET_SEGMENT)?;
@@ -311,7 +311,7 @@ struct Kept {
 /// The pictures last split out, most recently used last.
 static CACHE: Mutex<VecDeque<Kept>> = Mutex::new(VecDeque::new());
 
-fn keep(id: &str, hash: &str, mime: &'static str, bytes: Bytes) {
+pub(super) fn keep(id: &str, hash: &str, mime: &'static str, bytes: Bytes) {
     if bytes.len() > CACHE_MAX_ENTRY_BYTES {
         return;
     }
@@ -332,7 +332,7 @@ fn keep(id: &str, hash: &str, mime: &'static str, bytes: Bytes) {
     }
 }
 
-fn cached(id: &str, hash: &str) -> Option<(&'static str, Bytes)> {
+pub(super) fn cached(id: &str, hash: &str) -> Option<(&'static str, Bytes)> {
     let mut cache = CACHE.lock().unwrap_or_else(|p| p.into_inner());
     let at = cache
         .iter()
@@ -345,7 +345,7 @@ fn cached(id: &str, hash: &str) -> Option<(&'static str, Bytes)> {
 
 /// Picture `hash` of page `id`: kept from the page's last split, or split out of the stored page
 /// again (after a restart, or once it left the cache). Only a picture the page itself holds.
-fn picture(
+pub(super) fn picture(
     gxserver_state_dir: &std::path::Path,
     id: &str,
     hash: &str,

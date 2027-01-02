@@ -36,6 +36,9 @@ impl GhostexGpuiApp {
         } else if action.command["type"] == "storageMenu" {
             // A row of the Storage page's right click menu (native_storage/menu.rs).
             self.run_storage_menu_command(&action.command, cx);
+        } else if action.command["type"] == "libraryMenu" {
+            // A row of a file's menu in the Library (native_library/actions.rs).
+            self.run_library_menu_command(&action.command, window, cx);
         } else if action.command["type"] == "islandsMenu" {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]
@@ -66,6 +69,10 @@ impl GhostexGpuiApp {
             // 2026-11-21 on `toggle_gpui_titlebar_notifications_popup_at`).
             let anchor = self.native_sidebar.more_button_bounds.get();
             self.toggle_gpui_titlebar_notifications_popup_at(anchor, window, cx);
+        } else if action.command["action"] == ghostex_gx_core::NEW_SPACE_ACTION
+            || (action.command["type"] == "editSpace" && action.command["spaceId"].is_null())
+        {
+            self.open_new_space(window, cx);
         } else if action.command["type"] == "removeActiveProjects" {
             // The Active projects star's menu (active_projects.rs).
             self.remove_native_active_projects(cx);
@@ -149,6 +156,21 @@ impl GhostexGpuiApp {
             self.gx_store_drop_sidebar_command_before_ready(&command);
             return;
         }
+        // What opens low in the list scrolls into view (scroll.rs).
+        match command["type"].as_str() {
+            Some("toggleGroup") => self.note_native_sidebar_opening(true),
+            Some(
+                "toggleSection"
+                | "toggleCoordinator"
+                | "toggleCoordinatorOlder"
+                | "toggleProjectFolders"
+                | "toggleMachineFold",
+            ) => self.note_native_sidebar_opening(false),
+            Some("collectionAction") if command["action"] == "toggle" => {
+                self.note_native_sidebar_opening(false)
+            }
+            _ => {}
+        }
         // The session menu's Open in a Popup, a desktop-only row (app/session_popup/).
         if command["type"] == "sessionAction"
             && command["action"] == crate::app::session_popup::OPEN_IN_NEW_WINDOW_ACTION
@@ -169,9 +191,9 @@ impl GhostexGpuiApp {
             self.gx_store_place_session(&command, cx);
             return;
         }
-        // Bring back a fork to its parent chat (bring_back_fork.rs, Q5394).
-        if command["type"] == "command" && command["message"]["type"] == "bringBackFork" {
-            self.bring_back_native_sidebar_fork(&command["message"], cx);
+        // Delete, whose toast has an Undo of its own (delete_chat.rs).
+        if command["type"] == "command" && command["message"]["type"] == "deleteSession" {
+            self.delete_native_sidebar_chat(&command, cx);
             return;
         }
         // Mark Unread on a session row or multi-selection (Q5425): sets the unseen attention dot
@@ -407,6 +429,9 @@ impl GhostexGpuiApp {
         // those projects have open, and hands the rows to the bulk path below as one
         // `setSessionsSleeping` (gx_store/space_sleep.rs).
         if self.gx_store_run_sidebar_space_sleep(&command, cx) {
+            return;
+        }
+        if self.gx_store_run_mute(&command, cx) {
             return;
         }
         // A Space menu's Hide Space and Unhide Space (gx_store/space_hide.rs).

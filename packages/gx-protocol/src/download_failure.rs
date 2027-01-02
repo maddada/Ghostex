@@ -70,6 +70,14 @@ impl DownloadFailureReason {
             Self::Other => "Open Details to see what went wrong, then try again.",
         }
     }
+
+    /// [`Self::sentence`] where there is no Details to open.
+    pub const fn sentence_without_details(self) -> &'static str {
+        match self {
+            Self::Other => "Check that this computer has free disk space, then try again.",
+            _ => self.sentence(),
+        }
+    }
 }
 
 /// Splits a download error message into its plain words and its raw details (see

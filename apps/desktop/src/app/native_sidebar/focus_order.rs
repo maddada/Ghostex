@@ -195,6 +195,19 @@ impl SidebarFocusStops {
             .unwrap_or(1.0)
     }
 
+    /// The row drawn under `pointer`, the whole row where a button of its own is there too; without
+    /// one, the focused row.
+    pub(super) fn pressed_row(&self, pointer: Option<Point<Pixels>>) -> Option<Bounds<Pixels>> {
+        let Some(pointer) = pointer else {
+            return self.focused.borrow().as_ref().map(|stop| stop.bounds);
+        };
+        let drawn = self.drawn.borrow();
+        let under = drawn.iter().filter(|stop| stop.bounds.contains(&pointer));
+        under
+            .map(|stop| stop.bounds)
+            .max_by(|a, b| a.size.width.as_f32().total_cmp(&b.size.width.as_f32()))
+    }
+
     /// A Project list's rows this frame.
     pub(crate) fn record_unbuilt_span(&self, span: UnbuiltSpan) {
         self.unbuilt.borrow_mut().push(span);
@@ -454,16 +467,8 @@ impl GhostexGpuiApp {
             // Enter on a session row: after the row's own click, which selected the session once,
             // the keyboard follows the session it opened.
             .when(session_row, |element| {
-                element.on_click(cx.listener(|_, event: &gpui::ClickEvent, window, cx| {
-                    if let gpui::ClickEvent::Keyboard(click) = event
-                        && click.button == gpui::KeyboardButton::Enter
-                    {
-                        cx.defer_in(window, |app, window, cx| {
-                            if app.native_sidebar_stop_focused(window) {
-                                app.sidebar_keyboard_open_session_surface(window, cx);
-                            }
-                        });
-                    }
+                element.on_click(cx.listener(|app, event: &gpui::ClickEvent, window, cx| {
+                    app.sidebar_keyboard_follow_opened(event, window, cx);
                 }))
             });
         let focused = stops.focused.clone();

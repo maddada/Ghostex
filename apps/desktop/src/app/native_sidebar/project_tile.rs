@@ -5,12 +5,14 @@
 //! User (Q150 A, "Clear glass", on the page "Project icons for the sidebar Classic and Flow share"): a project without a logo shows its first letter on a small tile of clear glass, no colour of its own, in Classic and in Flow. It replaces the flat grey square of CDXC:Icons 2026-09-24. A letter or icon given a colour in Edit Project takes that colour; the glass stays clear.
 //! SEE-ALSO: packages/gx-protocol/src/project_icon.rs (what is stored), apps/mobile/app/src/components/sessions/ProjectTile.tsx (the phone's tile).
 
+use super::gbot_face::GbotFace;
 use crate::app::window::native_modal_kit::modal_icon;
 use crate::app::window::space_editor_modal::project_icon_asset;
+use crate::data_url_image::sharp_picture;
 use ghostex_gx_protocol::{ProjectIconTile, project_letter};
 use gpui::{
     AnyElement, BoxShadow, FontWeight, Hsla, IntoElement as _, ParentElement as _, Styled as _,
-    div, img, linear_color_stop, linear_gradient, point, px, rgb,
+    div, linear_color_stop, linear_gradient, point, px, rgb,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -24,6 +26,8 @@ pub(crate) enum ProjectMark {
     Picture(Arc<gpui::Image>),
     /// Chosen in Edit Project.
     Tile(ProjectIconTile),
+    /// The project of a GBot shows the bot's face (Q4035 B, CDXC:GBots 2026-12-30 in gx-core sidebar_view/gbots.rs).
+    Bot(Arc<GbotFace>),
 }
 
 impl ProjectMark {
@@ -31,6 +35,9 @@ impl ProjectMark {
     /// else the logo found in its folder.
     pub(crate) fn of_context(project: Option<&Value>) -> Option<Self> {
         let project = project?;
+        if let Some(bot) = project.get("gbot").filter(|bot| !bot.is_null()) {
+            return Some(Self::Bot(Arc::new(GbotFace::read(bot))));
+        }
         let tile = project.get("iconTile").and_then(ProjectIconTile::from_icon);
         tile.map(Self::Tile).or_else(|| {
             project
@@ -43,7 +50,7 @@ impl ProjectMark {
     }
 }
 
-/// `name`'s icon in a row.
+/// `name`'s icon in a row, whose square stands a little out of its slot.
 pub(crate) fn project_icon_element(
     mark: Option<&ProjectMark>,
     name: &str,
@@ -51,9 +58,40 @@ pub(crate) fn project_icon_element(
     scale: f32,
 ) -> AnyElement {
     let size = ROW_SIZE * scale;
+    row_square(size, |size| project_mark_tile(mark, name, light, size))
+}
+
+/// `tile` around a row's slot, `size` wide.
+///
+/// CDXC:Icons 2026-12-29 WHY:
+/// At 100% the border and the picture's margin left 12 pixels of a 16px square, too few for a logo with thin lines. So the square is drawn 1px past the slot on every side (18px): the picture has 14, and rows and names stay where they were.
+pub(crate) fn row_square(size: f32, tile: impl FnOnce(f32) -> AnyElement) -> AnyElement {
+    let past = size / ROW_SIZE;
+    div()
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .child(
+            div()
+                .absolute()
+                .top(px(-past))
+                .left(px(-past))
+                .child(tile(size + 2.0 * past)),
+        )
+        .into_any_element()
+}
+
+/// What a project shows, `size` wide.
+pub(super) fn project_mark_tile(
+    mark: Option<&ProjectMark>,
+    name: &str,
+    light: bool,
+    size: f32,
+) -> AnyElement {
     match mark {
         Some(ProjectMark::Picture(image)) => project_picture(image.clone(), light, size),
         Some(ProjectMark::Tile(tile)) => glass_tile(Some(tile), name, light, size),
+        Some(ProjectMark::Bot(look)) => bot_tile(look, light, size),
         None => glass_tile(None, name, light, size),
     }
 }
@@ -62,16 +100,53 @@ pub(crate) fn project_icon_element(
 ///
 /// CDXC:Icons 2026-12-25 DECISION:
 /// User: "i want the generated image icons to always be shown with the same rounded square corners look please". A picture, chosen or found, sits in the letters' own rounded square, whose glass shows through a see-through one. gxserver cuts a wide or tall picture square (server/src/project_icon/pictures.rs).
+///
+/// CDXC:Icons 2026-12-29 DECISION:
+/// User (Q3564, issue #3190): "give the images 1px margin around vs the square around them so they dont touch the borders". 1px in a sidebar row, and grown with the icon; only pictures, not letters and chosen icons.
 pub(crate) fn project_picture(image: Arc<gpui::Image>, light: bool, size: f32) -> AnyElement {
-    let inside = size - 2.0 * glass_line(size);
-    glass(light, size)
+    let line = glass_line(size);
+    let margin = size / ROW_SIZE;
+    let radius = glass_radius(size) * (size - 2.0 * (line + margin)) / size;
+    // Whole pixels of their own, so the margin is as wide on every side: the line as gpui rounds it.
+    let inset =
+        move |scale: f32| (line * scale - 0.5).ceil().max(1.0) + (margin * scale).round().max(1.0);
+    div()
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .child(glass(light, size))
         .child(
-            img(image)
-                .size(px(inside))
-                .flex_shrink_0()
-                .rounded(px(glass_radius(size) * inside / size)),
+            sharp_picture(image, radius, inset)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size(px(size)),
         )
         .into_any_element()
+}
+
+/// A bot's face on the glass, `size` wide.
+fn bot_tile(look: &GbotFace, light: bool, size: f32) -> AnyElement {
+    let picture = (look.picture.as_deref())
+        .filter(|_| look.face == "picture")
+        .and_then(super::images::sidebar_image);
+    let tile = match (picture, look.face.strip_prefix("emoji:")) {
+        (Some(image), _) => project_picture(image, light, size),
+        (None, Some(emoji)) => glass(light, size)
+            .text_size(px(size * 0.6))
+            .line_height(px(size))
+            .child(emoji.to_string())
+            .into_any_element(),
+        (None, None) => glass(light, size)
+            .child(look.element(size * 0.84))
+            .into_any_element(),
+    };
+    // A ghost dims itself.
+    let dims = look.paused && (look.face == "picture" || look.face.starts_with("emoji:"));
+    match dims {
+        true => div().opacity(0.55).child(tile).into_any_element(),
+        false => tile,
+    }
 }
 
 /// The glass tile, `size` wide: `tile`'s letter or icon, else the first letter of `name`.

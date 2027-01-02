@@ -197,6 +197,7 @@ impl ChatHostHandle {
                 last_revision: 0,
                 paused: false,
                 focused: false,
+                window_covered: false,
                 holds_unrecorded_send: holds_unrecorded_send.clone(),
                 oversized: oversized.clone(),
                 taken_sends: taken_sends.clone(),
@@ -255,6 +256,11 @@ impl ChatHostHandle {
             sink: self.id,
             paused,
         }));
+    }
+
+    /// The host shares the page's thread: nothing to wait for.
+    pub(crate) fn resume_within(&self, _most: Duration) {
+        self.set_paused(false);
     }
 
     pub(crate) fn set_focused(&self, focused: bool) {

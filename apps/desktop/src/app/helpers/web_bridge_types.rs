@@ -70,3 +70,12 @@ pub struct BrowserPageContextMenu {
     pub entries: Vec<BrowserPageContextMenuEntry>,
     pub run: Rc<dyn Fn(i32)>,
 }
+
+impl BrowserPageContextMenu {
+    /// Where the page was clicked, in the app's points: `x` and `y` are the page's own, which does
+    /// not grow with the app's zoom.
+    pub fn place(&self) -> gpui::Point<gpui::Pixels> {
+        let ours = |length: f32| gpui::px(crate::app::app_zoom::from_system_points(length.into()));
+        gpui::point(ours(self.x), ours(self.y))
+    }
+}

@@ -7,11 +7,11 @@
 //! CDXC:Islands 2026-12-25 DECISION:
 //! User (Q135, "One strip per project"): "for each project you have in sidebar that's 1 project in flow mode and u can open sessions and view panes and close them in the flow mode main area". So a strip can't be made, named, merged or deleted. The sidebar's No project and Ghostex AI are one strip each like any project, where every chat of theirs had one of its own before.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ghostex_gx_core::flow_lanes::FlowList;
-use ghostex_gx_core::{ProjectKey, SessionKey};
+use ghostex_gx_core::{OpenedLast, ProjectKey, SessionKey};
 use ghostex_islands_core::{Action, ContentId, LaneId, Lanes, Row};
 use gpui::{App, Context, Entity};
 
@@ -29,10 +29,14 @@ const BOX_DELAY: Duration = Duration::from_millis(300);
 pub(super) struct LaneBook {
     flow: HashMap<LaneId, String>,
     ids: HashMap<String, LaneId>,
+    /// The projects of the lanes, as the sidebar last had them (empty_project.rs).
+    pub(super) of: HashMap<LaneId, Vec<ProjectKey>>,
     /// The lanes gone to, the last one last.
     visited: Vec<LaneId>,
     /// The empty message box was put up since the strip had something open.
     boxed: bool,
+    /// The unused chats that are all there is of their strip: a message box, which nobody opened.
+    pub(super) message_boxes: HashSet<ContentId>,
     /// A chat goes to another lane by the user's hand in the sidebar, and the view stays.
     stays: bool,
     /// The window came back from Classic, where another Space may have been picked since, and the
@@ -53,6 +57,12 @@ impl LaneBook {
     pub(super) fn is(&mut self, lane: LaneId, flow: &str) {
         self.flow.insert(lane, flow.to_string());
         self.ids.insert(flow.to_string(), lane);
+    }
+
+    /// The strip is another lane of the sidebar from now on.
+    pub(super) fn is_now(&mut self, lane: LaneId, flow: &str) {
+        self.ids.retain(|_, id| *id != lane);
+        self.is(lane, flow);
     }
 
     /// The strip's id for a lane of the sidebar, a new one when it has none yet.
@@ -85,6 +95,7 @@ impl GhostexGpuiApp {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
             return;
         };
+        self.empty_projects_follow(&stage, cx);
         let rows = self.islands_rows(&stage, &list, cx);
         if std::mem::take(&mut self.islands.lanes.back) && space_switch_restores() {
             let focused = stage.read(cx).scene.focused().map(|t| t.content().id);
@@ -117,7 +128,7 @@ impl GhostexGpuiApp {
     /// CDXC:Islands 2026-12-25 WHY:
     /// Hiding a project or its Group takes it off the sidebar's list only. The strips were made from that list, so a hidden project had none: its open strip lost Start, Open, Commit, Files and Changes, and a chat of it opened later stood in a strip without a name. Classic keeps the tabs of a hidden project, so the strip of one stays too for as long as something in it is open (gx-core `FlowView`).
     ///
-    /// CDXC:Islands 2026-12-24 DECISION: User: "my lanes inside the shortpoint profile" (2026-12-23). The strip has the projects of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it. Chats without a project are in the strip at Home only, as the page they approved with Home said ("In other Spaces you no longer swipe into loose chats"); until then they were in every Space.
+    /// CDXC:Islands 2026-12-24 DECISION: User: "my lanes inside the shortpoint profile" (2026-12-23). The strip has the projects of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it. Chats without a project are in the strip at Home only, as the page they approved with Home said ("In other Spaces you no longer swipe into loose chats"); until then they were in every Space. User, 2026-12-29: "The window goes along" (workspace.rs), so a swipe to a project of another workspace that is open here takes the window to that workspace. What is open here of another workspace is therefore in the strip too, and what the user came from stays while they only go along the strip.
     fn islands_rows(
         &mut self,
         stage: &Entity<IslandsStage>,
@@ -132,6 +143,9 @@ impl GhostexGpuiApp {
             if self.is_popped_out(id) {
                 continue;
             }
+            // Only a side chat has an opener here, its main chat, whose lane it is in. One made a
+            // moment ago is in no list that says so.
+            let session = self.islands.contents.opener(id).unwrap_or(session);
             // When nobody can say yet, it stays where it is.
             if let Some(lane) = self.gx_store_flow_lane_of(session) {
                 open.entry(lane).or_default().push(id);
@@ -141,14 +155,38 @@ impl GhostexGpuiApp {
         let settings = &self.gx_store.sidebar_list.last_inputs.settings;
         let ai_everywhere = settings.chief_show_on_all_spaces;
         // First in the sidebar too.
+        let shown = self.gx_store_home_shown();
         let home = [
-            (GHOSTEX_AI_STRIP, "Ghostex AI", ai_everywhere),
-            (NO_PROJECT_STRIP, "No project", false),
+            (
+                GHOSTEX_AI_STRIP,
+                "Ghostex AI",
+                shown.ghostex_ai || ai_everywhere && !scope.is_active_projects(),
+            ),
+            (
+                NO_PROJECT_STRIP,
+                ghostex_gx_core::CHATS_NAME,
+                shown.no_project,
+            ),
         ];
-        let home = home.map(|(id, name, everywhere)| {
+        // The chats without a project are those of one workspace too, and in another one their strip
+        // stands where it stood, like a project's.
+        let no_project = self.gx_store_no_project();
+        let elsewhere = |id: &str| {
+            let chats = open.get(id).into_iter().flatten();
+            let chats = chats.filter_map(|id| self.islands.contents.key(*id));
+            let mut projects: Vec<ProjectKey> = chats.map(SessionKey::project_key).collect();
+            if projects.is_empty() {
+                projects.extend(no_project.clone().filter(|_| id == NO_PROJECT_STRIP));
+            }
+            let away = |project: &ProjectKey| self.foreign_workspace_of_project(project).is_some();
+            !projects.is_empty() && projects.iter().all(away)
+        };
+        let home = home.into_iter().filter(|(id, ..)| !elsewhere(id));
+        let home = home.map(|(id, name, here)| {
             let name = ghostex_i18n::tr(name).to_string();
-            (id, name, everywhere || scope.has_home())
+            (id, name, here)
         });
+        let home = home.collect::<Vec<_>>();
         let projects = list.lanes().map(|lane| {
             (
                 lane.id.as_str(),
@@ -189,15 +227,47 @@ impl GhostexGpuiApp {
         contents.ids().into_iter().filter_map(|id| contents.key(id))
     }
 
+    /// Whether `draft` is a pane of the project in view, on screen or not, a tab behind another there,
+    /// or in a popup. The pane that waits for it counts too, and so does every project while the
+    /// overview shows them all.
+    pub(crate) fn islands_show_draft(&self, draft: &SessionKey, cx: &App) -> bool {
+        let pane = self.island_waiting_for(draft);
+        let Some(pane) = pane.or_else(|| self.islands.contents.id_of(draft)) else {
+            return false;
+        };
+        if self.is_popped_out(pane) {
+            return true;
+        }
+        let Some(stage) = &self.islands.stage else {
+            return false;
+        };
+        let scene = &stage.read(cx).scene;
+        let in_view = scene.lanes.current().map(|lane| lane.id);
+        let of = scene.lanes.place(pane).map(|place| place.lane);
+        of.is_some() && (of == in_view || scene.in_overview())
+    }
+
     /// Goes to the strip of the project `group` is in the sidebar, as it was left. Returns whether
     /// there was anything to do: something of it is open, and another strip is in view.
     ///
-    /// CDXC:Islands 2026-12-27 DECISION:
-    /// User: "pleas ein flow we need to change click on a project in the sidebar to be just like it works in classic or ppl will complain". So a click on a project never comes here, it only folds and unfolds the project's list, by Classic's own code (native_sidebar/project_header.rs). The keys for project 1 to 9 do come here. Supersedes 2026-12-25, when a click went to the project's strip first, for the page of Q135 said "Pick a project and its strip comes back the way you left it".
+    /// CDXC:Islands 2026-12-30 DECISION:
+    /// User: "clicking on a project always takes u to it's flow lane showing it as it was when u left it and u can click again to expand or u can click the chevron to just expand from beginning", for everyone, with a "toggle in settings to revert behavior" (Q4037: `sidebarProjectClickOpens`, native_sidebar/header_click.rs). Supersedes 2026-12-27, "just like it works in classic", under which a click only folded and unfolded the project's list; that is what the setting off gives back.
     pub(crate) fn islands_go_to_project(&mut self, group: &str, cx: &mut Context<Self>) -> bool {
         let project = ProjectKey::parse_sidebar_group_id(group).filter(|_| self.islands_on());
         let lane = project.and_then(|project| self.gx_store_flow_lane_of_project(&project));
         lane.is_some_and(|lane| self.islands_go_to_strip(&lane, cx))
+    }
+
+    /// Whether the strip in view is that of the project `group` is in the sidebar.
+    pub(crate) fn islands_project_strip_in_view(&self, group: &str, cx: &App) -> bool {
+        let in_view = || {
+            let project = ProjectKey::parse_sidebar_group_id(group)?;
+            let lane = self.gx_store_flow_lane_of_project(&project)?;
+            let stage = self.islands.stage.as_ref()?.read(cx);
+            let current = stage.scene.lanes.current()?.id;
+            Some(self.islands.lanes.flow(current) == Some(lane.as_str()))
+        };
+        in_view().unwrap_or(false)
     }
 
     fn islands_go_to_strip(&mut self, lane: &str, cx: &mut Context<Self>) -> bool {
@@ -223,6 +293,45 @@ impl GhostexGpuiApp {
     pub(crate) fn islands_focused_session(&self) -> Option<&SessionKey> {
         let focused = self.islands.focused.filter(|_| self.islands_on())?;
         self.islands.contents.key(focused)
+    }
+
+    /// What the sidebar's list keeps for the user being there.
+    pub(crate) fn islands_opened_last(&self) -> OpenedLast {
+        match self.islands_on() {
+            true => OpenedLast::Flow {
+                session: self.islands.opened.clone(),
+                group: self.islands.opened_group.clone(),
+            },
+            false => OpenedLast::OnScreen,
+        }
+    }
+
+    /// The user opens `session` or starts it.
+    pub(super) fn islands_user_opened(&mut self, session: &SessionKey) {
+        let row = self.gx_store_main_chat_of(session);
+        self.islands.opened = Some(row.unwrap_or_else(|| session.clone()));
+        self.islands.opened_group = None;
+    }
+
+    /// The user unfolds or goes to a project in the sidebar: it is not only swiped past any more.
+    pub(crate) fn islands_opened_group(&mut self, group: &str) {
+        if self.islands_on() {
+            self.islands.opened_group = Some(group.to_string());
+        }
+    }
+
+    /// The same for the project of the strip in view, whose header the user clicked.
+    pub(crate) fn islands_open_project_in_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = self.islands_project_in_view(cx) {
+            self.islands_opened_group(&project.to_sidebar_group_id());
+            self.gx_store_update_sidebar_list(cx);
+        }
+    }
+
+    /// Whether a swipe, the wheel or a key along the strips brought the focus to `session`, and not
+    /// the user opening it.
+    pub(crate) fn islands_only_went_to(&self, session: &SessionKey) -> bool {
+        self.islands_on() && self.islands.opened.as_ref() != Some(session)
     }
 
     /// The lane a session opens in, when it is not open yet, and the lanes' order with that one.
@@ -278,8 +387,12 @@ impl GhostexGpuiApp {
             let (Some(lane), Some(session), Some(place)) = (lane, session, place) else {
                 continue;
             };
-            // Nothing goes in or out of Ghostex AI, as in the sidebar.
-            if [lane, &place.lane].contains(&GHOSTEX_AI_STRIP) || place.lane == lane {
+            // Nothing goes in or out of Ghostex AI or a GBot, as in the sidebar.
+            let project = Some(lane).filter(|lane| *lane != NO_PROJECT_STRIP);
+            if [lane, &place.lane].contains(&GHOSTEX_AI_STRIP)
+                || place.lane == lane
+                || !list.takes_chat(&place.chat, project)
+            {
                 continue;
             }
             beside = Some(session.to_sidebar_session_id());
@@ -336,11 +449,23 @@ impl GhostexGpuiApp {
         let open: Vec<ContentId> = open.map(|content| content.id).collect();
         let lane = scene.lanes.current();
         let current = lane.and_then(|lane| lane.focused()).map(|t| t.content().id);
-        let Some(from) = current.and_then(|id| open.iter().position(|known| *known == id)) else {
-            return;
-        };
+        let from = current.and_then(|id| open.iter().position(|known| *known == id));
         let count = open.len();
-        let next = (1..count)
+        if count == 0 {
+            return;
+        }
+        let (from, steps) = match from {
+            Some(from) => (from, 1..count),
+            // In an empty strip: between the chats of those above it and of those below.
+            None if lane.is_some_and(|lane| lane.is_empty()) => {
+                let above = scene.lanes.list()[..scene.lanes.at()].iter();
+                let above = above.flat_map(|lane| lane.contents()).count();
+                let from = if reverse { above } else { above + count };
+                (from - !reverse as usize, 1..count + 1)
+            }
+            None => return,
+        };
+        let next = steps
             .map(|step| match reverse {
                 true => open[(from + count - step) % count],
                 false => open[(from + step) % count],
@@ -355,8 +480,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Another Space was picked: the strip has its lanes now, and goes to the one used last that has
-    /// something open. At Home that is a chat without a lane. With nothing open it is an empty message
+    /// Another Space was picked: the strip has its lanes now, and goes to the one used last, also when that
+    /// is an empty project. At Home that is a chat without a lane. Without any it is an empty message
     /// box.
     pub(crate) fn islands_show_space(&mut self, cx: &mut Context<Self>) {
         let Some((stage, list)) = self.islands.stage.clone().zip(self.gx_store_flow_list()) else {
@@ -377,12 +502,17 @@ impl GhostexGpuiApp {
         let to = to.or_else(|| current.filter(|id| there.iter().any(|row| row.lane == *id)));
         let to = to.or_else(|| Some(there.first()?.lane));
         if to.is_some() && to == current {
-            stage.update(cx, |stage, cx| stage.follow(&rows, false, cx));
+            stage.update(cx, |stage, cx| {
+                stage.scene.end_walk();
+                stage.follow(&rows, false, cx);
+            });
+            self.islands_strip_is_here(cx);
             return;
         }
         // Not a new chat for every Space that is only passed on the way to another.
         self.islands.lanes.boxed = true;
         stage.update(cx, |stage, cx| stage.show_space(&rows, to, cx));
+        self.islands_strip_is_here(cx);
         self.islands_reconcile(cx);
         cx.spawn(async move |app, cx| {
             cx.background_executor().timer(BOX_DELAY).await;
@@ -394,9 +524,9 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// With nothing open the window is an empty message box.
+    /// Without any strip the window is an empty message box.
     ///
-    /// CDXC:Islands 2026-12-23 DECISION: User (Q17): a new person sees just a message box.
+    /// CDXC:Islands 2026-12-23 DECISION: User (Q17): a new person sees just a message box. Since 2026-12-28 a project whose last pane was closed stays, empty (empty_project.rs), so this is for a window or Space nothing was opened in yet.
     /// WHY: it waits for the first setup, which opens a chat with the agent picked there. A box made behind it is one with the agent from before the pick, and stays in the sidebar as a second empty chat.
     pub(crate) fn islands_put_message_box(&mut self, cx: &mut Context<Self>) {
         // The box would take the Inbox's place; it comes once the strip is back.
@@ -409,6 +539,7 @@ impl GhostexGpuiApp {
             self.islands.lanes.boxed = false;
         } else if !self.islands.lanes.boxed
             && self.gx_store_flow_chat_can_start()
+            && self.gx_store_newest_start().is_none()
             && !self.in_first_setup()
         {
             self.islands.lanes.boxed = true;
@@ -416,8 +547,18 @@ impl GhostexGpuiApp {
             // straight there.
             let scope = self.gx_store_flow_scope();
             let list = self.gx_store_flow_list();
-            if scope.has_home() || list.is_some_and(|list| !scope.is_empty(&list)) {
-                self.gx_store_start_flow_chat(cx);
+            let any = scope.has_home() || list.is_some_and(|list| !scope.is_empty(&list));
+            // Nor does it take the window to another workspace, whose chats without a project it
+            // would be among.
+            let project = self.gx_store_flow_project_to_start_in();
+            // Nor among the panes of a project the Space doesn't have: Home of a workspace without
+            // such chats got a new one there with every click.
+            let here = |project: &ProjectKey| {
+                self.foreign_workspace_of_project(project).is_none()
+                    && self.gx_store_flow_space_shows(project)
+            };
+            if any && project.as_ref().is_none_or(here) {
+                self.gx_store_start_flow_chat_for(false, cx);
             }
         }
     }

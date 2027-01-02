@@ -2,7 +2,7 @@
 //! reaches an app (from `/api/readConnectorsMap`'s cells), and the row that opens another view.
 //! SEE-ALSO: server/src/connectors/map/build.rs (the map), phone ConnectorsPage.tsx (the same words).
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, settings_icon};
+use super::super::super::fields::{OpenRow, settings_icon, settings_open_row};
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{flag, list, text};
@@ -58,23 +58,27 @@ pub(super) fn how(row: &Value, agent: &Value) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if has_way(c, "hub") {
         parts.push(if native_only(row, agent) {
-            "Shared in Native chats".into()
+            ghostex_i18n::tr("Shared in Native chats").into()
         } else {
-            "Shared".into()
+            ghostex_i18n::tr("Shared").into()
         });
     }
     if has_way(c, "claudeAi") {
-        parts.push(format!("its own claude.ai {name}"));
+        parts.push(ghostex_i18n::tr_args(
+            "its own claude.ai {name}",
+            &[("name", &name)],
+        ));
     }
     if has_way(c, "own") {
-        parts.push("its own settings".into());
+        parts.push(ghostex_i18n::tr("its own settings").into());
     }
     if has_way(c, "signedIn") {
-        parts.push("signed in for this workspace".into());
+        parts.push(ghostex_i18n::tr("signed in for this workspace").into());
     }
     let mut line = parts.join(" · ");
-    if let Some(first) = line.get_mut(0..1) {
-        first.make_ascii_uppercase();
+    // The first letter of any alphabet: a translated line may begin with "é" or "с".
+    if let Some(first) = line.chars().next().filter(|first| first.is_lowercase()) {
+        line.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
     }
     (!line.is_empty()).then_some(line)
 }
@@ -83,9 +87,15 @@ pub(super) fn how(row: &Value, agent: &Value) -> Option<String> {
 pub(super) fn audience(row: &Value, agents: &[Value]) -> String {
     let reached = agents.iter().filter(|a| reaches(cell(row, a))).count();
     if !agents.is_empty() && reached == agents.len() {
-        "All agents".into()
+        ghostex_i18n::tr("All agents").into()
     } else {
-        format!("{reached} of {} agents", agents.len())
+        ghostex_i18n::tr_args(
+            "{reached} of {count} agents",
+            &[
+                ("reached", &reached.to_string()),
+                ("count", &agents.len().to_string()),
+            ],
+        )
     }
 }
 
@@ -105,10 +115,10 @@ fn source_under(app: &str, source: &str) -> String {
         return source_name(source);
     }
     if source == app {
-        return "its MCP server".into();
+        return ghostex_i18n::tr("its MCP server").into();
     }
     match source.strip_prefix(&format!("{app} · ")) {
-        Some(label) => format!("its MCP server ({label})"),
+        Some(label) => ghostex_i18n::tr_args("its MCP server ({name})", &[("name", label)]),
         None => source.to_string(),
     }
 }
@@ -123,8 +133,14 @@ pub(super) fn through(row: &Value) -> String {
         .collect();
     match names.len() {
         0 => String::new(),
-        1 => format!("Through {}", names[0]),
-        n => format!("Through {} and {}", names[..n - 1].join(", "), names[n - 1]),
+        1 => ghostex_i18n::tr_args("Through {source}", &[("source", &names[0])]),
+        n => ghostex_i18n::tr_args(
+            "Through {source}",
+            &[(
+                "source",
+                &crate::app::window::settings_modal::fields::and_list(&names),
+            )],
+        ),
     }
 }
 
@@ -133,10 +149,12 @@ pub(super) fn some_names(names: &[String], shown: usize) -> String {
     if names.len() <= shown {
         return names.join(", ");
     }
-    format!(
-        "{} and {} more",
-        names[..shown].join(", "),
-        names.len() - shown
+    ghostex_i18n::tr_args(
+        "{names} and {count} more",
+        &[
+            ("names", &names[..shown].join(", ")),
+            ("count", &(names.len() - shown).to_string()),
+        ],
     )
 }
 
@@ -183,7 +201,8 @@ pub(super) fn trailing(p: &SettingsPalette, value: impl Into<String>) -> AnyElem
         .into_any_element()
 }
 
-/// A row that opens another view: icon, title and detail, a muted value and a chevron.
+/// A row that opens another view: icon, title and detail, a muted value and a chevron. The title is
+/// mostly an app's or an agent's name and stays as it is, so a caller translates one of ours.
 pub(super) fn nav_row(
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -194,63 +213,24 @@ pub(super) fn nav_row(
     open: impl Fn(&mut ConnectorsTab, &mut Window, &mut Context<ConnectorsTab>) + 'static,
     cx: &mut Context<ConnectorsTab>,
 ) -> AnyElement {
-    let title = title.into();
-    let hover = hsla(p.raised_hover);
-    h_flex()
-        .id(id.into())
-        .w_full()
-        .min_h(px(ROW_MIN_HEIGHT))
-        .px(px(ROW_PADDING_X))
-        .py(px(ROW_PADDING_Y))
-        .gap(px(12.0))
-        .items_center()
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .role(gpui::Role::Button)
-        .aria_label(title.clone())
-        .on_press(cx, move |page: &mut ConnectorsTab, window, cx| {
-            open(page, window, cx)
-        })
-        .children(icon.map(|icon| {
-            div()
-                .flex_shrink_0()
-                .size(px(24.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon)
-        }))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(18.9))
-                        .text_color(hsla(p.foreground))
-                        .child(crate::app::screenshot_mode::masked_string(title)),
-                )
-                .children(detail.filter(|d| !d.is_empty()).map(|detail| {
-                    div()
-                        .min_w_0()
-                        .text_size(px(13.0))
-                        .line_height(px(18.2))
-                        .text_color(hsla(p.muted))
-                        .child(crate::app::screenshot_mode::masked_string(detail))
-                })),
-        )
-        .children(value.map(|value| trailing(p, value)))
-        .child(settings_icon(
-            "modals/settings/chevron-right.svg",
-            16.0,
-            p.muted,
-        ))
-        .into_any_element()
+    settings_open_row(
+        p,
+        id,
+        OpenRow {
+            icon,
+            title: title.into(),
+            named: true,
+            detail,
+            value,
+            ..OpenRow::default()
+        },
+        open,
+        cx,
+    )
 }
 
-/// A drill-in view's header: "‹ Connectors", then the icon, name and one line under it.
+/// A drill-in view's header: "‹ Connectors", then the icon, name and one line under it. The name can
+/// be an app's own ("Stripe", "Zoom"), so it stays as it is and a caller translates one of ours.
 pub(super) fn view_header(
     p: &SettingsPalette,
     icon: AnyElement,
@@ -273,7 +253,9 @@ pub(super) fn view_header(
                 .text_color(muted)
                 .hover(move |style| style.text_color(foreground))
                 .role(gpui::Role::Button)
-                .aria_label("Back to Connectors")
+                .aria_label(crate::app::window::native_modal_kit::tr_text(
+                    "Back to Connectors",
+                ))
                 .on_press(cx, |page: &mut ConnectorsTab, _, cx| {
                     page.set_view(super::view::View::Home, cx)
                 })
@@ -282,7 +264,7 @@ pub(super) fn view_header(
                     16.0,
                     p.muted,
                 ))
-                .child("Connectors"),
+                .child(ghostex_i18n::tr("Connectors")),
         )
         .child(
             h_flex().gap(px(14.0)).items_center().child(icon).child(
@@ -294,14 +276,13 @@ pub(super) fn view_header(
                             .text_size(px(20.0))
                             .line_height(px(26.0))
                             .text_color(foreground)
-                            .child(crate::app::screenshot_mode::masked_string(title.into())),
+                            .child(crate::app::screenshot_mode::masked_string(title)),
                     )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(muted)
-                            .child(crate::app::screenshot_mode::masked_string(subtitle.into())),
-                    ),
+                    .child(div().text_size(px(13.0)).text_color(muted).child(
+                        crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(
+                            &Into::<String>::into(subtitle),
+                        )),
+                    )),
             ),
         )
         .into_any_element()

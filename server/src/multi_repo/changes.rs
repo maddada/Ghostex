@@ -130,6 +130,7 @@ pub(crate) async fn multi_repo_diff(
     .await
 }
 
+#[crate::one_copy]
 async fn multi_repo_diff_uncached(
     params: &Map<String, Value>,
     context: &TypedOperationContext,

@@ -59,27 +59,29 @@ pub(super) fn already_taken(record: &Value, id: Option<&str>) -> bool {
     taken.iter().any(|known| known.as_str() == Some(id))
 }
 
-/// Puts the request's job on the page's record, in the write that saves the request itself.
+/// Puts the request's job on the page's record, in the write that saves the request itself. A request
+/// without an id gets its time as one, so that the page remembers it was asked for changes.
+/// Returns any unsent change-request words replaced by this send so their notices can be cleared
+/// after the write succeeds.
 pub(super) fn add_job(
     record: &mut Value,
     requested_at_ms: i64,
     id: Option<&str>,
     note: &str,
     message: String,
-) {
+) -> Option<Value> {
     let mut job = Delivery::new(message, true);
     job.change_note = Some(note.to_string());
-    job.change_id = id.map(str::to_string);
+    let id = id.map_or_else(|| requested_at_ms.to_string(), str::to_string);
+    let mut taken = record["changeIds"].as_array().cloned().unwrap_or_default();
+    taken.push(json!(id));
+    let from = taken.len().saturating_sub(REMEMBERED_IDS);
+    record["changeIds"] = json!(taken[from..]);
+    job.change_id = Some(id);
     record["answerDeliveries"][job_key(requested_at_ms)] = json!(job);
-    if let Some(id) = id {
-        let mut taken = record["changeIds"].as_array().cloned().unwrap_or_default();
-        taken.push(json!(id));
-        let from = taken.len().saturating_sub(REMEMBERED_IDS);
-        record["changeIds"] = json!(taken[from..]);
-    }
-    if let Some(fields) = record.as_object_mut() {
-        fields.remove("changeUnsent");
-    }
+    record
+        .as_object_mut()
+        .and_then(|fields| fields.remove("changeUnsent"))
 }
 
 pub(super) fn start(state: Arc<AppState>, id: &str, requested_at_ms: i64) {
@@ -145,7 +147,26 @@ pub(super) async fn attempt(
     .flatten()
     .ok_or_else(|| "The original chat is closed.".to_string())?;
     let title = record["title"].as_str().unwrap_or("Live page");
-    deliver_change_once(state, id, title, &target, &job.message, requested_at(key)).await
+    let ms = requested_at(key);
+    deliver_change_once(state, id, title, &target, &job.message, ms).await?;
+    // The thread may be gone since the request was made, and its coordinator got it instead: the
+    // page waits for the one that has it.
+    if record["changeRequest"]["targetRef"] != json!(target.target_ref()) {
+        let (dir, id) = (state.paths.root_dir.clone(), id.to_string());
+        let _ = tokio::task::spawn_blocking(move || {
+            update_record(&dir, &id, |record| {
+                let request = record.get_mut("changeRequest")?;
+                if request["requestedAtMs"].as_i64() != Some(ms) {
+                    return None;
+                }
+                request["targetRef"] = json!(target.target_ref());
+                request["targetTitle"] = json!(target.title);
+                Some(())
+            })
+        })
+        .await;
+    }
+    Ok(())
 }
 
 /// The agent has the request: the page's card stops saying it waits for a computer or a wake.
@@ -177,6 +198,7 @@ pub(super) fn put_back(state: &AppState, id: &str, key: &str, job: &Delivery, re
         }
         Some(record.clone())
     });
+    super::user_actions::forget_active_change_request(dir, id, Some(ms));
     if let Some((page, words)) = job
         .change_note
         .as_deref()
@@ -211,7 +233,7 @@ fn emit(state: &AppState, id: &str, record: Option<Value>) {
 }
 
 /// The page the reader finds next: the one asked about, or its newest replacement.
-fn newest(gxserver_state_dir: &Path, id: &str) -> Option<(String, Value)> {
+pub(super) fn newest(gxserver_state_dir: &Path, id: &str) -> Option<(String, Value)> {
     let mut page = id.to_string();
     for _ in 0..MAX_REPLACEMENTS {
         let record = read_record(gxserver_state_dir, &page)?;
@@ -223,24 +245,14 @@ fn newest(gxserver_state_dir: &Path, id: &str) -> Option<(String, Value)> {
     None
 }
 
-/// Keeps the words of a request gxserver refused, on the page the reader finds next. An answered
-/// page has no box for them; the app that sent them shows them.
+/// Keeps the words of a request gxserver refused, on the page the reader finds next, preserving
+/// any unsent words that page already holds (from an earlier version or another open tab). An
+/// answered page has no box for them; the app that sent them shows them.
 pub(super) fn keep_refused(gxserver_state_dir: &Path, id: &str, note: &str, reason: &str) {
     let Some((page, _)) = newest(gxserver_state_dir, id) else {
         return;
     };
-    if page != id {
-        add_unsent(gxserver_state_dir, &page, id, unsent(note, reason));
-        return;
-    }
-    // What this page's box held is what the reader just sent.
-    update_record(gxserver_state_dir, &page, |record| {
-        if !still_wanted(record) {
-            return None;
-        }
-        record["changeUnsent"] = unsent(note, reason);
-        Some(())
-    });
+    add_unsent(gxserver_state_dir, &page, id, unsent(note, reason));
 }
 
 /// Keeps the words of a request the reader took back before it went out, for the page's box. No
@@ -272,7 +284,7 @@ pub(super) fn page_with_unsent(
 
 /// Adds words that were never sent on `from` to the box of `page`, under any it already holds: they
 /// come from another request, or from another page this one replaces. They remember the page they
-/// come from, whose notice goes with them (`forget_unsent`).
+/// come from, whose notice goes with them (`clear_unsent_notices`).
 pub(super) fn add_unsent(
     gxserver_state_dir: &Path,
     page: &str,
@@ -290,15 +302,27 @@ pub(super) fn add_unsent(
         }
         pages.sort();
         pages.dedup();
-        let note = words["note"].as_str().unwrap_or_default();
-        let before = kept["note"].as_str().unwrap_or_default();
+        let note = words["note"].as_str().unwrap_or_default().trim();
+        let before = kept["note"].as_str().unwrap_or_default().trim();
         words["note"] = json!(if before.is_empty() {
             note.to_string()
-        } else if before.contains(note) {
+        } else if note.is_empty() || before.contains(note) {
             before.to_string()
+        } else if note.contains(before) {
+            note.to_string()
         } else {
             format!("{before}\n\n{note}")
         });
+        if words["reason"].as_str().is_none_or(str::is_empty) {
+            if let Some(reason) = kept["reason"].as_str().filter(|r| !r.is_empty()) {
+                words["reason"] = json!(reason);
+            }
+        }
+        let prev_at = kept["at"].as_i64().unwrap_or(0);
+        let at = words["at"]
+            .as_i64()
+            .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+        words["at"] = json!(at.max(prev_at.saturating_add(1)));
         words["from"] = json!(pages);
         record["changeUnsent"] = words;
         Some(record.clone())
@@ -322,12 +346,9 @@ pub(super) fn unsent_words(record: &Value) -> Option<Value> {
         .cloned()
 }
 
-/// The reader sent, answered or let go of what was not sent: its words and its notices go.
-pub(super) fn forget_unsent(state: &AppState, id: &str) {
-    let words = update_record(&state.paths.root_dir, id, |record| {
-        record.as_object_mut()?.remove("changeUnsent")
-    });
-    let mut pages = words.as_ref().map(pages_of).unwrap_or_default();
+/// Clears any failed change-job notices belonging to `words` on `id` and the pages it came from.
+pub(super) fn clear_unsent_notices(state: &AppState, id: &str, words: &Value) {
+    let mut pages = pages_of(words);
     pages.push(id.to_string());
     for page in pages {
         let failed = update_record(&state.paths.root_dir, &page, |record| {
@@ -349,8 +370,30 @@ pub(super) fn forget_unsent(state: &AppState, id: &str) {
     }
 }
 
-/// `POST /visual/<id>/request-changes` `{"discard": true}`: Cancel on a request that was not sent.
-pub(super) async fn discard(state: &Arc<AppState>, id: String) {
+/// The reader explicitly let go of what was not sent: its words and its notices go, unless newer
+/// unsent words landed after the timestamp (`up_to`) the discarding tab showed.
+fn forget_unsent_up_to(state: &AppState, id: &str, up_to: Option<i64>) {
+    let mut kept_newer = false;
+    let words = update_record(&state.paths.root_dir, id, |record| {
+        if let Some(at) = up_to {
+            if record["changeUnsent"]["at"]
+                .as_i64()
+                .is_some_and(|stored| stored > at)
+            {
+                kept_newer = true;
+                return None;
+            }
+        }
+        record.as_object_mut()?.remove("changeUnsent")
+    });
+    if !kept_newer {
+        clear_unsent_notices(state, id, words.as_ref().unwrap_or(&Value::Null));
+    }
+}
+
+/// `POST /visual/<id>/request-changes` `{"discard": true, "at"?: <ms>}`: Cancel on a request that
+/// was not sent.
+pub(super) async fn discard(state: &Arc<AppState>, id: String, up_to: Option<i64>) {
     let state = state.clone();
-    let _ = tokio::task::spawn_blocking(move || forget_unsent(&state, &id)).await;
+    let _ = tokio::task::spawn_blocking(move || forget_unsent_up_to(&state, &id, up_to)).await;
 }

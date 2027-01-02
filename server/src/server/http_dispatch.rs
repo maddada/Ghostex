@@ -47,6 +47,7 @@ pub(super) async fn handle_http_request(
         .await
 }
 
+#[crate::one_copy]
 pub(super) async fn handle_http_request_inner(
     state: Arc<AppState>,
     request: Request<Body>,

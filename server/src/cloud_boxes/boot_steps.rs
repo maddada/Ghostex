@@ -285,18 +285,20 @@ pub(super) fn private_dir(ops: &Ops, reported: Option<&str>) -> String {
         .unwrap_or_else(|| box_private_dir(&ops.provider()).to_string())
 }
 
-/// Writes `secrets.json` into the box's private folder. `false` when there was nothing to send.
+/// Writes `secrets.json` into the box's private folder. `false` when there was nothing to send: an
+/// earlier file is emptied then, so that a token the user took back doesn't stay on the box.
 pub(super) fn send_secrets(
     ops: &Ops,
     target: &Target,
     private_dir: &str,
     secrets: &BoxSecretsFile,
 ) -> Result<bool, String> {
-    if secrets.accounts.is_empty() && secrets.files.is_empty() && secrets.vars.is_empty() {
-        return Ok(false);
-    }
     let path = format!("{private_dir}/{}", box_files::SECRETS);
     let bytes = serde_json::to_vec(secrets).map_err(|error| error.to_string())?;
+    if secrets.accounts.is_empty() && secrets.files.is_empty() && secrets.vars.is_empty() {
+        let _ = ops.write_file(target, &path, &bytes);
+        return Ok(false);
+    }
     ops.write_file(target, &path, &bytes)?;
     Ok(true)
 }

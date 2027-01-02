@@ -234,36 +234,12 @@ impl<'a> DomainRepository<'a> {
     ) -> DomainResult<Value> {
         let project_id = read_string_field(project, "projectId")?;
         let timestamp = now_iso();
-        let mut normalized_params = if create_agent_session {
+        let normalized_params = if create_agent_session {
             normalize_create_agent_session_params(params)
         } else {
             params.clone()
         };
-        /*
-        A project-backed terminal starts in the project directory whenever the
-        caller does not request a more specific cwd. Persist that effective
-        launch directory on the session row as well: Linux shells commonly
-        publish only its final path component as their OSC title, and title
-        ingestion needs the daemon-owned cwd to distinguish that shell label
-        from a real terminal or agent session name.
-        */
-        if read_optional_text(normalized_params.get("cwd")).is_none() {
-            // A chat in No project starts in the home folder, not in its project's empty managed
-            // folder (CDXC:Projects 2026-11-27 in no_project/project.rs).
-            if crate::no_project::is_no_project_project(project) {
-                normalized_params.insert(
-                    "cwd".to_string(),
-                    Value::String(
-                        crate::resume_lookup::home_dir()
-                            .to_string_lossy()
-                            .to_string(),
-                    ),
-                );
-            } else if let Some(project_path) = read_optional_text(project.get("path")) {
-                normalized_params.insert("cwd".to_string(), Value::String(project_path));
-            }
-        }
-        stamp_custom_agent_icon(project, &mut normalized_params);
+        let normalized_params = with_launch_folder(project, normalized_params);
         // Allocate a globally-unique `Gxxxx` session ID, insert into `sessions`, and record
         // `id_allocations` inside one short `BEGIN IMMEDIATE` write transaction (reusing any
         // caller-owned transaction) so concurrent session creates across connections or processes
@@ -279,37 +255,17 @@ impl<'a> DomainRepository<'a> {
                     &timestamp,
                     &normalized_params,
                 )?;
-                match db.execute(
-                    r#"
-                INSERT INTO sessions (
-                  projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, cwd,
-                  agentId, commandId, isPinned, isFavorite, sessionTag, restoredFromSessionId, restoredFromHistoryId,
-                  launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson,
-                  notificationRulesJson, worktreeJson, createdAt, updatedAt, lastActiveAt, sidebarOrder,
-                  settledAt, settledOverride, settledOverrideAt, snoozedAt, snoozedUntil, isParked
-                ) VALUES (
-                  ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                  ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                  ?16, ?17, ?18, ?19,
-                  ?20, ?21, ?22, ?23, ?24, ?25,
-                  ?26, ?27, ?28, ?29, ?30, ?31
-                )
-                "#,
-                    session_insert_params(&candidate)?,
-                ) {
-                    Ok(_) => {
-                        tx_repo.record_id_allocation(
-                            "session",
-                            &project_id,
-                            &candidate_id,
-                            &timestamp,
-                        )?;
-                        return Ok((candidate_id, candidate));
+                if insert_session_row(db, &candidate)? {
+                    tx_repo.record_id_allocation(
+                        "session",
+                        &project_id,
+                        &candidate_id,
+                        &timestamp,
+                    )?;
+                    if crate::agents::session_is_draft(&candidate) {
+                        crate::new_chat_openers::begin(db, &project_id, &candidate_id)?;
                     }
-                    Err(error) if crate::coordinators::is_unique_constraint_error(&error) => {
-                        continue;
-                    }
-                    Err(error) => return Err(sql_error(error)),
+                    return Ok((candidate_id, candidate));
                 }
             }
             Err(DomainStateError::bad_request(
@@ -353,6 +309,62 @@ impl<'a> DomainRepository<'a> {
             crate::telemetry::session_started(&session);
         }
         Ok(session)
+    }
+
+    /// Gives out an id for a session whose row comes later ([`Self::insert_kept_session`]). Nothing else gets it. In the caller's transaction.
+    /// `wanted` is the one it has to be, refused when it isn't free.
+    pub(crate) fn keep_session_id(
+        &self,
+        project_id: &str,
+        wanted: Option<&str>,
+    ) -> DomainResult<String> {
+        let session_id = match wanted {
+            None => self.create_unique_session_id(project_id)?,
+            Some(id) => {
+                // It came from another computer, and names a folder here.
+                if !crate::ids::is_gxserver_session_id(id) {
+                    return Err(DomainStateError::bad_request("That is no session's id."));
+                }
+                let given_out = self.given_out_session_ids(project_id)?.contains(id);
+                if given_out || self.session_id_in_use(id)? {
+                    return Err(DomainStateError::bad_request(
+                        "That session's id belongs to another one on this computer.",
+                    ));
+                }
+                id.to_string()
+            }
+        };
+        self.record_id_allocation("session", project_id, &session_id, &now_iso())?;
+        Ok(session_id)
+    }
+
+    /// The row a session gets under an id that was kept for it, not stored yet.
+    pub(crate) fn kept_session_row(
+        &self,
+        project: &Value,
+        params: &Map<String, Value>,
+        session_id: &str,
+    ) -> DomainResult<Value> {
+        validate_project_path_for_session(project)?;
+        normalize_session_input(
+            &self.server_id,
+            &read_string_field(project, "projectId")?,
+            session_id,
+            &now_iso(),
+            &with_launch_folder(project, params.clone()),
+        )
+    }
+
+    /// Stores that row, in the caller's transaction. It isn't counted as a session started: it is
+    /// one that came from another computer (coordinator_move/arriving.rs).
+    pub(crate) fn insert_kept_session(&self, row: &Value) -> DomainResult<()> {
+        if !insert_session_row(self.db, row)? {
+            return Err(DomainStateError::bad_request(
+                "That session is on this computer already.",
+            ));
+        }
+        note_sessions_written();
+        Ok(())
     }
 
     pub(crate) fn create_session_transactional(
@@ -696,6 +708,24 @@ impl<'a> DomainRepository<'a> {
         Ok(mapped)
     }
 
+    /// Project id, session id and `updatedAt` of every session changed at or after `since`, newest
+    /// first: what the Library's slow run reads (library/old_files.rs), without hydrating a row.
+    pub(crate) fn sessions_changed_since(
+        &self,
+        since: &str,
+    ) -> DomainResult<Vec<(String, String, String)>> {
+        self.db
+            .prepare_cached(
+                "SELECT projectId, sessionId, updatedAt FROM sessions
+                 WHERE updatedAt >= ?1 ORDER BY updatedAt DESC, sessionId ASC",
+            )
+            .map_err(sql_error)?
+            .query_map([since], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(sql_error)
+    }
+
     /// Full session rows whose `runtimeSettings.<key>` is a JSON object, in `list_sessions`
     /// order: the rows a `session.pointer("/runtimeSettings/<key>").and_then(Value::as_object)`
     /// filter over the whole registry keeps, with the test run in SQLite so only those rows are
@@ -970,6 +1000,23 @@ impl<'a> DomainRepository<'a> {
             .collect()
     }
 
+    /// The `(projectId, sessionId)` pairs of every session row that is not durably `stopped`
+    /// (`running`, `sleeping`, `missing`, `unknown`), without hydrating any session row.
+    pub fn list_open_session_keys(&self) -> DomainResult<Vec<(String, String)>> {
+        let mut statement = self
+            .db
+            .prepare_cached(
+                "SELECT projectId, sessionId FROM sessions WHERE lifecycleState IN ('running', 'sleeping', 'missing', 'unknown')",
+            )
+            .map_err(sql_error)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(sql_error)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(sql_error)?;
+        Ok(rows)
+    }
+
     /// One ordered read for the selected projects, including missing and unknown rows.
     pub(crate) fn open_sessions_by_project(
         &self,
@@ -1079,6 +1126,34 @@ impl<'a> DomainRepository<'a> {
         }))
     }
 
+    /// Cached in-memory keys of OpenCode / Neon Hub sessions from `session_marks`:
+    /// `(running_or_sleeping, all_opencode)`. Lets the OpenCode mirror refresher exit early on
+    /// computers without OpenCode and avoid hydrating non-OpenCode sessions.
+    pub fn opencode_session_keys(
+        &self,
+    ) -> DomainResult<(
+        std::collections::HashSet<(String, String)>,
+        std::collections::HashSet<(String, String)>,
+    )> {
+        let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+        let mut live = std::collections::HashSet::new();
+        let mut all = std::collections::HashSet::new();
+        for chat in chats.iter() {
+            let Some(agent_id) = chat.agent_id.as_deref().map(str::trim) else {
+                continue;
+            };
+            if !crate::opencode_turn_activity::runs_opencode(agent_id) {
+                continue;
+            }
+            let key = (chat.project_id.clone(), chat.session_id.clone());
+            if matches!(chat.lifecycle.as_str(), "running" | "sleeping") {
+                live.insert(key.clone());
+            }
+            all.insert(key);
+        }
+        Ok((live, all))
+    }
+
     /// Full session rows whose recorded agent conversation is `agent_session_id`, in `list_sessions` order.
     ///
     /// CDXC:PromptSearch 2026-09-21 WHY:
@@ -1150,6 +1225,7 @@ impl<'a> DomainRepository<'a> {
                 "Session {project_id}/{session_id} does not exist."
             ))
         })?;
+        crate::coordinator_move::check_removal(self.db, &project_id, Some(&session_id))?;
         self.db
             .execute(
                 "DELETE FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
@@ -1382,6 +1458,63 @@ fn session_fork_row_value(server_id: &str, row: SessionForkRow) -> DomainResult<
     );
     session.insert("sessionId".to_string(), Value::String(row.session_id));
     Ok(Value::Object(session))
+}
+
+/// `params` with the folder the session starts in and its custom agent's icon.
+fn with_launch_folder(project: &Value, mut params: Map<String, Value>) -> Map<String, Value> {
+    /*
+    A project-backed terminal starts in the project directory whenever the
+    caller does not request a more specific cwd. Persist that effective
+    launch directory on the session row as well: Linux shells commonly
+    publish only its final path component as their OSC title, and title
+    ingestion needs the daemon-owned cwd to distinguish that shell label
+    from a real terminal or agent session name.
+    */
+    if read_optional_text(params.get("cwd")).is_none() {
+        // A chat in No project starts in the home folder, not in its project's empty managed
+        // folder (CDXC:Projects 2026-11-27 in no_project/project.rs).
+        if crate::no_project::is_no_project_project(project) {
+            params.insert(
+                "cwd".to_string(),
+                Value::String(
+                    crate::resume_lookup::home_dir()
+                        .to_string_lossy()
+                        .to_string(),
+                ),
+            );
+        } else if let Some(project_path) = read_optional_text(project.get("path")) {
+            params.insert("cwd".to_string(), Value::String(project_path));
+        }
+    }
+    stamp_custom_agent_icon(project, &mut params);
+    params
+}
+
+/// Stores a new session's row. False when its id is taken.
+fn insert_session_row(db: &rusqlite::Connection, session: &Value) -> DomainResult<bool> {
+    let inserted = db.execute(
+        r#"
+        INSERT INTO sessions (
+          projectId, sessionId, kind, title, lifecycleState, providerStateJson, zmxName, cwd,
+          agentId, commandId, isPinned, isFavorite, sessionTag, restoredFromSessionId, restoredFromHistoryId,
+          launchSettingsJson, runtimeSettingsJson, completionRulesJson, attentionRulesJson,
+          notificationRulesJson, worktreeJson, createdAt, updatedAt, lastActiveAt, sidebarOrder,
+          settledAt, settledOverride, settledOverrideAt, snoozedAt, snoozedUntil, isParked
+        ) VALUES (
+          ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+          ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+          ?16, ?17, ?18, ?19,
+          ?20, ?21, ?22, ?23, ?24, ?25,
+          ?26, ?27, ?28, ?29, ?30, ?31
+        )
+        "#,
+        session_insert_params(session)?,
+    );
+    match inserted {
+        Ok(_) => Ok(true),
+        Err(error) if crate::coordinators::is_unique_constraint_error(&error) => Ok(false),
+        Err(error) => Err(sql_error(error)),
+    }
 }
 
 fn validate_project_path_for_session(project: &Value) -> DomainResult<()> {

@@ -89,7 +89,8 @@ pub(super) fn shown_appearances(appearance: &str) -> Vec<(bool, &'static str)> {
 }
 
 /// The rows under More theme colours, in order: the chat's four, then every other role.
-fn fold_rows() -> impl Iterator<Item = (&'static str, &'static str, &'static str, SliderReads)> {
+pub(super) fn fold_rows()
+-> impl Iterator<Item = (&'static str, &'static str, &'static str, SliderReads)> {
     CHAT_COLOUR_ROWS.into_iter().chain(
         THEME_ROLES
             .iter()
@@ -434,7 +435,10 @@ impl ThemeTab {
         // The text box: any opacity or colour, saved once it reads as one; empty resets. Empty, it
         // shows the default in grey; the default is in the field's id because a field keeps the
         // placeholder it was made with.
-        let placeholder = default.map_or_else(|| "default".to_string(), format_role_value);
+        let placeholder = default.map_or_else(
+            || ghostex_i18n::tr("default").to_string(),
+            format_role_value,
+        );
         let id = SharedString::from(format!(
             "theme-role-{role}-{}-{placeholder}",
             appearance_key(light)
@@ -516,6 +520,12 @@ impl ThemeTab {
         let p = t.p;
         let saved = t.values.value(THEME_ROLES_SETTING);
         let appearances = shown_appearances(&t.values.string("sidebarTheme"));
+        // The pop-up edits the setup on show, one short line per role (pop_up.rs).
+        let appearances = if self.pop_up.is_some() {
+            vec![(self.store.read(cx).setup_light(), "")]
+        } else {
+            appearances
+        };
         let both = appearances.len() > 1;
         let mut lines = Vec::new();
         let mut set_here = Vec::new();
@@ -526,6 +536,10 @@ impl ThemeTab {
                 .is_some()
             {
                 set_here.push(light);
+            }
+            if self.pop_up.is_some() {
+                lines.push(self.role_swatch_line(t, role, light, cx));
+                continue;
             }
             let base_rgb =
                 ghostex_settings_catalog::theme_colours::work_area_background_for_variant(
@@ -570,10 +584,13 @@ impl ThemeTab {
         }
         let p = t.p;
         let saved = t.values.value(THEME_ROLES_SETTING);
-        let open = self.more_shown(MoreGroup::ThemeColours, t.searching, &|key| t.visible(key));
+        // The pop-up's group holds the rows themselves, not a second fold.
+        let in_pop_up = self.pop_up.is_some();
+        let open = in_pop_up
+            || self.more_shown(MoreGroup::ThemeColours, t.searching, &|key| t.visible(key));
         let set_under_more = more_roles_set(&saved);
         let mut rows = Vec::new();
-        if !t.searching {
+        if !t.searching && !in_pop_up {
             let more_open = self.more_open[MoreGroup::ThemeColours.index()];
             let summary = if set_under_more == 0 {
                 SharedString::from(
@@ -582,7 +599,10 @@ impl ThemeTab {
             } else if set_under_more == 1 {
                 SharedString::from("1 of these is set")
             } else {
-                SharedString::from(format!("{set_under_more} of these are set"))
+                SharedString::from(ghostex_i18n::tr_args(
+                    "{count} of these are set",
+                    &[("count", &set_under_more.to_string())],
+                ))
             };
             rows.push(more_options_button(
                 &p,

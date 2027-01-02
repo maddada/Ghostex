@@ -18,6 +18,7 @@
 //! On the desktop a page is a native view: GPUI can't clip or fade it, and laying it out again for every size on the way would make its text jump. So it is laid out once at its final size just outside the window (a hidden view is one Chromium may stop drawing), the card grows over a picture of it, and the page takes the picture's place when the card stands still. The web build's page is a frame the browser clips, so there the page itself is in the card from the start.
 
 use super::low_room::{FadeInto, ReadOn};
+use super::size::PanelSize;
 use super::*;
 #[cfg(not(ghostex_web))]
 use crate::app::element::{CefSurface, decode_page_picture};
@@ -108,6 +109,8 @@ const PAGE_SHOWS: Duration = Duration::from_millis(160);
 /// How long the page's picture stays under the page once its card stands still, while the browser
 /// view comes in over it. Longer, and it would show through what the page's own box leaves free.
 const STILL_STAYS: Duration = Duration::from_millis(400);
+/// How long a page that was given another size may take to say that it drew itself there.
+pub(crate) const RESIZE_WAIT: Duration = Duration::from_millis(600);
 
 /// How far a movement begun at `start` has come, eased out.
 fn progress(start: Option<Instant>, length: Duration) -> f32 {
@@ -118,8 +121,49 @@ fn progress(start: Option<Instant>, length: Duration) -> f32 {
     1.0 - (1.0 - t).powi(4)
 }
 
-fn mix(from: f32, to: f32, t: f32) -> f32 {
+pub(super) fn mix(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
+}
+
+/// What a page's card keeps around its page once it has its full size.
+///
+/// CDXC:Inbox 2026-12-28 DECISION:
+/// User, of a Live page in the Inbox's Catch up: "maximise the height of the embedded live pages ... they're squished now from top/bottom i dont like this", then on the page "Catch up: more height for the page" picked "One row for everything" and "Submit joins the row" (Q3482, Q3483). So there the page reaches from the top row to the row of buttons and from the list to the window's edge, without a head, a gap or round corners of its own, and ⤢ gives it the whole window (native_inbox/run/full_page.rs) in place of the list's room. A chat's Catch up keeps its card and its button of 2026-12-24.
+struct Edges {
+    /// Left of the card: beside the list, and without one.
+    left: (f32, f32),
+    right: f32,
+    /// How far the card's own line lies outside the room, which cuts it off.
+    out: Pixels,
+    head: f32,
+    side: f32,
+    foot: f32,
+    radius: f32,
+}
+
+impl Edges {
+    fn of(has_head: bool) -> Self {
+        if has_head {
+            return Self {
+                left: (4.0, 10.0),
+                right: 10.0,
+                out: px(0.0),
+                head: PAGE_HEAD,
+                side: PAGE_SIDE,
+                foot: PAGE_FOOT,
+                radius: CARD_RADIUS,
+            };
+        }
+        Self {
+            left: (0.0, 0.0),
+            right: 0.0,
+            out: px(1.0),
+            head: 0.0,
+            side: 0.0,
+            foot: 0.0,
+            radius: 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -139,6 +183,8 @@ pub(crate) struct CatchUpLook {
     /// When the picture was last looked at, and the window's size then.
     checked: Option<(Instant, gpui::Size<Pixels>)>,
     watch: Option<gpui::Task<()>>,
+    /// The window `watch` and `again` look at.
+    watched: Option<gpui::AnyWindowHandle>,
     /// Looks again soon, while a new picture is being made.
     #[cfg(not(ghostex_web))]
     again: Option<gpui::Task<()>>,
@@ -179,6 +225,11 @@ pub(crate) struct CatchUpLook {
     /// The reader wants pages that way: the list comes back for the cards between them.
     wants_whole: bool,
     whole_since: Option<Instant>,
+    /// The page has the whole window, without the list and the rows around it (native_inbox/run).
+    bare: bool,
+    /// Since when the page takes its new size out of sight, after the reader gave it the window or
+    /// took it back.
+    resizes_since: Option<Instant>,
     /// Wakes the card once it was seen long enough, and once the page took too long.
     wake: Option<gpui::Task<()>>,
     /// How far the whole room stands out of its place to the right, on its way in or out
@@ -197,10 +248,12 @@ pub(crate) struct CatchUpLook {
     picked: Option<String>,
     /// Since when the page comes in over its title, in a card that stood at full size at once.
     shows_since: Option<Instant>,
+    /// The panel's own size, centered or filling the window (size.rs). Only a chat's has one.
+    pub(super) size: PanelSize,
     /// The window is too low for the room a card usually has around it (low_room.rs).
     pub(crate) low: bool,
     /// Where the card's text and its answers are scrolled to.
-    text: ReadOn,
+    pub(crate) text: ReadOn,
     answers: ReadOn,
 }
 
@@ -209,6 +262,37 @@ impl CatchUpLook {
     pub(crate) fn list_share(&self) -> f32 {
         let t = progress(self.whole_since, GROW);
         if self.whole { 1.0 - t } else { t }
+    }
+
+    /// The page has the whole window from this frame on, or no longer.
+    pub(crate) fn stand_bare(&mut self, bare: bool) {
+        if self.bare != bare {
+            self.bare = bare;
+            self.whole = bare;
+            self.whole_since = None;
+        }
+    }
+
+    /// CDXC:Inbox 2026-12-28 WHY:
+    /// A browser view that grows at once shows its window's own colour in the new part until the page draws there: a white flash over a dark page (seen on Linux). So the page takes its new size out of sight, behind the picture `with_page_picture` took, until it says that it drew (`page_resized`) or `RESIZE_WAIT` is over.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn page_resizes(&mut self) {
+        self.resizes_since = self.still.is_some().then(Instant::now);
+    }
+
+    /// The page drew itself at its new size. Whether anything waited for it.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn page_resized(&mut self) -> bool {
+        self.resizes_since.take().is_some()
+    }
+
+    /// Whether the page is out of sight for that now: its picture is all there is of it.
+    pub(crate) fn resizing(&self) -> bool {
+        (self.resizes_since).is_some_and(|since| since.elapsed() < RESIZE_WAIT)
+    }
+
+    pub(crate) fn is_bare(&self) -> bool {
+        self.bare
     }
 
     /// `leaves` while it goes there to make room.
@@ -232,6 +316,7 @@ impl CatchUpLook {
 
     fn moving(&self) -> bool {
         self.moving_whole()
+            || self.size.moving()
             || matches!(self.growth, Growth::Growing(_))
             || self.came_at.is_some_and(|at| at.elapsed() < ARRIVE)
             || self.leaving.is_some_and(|(_, at)| at.elapsed() < LEAVE)
@@ -263,12 +348,6 @@ impl CatchUpLook {
     #[cfg(not(ghostex_web))]
     pub(crate) fn page_size(&self) -> gpui::Size<Pixels> {
         self.slot
-    }
-
-    /// Whether pages have the list's room too.
-    #[cfg(not(ghostex_web))]
-    pub(crate) fn is_whole(&self) -> bool {
-        self.wants_whole
     }
 
     /// Whether the page on screen is there, or has kept the reader waiting for `long`.
@@ -426,8 +505,9 @@ pub(crate) struct PageCard<'a> {
     /// What opens the page some other way, for the view's own stand-in.
     pub open: Value,
     pub title: String,
-    /// What stands at the top left of its card, beside the button that gives it more room.
-    pub head: AnyElement,
+    /// What stands at the top left of its card, beside the button that gives it more room. None
+    /// where the row over the page has both, and the page then has all of its room (`Edges`).
+    pub head: Option<AnyElement>,
     pub notice: Option<AnyElement>,
 }
 
@@ -470,8 +550,6 @@ pub(crate) trait CardDeck: Sized + 'static {
     /// How many cards are still to come after the one on screen.
     fn cards_to_come(&self, cx: &gpui::App) -> usize;
     fn deck_list_width(&self) -> f32;
-    /// What the button on a page's card does while the list shows beside it.
-    fn whole_tip(&self) -> &'static str;
     fn redraw_deck(&mut self, cx: &mut Context<Self>);
     /// What fills a page's card while there is no page to show.
     fn page_stand_in(
@@ -509,6 +587,18 @@ pub(crate) trait CardDeck: Sized + 'static {
             }
             return;
         }
+        // A chat can move to a window of its own with Catch up open: the looks follow it there.
+        let here = window.window_handle();
+        if self.look().watched != Some(here) {
+            let look = self.look_mut();
+            look.watched = Some(here);
+            look.watch = None;
+            look.checked = None;
+            #[cfg(not(ghostex_web))]
+            {
+                look.again = None;
+            }
+        }
         let size = window.viewport_size();
         // A theme that went light or dark is looked at at once, and its own colour stands in until
         // its picture is there: its text can't be read on the other one's.
@@ -529,16 +619,20 @@ pub(crate) trait CardDeck: Sized + 'static {
             self.look_mut().watch = Some(cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(GLASS_CHECK_EVERY).await;
-                    let open = this.update_in(cx, |this, window, cx| {
-                        let open = this.deck_is_open(cx);
-                        if open {
-                            this.look_at_catch_up_glass(window, cx);
-                        } else {
-                            this.look_mut().watch = None;
-                        }
-                        open
+                    // CDXC:SessionChat 2026-12-31 WHY:
+                    // User: "when i wasa typing in the reply box here the bg behind the catch up kept going away and coming back". `this.update_in` takes the window that drew the chat last, and while someone types that is the reply box: the picture was cut to that small window until the next draw of the chat. `cx.update` takes the window Catch up is in.
+                    let open = cx.update(|window, cx| {
+                        this.update(cx, |this, cx| {
+                            let open = this.deck_is_open(cx);
+                            if open {
+                                this.look_at_catch_up_glass(window, cx);
+                            } else {
+                                this.look_mut().watch = None;
+                            }
+                            open
+                        })
                     });
-                    if !matches!(open, Ok(true)) {
+                    if !matches!(open, Ok(Ok(true))) {
                         return;
                     }
                 }
@@ -580,8 +674,9 @@ pub(crate) trait CardDeck: Sized + 'static {
             InWindowGlass::Later { soon: true } => {
                 self.look_mut().again = Some(cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor().timer(GLASS_LOOK_AGAIN).await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.look_at_catch_up_glass(window, cx);
+                    // The window Catch up is in, as in `sync_catch_up_look`.
+                    let _ = cx.update(|window, cx| {
+                        this.update(cx, |this, cx| this.look_at_catch_up_glass(window, cx))
                     });
                 }));
             }
@@ -705,7 +800,7 @@ pub(crate) trait CardDeck: Sized + 'static {
             .filter(|_| !first && !still && !look.at_once)
             .map(|at| (at, now));
         look.came_at = (page || !still).then_some(now);
-        let whole = page && has_list && look.wants_whole;
+        let whole = look.bare || (page && has_list && look.wants_whole);
         if look.whole != whole {
             look.whole = whole;
             look.whole_since = (!still).then_some(now);
@@ -743,6 +838,7 @@ pub(crate) trait CardDeck: Sized + 'static {
     /// The room beside the list that the card stands in, measured for the next frame.
     fn catch_up_room(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         self.look_mut().room_share = self.look().list_share();
+        self.look_mut().size.room_laid_out();
         let room = self.look().room.clone();
         let aside = self.look().aside;
         let chat = cx.weak_entity();
@@ -998,7 +1094,11 @@ pub(crate) trait CardDeck: Sized + 'static {
         };
         // A native page would run ahead of a room that is still on its way in.
         let can_stand = !look.at_once || (page_in >= 1.0 && look.room_stands());
-        let at_rest = look.growth == Growth::Grown && !look.moving_whole() && can_stand;
+        let at_rest = look.growth == Growth::Grown
+            && !look.moving_whole()
+            && !look.resizing()
+            && !look.size.moving()
+            && can_stand;
         (t, page_in, at_rest)
     }
 
@@ -1023,20 +1123,32 @@ pub(crate) trait CardDeck: Sized + 'static {
         // The room without the list's slide, so the page is laid out once for where it ends up.
         let whole = self.look().whole;
         let share = self.look().list_share();
+        let edges = Edges::of(page.head.is_some());
         let slide = px(if has_list {
             self.deck_list_width() * s
         } else {
             0.0
         });
-        // The room was measured a frame ago: this is how far the list has moved since.
+        // The room was measured a frame ago: this is how far the panel and the list have moved
+        // since, and then where the panel comes to rest.
+        room = self.look().size.since_room().from(room);
         let moved = slide * (share - self.look().room_share);
         room.origin.x += moved;
         room.size.width -= moved;
-        let place = |width: Pixels| {
-            let left = px(if whole || !has_list { 10.0 } else { 4.0 } * s);
+        let rest = self.look().size.still_to_go().from(room);
+        let place = |room: gpui::Size<Pixels>| {
+            let out = edges.out;
+            let alone = whole || !has_list;
+            let left = px(if alone { edges.left.1 } else { edges.left.0 } * s);
+            // Beside the list its line parts the two.
+            let left = if alone { left - out } else { left };
+            // Its lower line lies over the row under the page, whose own line it is.
             let full = Bounds::new(
-                point(left, px(0.0)),
-                size(width - left - px(10.0 * s), room.size.height),
+                point(left, -out),
+                size(
+                    room.width - left - px(edges.right * s) + out,
+                    room.height + out * 2.0,
+                ),
             );
             let small = size(
                 px(CARD_WIDTH * s).min(full.size.width),
@@ -1054,16 +1166,16 @@ pub(crate) trait CardDeck: Sized + 'static {
                 full,
             }
         };
-        let settled_width = room.size.width + slide * share - if whole { px(0.0) } else { slide };
-        let settled = place(settled_width).full;
-        let card_place = place(room.size.width);
+        let settled_width = rest.size.width + slide * share - if whole { px(0.0) } else { slide };
+        let settled = place(size(settled_width, rest.size.height)).full;
+        let card_place = place(room.size);
         let mut now = card_place.at(t);
         if arrive < 1.0 {
             let inset = px(PEEK * s * (1.0 - arrive));
             now.origin = now.origin + point(inset, inset);
             now.size.width = now.size.width - inset * 2.0;
         }
-        let head = px((PAGE_HEAD
+        let head = px((edges.head
             + if page.notice.is_some() {
                 PAGE_NOTICE
             } else {
@@ -1073,18 +1185,18 @@ pub(crate) trait CardDeck: Sized + 'static {
         // CDXC:Coordinators 2026-12-24 WHY: The page stands on whole points and is a whole number
         // of them tall: Chromium drew it up to two points short of a box with a fraction, and the
         // browser's first background colour showed there as a dark line after a switch to light.
-        let top = room.origin.y + settled.origin.y + px(1.0);
+        let top = rest.origin.y + settled.origin.y + px(1.0);
         let head = (top + head).round() - top;
         let slot = size(
-            (settled.size.width - px(2.0 + 2.0 * PAGE_SIDE * s))
+            (settled.size.width - px(2.0 + 2.0 * edges.side * s))
                 .max(px(0.0))
                 .floor(),
-            (settled.size.height - px(2.0 + PAGE_FOOT * s) - head)
+            (settled.size.height - px(2.0 + edges.foot * s) - head)
                 .max(px(0.0))
                 .floor(),
         );
         // Where the page ends up, in the window: its background is cut from the picture there.
-        let settled_left = room.origin.x - slide * share + if whole { px(0.0) } else { slide };
+        let settled_left = rest.origin.x - slide * share + if whole { px(0.0) } else { slide };
         self.look_mut().slot = slot;
         let still_size = self.look().still_size;
         let page_at = point(
@@ -1119,10 +1231,12 @@ pub(crate) trait CardDeck: Sized + 'static {
         // The desktop's page waits just outside the window until its card stands still.
         let in_card = cfg!(ghostex_web) || (at_rest && !(carried && aside > px(0.0)));
         let (here, waiting) = if in_card { (live, None) } else { (None, live) };
+        // It may still have the size its picture has.
+        let widest = slot.width.max(still_size.width);
         let waiting = waiting.map(|live| {
             div()
                 .absolute()
-                .left(-(room.origin.x + aside + slot.width + px(40.0)))
+                .left(-(room.origin.x + aside + widest + px(40.0)))
                 .top(settled.origin.y + head)
                 .w(slot.width)
                 .h(slot.height)
@@ -1199,7 +1313,8 @@ pub(crate) trait CardDeck: Sized + 'static {
             page_wash(p.light),
             if at_once { 1.0 } else { page_in },
         );
-        let whole_button = (has_list && t > 0.0).then(|| self.catch_up_whole_button(p, cx));
+        let whole_button =
+            (has_list && t > 0.0 && page.head.is_some()).then(|| self.catch_up_whole_button(p, cx));
         let card = backed(
             div()
                 .absolute()
@@ -1210,14 +1325,15 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .overflow_hidden()
                 .border_1()
                 .border_color(p.composer_border)
-                .shadow_lg(),
+                // Between the rows it is no card any more.
+                .when(t < 1.0 || page.head.is_some(), |card| card.shadow_lg()),
             self.look().glass.as_ref(),
-            CARD_RADIUS * s,
+            mix(CARD_RADIUS, edges.radius, t) * s,
             wash,
             p.light,
         )
         .child(self.catch_up_card_mark())
-        .child(
+        .children(page.head.map(|head| {
             div()
                 .absolute()
                 .left_0()
@@ -1230,14 +1346,14 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .pl(px(16.0 * s))
                 .pr(px(6.0 * s))
                 .opacity(words)
-                .child(page.head)
-                .children(whole_button),
-        )
+                .child(head)
+                .children(whole_button)
+        }))
         .children(page.notice.map(|notice| {
             div()
                 .absolute()
                 .left_0()
-                .top(px(PAGE_HEAD * s))
+                .top(px(if edges.head > 0.0 { edges.head } else { 8.0 } * s))
                 .w_full()
                 .px(px(12.0 * s))
                 .child(notice)
@@ -1262,7 +1378,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         let (icon, tip) = if whole {
             ("titlebar/arrows-diagonal-minimize-2.svg", "Show the list")
         } else {
-            ("titlebar/arrows-diagonal.svg", self.whole_tip())
+            ("titlebar/arrows-diagonal.svg", "Fill the window")
         };
         div()
             .id("inbox-catch-up-whole")
@@ -1290,12 +1406,6 @@ pub(crate) trait CardDeck: Sized + 'static {
             return;
         }
         let moves = !cx.reduce_motion();
-        // The page as it is scrolled now moves with the card.
-        // Until its page is there the browser still has the one before it.
-        let has_page = !self.look().at_once || self.look().page_ready;
-        let picture = (moves && has_page)
-            .then(|| self.picture_catch_up_page(cx))
-            .flatten();
         let go = move |this: &mut Self, cx: &mut Context<Self>| {
             let look = this.look_mut();
             look.whole = !look.whole;
@@ -1303,6 +1413,23 @@ pub(crate) trait CardDeck: Sized + 'static {
             look.whole_since = moves.then(Instant::now);
             this.redraw_deck(cx);
         };
+        self.with_page_picture(moves, go, cx);
+    }
+
+    /// Runs `go`, which moves the card on screen, once a page in it was pictured as it is scrolled
+    /// now: its card moves with the picture. At once where nothing `moves` or the card is no page.
+    fn with_page_picture(
+        &mut self,
+        moves: bool,
+        go: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let look = self.look();
+        // Until its page is there the browser still has the one before it.
+        let has_page = look.page && (!look.at_once || look.page_ready);
+        let picture = (moves && has_page)
+            .then(|| self.picture_catch_up_page(cx))
+            .flatten();
         let Some(picture) = picture else {
             return go(self, cx);
         };
@@ -1500,7 +1627,7 @@ pub(crate) trait CardDeck: Sized + 'static {
         }
         let picture = self.page_surface().and_then(|surface| {
             let surface = surface.read(cx);
-            (!surface.browser().is_windowless())
+            (!surface.is_windowless())
                 .then(|| surface.current_picture())
                 .flatten()
         });
@@ -1517,7 +1644,11 @@ pub(crate) trait CardDeck: Sized + 'static {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Task<Option<Arc<RenderImage>>>> {
-        let shot = self.page_surface()?.read(cx).browser().capture_viewport()?;
+        let shot = self
+            .page_surface()?
+            .read(cx)
+            .browser()?
+            .capture_viewport()?;
         Some(cx.spawn(async move |_, cx| {
             // Moved in whole: dropping the rest of it would stop listening for its answer.
             let mut shot = shot;

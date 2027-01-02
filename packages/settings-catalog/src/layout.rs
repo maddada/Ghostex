@@ -30,16 +30,23 @@ pub struct NavItem {
 
 /// Which search sections each General page renders, in rendered order. Single-section pages
 /// keep using that section's own search result (no separate page-title match). `appearance` is
-/// the rail's Interface group, whose four pages have their own tabs.
+/// Themes, which keeps its own tab (`theme`).
+///
+/// CDXC:Settings 2026-12-28 DECISION:
+/// User, on the General page with its two rows: "very empty settings page please tell me best options abut this", then picked "A. General becomes the start page" and "Yes, as in the list" for the other near-empty pages (Q3364, Q3365). General holds the language, the terminal question, the app's font and Scale under Text and size, and When your computer starts (from Power & Sleep); Text & Fonts, Size & Zoom and Window & Layout are gone, and their rare rows are in General's Power User Flags. Browser Profiles is Browser's last group, and Debugging shows its two rows without a fold. The old page ids still open where their rows went (`OLD_SETTINGS_PAGES`). Supersedes the four Interface pages of 2026-11-18, the Browser Profiles page of 2026-12-06, and When your computer starts standing first on Power & Sleep (2026-11-06).
 pub const GENERAL_GROUPS: &[GeneralGroup] = &[
-    group("experience", "General", &["experience"]),
-    // The rail's Interface group: four pages with their own tabs (CDXC:Settings 2026-11-18 in
-    // general/theme.rs), one section each.
     group(
-        "appearance",
-        "Interface",
-        &["theming", "textFonts", "sizeZoom", "windowLayout"],
+        "experience",
+        "General",
+        &[
+            "experience",
+            "textFonts",
+            "sizeZoom",
+            "computerStartup",
+            "windowLayout",
+        ],
     ),
+    group("appearance", "Interface", &["theming"]),
     group("chat", "Chat", &["chat", "markedHandovers"]),
     // CDXC:Settings 2026-12-10 (general/chat.rs `chat_box`): Chat Box and Chat Transcript, right after Chat.
     group("chatBox", "Chat Box", &["chatBox"]),
@@ -86,13 +93,14 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
             "browserPages",
             "browserRuntime",
             "browserSignIns",
+            "browserProfiles",
         ],
     ),
-    group("notifications", "Notifications", &["sounds"]),
+    group("notifications", "Notifications", &["sounds", "muted"]),
     group(
         "system",
         "Power & Sleep",
-        &["computerStartup", "memoryGuard", "autoSleep", "power"],
+        &["memoryGuard", "autoSleep", "power"],
     ),
     // CDXC:Settings 2026-12-10 (general/tools.rs `grok_web`): the Grok Bot Embed extension's own
     // page, listed under Extensions while it is on.

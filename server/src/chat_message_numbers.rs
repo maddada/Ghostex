@@ -694,6 +694,7 @@ pub(crate) fn annotate_messages_nonblocking(
 /// (in-memory on warm chats, or via one indexed SELECT on cold chats) and triggers older-page
 /// numbering backfill asynchronously so initial `readSessionChat` never blocks on multi-page
 /// transcript scans.
+#[crate::one_copy]
 pub(crate) async fn annotate_result_async(
     result: &mut Map<String, Value>,
     project_id: &str,
@@ -952,11 +953,10 @@ struct Stored {
 impl Stored {
     fn sent_label(&self) -> Option<String> {
         let at = chrono::DateTime::from_timestamp_millis(self.sent_at)?;
-        Some(
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string(),
-        )
+        Some(crate::clock_text::moment(
+            &at.with_timezone(&chrono::Local),
+            "%Y-%m-%d {time}",
+        ))
     }
 
     fn json(&self, text: Value) -> Value {

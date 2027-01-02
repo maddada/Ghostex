@@ -372,12 +372,7 @@ pub(super) fn merge_machines(
                 })
                 .or_else(|| open.first().copied())
         };
-        for project_id in machine
-            .meta
-            .project_order
-            .iter()
-            .chain(&machine.meta.gbot_order)
-        {
+        for project_id in machine.meta.order_with_gbots.iter() {
             let (Some(project), Some(members)) = (
                 machine.contexts.get(project_id),
                 machine.membership.get(project_id),
@@ -425,6 +420,7 @@ pub(super) fn merge_machines(
                     &guest.chip,
                     input.inputs,
                     &context,
+                    guest.is_stale,
                     next_row_id,
                     work,
                 )
@@ -528,6 +524,7 @@ pub(super) fn merge_machines(
                         &guest.chip,
                         input.inputs,
                         &context,
+                        guest.is_stale,
                         next_row_id,
                         work,
                     ) {
@@ -658,6 +655,7 @@ pub(super) fn merge_machines(
                         &guest.chip,
                         input.inputs,
                         &context,
+                        guest.is_stale,
                         next_row_id,
                         work,
                     ) {
@@ -702,7 +700,13 @@ pub(super) fn merge_machines(
             plans[entry].machine_names = entry_names;
             // CDXC:RemoteMachines 2026-11-18 DECISION:
             // User: "don't allow me to click on the apple machine logo here to toggle it since it's just 1 machine for this project". A project on one computer has nothing to switch between, so its icon is only a label and a hiding saved while it had other copies no longer applies.
-            if several {
+            // Ghostex AI's one row has no icon to show a hidden computer again (chief.rs `one_ghostex_ai_row`).
+            let one_row = !input.inputs.settings.unified_sidebar
+                && plans[entry]
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.is_home);
+            if several && !one_row {
                 hide_machines(
                     &mut plans[entry],
                     &input.inputs.ui.collapse.hidden_project_machines,
@@ -712,12 +716,21 @@ pub(super) fn merge_machines(
     }
     for (entry, entry_copies) in &copies {
         if entry_copies.len() > 1 {
-            if !is_one_no_project_entry(&plans[*entry]) {
-                plans[*entry].action_target = last_used_copy(&plans[*entry], entry_copies);
-            }
+            // CDXC:RemoteMachines 2026-12-28 FIX:
+            // User: "on mac 16 why is this project in the sidebar dimmed?". Two other computers had it and the first of them was off. The entry took its state from the first computer in the list alone. It is faded only while none of its computers can be reached, whatever their order; each row says it of its own computer. The entry keeps its first copy's id, name and icon while computers come and go, so it stays the same entry.
+            plans[*entry].is_stale = entry_copies.iter().all(|copy| !copy.connected);
+            plans[*entry].action_target = action_target(&plans[*entry], entry_copies);
             let listed = Arc::new(project_copies(entry_copies));
             for copy in entry_copies {
                 outcome.copies.insert(copy.group_id.clone(), listed.clone());
+            }
+            // The user's own copy keeps the entry in the list, whoever added the others
+            // (`is_empty_worker_folder` in assemble.rs).
+            if let Some(project) = plans[*entry].project.as_mut().filter(|project| {
+                project.added_by_agent
+                    && entry_copies.iter().any(|copy| !copy.project.added_by_agent)
+            }) {
+                Arc::make_mut(project).added_by_agent = false;
             }
         }
     }
@@ -756,6 +769,13 @@ pub(super) fn merge_machines(
         .map(|groups| groups.project_order.as_slice())
         .unwrap_or_default();
     super::merged_order::sort_plans(plans, &mut order_ids, stored_order);
+    super::merged_order::lead_with_new_gbots(plans, &mut order_ids, stored_order, |bot| {
+        let groups = store
+            .machine(&bot.machine)
+            .and_then(|entry| entry.side_state().workspace_groups.as_ref());
+        let name = super::gbots::place_name(true, &bot.project_id);
+        groups.is_some_and(|groups| groups.project_order.contains(&name))
+    });
     outcome.rows = super::merged_order::merged_rows(plans, &order_ids);
     previous.worktree_rows = previous_marked;
     let retired = (!previous.is_empty()).then_some(previous);
@@ -910,9 +930,8 @@ fn guests(store: &PresentationStore, inputs: &SidebarInputs) -> Vec<Guest> {
             Some(Guest {
                 chip: machine_chip(inputs, &tab.machine_id),
                 label,
-                // A machine whose stream is down keeps drawing its last rows, faded
-                // (`SidebarViewModel::update`).
-                is_stale: entry.connection().phase != crate::ConnectionPhase::Live,
+                // Its last rows stay, faded.
+                is_stale: super::machines::is_out_of_reach(store, &machine),
                 machine,
             })
         })
@@ -1041,7 +1060,7 @@ fn refresh_guest(
     let mut contexts = BTreeMap::new();
     // Its GBots too, so the GBots space lists every computer's GBots (they all live on the main
     // computer once moved there: CDXC:GBots 2026-12-10 in gxserver gbots/main_computer/mod.rs).
-    for project_id in meta.project_order.iter().chain(&meta.gbot_order) {
+    for project_id in &meta.order_with_gbots {
         let members = previous
             .as_ref()
             .filter(|_| {
@@ -1108,10 +1127,10 @@ fn mergeable(
 }
 
 /// The key every computer's home project shares, so the homes are one entry (`identity_of`).
-const HOME_KEY: &str = "home:";
+pub(super) const HOME_KEY: &str = "home:";
 
 /// The key every computer's No project project shares, so they are one entry (`identity_of`).
-const NO_PROJECT_KEY: &str = "no-project:";
+pub(super) const NO_PROJECT_KEY: &str = "no-project:";
 
 /// Whether an entry is the one No project group: it names no computer on its header and its New
 /// Chat (header button) starts on the copy the entry is drawn as, this computer's.
@@ -1195,7 +1214,7 @@ fn project_copies(copies: &[Copy]) -> Vec<ProjectCopy> {
 
 /// The shortest end of `path` (whole folder names) that none of `others` ends with: the folder's
 /// name, or `customer-a/repo` beside `customer-b/repo`.
-fn distinguishing_path(path: &str, others: &[&str]) -> String {
+pub(crate) fn distinguishing_path(path: &str, others: &[&str]) -> String {
     let parts = path_parts(path);
     let others: Vec<Vec<&str>> = others.iter().map(|other| path_parts(other)).collect();
     for take in 1..=parts.len() {
@@ -1222,20 +1241,31 @@ fn subgroups_after(plans: &[GroupPlan], index: usize) -> std::ops::Range<usize> 
     index + 1..end
 }
 
-/// The copy the newest session of an entry started in, when that is not the entry's own.
-fn last_used_copy(plan: &GroupPlan, copies: &[Copy]) -> Option<PlanActionTarget> {
+/// The copy an entry's creating actions go to, when that is not the entry's own: the one its newest
+/// session started in, or for No project the entry's own. A copy whose computer can't be reached
+/// takes them only while no other can.
+fn action_target(plan: &GroupPlan, copies: &[Copy]) -> Option<PlanActionTarget> {
+    let takes_new = |copy: &&Copy| copy.connected || plan.is_stale;
+    let mut open = copies.iter().filter(takes_new);
     let newest = plan
         .rows
         .iter()
+        .filter(|_| !is_one_no_project_entry(plan))
         .filter_map(|row| {
-            let key = row.row.key.as_ref()?;
-            Some((row.row.timing.created_ms.unwrap_or(0), key))
+            Some((
+                row.row.timing.created_ms.unwrap_or(0),
+                row.row.key.as_ref()?,
+            ))
         })
-        .max_by_key(|(created_ms, _)| *created_ms)?
-        .1;
-    let copy = copies
-        .iter()
-        .find(|copy| copy.machine == newest.machine && copy.project_id == newest.project_id)?;
+        .filter(|(_, key)| open.clone().any(|copy| copy.machine == key.machine))
+        .max_by_key(|(created_ms, _)| *created_ms)
+        .and_then(|(_, key)| {
+            open.clone()
+                .find(|copy| copy.machine == key.machine && copy.project_id == key.project_id)
+        });
+    let copy = newest
+        .or_else(|| open.clone().find(|copy| copy.group_id == plan.group_id))
+        .or_else(|| open.next())?;
     (copy.group_id != plan.group_id).then(|| PlanActionTarget {
         group_id: copy.group_id.clone(),
         project: copy.project.clone(),
@@ -1264,18 +1294,25 @@ fn guest_row(
     machine: &MachineChip,
     inputs: &SidebarInputs,
     context: &RowContext<'_>,
+    is_stale: bool,
     next_row_id: &mut u64,
     work: &mut SidebarUpdateWork,
 ) -> Option<RowRef> {
+    let out_of_reach = is_stale.then_some(true);
     let is_autopilot = store
         .loaded(&key.machine)
         .and_then(|loaded| loaded.project(&key.project_id))
         .is_some_and(|project| project.autopilot_supervisor_project);
-    if let Some(row) = rows.get(&key).filter(|row| {
+    let muted = super::model::project_is_muted(store, &key.machine, &key.project_id);
+    if let Some(row) = rows.get_mut(&key).filter(|row| {
         row.row.machine_name.as_deref() == Some(machine.name.as_str())
             && row.row.machine_short_name.as_deref() == Some(machine.short_name.as_str())
             && row.row.is_autopilot_supervisor == is_autopilot
+            && row.row.muted == muted
     }) {
+        if row.row.is_out_of_reach != out_of_reach {
+            Arc::make_mut(&mut row.row).is_out_of_reach = out_of_reach;
+        }
         return Some(row.clone());
     }
     let session = store
@@ -1290,8 +1327,10 @@ fn guest_row(
         context,
     );
     row.mark_autopilot_supervisor(is_autopilot);
+    row.muted = muted;
     row.machine_name = Some(machine.name.clone());
     row.machine_short_name = Some(machine.short_name.clone());
+    row.is_out_of_reach = out_of_reach;
     *next_row_id += 1;
     work.rows_built += 1;
     let row = RowRef {

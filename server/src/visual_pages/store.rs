@@ -86,24 +86,25 @@ fn thumbnail_page_id(file_name: &str) -> Option<&str> {
     })
 }
 
-/// Hands every stored page's record to `each`, for a one-time count (achievements/past.rs).
+/// Hands every stored page's id and record to `each`: a one-time count (achievements/past.rs), and
+/// the Library's look for pages it doesn't have (library/pages.rs).
 pub(crate) fn each_page_record(
     gxserver_state_dir: &Path,
-    mut each: impl FnMut(&serde_json::Value),
+    mut each: impl FnMut(&str, &serde_json::Value),
 ) {
     let Ok(entries) = fs::read_dir(visual_pages_dir(gxserver_state_dir)) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.strip_suffix(".json").is_some_and(is_page_id) {
+        let Some(id) = name.strip_suffix(".json").filter(|id| is_page_id(id)) else {
             continue;
-        }
+        };
         if let Some(record) = fs::read(entry.path())
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         {
-            each(&record);
+            each(id, &record);
         }
     }
 }
@@ -222,6 +223,15 @@ pub(super) fn delete_pages(
     (gone, tally)
 }
 
+/// Deletes a page nobody was shown: what it was written for did not happen.
+pub(crate) fn discard_page(gxserver_state_dir: &Path, id: &str) {
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let record = dir.join(format!("{id}.json"));
+    let _ = fs::remove_file(dir.join(format!("{id}.html")));
+    let _ = fs::remove_file(&record);
+    invalidate_record_cache(&record);
+}
+
 /// 128 random bits from the operating system's generator, as 32 lowercase hex characters.
 pub(super) fn new_page_id() -> String {
     let mut bytes = [0u8; 16];
@@ -293,10 +303,15 @@ pub(super) fn write_page_marked(
         record[*key] = value.clone();
     }
     let record_file = dir.join(format!("{id}.json"));
-    fs::write(
+    let written = fs::write(
         &record_file,
         serde_json::to_vec_pretty(&record).unwrap_or_default(),
-    )?;
+    );
+    if let Err(error) = written {
+        let _ = fs::remove_file(&record_file);
+        let _ = fs::remove_file(&html_path);
+        return Err(error);
+    }
     store_record_cache(&record_file, Arc::new(record));
     Ok(id)
 }
@@ -333,6 +348,14 @@ pub(super) fn write_moved_page(
         }
         write_record(gxserver_state_dir, id, &record)?;
         super::gone::forget(gxserver_state_dir, id);
+        // Windows syncs only a file that is open for writing.
+        let mut open = fs::File::options();
+        for path in [html_path, record_path(gxserver_state_dir, id)] {
+            open.write(true).open(path)?.sync_all()?;
+        }
+        // And their names, which Windows keeps safe by itself.
+        #[cfg(not(windows))]
+        fs::File::open(&dir)?.sync_all()?;
     }
     if let Some(req_ms) = change_request_ms {
         super::user_actions::note_active_change_request(gxserver_state_dir, id, req_ms);
@@ -447,18 +470,99 @@ fn record_path(gxserver_state_dir: &Path, id: &str) -> PathBuf {
     visual_pages_dir(gxserver_state_dir).join(format!("{id}.json"))
 }
 
+struct CachedSamePage {
+    len: u64,
+    modified_a: Option<SystemTime>,
+    modified_b: Option<SystemTime>,
+    used: u64,
+    same: bool,
+}
+
+#[derive(Default)]
+struct SamePageCache {
+    entries: HashMap<(PathBuf, PathBuf), CachedSamePage>,
+    clock: u64,
+}
+
+const SAME_PAGE_CACHE_LIMIT: usize = 1024;
+
+fn same_page_cache() -> &'static Mutex<SamePageCache> {
+    static CACHE: OnceLock<Mutex<SamePageCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
 /// Whether two stored pages hold the very same HTML.
 pub(crate) fn same_page_content(gxserver_state_dir: &Path, a: &str, b: &str) -> bool {
-    let len = |id: &str| {
-        is_page_id(id)
-            .then(|| fs::metadata(visual_pages_dir(gxserver_state_dir).join(format!("{id}.html"))))
-            .and_then(Result::ok)
-            .map(|meta| meta.len())
+    if !is_page_id(a) || !is_page_id(b) {
+        return false;
+    }
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let path_a = dir.join(format!("{a}.html"));
+    if a.eq_ignore_ascii_case(b) {
+        return fs::metadata(&path_a).is_ok();
+    }
+    let path_b = dir.join(format!("{b}.html"));
+    let (Ok(meta_a), Ok(meta_b)) = (fs::metadata(&path_a), fs::metadata(&path_b)) else {
+        return false;
     };
-    // The sizes first: only a likely copy is read.
-    len(a).is_some_and(|size| len(b) == Some(size))
-        && read_page(gxserver_state_dir, a)
-            .is_some_and(|page| read_page(gxserver_state_dir, b) == Some(page))
+    let len = meta_a.len();
+    if meta_b.len() != len {
+        return false;
+    }
+    let (key, modified_a, modified_b) = if path_a <= path_b {
+        (
+            (path_a, path_b),
+            meta_a.modified().ok(),
+            meta_b.modified().ok(),
+        )
+    } else {
+        (
+            (path_b, path_a),
+            meta_b.modified().ok(),
+            meta_a.modified().ok(),
+        )
+    };
+    if let Ok(mut cache) = same_page_cache().lock() {
+        cache.clock += 1;
+        let clock = cache.clock;
+        if let Some(entry) = cache.entries.get_mut(&key) {
+            if entry.len == len && entry.modified_a == modified_a && entry.modified_b == modified_b
+            {
+                entry.used = clock;
+                return entry.same;
+            }
+        }
+    }
+    // Read after the stat: a file replaced in between is newer than the stamp kept with it, so the
+    // next call compares it again rather than keeping an old result.
+    let same = fs::read(&key.0)
+        .ok()
+        .is_some_and(|page| fs::read(&key.1).ok() == Some(page));
+    if let Ok(mut cache) = same_page_cache().lock() {
+        cache.clock += 1;
+        let used = cache.clock;
+        if cache.entries.len() >= SAME_PAGE_CACHE_LIMIT && !cache.entries.contains_key(&key) {
+            if let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(k, _)| k.clone())
+            {
+                cache.entries.remove(&oldest);
+            }
+        }
+        cache.entries.insert(
+            key,
+            CachedSamePage {
+                len,
+                modified_a,
+                modified_b,
+                used,
+                same,
+            },
+        );
+    }
+    same
 }
 
 /// Whether a page with this id is stored here, checked before a route that takes a body reads it.
@@ -612,9 +716,10 @@ pub(super) fn read_record_shared_checked(gxserver_state_dir: &Path, id: &str) ->
 /// CDXC:LivePages 2026-12-25 WHY:
 /// A page's file names its chat by its ref, which a move to another project changes. Read as stored, the moved chat no longer owned its own page: an open question turned "Withdrawn" and left the Inbox, and answers sent from it never reached the agent. The record is followed here, where every reader gets it, so pages of chats that moved before this fix count too, and the next write stores the new ref.
 pub(super) fn with_moved_owner(record: Arc<serde_json::Value>) -> Arc<serde_json::Value> {
-    const OWNERS: [&str; 3] = [
+    const OWNERS: [&str; 4] = [
         "/sessionRef",
         "/replyToSessionRef",
+        "/fromThread/globalRef",
         "/changeRequest/targetRef",
     ];
     let moved: Vec<(&str, String)> = OWNERS
@@ -631,6 +736,19 @@ pub(super) fn with_moved_owner(record: Arc<serde_json::Value>) -> Arc<serde_json
     for (at, owner) in moved {
         if let Some(value) = followed.pointer_mut(at) {
             *value = json!(owner);
+        }
+        if at == "/fromThread/globalRef" {
+            if let (Some(project), Some(session)) =
+                crate::agent_hooks::probing::parse_global_session_ref(&owner)
+            {
+                if let Some(from) = followed
+                    .get_mut("fromThread")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    from.insert("projectId".to_string(), json!(project));
+                    from.insert("sessionId".to_string(), json!(session));
+                }
+            }
         }
     }
     Arc::new(followed)
@@ -713,20 +831,21 @@ pub(crate) fn read_import_page_record(
             .filter(|v| !v.is_empty())
             .map(str::to_string)
     };
+    let awaits_seen = record
+        .get("awaitsSeen")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
     Some(ImportPageRecord {
         id: id.to_string(),
         title: str_field("title").unwrap_or_else(|| "Untitled page".to_string()),
         created_at: str_field("createdAt").unwrap_or_default(),
         session_ref: str_field("sessionRef").unwrap_or_default(),
         source_path: str_field("sourcePath"),
-        awaits_seen: record
-            .get("awaitsSeen")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
+        awaits_seen,
         answered: str_field("answeredAt").is_some(),
         retired: str_field("retiredAt").is_some(),
         linked_from: str_field("linkedFrom"),
-        reply_to_session_ref: str_field("replyToSessionRef"),
+        reply_to_session_ref: reply_session_ref(&record).map(str::to_string),
     })
 }
 
@@ -788,6 +907,40 @@ pub(super) fn store_composed_answers(
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    store_composed_answers_locked(gxserver_state_dir, id, compose)
+}
+
+/// [`store_composed_answers`] for answers that `sent_from`, the version `id` replaced, handed on:
+/// that page is still open somewhere and shows them as sent. Both are written before anyone else
+/// can read or change either, so a second try from there finds them sent.
+pub(super) fn store_handed_on_answers(
+    gxserver_state_dir: &Path,
+    id: &str,
+    sent_from: &str,
+    compose: impl FnOnce(
+        &mut serde_json::Value,
+    ) -> Option<(serde_json::Value, Option<super::delivery::Delivery>)>,
+) -> Result<Option<serde_json::Value>, StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let stored = store_composed_answers_locked(gxserver_state_dir, id, compose)?;
+    if let Some(record) = &stored {
+        let answers = record["answers"].clone();
+        let _ =
+            store_composed_answers_locked(gxserver_state_dir, sent_from, |_| Some((answers, None)));
+    }
+    Ok(stored)
+}
+
+/// The write itself, with [`RECORD_WRITE_LOCK`] held by the caller.
+fn store_composed_answers_locked(
+    gxserver_state_dir: &Path,
+    id: &str,
+    compose: impl FnOnce(
+        &mut serde_json::Value,
+    ) -> Option<(serde_json::Value, Option<super::delivery::Delivery>)>,
+) -> Result<Option<serde_json::Value>, StoreAnswersError> {
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     if let Some(answered_at) = record.get("answeredAt").and_then(serde_json::Value::as_str) {
         return Err(StoreAnswersError::AlreadyAnswered(answered_at.to_string()));
@@ -818,7 +971,8 @@ const MAX_OUTSIDE_ANSWER_RECORDS: usize = 50;
 
 /// Records answers submitted by an outside visitor through a shared Live page link, without
 /// marking `answeredAt` on the page so the owner can still answer or override and multiple
-/// outside visitors can each submit their own answers.
+/// outside visitors can each submit their own answers. Returns when they were stored, and whether
+/// that was now: one sent again is not stored twice.
 pub(super) fn store_outside_answers(
     gxserver_state_dir: &Path,
     id: &str,
@@ -826,7 +980,7 @@ pub(super) fn store_outside_answers(
     answers: &serde_json::Value,
     delivery_id: &str,
     delivery: &super::delivery::Delivery,
-) -> Result<String, StoreAnswersError> {
+) -> Result<(String, bool), StoreAnswersError> {
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -836,10 +990,8 @@ pub(super) fn store_outside_answers(
             .iter()
             .find(|entry| entry["deliveryId"].as_str() == Some(delivery_id))
     }) {
-        return Ok(previous["answeredAt"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string());
+        let at = previous["answeredAt"].as_str().unwrap_or_default();
+        return Ok((at.to_string(), false));
     }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let entry = json!({
@@ -875,7 +1027,7 @@ pub(super) fn store_outside_answers(
     }
     record["answerDeliveries"][delivery_id] = json!(delivery);
     write_answers_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
-    Ok(now)
+    Ok((now, true))
 }
 
 /// Edits one job alongside the answers, under the same lock used by drafts and submissions.
@@ -913,6 +1065,10 @@ pub(super) fn update_answer_delivery(
     write_record(root, page_id, &record).map_err(StoreAnswersError::Io)?;
     Ok(Some(delivery))
 }
+
+/// On a page whose draft was once saved or cleared without `editedAt`: the reader did something there,
+/// also when nothing else on the record shows it (draft_carry.rs `holds_own_edits`).
+pub(super) const DRAFT_UNDATED: &str = "draftUndated";
 
 /// Keeps what the reader has picked and written so far on the page's record, so closing and
 /// reopening the page (or a restart) brings it back; `null` forgets it. A page that was answered
@@ -958,6 +1114,7 @@ pub(super) fn store_draft(
         }
         None => {
             fields.remove("draftEditedAt");
+            fields.insert(DRAFT_UNDATED.to_string(), json!(true));
         }
     }
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
@@ -980,6 +1137,13 @@ pub(super) fn store_scroll(
     }
     record["scrollY"] = json!(y);
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Whether the reader has had page `id` on screen and scrolled it ([`store_scroll`]). A page closed
+/// before it knew its place may have saved 0, which proves nothing.
+pub(crate) fn was_scrolled(gxserver_state_dir: &Path, id: &str) -> bool {
+    read_record(gxserver_state_dir, id)
+        .is_some_and(|record| record.get("scrollY").and_then(serde_json::Value::as_u64) > Some(0))
 }
 
 /// Notes on the record that the reader closed the old-layout notice (notice.rs). Closing it again
@@ -1085,6 +1249,28 @@ pub(crate) fn page_answered_at_ms(gxserver_state_dir: &Path, id: &str) -> Option
     chrono::DateTime::parse_from_rfc3339(raw)
         .ok()
         .map(|at| at.timestamp_millis())
+}
+
+/// The worker or thread session ref a page record answers to: `replyToSessionRef` when present,
+/// falling back to `fromThread.globalRef` on non-status pages (`awaitsSeen != true`) so already-open
+/// word-tagged or script-only worker pages still route back to the session that made them while
+/// status pages keep their existing owner routing.
+pub(super) fn reply_session_ref(record: &serde_json::Value) -> Option<&str> {
+    record
+        .get("replyToSessionRef")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|reference| !reference.is_empty())
+        .or_else(|| {
+            if record.get("awaitsSeen") == Some(&serde_json::Value::Bool(true)) {
+                return None;
+            }
+            record
+                .pointer("/fromThread/globalRef")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|reference| !reference.is_empty())
+        })
 }
 
 /// Records additive worker-thread origin metadata on a page published directly into its parent

@@ -291,6 +291,14 @@ impl SessionChatTranscriptGate {
             .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Working)
     }
 
+    /// [`Self::is_working`] reading only mirror files already on disk (never asks OpenCode over
+    /// HTTP).
+    #[track_caller]
+    pub(crate) fn is_working_local(&mut self, session: &Value) -> bool {
+        self.lifecycle_local(session)
+            .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Working)
+    }
+
     /// The newest turn's lifecycle in the session's transcript, `None` without one.
     /// Gated by `(len, mtime)` (and rewind generation) so unchanged transcripts cost one `stat`.
     #[track_caller]
@@ -298,7 +306,25 @@ impl SessionChatTranscriptGate {
         &mut self,
         session: &Value,
     ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
-        let (transcript_agent, path) = self.resolve(session)?;
+        self.lifecycle_with(session, true)
+    }
+
+    /// [`Self::lifecycle`] without asking OpenCode's service over HTTP.
+    #[track_caller]
+    pub(crate) fn lifecycle_local(
+        &mut self,
+        session: &Value,
+    ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
+        self.lifecycle_with(session, false)
+    }
+
+    #[track_caller]
+    fn lifecycle_with(
+        &mut self,
+        session: &Value,
+        refresh_opencode: bool,
+    ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
+        let (transcript_agent, path) = self.resolve_with(session, refresh_opencode)?;
         let stamp = std::fs::metadata(&path)
             .map(|metadata| (metadata.len(), metadata.modified().ok()))
             .ok()?;
@@ -320,14 +346,22 @@ impl SessionChatTranscriptGate {
             }
         }
         // No transcript on disk yet: agent hooks are the only signal, and they already said idle.
-        let lifecycle = match read_session_chat_tail_page(
-            transcript_agent,
-            &path,
-            SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
-            None,
-        )
-        .as_deref()
-        {
+        let page = if refresh_opencode {
+            read_session_chat_tail_page(
+                transcript_agent,
+                &path,
+                SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
+                None,
+            )
+        } else {
+            read_session_chat_tail_page_local(
+                transcript_agent,
+                &path,
+                SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
+                None,
+            )
+        };
+        let lifecycle = match page.as_deref() {
             Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle.clone(),
             _ => return None,
         };
@@ -345,7 +379,24 @@ impl SessionChatTranscriptGate {
     /// watcher that looks at many idle sessions every tick: an unchanged file costs one `stat`.
     #[track_caller]
     pub(crate) fn tail(&mut self, session: &Value, limit: usize) -> Option<&TranscriptTail> {
-        let (transcript_agent, path) = self.resolve(session)?;
+        self.tail_with(session, limit, true)
+    }
+
+    /// [`Self::tail`] without asking OpenCode's service over HTTP: reads only the mirror file
+    /// already on disk.
+    #[track_caller]
+    pub(crate) fn tail_local(&mut self, session: &Value, limit: usize) -> Option<&TranscriptTail> {
+        self.tail_with(session, limit, false)
+    }
+
+    #[track_caller]
+    fn tail_with(
+        &mut self,
+        session: &Value,
+        limit: usize,
+        refresh_opencode: bool,
+    ) -> Option<&TranscriptTail> {
+        let (transcript_agent, path) = self.resolve_with(session, refresh_opencode)?;
         let stamp = std::fs::metadata(&path)
             .map(|metadata| (metadata.len(), metadata.modified().ok()))
             .ok()?;
@@ -357,9 +408,12 @@ impl SessionChatTranscriptGate {
                 && cached.limit == limit
         });
         if !fresh {
-            let tail = match read_session_chat_tail_page(transcript_agent, &path, limit, None)
-                .as_deref()
-            {
+            let page = if refresh_opencode {
+                read_session_chat_tail_page(transcript_agent, &path, limit, None)
+            } else {
+                read_session_chat_tail_page_local(transcript_agent, &path, limit, None)
+            };
+            let tail = match page.as_deref() {
                 Ok(SessionChatTailPage::Page {
                     lifecycle,
                     messages,
@@ -387,19 +441,21 @@ impl SessionChatTranscriptGate {
         self.tail.as_ref().map(|cached| &cached.tail)
     }
 
-    /// The session's transcript agent and file (`resolve`), for a reader that pages through more
-    /// than the newest rows (coordinators/turn_work.rs).
-    pub(crate) fn transcript(
+    /// The session's transcript agent and file (`resolve_with` without OpenCode HTTP), for a
+    /// reader under coordinator locks that pages through more than the newest rows
+    /// (`coordinators/turn_work.rs`).
+    pub(crate) fn transcript_local(
         &mut self,
         session: &Value,
     ) -> Option<(crate::session_chat::SessionChatTranscriptAgent, PathBuf)> {
-        self.resolve(session)
+        self.resolve_with(session, false)
     }
 
     /// The session's transcript agent and file, resolved once per conversation identity.
-    fn resolve(
+    fn resolve_with(
         &mut self,
         session: &Value,
+        refresh_opencode: bool,
     ) -> Option<(crate::session_chat::SessionChatTranscriptAgent, PathBuf)> {
         let agent = session_text(session, "agentId").or_else(|| runtime_text(session, "agentName"));
         let agent_icon = session
@@ -424,7 +480,12 @@ impl SessionChatTranscriptGate {
             .then(|| self.path.clone())
             .flatten()
             .filter(|path| path.is_file());
+        // Local OpenCode lookup is a single `stat()` on the mirror path; never hide a freshly
+        // mirrored file behind the 2-second negative cache after the background refresher writes it.
+        let use_negative_cache = refresh_opencode
+            || transcript_agent != crate::session_chat::SessionChatTranscriptAgent::OpenCode;
         if cached.is_none()
+            && use_negative_cache
             && !cfg!(test)
             && self.identity == identity
             && self.path.is_none()
@@ -457,12 +518,24 @@ impl SessionChatTranscriptGate {
                 }
                 // CDXC:Coordinators 2026-11-10 WHY:
                 // So is OpenCode's (session_chat_opencode/mirror.rs, written from OpenCode's service on each read). On 11.2.2 nothing read the service for a thread whose TUI plugin was silent, so after its turn ended the mirror still said working, the coordinator's supervisor kept the thread Working and reported "no new output" 8 minutes later instead of its finished turn (GitHub #538, a comment from 2026-11-10). The read is cached and refetched only when OpenCode reports a change.
-                if transcript_agent == crate::session_chat::SessionChatTranscriptAgent::OpenCode {
+                // CDXC:Coordinators 2026-12-30 WHY:
+                // Callers under coordinator locks and on the supervisor pass use the `_local`
+                // methods (`refresh_opencode = false`) so a slow OpenCode history never holds up
+                // other coordinators or reports; `coordinator_runtime/opencode_mirrors.rs` keeps
+                // those mirror files current in its own background task instead.
+                if refresh_opencode
+                    && transcript_agent == crate::session_chat::SessionChatTranscriptAgent::OpenCode
+                {
                     crate::session_chat_opencode::refresh_for_path(&path);
                 }
                 Some(path)
             }
-            None => resolve_session_chat_transcript_path(
+            None if refresh_opencode => resolve_session_chat_transcript_path(
+                transcript_agent,
+                agent_session_id.as_deref(),
+                agent_session_path.as_deref(),
+            ),
+            None => resolve_session_chat_transcript_path_local(
                 transcript_agent,
                 agent_session_id.as_deref(),
                 agent_session_path.as_deref(),
@@ -629,11 +702,17 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Delivering;
         }
+        // Deleted: its messages wait as they are until an Undo, or go with it.
+        if crate::session_delete::is_deleted(project_id, session_id) {
+            self.reset_gate(key);
+            return Assessment::Skip;
+        }
         // Hold queued messages (including coordinator thread reports) while a Terminal <-> Native
         // switch is cycling the provider so the scheduler never races a duplicate wake against it.
-        // The same while Retry starts a slow agent again.
+        // The same while Retry starts a slow agent again, or while a Native rewind is in flight.
         if crate::acp::channel::is_switching(project_id, session_id)
             || crate::session_chat_slow_start::retrying(project_id, session_id)
+            || crate::session_chat_rewind::rewind_in_flight(project_id, session_id)
         {
             self.reset_gate(key);
             self.restart_wait_clock(key);
@@ -674,6 +753,26 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
             let head = snapshot.deliverable_head();
+            if crate::session_chat_queue_hold::held(project_id, session_id) {
+                return head.map_or(Assessment::Skip, |head| {
+                    hold(head, asleep_wait_reason(Some(&session)))
+                });
+            }
+            // A sleeping chat bound to a removed account with no usable saved replacement cannot
+            // wake until the user clicks "Use this computer's login" or switches accounts. Hold
+            // waiting messages cleanly instead of failing wake attempts.
+            if lifecycle.as_deref() == Some("sleeping")
+                && head.is_some()
+                && crate::accounts::removed_account::blocks_without_replacement(
+                    repository, &session,
+                )
+            {
+                let stays = crate::accounts::removed_account::waits_with(repository, &session)
+                    .unwrap_or_default();
+                return head.map_or(Assessment::Skip, |head| {
+                    hold(head, WaitReason::removed(stays))
+                });
+            }
             return match not_running_head(lifecycle.as_deref(), head) {
                 NotRunningHead::CheckWake(id) => {
                     if self.composer_holds.wake_check_due(key, id, now) {
@@ -1040,10 +1139,19 @@ impl SessionChatQueueRuntime {
         */
         if account_recovery_waiting(&session) {
             self.reset_gate(key);
+            let recovery = &session["runtimeSettings"]["accountRecovery"];
             return hold(
                 head,
-                if crate::accounts::limit_hold::waits_at_limit(&session) {
+                if let Some(stays) =
+                    crate::accounts::removed_account::waits_with(repository, &session)
+                {
+                    WaitReason::removed(stays)
+                } else if crate::accounts::limit_hold::waits_at_limit(&session) {
                     WaitReason::AtLimit(crate::accounts::limit_hold::RowWaitsFor::Account)
+                } else if recovery["trigger"].as_str() == Some("loginExpired")
+                    && recovery["status"].as_str() != Some("retrying")
+                {
+                    WaitReason::MissingLogin
                 } else {
                     WaitReason::AccountRecovery
                 },
@@ -1174,6 +1282,13 @@ impl SessionChatQueueRuntime {
             return hold(head, WaitReason::AgentExited);
         }
         if let Some(notice) = notice {
+            if notice.account_removed_blocking() {
+                self.reset_gate(key);
+                return hold(
+                    head,
+                    WaitReason::removed(notice.removed_account_stays.clone()),
+                );
+            }
             if let Some(reason) = sign_in_wait(repository, &session, &notice) {
                 self.reset_gate(key);
                 return hold(head, reason);
@@ -1483,7 +1598,7 @@ fn not_running_head<'a>(
         Some(head) if head.startup_send => NotRunningHead::CheckWake(&head.id),
         Some(head)
             if lifecycle == Some("sleeping")
-                && crate::session_chat_send_wake::wakes_sleeping_session_for(&head.created_at) =>
+                && crate::session_chat_send_wake::prompt_wakes_sleeping_session(head) =>
         {
             NotRunningHead::HoldAndWake(&head.id)
         }
@@ -1511,7 +1626,9 @@ fn notice_fails_a_row(notice: &crate::session_chat_notice::SessionChatTerminalNo
 fn startup_notice_wait(
     notice: &crate::session_chat_notice::SessionChatTerminalNotice,
 ) -> Option<WaitReason> {
-    if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
+    if notice.account_removed_blocking() {
+        Some(WaitReason::removed(notice.removed_account_stays.clone()))
+    } else if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
         Some(WaitReason::MissingLogin)
     } else if notice.start_failed() {
         Some(WaitReason::StartFailed)
@@ -1524,9 +1641,10 @@ fn startup_notice_wait(
     }
 }
 
-/// What a row waits for while the agent's account has to be ready again, or `None`. A chat on the
-/// computer's own login has no account to recover: it waits for the sign-in (CDXC:AgentProviders
-/// 2026-12-15 in session_chat_own_login.rs).
+/// What a row waits for while the agent's account has to be ready again, or `None`. Once a chat
+/// waits on the user's own sign-in (own-login card, `needsAttention`, or auto-switch off) the row
+/// says "Sign in to send this."; while Ghostex is moving a saved-account chat by itself it stays
+/// `AccountRecovery`.
 fn sign_in_wait(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -1535,10 +1653,19 @@ fn sign_in_wait(
     if !crate::accounts::recovery::holds_queue(repository, session, notice) {
         return None;
     }
-    if notice.sign_in_error()
-        && crate::session_chat_own_login::uses_own_claude_login(repository, session)
-    {
-        Some(WaitReason::MissingLogin)
+    if notice.sign_in_error() {
+        let needs_user_sign_in = notice.sign_in.is_some()
+            || crate::session_chat_own_login::uses_own_claude_login(repository, session)
+            || session
+                .pointer("/runtimeSettings/accountRecovery/status")
+                .and_then(Value::as_str)
+                == Some("needsAttention")
+            || !crate::accounts::recovery::recovery_retries(repository, session, true);
+        Some(if needs_user_sign_in {
+            WaitReason::MissingLogin
+        } else {
+            WaitReason::AccountRecovery
+        })
     } else if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT {
         Some(WaitReason::AtLimit(
             crate::accounts::limit_hold::RowWaitsFor::Account,
@@ -1550,6 +1677,14 @@ fn sign_in_wait(
 
 /// An account switch or recovery is under way, which owns the session's next input.
 fn account_recovery_waiting(session: &Value) -> bool {
+    if matches!(
+        session
+            .pointer("/runtimeSettings/accountSwitch/phase")
+            .and_then(Value::as_str),
+        Some("switching" | "resuming")
+    ) {
+        return true;
+    }
     matches!(
         session
             .pointer("/runtimeSettings/accountRecovery/status")

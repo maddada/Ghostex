@@ -109,9 +109,16 @@ pub fn plan_session_move(
     let Some(source) = group_of_session(core, inputs, session_id) else {
         return Some(SessionMovePlan::refused("sourceRowNotListed"));
     };
-    let Some(target) = group_by_id(core, inputs, group_id) else {
-        return Some(SessionMovePlan::refused("targetGroupMissing"));
+    // A drag asks this for every row it passes, nearly always inside one group, and a group's rows
+    // are put together from all its sessions: the one at hand is not asked for again.
+    let other = match source.group_id == group_id {
+        true => None,
+        false => match group_by_id(core, inputs, group_id) {
+            Some(group) => Some(group),
+            None => return Some(SessionMovePlan::refused("targetGroupMissing")),
+        },
     };
+    let target = other.as_ref().unwrap_or(&source);
     if !source.machine.is_local() || !target.machine.is_local() {
         return Some(SessionMovePlan::refused("remoteGroup"));
     }
@@ -121,7 +128,9 @@ pub fn plan_session_move(
     let hovered = match target_session_id {
         None => None,
         Some(target_session_id) => {
-            let Some(row) = row_anywhere(core, inputs, target_session_id) else {
+            let row = target.is_pinned(target_session_id);
+            let row = row.or_else(|| row_anywhere(core, inputs, target_session_id));
+            let Some(row) = row else {
                 return Some(SessionMovePlan::refused("hoveredRowNotListed"));
             };
             Some(row)
@@ -141,7 +150,7 @@ pub fn plan_session_move(
     if source_row.is_pinned && !into_other_group_of_project {
         return Some(plan_pinned_move(
             &source,
-            &target,
+            target,
             session_id,
             target_session_id,
             hovered.is_some_and(|pinned| pinned),
@@ -165,7 +174,7 @@ pub fn plan_session_move(
     }
     Some(plan_unpinned_move(
         &source,
-        &target,
+        target,
         session_id,
         target_session_id,
         position,
@@ -312,10 +321,5 @@ fn sync_session_order(group_id: &str, session_ids: &[String]) -> Value {
 /// `state.sessionsById[id]?.isPinned`: whether the row exists in ANY group, and whether it is
 /// pinned. `None` is a row the projection has no entry for.
 fn row_anywhere(core: &Core, inputs: &SidebarInputs, sidebar_session_id: &str) -> Option<bool> {
-    let group = group_of_session(core, inputs, sidebar_session_id)?;
-    group
-        .rows
-        .iter()
-        .find(|row| row.sidebar_session_id == sidebar_session_id)
-        .map(|row| row.is_pinned)
+    group_of_session(core, inputs, sidebar_session_id)?.is_pinned(sidebar_session_id)
 }

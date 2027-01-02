@@ -261,6 +261,7 @@ pub(super) struct ReaderExitGuard(pub(super) Arc<Mutex<HostState>>);
 impl Drop for ReaderExitGuard {
     fn drop(&mut self) {
         let mut s = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        crate::acp::out_of_memory::agent_output_ended(s.working);
         s.child_exited = true;
         s.working = false;
     }

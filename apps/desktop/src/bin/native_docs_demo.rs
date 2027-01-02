@@ -20,6 +20,8 @@
 mod assets;
 #[path = "../hotkey_label.rs"]
 mod hotkey_label;
+#[path = "../svg_fonts.rs"]
+mod svg_fonts;
 #[path = "../ui_fonts.rs"]
 mod ui_fonts;
 
@@ -363,18 +365,26 @@ fn main() {
         });
 }
 
+const MONO_REGULAR_TTF: &[u8] = include_bytes!(
+    "../../../../.dependencies/ghostty/src/font/res/JetBrainsMonoNerdFont-Regular.ttf"
+);
+const MONO_BOLD_TTF: &[u8] =
+    include_bytes!("../../../../.dependencies/ghostty/src/font/res/JetBrainsMonoNerdFont-Bold.ttf");
+
+/// Stand-in for the app's packed terminal faces, which svg_fonts.rs draws code with.
+mod terminal_gpui_engine {
+    pub(crate) fn upright_terminal_font_faces() -> Vec<Vec<u8>> {
+        vec![
+            super::MONO_REGULAR_TTF.to_vec(),
+            super::MONO_BOLD_TTF.to_vec(),
+        ]
+    }
+}
+
 fn register_mono(cx: &App) {
     let fonts = vec![
-        include_bytes!(
-            "../../../../.dependencies/ghostty/src/font/res/JetBrainsMonoNerdFont-Regular.ttf"
-        )
-        .as_slice()
-        .into(),
-        include_bytes!(
-            "../../../../.dependencies/ghostty/src/font/res/JetBrainsMonoNerdFont-Bold.ttf"
-        )
-        .as_slice()
-        .into(),
+        MONO_REGULAR_TTF.into(),
+        MONO_BOLD_TTF.into(),
         include_bytes!(
             "../../../../.dependencies/ghostty/src/font/res/JetBrainsMonoNerdFont-Italic.ttf"
         )

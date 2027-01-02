@@ -34,6 +34,24 @@ fn finished_parts_and_the_current_guess_read_as_one_text() {
     assert_eq!(heard.text(), "Four score and seven. Years");
 }
 
+/// Words cut out with the noise would be missing from what the user sees and from "over".
+#[test]
+fn only_noise_long_after_the_last_word_is_taken_out() {
+    const SECOND: usize = 32_000;
+    // Three seconds with words, then noise in pieces of three quarters of a second.
+    let (mut part, mut pauses) = (vec![1_u8; 3 * SECOND], vec![SECOND]);
+    let settled = part.len();
+    for piece in 0..40_u8 {
+        part.extend(vec![100 + piece; SECOND * 3 / 4]);
+        let newest = part[part.len() - 2 * SECOND..].to_vec();
+        hex_live::without_noise(&mut part, settled, &mut pauses);
+        assert!(part[..settled].iter().all(|byte| *byte == 1));
+        assert!(part.ends_with(&newest));
+        assert!(part.len() <= settled + 5 * SECOND);
+    }
+    assert_eq!(pauses, [SECOND, settled + SECOND]);
+}
+
 #[test]
 fn a_cut_before_a_capital_ends_the_sentence_unless_it_has_its_mark() {
     let parts = |parts: &[&str]| {

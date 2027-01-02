@@ -13,7 +13,7 @@ use super::header::ProjectHeaderRows;
 use super::host::MenuOpenTarget;
 use super::item::MenuItem;
 use super::layout::{assemble_project_menu, entry_row, ProjectMenuSpot};
-use super::membership::project_membership_menu;
+use super::membership::{gbot_space_menu, project_membership_menu};
 
 /// Everything the project menu reads besides the group.
 pub struct ProjectMenuInput<'a> {
@@ -26,6 +26,8 @@ pub struct ProjectMenuInput<'a> {
     pub spaces: Option<&'a SpacesState>,
     /// The project ids the user hid from the list.
     pub hidden_group: bool,
+    /// Its computer can mute it (`PresentationCapabilities::mutes`).
+    pub mutes: bool,
     pub open_targets: &'a [MenuOpenTarget],
     /// This computer's workspaces and the one the project is in; `None` for a remote machine's
     /// project or a daemon without workspaces.
@@ -54,6 +56,7 @@ pub(super) fn looks_inactive(session: &SessionView) -> bool {
         && row.lifecycle_state == "running"
         && row.activity != "working"
         && row.activity != "attention"
+        && !row.finished_turn_held
         && !row.has_background_work
 }
 
@@ -133,26 +136,36 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
 
     if project.is_no_project {
         // CDXC:Projects 2026-12-15 DECISION:
-        // User (Q5282 A, extended by Q1605's notes): No project's menu has New Chat, Configure and
-        // Hide. It is a Ghostex-made project with an empty folder, so the folder, rename, Space and
-        // close rows have nothing to act on; Configure opens Settings at the folder its chats start
-        // in (`noProjectChatsFolder`), and it can still be hidden like any project. Supersedes the
-        // 2026-11-27 "New Chat and Hide only".
+        // User (Q5282 A, extended by Q1605's notes): Chats' menu has New Chat and Configure. It is a
+        // Ghostex-made project with an empty folder, so the folder, rename, Space and close rows
+        // have nothing to act on; Configure opens Settings at the folder its chats start in
+        // (`noProjectChatsFolder`).
+        // CDXC:Projects 2026-12-28 DECISION:
+        // User (Q3448, picked B, which has "A place with chats in it can't be hidden"): it has no
+        // Hide, after a user looked for a chat in it while it wasn't showing (#3010). Supersedes
+        // the Hide of 2026-12-15. One hidden before shows again (sidebar_view/model.rs).
+        // CDXC:Mute 2027-01-01 FIX:
+        // User: "i muted "chats" project in the sidebar from the inbox but then i couldn't unmute it from sidebar only from the inbox itself pls add unmute/mute in it's context menu". So every entry the Inbox can mute (Chats, a GBot, Ghostex AI in the desktop's chief.rs) has the row a project has.
         let mut menu: Vec<MenuItem> = input.header.new_chat.iter().cloned().collect();
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
+        menu.extend(mute_rows(input, project));
         menu.push(MenuItem::row(
             "Configure",
             "settings",
             MenuCommand::host(serde_json::json!({ "type": "openNoProjectSettings" })),
         ));
-        menu.push(entry_row(
-            "hide",
-            input.hidden_group,
-            MenuCommand::project_membership(group_id, "hide", None),
-        ));
         return menu;
+    }
+    // Where a GBot is in the sidebar. The rest of its menu is its own (the desktop's gbots_rows.rs).
+    if project.gbot.is_some() {
+        let spaces = gbot_space_menu(input.spaces, group_id, &project.project_id);
+        let hide = MenuCommand::project_membership(group_id, "hide", None);
+        return (spaces.filter(|_| input.collection_id.is_none()).into_iter())
+            .chain(mute_rows(input, project))
+            .chain([entry_row("hide", input.hidden_group, hide)])
+            .collect();
     }
     if project.worktree.is_some() {
         // A worktree's own short menu (unchanged by Q4313): the header buttons, then its rows.
@@ -160,9 +173,8 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
-        menu.push(MenuItem::row(
-            "Copy Path",
-            "copy",
+        menu.push(MenuItem::copy_path(
+            input.group.remote_machine_name,
             MenuCommand::command(message::copy_project_path(group_id)),
         ));
         menu.push(MenuItem::row(
@@ -222,6 +234,60 @@ fn home_project_menu(places: &ProjectPlaces<'_, '_>) -> Vec<MenuItem> {
     menu
 }
 
+/// The muted Space the project is in.
+fn muted_space<'a>(
+    input: &ProjectMenuInput<'a>,
+    project: &crate::sidebar_view::view::ProjectContextView,
+) -> Option<&'a crate::sidebar_view::spaces::Space> {
+    let spaces = input.spaces?;
+    spaces.spaces.values().find(|space| {
+        space.muted
+            && crate::sidebar_view::spaces::space_claims_project(
+                space,
+                &project.project_id,
+                input.collection_id,
+                project
+                    .worktree
+                    .as_ref()
+                    .map(|tree| tree.parent_project_id.as_str()),
+            )
+    })
+}
+
+/// Mute or Unmute, where the project's computer can mute. In a muted Space the Space is what can be
+/// unmuted.
+fn mute_rows(
+    input: &ProjectMenuInput<'_>,
+    project: &crate::sidebar_view::view::ProjectContextView,
+) -> Vec<MenuItem> {
+    let group_id = input.group.group_id;
+    if project.muted_by_space {
+        let machine = crate::ProjectKey::parse_sidebar_group_id(group_id);
+        return muted_space(input, project)
+            .map(|space| {
+                MenuItem::row(
+                    &format!("Unmute {}", space.name),
+                    "bell",
+                    MenuCommand::command(message::set_space_muted(
+                        &space.space_id,
+                        (machine.as_ref()).and_then(|project| project.machine.remote_id()),
+                        false,
+                    )),
+                )
+            })
+            .into_iter()
+            .collect();
+    }
+    if input.group.is_stale || !input.mutes {
+        return Vec::new();
+    }
+    vec![entry_row(
+        "mute",
+        project.muted,
+        MenuCommand::command(message::set_project_muted(group_id, !project.muted)),
+    )]
+}
+
 /// What each place of the project menu's layout shows for one project right now.
 struct ProjectPlaces<'i, 'a> {
     input: &'i ProjectMenuInput<'a>,
@@ -252,11 +318,15 @@ impl ProjectPlaces<'_, '_> {
                 false,
                 MenuCommand::rename_project(group_id),
             )],
-            "copyPath" => vec![entry_row(
-                "copyPath",
-                false,
-                command(message::copy_project_path(group_id)),
-            )],
+            "copyPath" => {
+                let mut row = entry_row(
+                    "copyPath",
+                    false,
+                    command(message::copy_project_path(group_id)),
+                );
+                row.label = Some(crate::copy_path::copy_path_row(group.remote_machine_name));
+                vec![row.with_whole(group.remote_machine_name.is_some())]
+            }
             // A project's folders (project_folders.rs): not a worktree's (its chats use the main
             // project's) and not a bot's.
             "projectFolders"
@@ -268,7 +338,12 @@ impl ProjectPlaces<'_, '_> {
                 vec![MenuItem::submenu(
                     "Folders",
                     "folders",
-                    super::project_folders::folder_rows(group_id, project, group.is_remote),
+                    super::project_folders::folder_rows(
+                        group_id,
+                        project,
+                        group.is_remote,
+                        group.remote_machine_name,
+                    ),
                 )]
             }
             "copyRemoteUrl" => group
@@ -333,6 +408,7 @@ impl ProjectPlaces<'_, '_> {
             // User: a project's menu does not have both a sessions group row and Add to Group > New Group; only
             // the second stays. A session still starts a sessions group with its own Move to New
             // Group (Q1312, 2026-11-05: the project menu stays without one).
+            "mute" if !bot => mute_rows(input, project),
             "hide" => vec![entry_row(
                 "hide",
                 input.hidden_group,

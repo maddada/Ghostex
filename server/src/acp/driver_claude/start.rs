@@ -62,13 +62,20 @@ pub(super) fn spawn_and_init_claude(
         state,
     )?;
 
-    let quick_compact_folder = {
+    let (quick_compact_folder, stale_copy) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         let rewound = s.resume_session_at.is_some() || s.fresh_session_id.is_some();
         // Background shells and agents end with the Claude that ran them.
-        s.background.starting(rewound);
-        background::add_plugin(&mut s.background, &prog, &mut argv)
+        let stale = s.background.starting(rewound);
+        let folder = background::add_plugin(&mut s.background, &prog, &mut argv);
+        if folder.is_some() && !rewound && !fork_session {
+            background::take_kept(&mut s, resume_session_id);
+        }
+        (folder, stale)
     };
+    if let Some(copy) = stale_copy {
+        copy.delete();
+    }
 
     let mut command = Command::new(&prog);
     if let Some(folder) = &quick_compact_folder {
@@ -85,6 +92,10 @@ pub(super) fn spawn_and_init_claude(
     {
         command.env("MCP_CONNECTION_NONBLOCKING", "0");
     }
+    command
+        .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
+        .env_remove("CLAUDECODE")
+        .envs(acp_envs);
     if prompt_suggestions {
         command.env(PROMPT_SUGGESTION_ENV, "1");
     } else if !suggestions_on {
@@ -92,9 +103,6 @@ pub(super) fn spawn_and_init_claude(
         command.env(PROMPT_SUGGESTION_ENV, "false");
     }
     let mut child = super::child_lifetime::end_with_host(&mut command)
-        .env_remove(super::channel::ACP_CHANNEL_SECRET_ENV)
-        .env_remove("CLAUDECODE")
-        .envs(acp_envs)
         .args(&argv)
         .current_dir(cwd)
         .stdin(Stdio::piped())
@@ -267,10 +275,18 @@ pub(super) fn spawn_and_init_claude(
 
                                 let mut reason = None;
                                 if !is_question && !is_plan_exit {
-                                    let (level, roots, cwd, native_bypass, shell_ask_rules) = {
+                                    let (
+                                        level,
+                                        read_only,
+                                        roots,
+                                        cwd,
+                                        native_bypass,
+                                        shell_ask_rules,
+                                    ) = {
                                         let s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                                         (
                                             s.approval_level,
+                                            s.read_only,
                                             s.writable_roots.clone(),
                                             s.cwd.clone(),
                                             claude_native_mode_to_approval_level(&s.native_mode)
@@ -278,6 +294,24 @@ pub(super) fn spawn_and_init_claude(
                                             s.shell_ask_rules.clone(),
                                         )
                                     };
+                                    // A `--read-only` thread hard-blocks direct file mutations
+                                    // while still letting ExitPlanMode ask the user to leave plan
+                                    // mode (CDXC:Coordinators 2026-12-27 SAF-3).
+                                    if read_only && claude_tool_kind(&tool_name) == "edit" {
+                                        let message = "This thread is read-only (`--read-only`), so file edits and writes are blocked. Return your review or findings without modifying files.";
+                                        println!(
+                                            "\r\n[Claude Native] Refused (read-only thread): {} ({})",
+                                            tool_name, summary
+                                        );
+                                        let _ = std::io::stdout().flush();
+                                        let _ = t_out.control_respond_deny(
+                                            &req_id,
+                                            message,
+                                            false,
+                                            tool_use_id.as_deref(),
+                                        );
+                                        return;
+                                    }
                                     let synthetic =
                                         synthetic_acp_params_for_claude(&tool_name, &input);
                                     let opts = vec![
@@ -308,6 +342,30 @@ pub(super) fn spawn_and_init_claude(
                                         .and_then(Value::as_str)
                                         .filter(|_| !is_read);
                                     let flag = ask.flag(command.is_some());
+                                    // Read-only threads get a workspace read allowlist covering
+                                    // `cwd`, sibling git worktrees, `agent-work`, and
+                                    // `~/.cache/ghostex-builds` (never secret/private folders,
+                                    // never bypassing ask rules or safety checks) (SAF-3).
+                                    if read_only
+                                        && is_read
+                                        && matches!(
+                                            flag,
+                                            ClaudeFlag::None | ClaudeFlag::OutsideFolders
+                                        )
+                                        && read_only_workspace_read(&tool_name, &input, &cwd)
+                                    {
+                                        println!(
+                                            "\r\n[Claude Native] Auto-approved (read-only allowlist): {} ({})",
+                                            tool_name, summary
+                                        );
+                                        let _ = std::io::stdout().flush();
+                                        let _ = t_out.control_respond_allow(
+                                            &req_id,
+                                            input,
+                                            tool_use_id.as_deref(),
+                                        );
+                                        return;
+                                    }
                                     let shell =
                                         command.filter(|_| tool_name == "Bash").map(|command| {
                                             let home = crate::resume_lookup::home_dir();
@@ -323,13 +381,15 @@ pub(super) fn spawn_and_init_claude(
                                             }
                                         });
                                     // A file Ghostex itself gave this chat is read without
-                                    // a card: one the user attached, or what its coordinator
-                                    // handed it with its brief. Looked up per flagged read: the
-                                    // folders appear with the first attachment, and a brief can
-                                    // come with any message.
+                                    // a card: one the user attached, a long connector answer
+                                    // saved for this chat, or what its coordinator handed it
+                                    // with its brief. Looked up per flagged read: the folders
+                                    // appear with the first attachment or long answer, and a
+                                    // brief can come with any message.
                                     let ghostex_file = is_read
                                         && flag == ClaudeFlag::OutsideFolders
                                         && handed_read(
+                                            &tool_name,
                                             &input,
                                             &cwd,
                                             grants_out.as_ref(),
@@ -577,23 +637,31 @@ pub(super) fn spawn_and_init_claude(
                                     s.compacting_started_at = None;
                                 }
                             } else if subtype == Some("compact_boundary") {
-                                let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
-                                s.compacting = false;
-                                s.compacting_started_at = None;
-                                // A subagent's own compaction names the call that started it.
-                                if msg.get("parent_tool_use_id").is_none_or(Value::is_null) {
-                                    s.resumed_size = None;
-                                    // Clear the stale pre-compact context size so
-                                    // `context_tokens_in` does not re-read it and trigger a second
-                                    // compaction minutes later (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
-                                    let used = s.usage_used_tokens.take();
-                                    background::report_compaction(
-                                        s.background.compacted(used),
-                                        &msg["compact_metadata"],
-                                        target_out.as_ref(),
-                                        msg.get("uuid").and_then(Value::as_str),
-                                    );
+                                let (how, stale_copy) = {
+                                    let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                                    s.compacting = false;
+                                    s.compacting_started_at = None;
+                                    // A subagent's own compaction names the call that started it.
+                                    if msg.get("parent_tool_use_id").is_none_or(Value::is_null) {
+                                        s.resumed_size = None;
+                                        // Clear the stale pre-compact context size so
+                                        // `context_tokens_in` does not re-read it and trigger a second
+                                        // compaction minutes later (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
+                                        let used = s.usage_used_tokens.take();
+                                        s.background.compacted(used)
+                                    } else {
+                                        (background::Compacted::default(), None)
+                                    }
+                                };
+                                if let Some(copy) = stale_copy {
+                                    copy.delete();
                                 }
+                                background::report_compaction(
+                                    how,
+                                    &msg["compact_metadata"],
+                                    target_out.as_ref(),
+                                    msg.get("uuid").and_then(Value::as_str),
+                                );
                             } else if let Some(change) = msg.as_object().and_then(
                                 crate::session_chat_claude_model_change::claude_model_change,
                             ) {

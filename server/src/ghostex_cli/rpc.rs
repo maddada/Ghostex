@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ghostex_agent_tools::session_token::{self, Held};
 use serde_json::{json, Map, Value};
 
 use crate::ghostex_cli::{
@@ -435,7 +436,7 @@ pub fn wait_for_approval(
     .ok()
     .and_then(|envelope| envelope.get("result").cloned());
     match status.as_ref().and_then(where_to_approve) {
-        _ if executor_setup => eprintln!("Waiting for the owner to approve in the Ghostex app on an owner computer. {summary} Ctrl+C only stops waiting."),
+        _ if executor_setup => eprintln!("Waiting for the owner to approve in the Ghostex app on an owner computer or a paired phone. {summary} Ctrl+C only stops waiting."),
         Some(place) => eprintln!(
             "Waiting for your approval: {summary}. Approve it {place}, where it shows as a card while Ghostex is open. (Ctrl+C to stop waiting.)"
         ),
@@ -540,19 +541,14 @@ pub fn caller_session_from_env() -> Option<String> {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     });
-    let has_token = std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
-        token
-            .trim()
-            .starts_with(crate::security::SESSION_TOKEN_PREFIX)
-    });
-    if has_token {
+    if session_token::held().is_of_a_session() {
         return env_session;
     }
     // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
     // Without the session's `gxs_` token, an inherited `ZMX_SESSION` (or `GHOSTEX_*` id) outside a
     // Ghostex session pane is not proof of being that session (e.g. a menu-bar app opened from an
     // agent pane). Inside a session pane (`in_session_pane`), keep naming the session so
-    // `env -u GHOSTEX_SESSION_TOKEN` inside a pane still sets `x-ghostex-caller-session` and
+    // `env -u GHOSTEX_SESSION_TOKEN_FILE` inside a pane still sets `x-ghostex-caller-session` and
     // cannot bypass gxserver's token-file gates (`token_file_names_session`).
     if env_session.is_some() && crate::agent_hooks::caller_ancestry().in_session_pane {
         return env_session;
@@ -763,12 +759,17 @@ fn retry_while_busy(
         }
         if !refused && repeat_safe.is_none() {
             // Ask once whether this gxserver answers a repeat from the first run. A health check
-            // that does not answer either means it is still busy: wait and ask again.
-            match fetch_gxserver_health(target, 5_000) {
+            // that does not answer either means it is still busy: wait and ask again with backoff.
+            match fetch_gxserver_health_typed(target, 5_000) {
                 Ok(Some(health)) => {
                     repeat_safe = Some(answers_repeats(&health) || reads_only(pathname))
                 }
                 Ok(None) => repeat_safe = Some(reads_only(pathname)),
+                Err(HealthFetchError::Refused(_)) if local && timed_out => {
+                    // Refused after a timeout means gxserver restarted; the lost run may already
+                    // have applied, so do not spin or retry.
+                    return outcome;
+                }
                 Err(_) => {}
             }
             if repeat_safe == Some(false) {
@@ -782,7 +783,7 @@ fn retry_while_busy(
             );
             said_busy = true;
         }
-        if refused {
+        if refused || repeat_safe.is_none() {
             std::thread::sleep(pause.min(left));
             pause = (pause * 2).min(Duration::from_secs(4));
         }
@@ -993,11 +994,14 @@ pub fn resolve_gxserver_server_target(flags: &Flags, params: &Value) -> CliResul
     CDXC:RemoteMachines 2026-11-03 WHY:
     `--computer <name>` and a session ref of a connected computer go to this computer's own gxserver, which relays them over the connection the desktop app already has (connected_computers/relay.rs). The CLI never holds the other computer's token, and every verb that reaches gxserver through here works on the other computer unchanged.
     */
-    if let Some(wanted) = flags
-        .text("computer")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty() && value != "true")
-    {
+    if flags.contains("computer") {
+        let wanted = flags
+            .text("computer")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty() && value != "true")
+            .ok_or_else(|| {
+                CliError::Other("--computer requires a computer name or server id.".to_string())
+            })?;
         if server != "local" {
             return Err(CliError::Other(
                 "Use --computer or --server, not both.".to_string(),
@@ -1049,7 +1053,7 @@ pub fn resolve_gxserver_server_target(flags: &Flags, params: &Value) -> CliResul
         }
         let Some(profile) = find_gxserver_connection_profile_by_server_id(&server_id) else {
             return Err(CliError::Other(format!(
-                "{global_ref} is a session on a computer this one isn't connected to. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect it, or list connected sessions with `ghostex sessions --computer <name>`."
+                "{global_ref} is a session on a computer this one isn't connected to. Open Settings > Devices (`ghostex settings open --tab remote`) so the user can connect it, or list connected sessions with `ghostex sessions --computer <name>`."
             )));
         };
         return resolve_gxserver_profile_target(&profile, flags);
@@ -1151,16 +1155,15 @@ pub fn resolve_local_gxserver_target() -> CliResult<Target> {
 
 /*
 CDXC:Security 2026-11-08 WHY:
-Inside a Ghostex session the CLI speaks as that session, with the `gxs_` token gxserver gave it at start (`GHOSTEX_SESSION_TOKEN`, crate::security), so gxserver knows which session asked, a coordinator manages only its own threads, and the token dies with the session. Outside a session it falls back to the token file, which now carries agent-level powers only (plus thread management, user decision 3A of #495).
-CDXC:Secrets 2026-11-18: a Codex whose environment policy hides `GHOSTEX_SESSION_TOKEN` from its commands still speaks as its session: the CLI reads the token, as it starts, from the `codex` process of the pane that owns its process tree, before this function runs (agent_hooks/ancestor_session.rs `adopt_ancestor_session_for_cli`).
+Inside a Ghostex session the CLI speaks as that session, with the `gxs_` token gxserver gave it at start (in the file `GHOSTEX_SESSION_TOKEN_FILE` names, crate::security), so gxserver knows which session asked, a coordinator manages only its own threads, and the token dies with the session. Outside a session it falls back to the token file, which now carries agent-level powers only (plus thread management, user decision 3A of #495).
+CDXC:Secrets 2026-11-18: a Codex whose environment policy hides `GHOSTEX_SESSION_TOKEN_FILE` from its commands still speaks as its session: the CLI takes it, as it starts, from the `codex` process of the pane that owns its process tree, before this function runs (agent_hooks/ancestor_session.rs `adopt_ancestor_session_for_cli`).
 */
 pub fn read_local_gxserver_auth_token() -> CliResult<String> {
-    if let Some(token) = std::env::var(crate::security::SESSION_TOKEN_ENV)
-        .ok()
-        .map(|token| token.trim().to_string())
-        .filter(|token| token.starts_with(crate::security::SESSION_TOKEN_PREFIX))
-    {
-        return Ok(present_session_token(&token).unwrap_or(token));
+    match session_token::held() {
+        Held::Token { token, .. } => return Ok(present_session_token(&token).unwrap_or(token)),
+        // Never the token file: a command an ended session left running would act as the user.
+        Held::Ended => return Err(ended_session()),
+        Held::None => {}
     }
     let token = std::fs::read_to_string(gxserver_auth_token_path())
         .unwrap_or_default()
@@ -1175,12 +1178,18 @@ pub fn read_local_gxserver_auth_token() -> CliResult<String> {
     Ok(token)
 }
 
+/// Why a command whose session's key file is gone stops.
+pub fn ended_session() -> CliError {
+    CliError::Other("The Ghostex session this command belongs to has ended (GHOSTEX_SESSION_TOKEN_FILE names no key any more), so it can't speak for it. Run it from an open session, or from your own terminal outside Ghostex.".into())
+}
+
 /// The token this process's session holds now, when `held` is no longer any session's: a script a
-/// chat started before its terminal was started again keeps the ended one in its environment
+/// chat started before its terminal was started again keeps the ended one in its environment, when
+/// an older gxserver started that chat; later ones read it from a file
 /// (CDXC:Security 2026-12-26 in security/session_tokens.rs). Never the token file, which may do
 /// more than the session may.
 fn present_session_token(held: &str) -> Option<String> {
-    if !held.starts_with(crate::security::SESSION_TOKEN_PREFIX) {
+    if !session_token::is_token(held) {
         return None;
     }
     let session = std::env::var("GHOSTEX_GLOBAL_SESSION_REF").ok()?;
@@ -1200,11 +1209,17 @@ fn present_session_token(held: &str) -> Option<String> {
         .map(|entry| entry.token)
 }
 
-/// The target's health, waiting out a gxserver that is still starting within `timeout_ms`, as a
-/// request in its listen backlog used to.
-pub fn fetch_gxserver_health(target: &Target, timeout_ms: u64) -> CliResult<Option<Value>> {
+enum HealthFetchError {
+    Refused(String),
+    Other(String),
+}
+
+fn fetch_gxserver_health_typed(
+    target: &Target,
+    timeout_ms: u64,
+) -> Result<Option<Value>, HealthFetchError> {
     ghostex_paths::loopback_owner::check_url(&target.base_url)
-        .map_err(|error| CliError::Other(error.to_string()))?;
+        .map_err(|error| HealthFetchError::Other(error.to_string()))?;
     let outcome = crate::http_client::wait_out_server_starting(
         Instant::now() + Duration::from_millis(timeout_ms),
         |remaining| {
@@ -1229,8 +1244,21 @@ pub fn fetch_gxserver_health(target: &Target, timeout_ms: u64) -> CliResult<Opti
     match outcome {
         Ok((true, _, body)) => Ok(body),
         Ok((false, _, _)) => Ok(None),
-        Err(error) => Err(CliError::Other(error.to_string())),
+        Err(error) if refused_connection(&error) => {
+            Err(HealthFetchError::Refused(error.to_string()))
+        }
+        Err(error) => Err(HealthFetchError::Other(error.to_string())),
     }
+}
+
+/// The target's health, waiting out a gxserver that is still starting within `timeout_ms`, as a
+/// request in its listen backlog used to.
+pub fn fetch_gxserver_health(target: &Target, timeout_ms: u64) -> CliResult<Option<Value>> {
+    fetch_gxserver_health_typed(target, timeout_ms).map_err(|error| match error {
+        HealthFetchError::Refused(message) | HealthFetchError::Other(message) => {
+            CliError::Other(message)
+        }
+    })
 }
 
 fn read_connections_file() -> Option<Value> {
@@ -1866,7 +1894,7 @@ fn start_gxserver_tailcat_tunnel(
 
 fn tailcat_missing_error(target: &Target) -> CliError {
     CliError::Connection(format!(
-        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Devices › Pairing & access, or point GHOSTEX_TAILCAT_BIN at one.",
+        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Devices › Ways to connect, or point GHOSTEX_TAILCAT_BIN at one.",
         target.profile_suffix(),
         ghostex_paths::tailcat::TAILCAT_MIN_VERSION
     ))
@@ -1975,6 +2003,7 @@ fn run_gxserver_ssh_command(
     command: &[String],
     flags: &Flags,
 ) -> Result<(String, String), SshCommandFailure> {
+    const MAX_SSH_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
     let timeout_ms = flags
         .number("sshCommandTimeoutMs")
         .map(|value| value as u64)
@@ -1995,47 +2024,74 @@ fn run_gxserver_ssh_command(
             });
         }
     };
+    // Drain stdout and stderr concurrently while waiting so >64 KiB output cannot deadlock the
+    // SSH child on a full OS pipe buffer until the timeout kills it. Keep up to
+    // MAX_SSH_OUTPUT_BYTES in memory and discard any excess so a noisy child still never blocks.
+    let stdout_handle = child.stdout.take().map(|mut reader| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = reader
+                .by_ref()
+                .take(MAX_SSH_OUTPUT_BYTES)
+                .read_to_end(&mut buf);
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut reader| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = reader
+                .by_ref()
+                .take(MAX_SSH_OUTPUT_BYTES)
+                .read_to_end(&mut buf);
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stdout = String::new();
-                let mut stderr = String::new();
-                if let Some(mut reader) = child.stdout.take() {
-                    let _ = reader.read_to_string(&mut stdout);
-                }
-                if let Some(mut reader) = child.stderr.take() {
-                    let _ = reader.read_to_string(&mut stderr);
-                }
-                if status.success() {
-                    return Ok((stdout, stderr));
-                }
-                return Err(SshCommandFailure {
-                    not_found: false,
-                    stderr,
-                    stdout,
-                });
-            }
+            Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(SshCommandFailure {
-                        not_found: false,
-                        stderr: String::new(),
-                        stdout: String::new(),
-                    });
+                    break None;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {
-                return Err(SshCommandFailure {
-                    not_found: false,
-                    stderr: String::new(),
-                    stdout: String::new(),
-                });
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
             }
         }
+    };
+    // On timeout or wait failure, detach the reader threads rather than joining: a grandchild
+    // (ProxyCommand, ControlMaster, ssh-askpass) that inherited stdout/stderr keeps the pipe open
+    // after ssh is killed and would block join() indefinitely.
+    let Some(status) = status else {
+        return Err(SshCommandFailure {
+            not_found: false,
+            stderr: String::new(),
+            stdout: String::new(),
+        });
+    };
+    let stdout = stdout_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    if status.success() {
+        Ok((stdout, stderr))
+    } else {
+        Err(SshCommandFailure {
+            not_found: false,
+            stderr,
+            stdout,
+        })
     }
 }
 

@@ -89,6 +89,9 @@ pub(super) struct Sink {
     pub(super) paused: bool,
     /// The view is the focused chat pane in an active window (`session_chat_focus.rs`).
     pub(super) focused: bool,
+    /// The window the view is drawn in is minimized or fully covered
+    /// (`native_chat/child_window.rs`).
+    pub(super) window_covered: bool,
     /// Whether the retained core holds an unrecorded sent message (`Retained::holds_unrecorded_send`,
     /// GitHub #1050), mirrored lock-free for warm-pool eviction guards.
     pub(super) holds_unrecorded_send: Arc<AtomicBool>,
@@ -137,6 +140,13 @@ pub(super) enum HostCommand {
         sink: u64,
         focused: bool,
     },
+    /// Updates whether the window one view is drawn in is minimized or fully covered.
+    #[cfg(not(ghostex_web))]
+    WindowCovered {
+        key: String,
+        sink: u64,
+        covered: bool,
+    },
     /// Where a machine's gxserver is.
     Endpoint {
         machine_id: String,
@@ -172,6 +182,8 @@ impl HostCommand {
             Self::Query { .. } => "query",
             Self::Pause { .. } => "pause",
             Self::Focus { .. } => "focus",
+            #[cfg(not(ghostex_web))]
+            Self::WindowCovered { .. } => "windowCovered",
             Self::Endpoint { .. } => "endpoint",
             Self::Inbound(_) => "inbound",
             Self::ReadAloud(_) => "readAloud",
@@ -258,6 +270,8 @@ pub(super) struct World {
     /// The screen mask's private-values generation the chats were last handed
     /// (gx-chat-core `screen_mask::known_values_generation`).
     mask_generation: u64,
+    /// How the chats last wrote times and dates (`platform::clock_format`).
+    clock_format: Option<ghostex_gx_chat_core::ClockFormat>,
     /// The session list revision each chat was last handed (`session_directory.rs`).
     directory_sent: std::collections::HashMap<String, DirectorySent>,
     /// The computers revision and per-chat computer value each chat was last handed (`computers.rs`).
@@ -424,6 +438,8 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             | HostCommand::Pause { key, .. }
             | HostCommand::Focus { key, .. },
         ) => Some(key.clone()),
+        #[cfg(not(ghostex_web))]
+        Some(HostCommand::WindowCovered { key, .. }) => Some(key.clone()),
         Some(
             HostCommand::Endpoint { .. }
             | HostCommand::Inbound(_)
@@ -470,16 +486,14 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 sent: Default::default(),
             });
             let listeners = views.len();
+            #[cfg(not(ghostex_web))]
+            let back;
             {
                 let retained = world.store.entry(&identity);
                 // Computer links grant sends and queue edits, but no cross-device draft sync.
                 #[cfg(not(ghostex_web))]
-                if crate::app::gx_store::linked::server(transport::machine(&identity)).is_some() {
-                    let methods = &mut retained.core.state_mut().composer.transport;
-                    methods.set_draft = false;
-                    methods.remove_queued_prompt = false;
-                    methods.reorder_queue = false;
-                    methods.send_queued_prompt = false;
+                {
+                    back = fit_to_way(retained);
                 }
                 retained.listeners = listeners;
                 retained.touched_at = Instant::now();
@@ -496,7 +510,12 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             events.extend(directory_owed(world, &key));
             events.extend(visibility_moved(world, &key));
             events.extend(focus_moved(world, &key));
+            events.extend(cover_moved(world, &key));
             drive(world, &key, events);
+            #[cfg(not(ghostex_web))]
+            if back {
+                own_connection_is_back(world, &key);
+            }
         }
         Some(HostCommand::Detach { key, sink }) => {
             let Some(views) = world.views.get_mut(&key) else {
@@ -520,6 +539,7 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             let mut events = Vec::new();
             events.extend(visibility_moved(world, &key));
             events.extend(focus_moved(world, &key));
+            events.extend(cover_moved(world, &key));
             if !events.is_empty() {
                 drive(world, &key, events);
             }
@@ -644,17 +664,23 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 directory_owed(world, &key).into_iter().collect()
             };
             events.extend(focus_moved(world, &key));
-            match visibility_moved(world, &key) {
+            let (visibility, cover) = (visibility_moved(world, &key), cover_moved(world, &key));
+            // The core never takes the chat for one on screen in between, which would run the Git
+            // reads its covered window holds: paused, it is hidden before it stops being covered,
+            // and shown again, it is covered before it is shown.
+            let moved = if paused {
+                [visibility, cover]
+            } else {
+                [cover, visibility]
+            };
+            events.extend(moved.into_iter().flatten());
+            if !events.is_empty() {
                 // The chat's held clocks catch up in the same turn, and the drive drains it.
-                Some(event) => {
-                    events.push(event);
-                    drive(world, &key, events);
-                }
-                None if !events.is_empty() => drive(world, &key, events),
+                drive(world, &key, events);
+            } else if resumed {
                 // Shown again: everything the view missed, as one drain from the revision it last
                 // had.
-                None if resumed => publish(world, &key, Vec::new()),
-                None => {}
+                publish(world, &key, Vec::new());
             }
         }
         Some(HostCommand::Focus { key, sink, focused }) => {
@@ -670,6 +696,20 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             }
             view.sink.focused = focused;
             if let Some(event) = focus_moved(world, &key) {
+                drive(world, &key, vec![event]);
+            }
+        }
+        #[cfg(not(ghostex_web))]
+        Some(HostCommand::WindowCovered { key, sink, covered }) => {
+            let Some(view) = world
+                .views
+                .get_mut(&key)
+                .and_then(|views| views.iter_mut().find(|view| view.sink.id == sink))
+            else {
+                return;
+            };
+            view.sink.window_covered = covered;
+            if let Some(event) = cover_moved(world, &key) {
                 drive(world, &key, vec![event]);
             }
         }
@@ -757,14 +797,16 @@ fn settings_moved(
             .inbox_reply_in_chat
             .is_some_and(|enabled| enabled != state.core.inbox_reply_in_chat)
         || settings
+            .answer_tap_in_chat
+            .is_some_and(|enabled| enabled != state.core.answer_tap_in_chat)
+        || settings
             .model_picks_session_only
             .is_some_and(|enabled| enabled != state.core.model_picks_session_only)
         || settings
             .tool_cards
             .is_some_and(|enabled| enabled != state.transcript_view.tool_cards)
-        || settings
-            .detailed_default
-            .is_some_and(|detailed| detailed != state.transcript_view.detailed_default)
+        || ghostex_gx_chat_core::transcript::view_level::default_from(settings)
+            .is_some_and(|level| level != state.transcript_view.default_level)
         || settings.marked_heading_strength.is_some_and(|strength| {
             ghostex_gx_chat_core::transcript::marked_sections::heading_strength(strength)
                 != state.core.marked_heading_strength
@@ -840,8 +882,50 @@ fn focus_moved(world: &World, key: &str) -> Option<Event> {
     (current != Some(wanted)).then_some(Event::Focus { focused: wanted })
 }
 
+/// Whether every window showing the chat is minimized or fully covered, when its core was last told
+/// otherwise. A chat with no shown view is hidden instead, which holds more (`visibility_moved`).
+fn cover_moved(world: &World, key: &str) -> Option<Event> {
+    let current = world.store.get(key)?.core.state().core.window_covered;
+    let covered = shown(world, key)
+        && world.views.get(key).is_some_and(|views| {
+            views
+                .iter()
+                .all(|view| view.sink.paused || view.sink.window_covered)
+        });
+    (current != covered).then_some(Event::WindowCovered { covered })
+}
+
 /// How often the timer pass compares the chats' settings with Settings.
 const SETTINGS_RECHECK: Duration = Duration::from_secs(2);
+
+/// What the chat may ask of its computer: a saved computer's chat can go over to its link and back
+/// while it is open (gx_store/linked.rs). `true` when its own connection is back.
+#[cfg(not(ghostex_web))]
+fn fit_to_way(retained: &mut super::store::Retained) -> bool {
+    let own =
+        crate::app::gx_store::linked::server(transport::machine(&retained.identity)).is_none();
+    let methods = &mut retained.core.state_mut().composer.transport;
+    let back = own && !methods.set_draft;
+    methods.set_draft = own;
+    methods.remove_queued_prompt = own;
+    methods.reorder_queue = own;
+    methods.send_queued_prompt = own;
+    back
+}
+
+/// Drafts and saves that waited while the chat went over its computer's link go there now.
+#[cfg(not(ghostex_web))]
+fn own_connection_is_back(world: &mut World, key: &str) {
+    world.retry_wakes.insert(key.to_string(), Instant::now());
+    if world.store.get_mut(key).is_some_and(|retained| {
+        ghostex_gx_chat_core::composer::draft_sync::carried_again(
+            retained.core.state_mut(),
+            now_millis() as f64,
+        )
+    }) {
+        drive(world, key, vec![Event::Tick]);
+    }
+}
 
 /// Settings changed while chats were open: each started chat is told.
 ///
@@ -865,9 +949,17 @@ fn settings_pass(world: &mut World) {
     let generation = ghostex_gx_chat_core::screen_mask::known_values_generation();
     let known_moved = std::mem::replace(&mut world.mask_generation, generation) != generation
         && settings.screenshot_mode == Some(true);
+    // Another Time format (Settings > General) or region: no chat event carries it either.
+    let clock = Some(platform::clock_format());
+    let before = std::mem::replace(&mut world.clock_format, clock);
+    let known_moved = known_moved || (before.is_some() && before != clock);
     let keys: Vec<String> = world.views.keys().cloned().collect();
     for key in keys {
         sync_view_pool_flags(world, &key);
+        #[cfg(not(ghostex_web))]
+        if world.store.get_mut(&key).is_some_and(fit_to_way) {
+            own_connection_is_back(world, &key);
+        }
         // Peer grants allow reads but no websocket. Use the core's single-flight
         // refresh only while this conversation is on screen and the link is up.
         #[cfg(not(ghostex_web))]
@@ -1199,7 +1291,7 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
                             .entry(name)
                             .or_insert(0) += 1;
                     }
-                    Routed::Renderer(request) => {
+                    Routed::Renderer(mut request) => {
                         if request.kind
                             == ghostex_gx_chat_core::RequestKind::Other(
                                 effects::UNROUTED.to_string(),
@@ -1214,6 +1306,7 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
                             continue;
                         }
                         saves::note_draft_save(world, &session_key, &request);
+                        saves::mark_save_before_message(world, key, &mut request);
                         requests.push(adopt_park_answer(world, key, *request));
                     }
                     // A gesture the core asked to have replayed at itself, which joins this
@@ -1427,6 +1520,7 @@ fn effect_name(effect: &Effect) -> &'static str {
         Effect::SetTimer { .. } => "setTimer",
         Effect::SetComposerText { .. } => "setComposerText",
         Effect::ClearComposerIfUnchanged { .. } => "clearComposerIfUnchanged",
+        Effect::SwapComposerText { .. } => "swapComposerText",
         Effect::Open(_) => "open",
         Effect::Copy { .. } => "copy",
         Effect::Toast { .. } => "toast",

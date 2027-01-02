@@ -69,6 +69,11 @@ open_string_enum! {
         /// Let an agent do one step Autopilot held, once (server/src/autopilot/held.rs). gxserver
         /// makes the request itself, and lets the step through the moment it is approved.
         AutopilotHeldStep => "autopilotHeldStep",
+        // Apps outside Ghostex
+        /// Hand one message of a connected app to a chat that acts without asking
+        /// (server/src/outside_apps/send.rs). gxserver makes the request and sends the message
+        /// itself once it is approved.
+        OutsideAppMessage => "outsideAppMessage",
         // GBots
         /// Turn GBots on.
         GbotsEnable => "gbotsEnable",
@@ -225,51 +230,18 @@ pub enum AsksWhen {
 
 /*
 CDXC:Security 2026-11-10 DECISION:
-User (Q2140 = B, then Q2173 for Settings > Permissions' "What still asks"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else, and Settings > Permissions shows each line as written here, so the page can't drift from the code. Add or remove an action here and both follow.
+User (Q2140 = B, then Q2173 for Settings > Agent Permissions' "What always asks you"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else. The docs list each one in plain words (ghostex.dev/docs/customize/agent-permissions, "What always asks you"; Settings links there since 2026-12-29), so add or remove its line there when you change this list.
 */
-/// Every action that still asks for an Approve under option B, with when it asks and the line
-/// Settings > Permissions shows for it.
-pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
-    (
-        SensitiveAction::UseLocalExecutor,
-        AsksWhen::Always,
-        "A request to use this computer’s local Executor for all workspaces",
-    ),
-    (
-        SensitiveAction::InstallExecutor,
-        AsksWhen::Always,
-        "A request to install Executor for your account on this computer",
-    ),
-    (
-        SensitiveAction::PairingApproveDevice,
-        AsksWhen::Always,
-        "A phone or computer asking to pair with this computer",
-    ),
-    (
-        SensitiveAction::CollabApproveGuestMessage,
-        AsksWhen::Always,
-        "A Collab guest's message, when the share is set to Ask me",
-    ),
-    (
-        SensitiveAction::EasyConnectEnable,
-        AsksWhen::AgentAsks,
-        "An agent turning on Easy Connect (the first time only)",
-    ),
-    (
-        SensitiveAction::EasyConnectAllowList,
-        AsksWhen::AgentAsks,
-        "An agent letting another device connect through Easy Connect",
-    ),
-    (
-        SensitiveAction::CollabShareChat,
-        AsksWhen::AgentAsks,
-        "An agent sharing a chat through Collab, or showing a share's link again",
-    ),
-    (
-        SensitiveAction::CollabEnableSendMode,
-        AsksWhen::AgentAsks,
-        "An agent letting a share's guests send messages without your approval",
-    ),
+/// Every action that still asks for an Approve under option B, with when it asks.
+pub const STILL_ASKS: &[(SensitiveAction, AsksWhen)] = &[
+    (SensitiveAction::UseLocalExecutor, AsksWhen::Always),
+    (SensitiveAction::InstallExecutor, AsksWhen::Always),
+    (SensitiveAction::PairingApproveDevice, AsksWhen::Always),
+    (SensitiveAction::CollabApproveGuestMessage, AsksWhen::Always),
+    (SensitiveAction::EasyConnectEnable, AsksWhen::AgentAsks),
+    (SensitiveAction::EasyConnectAllowList, AsksWhen::AgentAsks),
+    (SensitiveAction::CollabShareChat, AsksWhen::AgentAsks),
+    (SensitiveAction::CollabEnableSendMode, AsksWhen::AgentAsks),
     /*
     CDXC:Storage 2026-12-16 DECISION:
     User, on Storage removing folders on another computer ("Yes, to that computer's Trash", then Q1694 "Delete for real, safe items only"): a removal or a scanner install that reaches this computer through another computer's relay needs the owner's signed approval; your own devices' Storage page confirms its own deletes and never asks. This adds one line to the 2026-11-10 list of what still asks.
@@ -277,66 +249,42 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::StorageFromAnotherComputer,
         AsksWhen::AgentAsks,
-        "Another computer or an agent deleting files here through Storage, or installing its disk scanner",
     ),
     /*
     CDXC:AgentControls 2026-12-24 DECISION:
     User (Q2477): picked "Which model new threads use" ("asks first"), "Turn features and extensions on or off" ("turning on asks first") and "Reconnect or wake a computer" ("waking asks first") from the Live page of what agents may control. These three lines add to the 2026-11-10 list of what still asks.
     */
-    (
-        SensitiveAction::ChangeThreadModels,
-        AsksWhen::AgentAsks,
-        "An agent changing which model new threads use",
-    ),
-    (
-        SensitiveAction::TurnOnFeature,
-        AsksWhen::AgentAsks,
-        "An agent turning on a feature or an extension",
-    ),
-    (
-        SensitiveAction::WakeComputer,
-        AsksWhen::AgentAsks,
-        "An agent waking one of your computers",
-    ),
+    (SensitiveAction::ChangeThreadModels, AsksWhen::AgentAsks),
+    (SensitiveAction::TurnOnFeature, AsksWhen::AgentAsks),
+    (SensitiveAction::WakeComputer, AsksWhen::AgentAsks),
     /*
     CDXC:RemotePairing 2026-12-25 DECISION:
     User, on what a phone may do with the mesh: "The phone asks, a computer approves". The phone's request waits until Approve is pressed in Ghostex on one of the user's computers, whose app signs the change; the phone never gets the power itself. This line adds to the 2026-11-10 list of what still asks.
     */
-    (
-        SensitiveAction::MeshChange,
-        AsksWhen::Always,
-        "A phone asking to change your computers or a computer’s Agent access",
-    ),
+    (SensitiveAction::MeshChange, AsksWhen::Always),
     /*
     CDXC:CloudBoxes 2026-12-25 DECISION:
     User, on which projects an agent may run on the cloud boxes: "ask per project". This line adds to the 2026-11-10 list of what still asks.
     */
-    (
-        SensitiveAction::UseCloudBoxes,
-        AsksWhen::AgentAsks,
-        "An agent running a project's commands on your cloud boxes (once for each project)",
-    ),
+    (SensitiveAction::UseCloudBoxes, AsksWhen::AgentAsks),
     /*
     CDXC:CloudBoxes 2026-12-25 DECISION:
     User, on the daily limit of those boxes: "Make it 20 by default and allow agent to show me a ping to change it if needed if i accept it raises". A terminal gets the card too: an agent types there as well.
     */
-    (
-        SensitiveAction::RaiseCloudLimit,
-        AsksWhen::AgentAsks,
-        "An agent or a terminal asking to raise the daily limit of your cloud boxes, or to start one past it or without a known price",
-    ),
+    (SensitiveAction::RaiseCloudLimit, AsksWhen::AgentAsks),
+    /*
+    CDXC:OutsideApps 2026-12-30 DECISION:
+    User, on the Live page about letting other apps in: "address": tunnel and own, "who": everyone, with the page's rule that a message to a chat that skips permissions waits for their yes. This line adds to the 2026-11-10 list of what still asks.
+    */
+    (SensitiveAction::OutsideAppMessage, AsksWhen::Always),
 ];
-
-/// The line under the list: what doesn't ask.
-pub const STILL_ASKS_CLOSING: &str =
-    "Everything else works without asking, and your own clicks never ask.";
 
 /// When `action` asks for an Approve ([`STILL_ASKS`]); `None` when it never asks.
 pub fn asks_when(action: &SensitiveAction) -> Option<AsksWhen> {
     STILL_ASKS
         .iter()
-        .find(|(listed, ..)| listed == action)
-        .map(|(_, when, _)| *when)
+        .find(|(listed, _)| listed == action)
+        .map(|(_, when)| *when)
 }
 
 open_string_enum! {
@@ -566,6 +514,7 @@ pub fn expired_message(request: &ApprovalRequest) -> String {
         SensitiveAction::PairingApproveDevice => "Ask again from the other computer.",
         SensitiveAction::CollabApproveGuestMessage => "The guest can send it again.",
         SensitiveAction::MeshChange => "Ask again from the phone.",
+        SensitiveAction::OutsideAppMessage => "The app can send it again.",
         _ => "The agent can ask again.",
     };
     format!("This request expired. {again}")
@@ -698,7 +647,10 @@ impl SensitiveAction {
     pub fn is_made_on_approval(&self) -> bool {
         matches!(
             self,
-            Self::RaiseCloudLimit | Self::UseCloudBoxes | Self::AutopilotHeldStep
+            Self::RaiseCloudLimit
+                | Self::UseCloudBoxes
+                | Self::AutopilotHeldStep
+                | Self::OutsideAppMessage
         )
     }
 }
@@ -935,4 +887,109 @@ pub fn owner_key_approval_signing_payload(
     payload.push_str(OWNER_SCOPE_DOOR);
     payload.push_str("\napprove");
     Ok(payload.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_executor_request(action: SensitiveAction) -> ApprovalRequest {
+        let (id, summary, detail) = match action {
+            SensitiveAction::InstallExecutor => (
+                "apr_exec_install_1",
+                "Install Executor on Workbox (S42)?",
+                "Run https://executor.sh/docs/install.sh once as your user for all workspaces. Choose Local or hosted separately.",
+            ),
+            SensitiveAction::UseLocalExecutor => (
+                "apr_exec_local_1",
+                "Use local Executor on Workbox (S42)?",
+                "All workspaces will use local apps at 127.0.0.1:4312. Startup may download dependencies. Keep hosted sign-in and tool rules.",
+            ),
+            _ => unreachable!(),
+        };
+        ApprovalRequest {
+            id: id.to_string(),
+            action,
+            target: Some("S42".to_string()),
+            summary: summary.to_string(),
+            detail: Some(detail.to_string()),
+            pin: None,
+            full_pin: None,
+            params_digest: "0123456789abcdef".to_string(),
+            nonce: "nonce-abc".to_string(),
+            requested_by: ApprovalRequester {
+                kind: "session".to_string(),
+                label: "Agent chat".to_string(),
+                project_id: Some("P1".to_string()),
+                session_id: Some("G1".to_string()),
+                device_id: None,
+                asked_at_ms: None,
+            },
+            also_asked_by: Vec::new(),
+            created_at_ms: 1_700_000_000_000,
+            expires_at_ms: 1_700_000_600_000,
+            status: ApprovalStatus::Pending,
+            decided_at_ms: None,
+            decided_by: None,
+            replaced_by: None,
+            decided_by_kind: None,
+            decided_understanding: Vec::new(),
+            mesh_change: None,
+            not_needed: false,
+            choices: Vec::new(),
+            approve_label: None,
+            decided_choice: None,
+            phone_answers_until_ms: None,
+            asking_key: None,
+        }
+    }
+
+    /// Pinned identically in `apps/mobile/app/src/security/approvalPayload.test.ts`.
+    #[test]
+    fn executor_setup_payload_is_line_based_and_stable() {
+        let install = sample_executor_request(SensitiveAction::InstallExecutor);
+        assert_eq!(
+            String::from_utf8(executor_setup_payload("S42", &install).unwrap()).unwrap(),
+            [
+                "ghostex-executor-install-v1",
+                "ghostex-approval-v1",
+                "S42",
+                "apr_exec_install_1",
+                "nonce-abc",
+                "installExecutor",
+                "S42",
+                "0123456789abcdef",
+                "1700000600000",
+                "approve",
+                "Install Executor on Workbox (S42)?",
+                "Run https://executor.sh/docs/install.sh once as your user for all workspaces. Choose Local or hosted separately.",
+            ]
+            .join("\n")
+        );
+
+        let local = sample_executor_request(SensitiveAction::UseLocalExecutor);
+        assert_eq!(
+            String::from_utf8(executor_setup_payload("S42", &local).unwrap()).unwrap(),
+            [
+                "ghostex-executor-local-v1",
+                "ghostex-approval-v1",
+                "S42",
+                "apr_exec_local_1",
+                "nonce-abc",
+                "useLocalExecutor",
+                "S42",
+                "0123456789abcdef",
+                "1700000600000",
+                "approve",
+                "Use local Executor on Workbox (S42)?",
+                "All workspaces will use local apps at 127.0.0.1:4312. Startup may download dependencies. Keep hosted sign-in and tool rules.",
+            ]
+            .join("\n")
+        );
+
+        assert!(executor_setup_payload("S99", &install).is_err());
+        let mut missing_detail = install.clone();
+        missing_detail.detail = None;
+        assert!(executor_setup_payload("S42", &missing_detail).is_err());
+    }
 }

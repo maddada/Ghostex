@@ -70,7 +70,7 @@ impl GhostexGpuiApp {
         let select = json!({ "type": "selectSession", "sessionId": session_id, "mode": "focus" });
         self.dispatch_native_sidebar_ui(select, cx);
         let _ = self.react_to_native_sidebar_session_click(session_id, cx);
-        self.reveal_floating_sessions(cx);
+        self.reveal_opened_session(session_id, cx);
     }
 
     /// The crown in the chevron's place (`is_chat`: the icon of a chat), which is the fold's button
@@ -103,17 +103,13 @@ impl GhostexGpuiApp {
             plain(threads::COORDINATOR_ROW_ICON)
         };
         let slot = lane_mark_slot(&group.group_id, scale);
-        let slot = slot.child(icon);
+        let waits =
+            lead.and_then(|lead| self.waiting_ring(&lead.row.sidebar_session_id, appearance));
+        let slot = slot.child(waits.unwrap_or(icon));
         if !folds {
             return slot.into_any_element();
         }
-        slot.cursor_pointer()
-            .hover(|slot| slot.bg(button_hover(appearance)))
-            .role(gpui::Role::Button)
-            .aria_label(match group.collapsed {
-                true => "Show chats",
-                false => "Hide chats",
-            })
+        as_fold_button(slot, group.collapsed, appearance)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();
@@ -121,6 +117,33 @@ impl GhostexGpuiApp {
             }))
             .into_any_element()
     }
+}
+
+/// The fold's button in the place of a project's chevron, on a header whose click opens a chat.
+pub(super) fn fold_slot(
+    group_id: &str,
+    collapsed: bool,
+    appearance: &SidebarAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    as_fold_button(
+        lane_mark_slot(group_id, appearance.scale),
+        collapsed,
+        appearance,
+    )
+}
+
+fn as_fold_button(
+    slot: gpui::Stateful<gpui::Div>,
+    collapsed: bool,
+    appearance: &SidebarAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    slot.cursor_pointer()
+        .hover(|slot| slot.bg(button_hover(appearance)))
+        .role(gpui::Role::Button)
+        .aria_label(match collapsed {
+            true => "Show chats",
+            false => "Hide chats",
+        })
 }
 
 fn lane_mark_slot(group_id: &str, scale: f32) -> gpui::Stateful<gpui::Div> {

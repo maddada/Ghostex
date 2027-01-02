@@ -164,3 +164,36 @@ pub(crate) fn menu_letter_reader(
     .absolute()
     .size_0()
 }
+
+/// Reads Escape for a menu that never takes the keyboard, as [`menu_letter_reader`] reads its
+/// letters: part of the open menu's window, where it draws nothing. Escape then closes the menu
+/// before anything that has the keyboard hears of it, such as the chat box, which would stop its
+/// agent.
+pub(crate) fn menu_escape_reader(
+    id: &'static str,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |_, window, cx| {
+            window.use_keyed_state(id, cx, |window, cx| {
+                let here = window.window_handle();
+                cx.intercept_keystrokes(move |event, window, cx| {
+                    let key = &event.keystroke;
+                    if Window::window_handle(window) != here
+                        || key.key != "escape"
+                        || key.modifiers.modified()
+                        || key_comes_again()
+                        || crate::app::window::text_field_menu::takes_keystroke(key)
+                    {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    close(window, cx);
+                })
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}

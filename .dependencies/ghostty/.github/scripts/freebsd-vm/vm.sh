@@ -132,8 +132,12 @@
 #   GHOSTTY_FREEBSD_VM_TIMEOUT   Seconds start waits for ssh. The default is
 #                                1200.
 #   GHOSTTY_FREEBSD_VM_TEST_TIMEOUT
-#                                Seconds each test binary may run before it
+#                                Seconds each test process may run before it
 #                                is stopped and fails. The default is 1800.
+#   GHOSTTY_FREEBSD_VM_TEST_SHARDS
+#                                Processes each test binary is split across,
+#                                each running a share of the tests. The
+#                                default is the VM's CPU count.
 #   GHOSTTY_FREEBSD_VM_QEMU      A QEMU installation directory, the one holding
 #                                bin/ and share/qemu/. The default is the QEMU
 #                                on PATH, or else the one from the repository's
@@ -235,9 +239,12 @@ find_qemu() {
 		# --inputs-from takes nixpkgs from the repository's flake.lock, so
 		# everyone gets the same QEMU. On macOS, that build is signed with
 		# the entitlement that hardware virtualization requires.
+		#
+		# ^out names the output that holds bin/ and share/. nix build prints
+		# a path for each output, and not always in the same order.
 		log "using QEMU from the repository's nixpkgs"
-		prefix=$(nix build --inputs-from "$repo" nixpkgs#qemu --no-link --print-out-paths |
-			head -n 1)
+		prefix=$(nix build --inputs-from "$repo" 'nixpkgs#qemu^out' --no-link \
+			--print-out-paths)
 	else
 		die "cannot find $bin. Install QEMU or set GHOSTTY_FREEBSD_VM_QEMU."
 	fi
@@ -339,8 +346,9 @@ EOF
 			# Linux has no hdiutil, and CI runners have no xorriso. Take it
 			# from the repository's nixpkgs, as find_qemu does QEMU.
 			log "using xorriso from the repository's nixpkgs"
-			xorriso=$(nix build --inputs-from "$repo" nixpkgs#xorriso --no-link \
-				--print-out-paths | head -n 1)/bin/xorriso
+			# xorriso also has a man output, so name the one with bin/.
+			xorriso=$(nix build --inputs-from "$repo" 'nixpkgs#xorriso^out' \
+				--no-link --print-out-paths)/bin/xorriso
 		else
 			die "writing the seed image needs hdiutil (macOS) or xorriso"
 		fi
@@ -467,6 +475,7 @@ run_tests() {
 	rsync -a --delete -e "$rsh" --include '/*-test' --exclude '*' \
 		"$tests/" ghostty@127.0.0.1:tests/
 	guest_ssh "GHOSTTY_FREEBSD_VM_TEST_TIMEOUT=$test_timeout" \
+		"GHOSTTY_FREEBSD_VM_TEST_SHARDS=${GHOSTTY_FREEBSD_VM_TEST_SHARDS:-}" \
 		"sh ghostty/.github/scripts/freebsd-vm/test-freebsd.sh \$HOME/tests \$HOME/ghostty"
 }
 

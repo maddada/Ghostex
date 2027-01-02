@@ -239,6 +239,9 @@ impl GhostexGpuiApp {
                 QuickAccessEffect::CopyText(text) => {
                     self.gpui_copy_session_details_text(&text, None, cx)
                 }
+                QuickAccessEffect::CopyPath { path, computer } => {
+                    crate::app::helpers::gpui_copy_path_to_clipboard(path, computer.as_deref(), cx)
+                }
                 QuickAccessEffect::SchedulePublish => {
                     cx.spawn(async move |this, cx| {
                         cx.background_executor()

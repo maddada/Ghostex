@@ -27,6 +27,7 @@ use crate::app::helpers::{
     titlebar_update_quiet_color,
 };
 use crate::app::window::native_modal_kit::modal_spinner;
+use crate::app::window::settings_modal::fields::{is_long_value, short_version};
 
 pub(crate) const UPDATES_MENU_HEADER_HEIGHT: f32 = 52.0;
 /// The menu's own padding (`titlebar_popup_menu_with_scroll_behavior`) on each side of a row.
@@ -49,7 +50,8 @@ fn text<'a>(item: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// What an item's row says on its right: Retry or Failed, Needs you, its step while it updates,
-/// or the new version.
+/// or the new version. It never shrinks, so a build id or a CLI's whole sentence would push the
+/// name out of the row: the version is shortened as on the Settings page, and a sentence is left out.
 fn item_trailing(item: &Value) -> String {
     match item["state"].as_str() {
         Some("failed") if item["canUpdate"] == true => "Retry".to_string(),
@@ -57,10 +59,27 @@ fn item_trailing(item: &Value) -> String {
         Some("needsYou") => "Needs you".to_string(),
         Some("updating") => text(item, "progress").unwrap_or("Updating…").to_string(),
         _ => text(item, "latest")
-            .or(text(item, "summary"))
-            .unwrap_or("Update")
-            .to_string(),
+            .and_then(short_version)
+            .or_else(|| {
+                text(item, "summary")
+                    .filter(|summary| !is_long_value(summary))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| "Update".to_string()),
     }
+}
+
+/// The most of a row its right side takes: an update's step comes from its installer and can be long.
+const TRAILING_MAX_SHARE: f32 = 0.6;
+
+/// What the right side says in full, for its tooltip, when the row shows it shortened.
+fn item_trailing_full(item: &Value) -> Option<String> {
+    let full = match item["state"].as_str() {
+        Some("failed" | "needsYou") => None,
+        Some("updating") => text(item, "progress"),
+        _ => text(item, "latest"),
+    }?;
+    is_long_value(full).then(|| full.to_string())
 }
 
 /// The row's name; an item of another computer says which one ("Claude Code · Linux box"), while
@@ -268,15 +287,25 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
                 })
                 .child(
                     div()
+                        .id(ElementId::Name(format!("updates-version-{id}").into()))
                         .flex_shrink_0()
+                        .max_w(px(row_content_width(menu_width) * TRAILING_MAX_SHARE))
+                        .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(12.0))
                         .text_color(if failed {
                             titlebar_popup_menu_destructive()
                         } else {
                             titlebar_inactive_text_color()
                         })
-                        .child(item_trailing(item)),
+                        .child(item_trailing(item))
+                        .when_some(item_trailing_full(item), |this, full| {
+                            let full: gpui::SharedString = full.into();
+                            this.tooltip(move |window, cx| {
+                                titlebar_tooltip(full.clone(), window, cx)
+                            })
+                        }),
                 )
                 .when(!updating, |this| {
                     let dismiss = DismissGpuiTitlebarUpdateFailure {
@@ -363,13 +392,13 @@ pub(crate) fn updates_menu_update_all_row(terminals: usize) -> AnyElement {
 pub(crate) const UPDATE_BUTTON_GROUP: &str = "ghostex-titlebar-update-button";
 
 /// The count beside the Update button's icon: grey at rest, full colour on hover.
-pub(crate) fn update_button_count(count: usize) -> impl IntoElement {
+pub(crate) fn update_button_count(count: usize, scale: f32) -> impl IntoElement {
     // Text colour is fixed when the text is laid out, so the group hover reaches it only through
     // the hover state GPUI keeps for an element with an id.
     div()
         .id("titlebar-update-button-count")
-        .text_size(px(11.0))
-        .line_height(px(14.0))
+        .text_size(px(11.0 * scale))
+        .line_height(px(14.0 * scale))
         .font_weight(FontWeight::MEDIUM)
         .text_color(titlebar_update_quiet_color())
         .group_hover(UPDATE_BUTTON_GROUP, |this| {
@@ -381,7 +410,12 @@ pub(crate) fn update_button_count(count: usize) -> impl IntoElement {
 /// The top bar button's face while Ghostex itself isn't downloading: the down arrow and count
 /// for agent and tool updates (grey at rest, full colour on hover; the Ghostex release's face is in
 /// titlebar_buttons_misc.rs), a spinner while anything updates, red while a failure stands.
-pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl IntoElement {
+pub(crate) fn update_button_face(
+    busy: bool,
+    failed: bool,
+    badge: usize,
+    scale: f32,
+) -> impl IntoElement {
     let resting = !busy && !failed;
     let color = if failed {
         titlebar_popup_menu_destructive()
@@ -392,14 +426,14 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
     };
     h_flex()
         .items_center()
-        .gap(px(3.0))
+        .gap(px(3.0 * scale))
         .map(|this| {
             if busy {
                 this.child(
                     div()
                         .flex()
-                        .size(px(TITLEBAR_UPDATE_ICON_SIZE + 1.0))
-                        .ml(px(1.0))
+                        .size(px((TITLEBAR_UPDATE_ICON_SIZE + 1.0) * scale))
+                        .ml(px(scale))
                         .items_center()
                         .justify_center()
                         .child(modal_spinner(color.to_rgb())),
@@ -407,9 +441,9 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
             } else {
                 this.child(
                     svg()
-                        .size(px(TITLEBAR_UPDATE_ICON_SIZE))
-                        .ml(px(1.0))
-                        .mt(px(0.5))
+                        .size(px(TITLEBAR_UPDATE_ICON_SIZE * scale))
+                        .ml(px(scale))
+                        .mt(px(0.5 * scale))
                         .path(if failed {
                             ICON_FAILED
                         } else {
@@ -426,12 +460,12 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
         })
         .when(badge > 0, |this| {
             if resting {
-                this.child(update_button_count(badge).into_any_element())
+                this.child(update_button_count(badge, scale).into_any_element())
             } else {
                 this.child(
                     div()
-                        .text_size(px(11.0))
-                        .line_height(px(14.0))
+                        .text_size(px(11.0 * scale))
+                        .line_height(px(14.0 * scale))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color)
                         .child(badge.to_string())

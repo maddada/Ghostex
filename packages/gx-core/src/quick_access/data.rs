@@ -44,6 +44,8 @@ pub struct QuickAccessStoreGroup {
     pub title: String,
     /// `projectContext.editor.projectId`.
     pub editor_project_id: Option<String>,
+    /// Its project's folder, which tells two projects of one name apart.
+    pub project_path: Option<String>,
     /// `remoteMachineContext.machineId`, for a group of a remote machine.
     pub remote_machine_id: Option<String>,
     /// `remoteMachineContext.projectId`.
@@ -113,6 +115,18 @@ pub struct QuickAccessInboxItem {
     pub waiting: bool,
     /// The Live page it shows, if it is one.
     pub page_id: String,
+    pub snoozed: bool,
+}
+
+/// One Space of the sidebar's row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessSpace {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    /// The logo the user uploaded for it, as a data URL.
+    pub logo: Option<String>,
 }
 
 /// Everything the model reads that the host owns, read at the moment the model asks.
@@ -139,6 +153,8 @@ pub struct QuickAccessData {
     pub dead_hotkeys: std::collections::BTreeSet<String>,
     /// The host is the desktop app, which can check for updates, restart and quit.
     pub app_lifecycle: bool,
+    /// The window shows Classic on a system that has Ghostex Flow.
+    pub flow_offered: bool,
     /// The focused session is a Native chat, which offers no Sleep or Wake
     /// (CDXC:SessionSleep 2026-11-27 in sidebar_menu/capabilities.rs).
     pub focused_session_is_native_chat: bool,
@@ -150,7 +166,10 @@ pub struct QuickAccessData {
     pub built_in_browser_missing: bool,
     /// The connected computers, in the sidebar's order.
     pub machines: Vec<QuickAccessMachine>,
+    /// The computers that can bring a deleted chat back, `""` for this one.
+    pub deletes_chats: std::collections::BTreeSet<String>,
     pub inbox: Vec<QuickAccessInboxItem>,
+    pub spaces: Vec<QuickAccessSpace>,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.

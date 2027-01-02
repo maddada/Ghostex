@@ -200,6 +200,7 @@ pub(crate) fn mermaid_colors(p: &DocsPalette) -> super::mermaid_widget::MermaidC
         text: body_color(p),
         muted: p.muted,
         hover: p.control_hover,
+        danger: p.danger,
         mono: DOCS_MONO,
     }
 }

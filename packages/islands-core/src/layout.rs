@@ -19,8 +19,9 @@ pub enum Drop {
     Column { index: usize },
     /// In a column, before tile `index`.
     Stack { col: usize, index: usize },
-    /// As a tab of that island.
-    Tabs { tile: TileId },
+    /// As a tab of that island: before tab `index` of those it has now, or last when the pointer is
+    /// not on its tabs.
+    Tabs { tile: TileId, index: Option<usize> },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -90,7 +91,7 @@ impl Room {
     }
 }
 
-fn weight(kind: ContentKind) -> f32 {
+pub(crate) fn weight(kind: ContentKind) -> f32 {
     match kind {
         ContentKind::Page => 1.35,
         ContentKind::View => 1.2,
@@ -117,10 +118,11 @@ pub fn lane_layout(
         .enumerate()
         .filter_map(|(index, c)| {
             let tiles: Vec<&Tile> = c.tiles.iter().filter(|t| Some(t.id) != skip).collect();
-            let weight = tiles
-                .iter()
-                .map(|t| weight(t.content().kind))
-                .fold(1.0, f32::max);
+            let weights = tiles.iter().map(|t| weight(t.content().kind));
+            let weight = match c.held {
+                Some((held, _)) => held,
+                None => weights.fold(1.0, f32::max),
+            };
             (!tiles.is_empty()).then_some(Col {
                 index,
                 tiles,
@@ -268,12 +270,32 @@ pub fn lane_layout(
 }
 
 impl LaneLayout {
+    /// Where column `index` starts in the strip.
+    pub(crate) fn column_x(&self, index: usize) -> Option<f32> {
+        let column = self.columns.iter().find(|c| c.0 == index);
+        column.map(|c| c.1)
+    }
+
     /// The smallest camera move that shows column `index` whole, with a slice of its neighbours, and
     /// leaves no other one cut to less than a slice.
     pub fn cam_for(&self, index: usize, cam: f32) -> f32 {
         let Some(&(_, lo, hi)) = self.ranges.iter().find(|r| r.0 == index) else {
             return cam.clamp(0.0, self.max_cam);
         };
+        self.rest_within(lo, hi, cam)
+    }
+
+    /// `cam_for` for two columns at once. `None` when the view has no room for both.
+    pub(crate) fn cam_for_both(&self, a: usize, b: usize, cam: f32) -> Option<f32> {
+        let range = |index| self.ranges.iter().find(|r| r.0 == index);
+        let (&(_, a_lo, a_hi), &(_, b_lo, b_hi)) = (range(a)?, range(b)?);
+        let (lo, hi) = (a_lo.max(b_lo), a_hi.min(b_hi));
+        // Two that fill the room have one place only, up to what rounding makes of it.
+        (lo <= hi + 1.0).then(|| self.rest_within(lo.min(hi), hi, cam))
+    }
+
+    /// The place from `lo` to `hi` nearest to `cam` that leaves no column cut to less than a slice.
+    fn rest_within(&self, lo: f32, hi: f32, cam: f32) -> f32 {
         let at = cam.clamp(lo, hi);
         if self.clean(at, false) {
             return at;

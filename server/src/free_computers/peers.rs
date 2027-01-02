@@ -51,6 +51,7 @@ fn is_older(error: &str) -> bool {
 
 /// Asks one computer and keeps what it says. No answer keeps its last reading, but not that it needs
 /// an update: it may be off now.
+#[crate::one_copy]
 async fn ask(state: Arc<AppState>, server_id: String, name: String, probe: bool) {
     let path = format!(
         "{}{}",
@@ -163,7 +164,7 @@ pub(super) fn seen_reading(reading: &Value) -> Seen {
     Seen::Reading {
         state: Use::from_word(reading["state"].as_str().unwrap_or_default()),
         since: reading["since"].as_i64(),
-        memory_free: reading["memoryFreeBytes"].as_u64().unwrap_or(0),
+        memory_free: reading["memoryFreeBytes"].as_u64(),
         storage_free: reading["storageFreeBytes"].as_u64(),
     }
 }

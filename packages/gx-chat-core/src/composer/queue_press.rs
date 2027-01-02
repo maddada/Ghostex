@@ -10,6 +10,11 @@ use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState, PendingSend};
 
+/// What a paused row's status chip says, and its tooltip. gxserver words its rows with these too
+/// (server/src/session_chat_queue.rs), so a press reads the same before and after its answer.
+pub const PAUSED_WAIT_REASON: &str = "This stays at the bottom of the queue until you resume it.";
+pub const PAUSED_WAIT_LABEL: &str = "Paused";
+
 /// A queue call on its way to gxserver.
 ///
 /// Every one answers with the whole authoritative queue, so the answer replaces the strip rather
@@ -33,6 +38,11 @@ enum Shows {
     /// The row is gone, and so are its bubbles, kept here for a refusal.
     Deleted(Vec<PendingSend>),
     Paused(bool),
+    /// A failed row waits again.
+    Retried,
+    /// Edit: its words are on their way back to the chat box, and gxserver says whether the agent
+    /// had them already, so the row stays until then.
+    TakenBack,
     /// The row is on its way, with the bubble drawn for it when it had none.
     Sending(Option<String>),
     /// The whole queue in the order it was dragged into; no row of its own.
@@ -53,6 +63,14 @@ pub fn reorder(order: Vec<String>) -> QueuePress {
 
 pub fn pause(prompt_id: &str, paused: bool) -> QueuePress {
     press(prompt_id, Shows::Paused(paused))
+}
+
+pub fn retry(prompt_id: &str) -> QueuePress {
+    press(prompt_id, Shows::Retried)
+}
+
+pub fn take_back(prompt_id: &str) -> QueuePress {
+    press(prompt_id, Shows::TakenBack)
 }
 
 pub fn send_now(state: &mut ChatState, context: &ChatContext, prompt_id: &str) -> QueuePress {
@@ -129,20 +147,30 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
                     row.remove("waitLabel");
                 }
             }
+            Shows::Retried => {
+                rows[at]["state"] = json!("queued");
+                if let Some(row) = rows[at].as_object_mut() {
+                    row.remove("errorMessage");
+                    row.remove("waitReason");
+                    row.remove("waitLabel");
+                }
+            }
+            Shows::TakenBack => rows[at]["waitLabel"] = json!("Back to the chat box\u{2026}"),
             // Drawn above.
             Shows::Ordered(_) => {}
             // gxserver has it already, in the place it gave the row.
             Shows::Paused(paused) if (rows[at]["paused"] == true) == *paused => {}
             Shows::Paused(paused) => {
                 // gxserver keeps the paused rows below the others; a row it moves goes last of
-                // its own kind, with its reason worded there.
+                // its own kind.
                 let mut row = rows.remove(at);
                 row["paused"] = json!(paused);
                 if let Some(row) = row.as_object_mut() {
                     row.remove("waitReason");
                     row.remove("waitLabel");
                     if *paused {
-                        row.insert("waitLabel".into(), json!("Paused"));
+                        row.insert("waitReason".into(), json!(PAUSED_WAIT_REASON));
+                        row.insert("waitLabel".into(), json!(PAUSED_WAIT_LABEL));
                     }
                 }
                 let to = if *paused {
@@ -157,6 +185,20 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
         }
     }
     rows
+}
+
+/// Whether row `prompt_id` is already sent or deleted here, so another press must not send it a
+/// second time or take it from under the first. An Edit does not count: its row still shows, and
+/// if the answer got lost its other buttons must go on working. gxserver refuses a press on a row
+/// that has left the queue.
+pub(crate) fn leaves(state: &ChatState, prompt_id: &str) -> bool {
+    let presses = state.composer.queue_mutations.iter();
+    presses
+        .filter_map(|mutation| mutation.press.as_ref())
+        .any(|press| {
+            press.prompt_id == prompt_id
+                && matches!(press.shows, Shows::Deleted(_) | Shows::Sending(_))
+        })
 }
 
 /// Whether a delete on its way takes the answers to this form or page.

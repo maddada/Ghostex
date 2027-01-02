@@ -283,6 +283,7 @@ pub(crate) async fn forward_owner(
     let mut call = OwnerCall {
         params: forwarded,
         grant: None,
+        hour24: crate::clock_text::hour24(),
     };
     let mut grant: Option<PresenceGrant> = None;
     // At most one approval per call: a component asking twice is refused.
@@ -1061,7 +1062,9 @@ fn notify_guest_joined(state: &AppState, project_id: &str, session_id: &str, gue
         body: "A guest is following this shared chat. Open Share to see who is watching or remove them."
             .to_string(),
         agent_name: crate::notification_feed::store::notification_agent_icon(&session),
-        attention_event_id: None,
+        attention_event_id: Some(
+            crate::notification_feed::store::NEVER_MUTED_MARK.to_string(),
+        ),
     };
     if crate::notification_feed::store::insert_notification_feed_row_beside(&db, row).is_ok() {
         crate::notification_feed::api::broadcast_notification_feed_changed(state);

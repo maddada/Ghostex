@@ -40,6 +40,7 @@
 //! placeholder), terminal_sync/gpui_engine_terminal_viewers.rs and session_chat_surfaces.rs (the
 //! on-screen checks), ghostex_capture/platform.rs (`set_window_stays_on_top`).
 
+mod keyboard;
 mod panes;
 mod render;
 mod saved;
@@ -114,6 +115,8 @@ pub(crate) struct SessionPopupWindow {
     /// The session whose saved frame, Pin and size the window takes and keeps (its first session,
     /// or the first one left once that one moved out).
     lead: String,
+    /// What it shows changed, and has not been given the window's keyboard yet (keyboard.rs).
+    wants_keyboard: bool,
     /// Bumped on each change to the tabs or the drag feedback, so the window redraws.
     pub(crate) revision: u64,
     /// The pane a dragged tab would split or join, and how (panes.rs).
@@ -174,6 +177,7 @@ impl SessionPopupWindow {
 
     /// Adds `key` as the focused pane's last tab and selects it.
     fn add(&mut self, key: SessionKey) {
+        self.wants_keyboard = true;
         if let Some(tab) = self.tab_for(&key) {
             if let Some(pane) = self.layout.pane_id_for_session(tab) {
                 self.layout.select_tab(pane, tab);
@@ -195,10 +199,12 @@ impl SessionPopupWindow {
         let Some(tab) = self.tab_for(key) else {
             return false;
         };
+        let selected = self.active_key();
         if let Some(pane) = self.layout.pane_id_for_session(tab) {
             self.layout.close_tab(pane, tab);
         }
         self.keys.remove(&tab);
+        self.wants_keyboard |= self.active_key() != selected;
         if self.lead == key.to_sidebar_session_id()
             && let Some(next) = self.keys_in_order().into_iter().next()
         {
@@ -566,6 +572,7 @@ impl GhostexGpuiApp {
         };
         if let Some(pane) = popup.layout.pane_id_for_session(tab) {
             popup.layout.select_tab(pane, tab);
+            popup.wants_keyboard = true;
             popup.revision += 1;
         }
         self.session_popup_settle(cx);
@@ -745,6 +752,10 @@ impl GhostexGpuiApp {
             },
             ..Default::default()
         };
+        #[cfg(target_os = "linux")]
+        let was_left = saved
+            .as_ref()
+            .is_some_and(|saved| (if expanded { saved.full } else { saved.small }).is_some());
         let app = cx.entity();
         // Deferred: the click arrives inside a window update, where opening a window is refused.
         cx.defer(move |cx| {
@@ -773,6 +784,10 @@ impl GhostexGpuiApp {
             });
             let observed = app.clone();
             let on_close = app.downgrade();
+            #[cfg(target_os = "linux")]
+            let in_use = was_left
+                .then(crate::linux_hyprland::usable_areas::workspace_in_use)
+                .flatten();
             let opened = cx.open_window(options, move |window, cx| {
                 // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
                 window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
@@ -800,6 +815,12 @@ impl GhostexGpuiApp {
             };
             let handle: AnyWindowHandle = handle.into();
             crate::app::helpers::set_own_glass_window(handle.window_id(), true);
+            #[cfg(target_os = "linux")]
+            if let Some(in_use) = in_use {
+                let _ = handle.update(cx, |_, window, _| {
+                    crate::app::window::screen_points::return_to(window, placed_frame, in_use)
+                });
+            }
             let native = handle
                 .update(cx, |_, window, _| {
                     crate::app::helpers::cef_parent_native_view(window)
@@ -810,6 +831,15 @@ impl GhostexGpuiApp {
                 .flatten();
             if pinned && let Some(native) = native {
                 platform::set_window_stays_on_top(native, true);
+            }
+            #[cfg(target_os = "linux")]
+            if !floating && let Some(native) = native {
+                crate::app::window::screen_points::leave_room_for_shadow(
+                    handle,
+                    native,
+                    placed_frame,
+                    cx,
+                );
             }
             if floating
                 && cfg!(target_os = "linux")
@@ -829,7 +859,12 @@ impl GhostexGpuiApp {
                     platform::release_fixed_size(native, min);
                     // Window managers centre a new floating window on its parent; put it where it
                     // was asked to go.
-                    platform::set_window_frame(native, placed_frame, scale);
+                    let frame = cx.update(|cx| {
+                        handle.update(cx, |_, window, _| {
+                            crate::app::window::screen_points::with_shadow(window, placed_frame)
+                        })
+                    });
+                    platform::set_window_frame(native, frame.unwrap_or(placed_frame), scale);
                 })
                 .detach();
             }
@@ -843,6 +878,7 @@ impl GhostexGpuiApp {
                     layout: WorkspaceModel::empty_default(),
                     keys: HashMap::new(),
                     lead,
+                    wants_keyboard: true,
                     revision: 0,
                     drop: None,
                     strip_drop: None,
@@ -1053,6 +1089,7 @@ impl GhostexGpuiApp {
         };
         let current = window_global_bounds(window, cx);
         let mut target = Bounds::centered_at(current.center(), target_size);
+        target = crate::app::window::screen_points::with_shadow(window, target);
         if let Some(display) = window.display(cx) {
             target = clamp_into(target, display.visible_bounds());
         }

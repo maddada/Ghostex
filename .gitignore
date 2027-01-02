@@ -9,6 +9,8 @@ build/
 !.dependencies/ghostty/src/apprt/gtk/build/
 !.dependencies/ghostty/src/apprt/gtk/build/**
 dist/
+!.dependencies/ghostty/dist/
+!.dependencies/ghostty/dist/**
 out/
 artifacts/
 release/*.dmg
@@ -32,6 +34,7 @@ apps/desktop/runtime/
 apps/editor/macos/.build/
 packages/*/target/
 packages/paths/Cargo.lock
+packages/first-use/Cargo.lock
 tmp/
 .dependencies/ghostty/zig-pkg/
 .zig-cache/

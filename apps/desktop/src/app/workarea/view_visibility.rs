@@ -6,8 +6,18 @@ use crate::app::core::*;
 use crate::app::extensions::*;
 use crate::app::helpers::titlebar::mode_switcher::*;
 use crate::app::model::titlebar_mode::*;
+use crate::app::window::settings_modal::tabs::extensions::ViewOrder;
 use crate::shared_settings;
 use anyhow::Result;
+
+/// The order the user gave the views.
+pub(crate) fn saved_view_order() -> ViewOrder {
+    let settings = shared_settings::shared_sidebar_settings_snapshot();
+    ViewOrder::of(
+        settings.object(),
+        crate::app::canvas::canvas_extension_installed(),
+    )
+}
 
 impl GhostexGpuiApp {
     pub(crate) fn hide_code_view_tab(&mut self, cx: &mut gpui::Context<Self>) {
@@ -43,6 +53,15 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether the app works for a pane of Ghostex Flow that is this view. For that pane the view
+    /// counts as on.
+    ///
+    /// CDXC:Workarea 2026-12-28 WHY:
+    /// A pane that is open stays as it is when its view is turned off (the DECISION in view_switch.rs). A website, Canvas, Storybook, a view of the user's own or an extension's said it was unavailable instead, and a drawing was gone from sight.
+    pub(crate) fn in_own_pane(&self, mode: TitlebarMode) -> bool {
+        self.view_scope().is_some_and(|scope| scope.mode() == mode)
+    }
+
     pub(crate) fn titlebar_mode_available(&self, mode: TitlebarMode) -> bool {
         /*
         CDXC:Extensions 2026-08-23:
@@ -57,18 +76,20 @@ impl GhostexGpuiApp {
         and say why); this predicate is the backstop that keeps the rest from
         silently parking the user on a view they turned off.
         */
+        let own_pane = self.in_own_pane(mode);
         let available = match mode {
             // A sidebar extension's side panel view is drawn natively and needs no project.
             TitlebarMode::Extension(id) if self.extension_side_panel_offered(id) => true,
             // Canvas keeps its drawings in the project, so it needs one on this computer.
             mode if mode.is_canvas() => {
-                crate::app::canvas::canvas_view().is_some_and(|view| view.enabled)
+                crate::app::canvas::canvas_view().is_some_and(|view| view.enabled || own_pane)
                     && self.canvas_available()
             }
             TitlebarMode::Extension(id) => {
-                if gpui_custom_view(id).is_some() {
-                    gpui_enabled_custom_view(id)
-                        .is_some_and(|view| self.custom_project_view_visible(&view))
+                if let Some(view) = gpui_custom_view(id) {
+                    self.custom_project_view_visible(&view)
+                } else if own_pane && self.page_of_extension_turned_off(id).is_some() {
+                    true
                 } else {
                     self.project_scoped_workarea_availability()
                         .titlebar_mode_available(mode)
@@ -84,7 +105,7 @@ impl GhostexGpuiApp {
                 .titlebar_mode_available(mode),
         };
         available
-            && !gpui_titlebar_mode_hidden_from_settings(mode)
+            && (own_pane || !gpui_titlebar_mode_hidden_from_settings(mode))
             && !self.titlebar_mode_hidden_without_built_in_browser(mode)
             && self.titlebar_mode_view_scope_allows(mode)
     }
@@ -206,24 +227,19 @@ impl GhostexGpuiApp {
                 }),
         );
         // CDXC:Titlebar 2026-09-20 DECISION:
-        // User: the view order mixes built-in, extension, and custom views. Option+1..9 follows the tabs in the view panel (screen 07), falling through to this order for a number past the last tab.
+        // User: Option+1..9 follows the tabs in the view panel (screen 07), falling through to this order for a number past the last tab. The order itself: CDXC:Titlebar 2026-12-31 on `ViewOrder`.
         // This supersedes the 2026-09-09 wording that the numbers followed the titlebar's displayed list, which no longer exists. Since 2026-09-24 a newly opened tab goes at the end of the tabs bar instead of taking its place from this order (app/view_panel.rs).
         // SEE-ALSO: packages/shared/ghostex-settings/titlebar-view-order.ts (deleted 2026-10-01) uses the same mode slugs for Settings.
-        let snapshot = shared_settings::shared_sidebar_settings_snapshot();
-        if let Some(order) = snapshot
-            .object()
-            .get("titlebarViewOrder")
-            .and_then(serde_json::Value::as_array)
-        {
-            let order: Vec<&str> = order.iter().filter_map(serde_json::Value::as_str).collect();
-            items.sort_by_cached_key(|item| {
-                crate::app::window::settings_modal::tabs::extensions::titlebar_view_order_rank(
-                    &order,
-                    &item.mode.element_slug(),
-                )
-                .unwrap_or(usize::MAX)
-            });
-        }
+        let order = saved_view_order();
+        items.sort_by_cached_key(|item| order.rank(&item.mode.element_slug()));
+        // An extension leaves as it is turned off here, before gxserver has answered.
+        let installed = &self.extensions_snapshot.installed;
+        items.retain(|item| match item.mode {
+            TitlebarMode::Extension(id) if installed.contains_key(id.as_str()) => {
+                self.rail_extension_on(id.as_str(), true)
+            }
+            _ => true,
+        });
         items.retain(|item| !self.titlebar_mode_hidden_without_built_in_browser(item.mode));
         if items.len() == 1 && items[0].mode == TitlebarMode::Agents {
             items.clear();

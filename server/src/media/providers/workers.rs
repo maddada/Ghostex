@@ -48,7 +48,7 @@ fn write_staging_inputs(dir: &Path, call: &ProviderCallParams<'_>) -> Result<Vec
 }
 
 /// Runs a child command with a strict wall-clock timeout and returns `(success, stdout, stderr)`.
-fn run_with_timeout(
+pub(super) fn run_with_timeout(
     cmd: Command,
     timeout: Duration,
     label: &str,
@@ -243,6 +243,36 @@ pub fn run_antigravity(call: &ProviderCallParams<'_>) -> Result<ProviderOutput, 
     }
 }
 
+fn codex_exec_command(
+    bin: &Path,
+    staging_dir: &Path,
+    last_msg_path: &Path,
+    inputs: &[PathBuf],
+    worker_prompt: &str,
+) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.current_dir(staging_dir)
+        .arg("exec")
+        .arg("--ephemeral")
+        .arg("--skip-git-repo-check")
+        .arg("--enable")
+        .arg("image_generation")
+        .arg("-s")
+        .arg("workspace-write")
+        .arg("-C")
+        .arg(staging_dir)
+        .arg("-o")
+        .arg(last_msg_path)
+        .arg("--json");
+    for input in inputs {
+        cmd.arg("--image").arg(input);
+    }
+    // Terminate variadic `--image <FILE>...` so `codex exec` does not consume
+    // `worker_prompt` as another image path.
+    cmd.arg("--").arg(worker_prompt);
+    cmd
+}
+
 /// Runs the official Codex CLI (`codex exec`) headless using its built-in `image_generation` tool.
 pub fn run_codex(call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String> {
     if call.kind == MediaKind::Video {
@@ -255,7 +285,13 @@ pub fn run_codex(call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String
     let bin = probe
         .binary_path
         .ok_or_else(|| "Codex CLI (`codex`) is not installed on this computer.".to_string())?;
+    run_codex_with_binary(&bin, call)
+}
 
+fn run_codex_with_binary(
+    bin: &Path,
+    call: &ProviderCallParams<'_>,
+) -> Result<ProviderOutput, String> {
     let staging = TempDir::new().map_err(|e| format!("Couldn't create worker folder: {e}"))?;
     let inputs = write_staging_inputs(staging.path(), call)?;
     let target = staging.path().join("output.png");
@@ -277,24 +313,7 @@ pub fn run_codex(call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String
         target.display()
     );
 
-    let mut cmd = Command::new(&bin);
-    cmd.current_dir(staging.path())
-        .arg("exec")
-        .arg("--ephemeral")
-        .arg("--skip-git-repo-check")
-        .arg("--enable")
-        .arg("image_generation")
-        .arg("-s")
-        .arg("workspace-write")
-        .arg("-C")
-        .arg(staging.path())
-        .arg("-o")
-        .arg(&last_msg_path)
-        .arg("--json");
-    for input in &inputs {
-        cmd.arg("--image").arg(input);
-    }
-    cmd.arg(&worker_prompt);
+    let cmd = codex_exec_command(bin, staging.path(), &last_msg_path, &inputs, &worker_prompt);
 
     let (ok, stdout, stderr) = run_with_timeout(cmd, WORKER_TIMEOUT, "Codex worker (codex)")?;
 
@@ -352,5 +371,164 @@ pub fn run_codex(call: &ProviderCallParams<'_>) -> Result<ProviderOutput, String
         Err(format!(
             "Codex worker finished without producing an image file: {detail}"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    fn args_vec(cmd: &Command) -> Vec<&OsStr> {
+        cmd.get_args().collect()
+    }
+
+    #[test]
+    fn codex_exec_command_terminates_variadic_image_flag_before_prompt() {
+        let bin = Path::new("codex");
+        let staging = Path::new("/tmp/codex-stage");
+        let last_msg = Path::new("/tmp/codex-stage/last-message.txt");
+        let prompt = "Edit this picture into a watercolor sunset";
+
+        // No input images: `--` still precedes the positional prompt.
+        let cmd_zero = codex_exec_command(bin, staging, last_msg, &[], prompt);
+        let args_zero = args_vec(&cmd_zero);
+        assert!(!args_zero.contains(&OsStr::new("--image")));
+        assert_eq!(
+            &args_zero[args_zero.len() - 2..],
+            &[OsStr::new("--"), OsStr::new(prompt)]
+        );
+
+        // One input image: `--` separates `--image <file>` from the prompt.
+        let one = [PathBuf::from("/tmp/codex-stage/input-0.png")];
+        let cmd_one = codex_exec_command(bin, staging, last_msg, &one, prompt);
+        let args_one = args_vec(&cmd_one);
+        assert_eq!(
+            &args_one[args_one.len() - 4..],
+            &[
+                OsStr::new("--image"),
+                OsStr::new("/tmp/codex-stage/input-0.png"),
+                OsStr::new("--"),
+                OsStr::new(prompt),
+            ]
+        );
+
+        // Multiple input images: every `--image` comes before `--` and the prompt comes after.
+        let two = [
+            PathBuf::from("/tmp/codex-stage/input-0.png"),
+            PathBuf::from("/tmp/codex-stage/input-1.jpg"),
+        ];
+        let cmd_two = codex_exec_command(bin, staging, last_msg, &two, prompt);
+        let args_two = args_vec(&cmd_two);
+        assert_eq!(
+            &args_two[args_two.len() - 6..],
+            &[
+                OsStr::new("--image"),
+                OsStr::new("/tmp/codex-stage/input-0.png"),
+                OsStr::new("--image"),
+                OsStr::new("/tmp/codex-stage/input-1.jpg"),
+                OsStr::new("--"),
+                OsStr::new(prompt),
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_codex_with_input_images_passes_prompt_after_double_dash() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::media::types::InlineImage;
+
+        let dir = TempDir::new().expect("tempdir");
+        let stub = dir.path().join("fake-codex");
+        // Emulates clap's variadic `--image <FILE>...`: consumes non-flag tokens after `--image`
+        // until another flag or `--`, then expects the prompt as the positional argument.
+        let script = r#"#!/bin/sh
+set -eu
+in_images=0
+img_count=0
+prompt=""
+while [ "$#" -gt 0 ]; do
+    arg="$1"
+    shift
+    if [ "$arg" = "--" ]; then
+        in_images=0
+        if [ "$#" -gt 0 ]; then
+            prompt="$1"
+        fi
+        break
+    fi
+    if [ "$arg" = "--image" ] || [ "$arg" = "-i" ]; then
+        in_images=1
+        continue
+    fi
+    case "$arg" in
+        -*)
+            in_images=0
+            case "$arg" in
+                --enable|-s|-C|-o)
+                    shift
+                    ;;
+            esac
+            ;;
+        *)
+            if [ "$in_images" -eq 1 ]; then
+                [ -f "$arg" ] || { echo "missing image: $arg" >&2; exit 2; }
+                img_count=$((img_count + 1))
+            elif [ "$arg" != "exec" ] && [ -z "$prompt" ]; then
+                prompt="$arg"
+            fi
+            ;;
+    esac
+done
+if [ -z "$prompt" ]; then
+    echo "No prompt provided via stdin." >&2
+    exit 1
+fi
+if [ "$img_count" -ne 2 ]; then
+    echo "expected 2 images, got $img_count" >&2
+    exit 3
+fi
+case "$prompt" in
+    *"make the sky golden"*) ;;
+    *)
+        echo "unexpected prompt: $prompt" >&2
+        exit 4
+        ;;
+esac
+printf 'PNGDATA-%0200d' 0 > output.png
+"#;
+        fs::write(&stub, script).expect("write stub");
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+
+        let tiny = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nfake");
+        let inputs = [
+            InlineImage {
+                mime_type: "image/png".to_string(),
+                data_base64: tiny.clone(),
+                file_name: Some("first.png".to_string()),
+            },
+            InlineImage {
+                mime_type: "image/jpeg".to_string(),
+                data_base64: tiny,
+                file_name: Some("second.jpg".to_string()),
+            },
+        ];
+        let call = ProviderCallParams {
+            kind: MediaKind::Image,
+            model: "gpt-image",
+            prompt: "make the sky golden",
+            size: None,
+            aspect: None,
+            duration_secs: None,
+            resolution: None,
+            input_images: &inputs,
+        };
+
+        let out = run_codex_with_binary(&stub, &call).expect("codex edit should succeed");
+        assert_eq!(out.mime_type, "image/png");
+        assert!(out.bytes.starts_with(b"PNGDATA-"));
+        assert!(out.bytes.len() > 128);
     }
 }

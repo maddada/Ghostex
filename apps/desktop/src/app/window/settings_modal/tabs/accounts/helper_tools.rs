@@ -1,13 +1,11 @@
-//! `useAccountHelperTools` and `AccountHelperToolRow` (accounts/helper-tools.tsx (deleted 2026-10-01)): Claude Swap and
-//! Codex Swap as installed on this computer, one quiet line each under the account manager: its
-//! version and Update (or Check for updates), a ⋯ menu with Reinstall and Uninstall whose items
-//! carry the versions, a confirmation before Uninstall, a poll while one runs, and its result as
-//! a toast.
-//!
-//! CDXC:AgentProviders 2026-10-14 DECISION:
-//! User picked "Claude Swap / Codex Swap as one quiet line at the end": each helper is one line under the account manager with its version, an Update button when a newer release exists (otherwise Check for updates), and a ⋯ menu holding Reinstall and Uninstall. Uninstall still asks first. Supersedes the 2026-09-28 row of three icon buttons.
+//! Claude Swap and Codex Swap as installed on the shown computer: reading them, running an install,
+//! update or uninstall (with a poll while one runs and its result as a toast), the setup row while
+//! saved accounts wait for a missing one, and the confirmation before Uninstall. Their page is
+//! `render_tools_view` in views.rs, behind Accounts' More rows (CDXC:Settings 2026-12-28 in
+//! overview.rs).
 //! SEE-ALSO: server/src/accounts/helper_tools.rs, the Trycua row (Computer use on your screen) in tabs/integrations.rs.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::action_words::{done_words, failed_words};
 use super::super::super::fields::{
     ListItemStatus, SizedButtonSize, SizedButtonVariant, settings_icon, settings_list_item,
     settings_list_item_wrapped_with_icon, settings_sized_button, tooltip_text,
@@ -15,8 +13,10 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::AccountsTab;
-use super::data::{HelperTool, action_words, helper_label, provider_label};
+use super::data::{HelperTool, helper_label, provider_label, running_words};
+use super::settled::Notice;
 use super::widgets::account_logo;
+use ghostex_i18n::{tr, tr_args};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, div, px,
@@ -38,8 +38,6 @@ pub(crate) struct HelperToolsState {
     pub(crate) poll: Option<Task<()>>,
     /// The provider whose Uninstall confirmation shows.
     pub(crate) confirm_uninstall: Option<String>,
-    /// The provider whose ⋯ menu is open.
-    pub(crate) menu: Option<String>,
     /// Goes up each time the page shows another computer: an answer to a question asked before
     /// that is the last computer's, and is dropped.
     pub(super) computer_epoch: u64,
@@ -100,24 +98,32 @@ impl AccountsTab {
                 installs.push((known, job["status"] == "complete"));
             }
             let name = helper_label(&provider);
-            let (_, done, failed) = action_words(job["action"].as_str().unwrap_or_default());
+            let action = job["action"].as_str().unwrap_or_default();
             if job["status"] == "complete" {
                 if let Some(message) = tool.pending_switch_message() {
-                    self.helper_toast("success", &format!("{name} is ready"), &message, cx);
+                    self.helper_toast(
+                        "success",
+                        &ghostex_i18n::tr_args("{name} is ready", &[("name", &name)]),
+                        &message,
+                        cx,
+                    );
                     continue;
                 }
                 let description = if job["action"] == "uninstall" {
                     "Saved logins and shared conversations were kept.".to_string()
                 } else if let Some(version) = tool.version() {
-                    format!("Version {version} is installed.")
+                    ghostex_i18n::tr_args(
+                        "Version {version} is installed.",
+                        &[("version", &version)],
+                    )
                 } else {
-                    format!("{name} is installed.")
+                    ghostex_i18n::tr_args("{name} is installed.", &[("name", &name)])
                 };
-                self.helper_toast("success", &format!("{name} {done}"), &description, cx);
+                self.helper_toast("success", &done_words(action, &name), &description, cx);
             } else {
                 self.helper_toast(
                     "error",
-                    &format!("{name} {failed}"),
+                    &failed_words(action, &name),
                     job["error"]
                         .as_str()
                         .unwrap_or("The command did not finish."),
@@ -257,26 +263,34 @@ impl AccountsTab {
                         match tool.update_available() {
                             Some(true) => page.helper_toast(
                                 "info",
-                                &format!("{name} update available"),
-                                &format!(
-                                    "Version {} is available; {} is installed.",
-                                    tool.latest_version().unwrap_or_default(),
-                                    tool.version().unwrap_or_default()
+                                &ghostex_i18n::tr_args(
+                                    "{name} update available",
+                                    &[("name", &name)],
+                                ),
+                                &ghostex_i18n::tr_args(
+                                    "Version {latest} is available; {version} is installed.",
+                                    &[
+                                        ("latest", &tool.latest_version().unwrap_or_default()),
+                                        ("version", &tool.version().unwrap_or_default()),
+                                    ],
                                 ),
                                 cx,
                             ),
                             Some(false) => page.helper_toast(
                                 "success",
-                                &format!("{name} is up to date"),
-                                &format!(
-                                    "Version {} is the latest release.",
-                                    tool.version().unwrap_or_default()
+                                &ghostex_i18n::tr_args("{name} is up to date", &[("name", &name)]),
+                                &ghostex_i18n::tr_args(
+                                    "Version {version} is the latest release.",
+                                    &[("version", &tool.version().unwrap_or_default())],
                                 ),
                                 cx,
                             ),
                             None => page.helper_toast(
                                 "warning",
-                                &format!("Couldn't check for {name} updates"),
+                                &ghostex_i18n::tr_args(
+                                    "Couldn't check for {name} updates",
+                                    &[("name", &name)],
+                                ),
                                 &tool
                                     .check_error()
                                     .unwrap_or_else(|| "Try again in a moment.".into()),
@@ -325,10 +339,9 @@ impl AccountsTab {
                             }
                         }
                         Err(error) => {
-                            let (_, _, failed) = action_words(action);
                             page.helper_toast(
                                 "error",
-                                &format!("{} {failed}", helper_label(&provider)),
+                                &failed_words(action, helper_label(&provider)),
                                 if error.is_empty() {
                                     "The command could not start."
                                 } else {
@@ -342,6 +355,22 @@ impl AccountsTab {
             },
             cx,
         );
+    }
+
+    /// The provider's helper as last read. Until then, what the accounts' answer says: whether it
+    /// is installed.
+    pub(super) fn helper_tool(&self, provider: &str, cx: &gpui::App) -> Option<HelperTool> {
+        if self.helpers_were_read() {
+            let mut tools = self.helpers.tools.iter();
+            return tools.find(|tool| tool.provider() == provider).cloned();
+        }
+        // Before the first answer it is likely there: its words are to come (views.rs).
+        let installed = self.never_read(cx)
+            || (self.client.read(cx).data.as_ref())?.helper(provider)?["installed"].as_bool()?;
+        let actions = if installed { vec![] } else { vec!["install"] };
+        Some(HelperTool {
+            raw: json!({ "provider": provider, "installed": installed, "actions": actions }),
+        })
     }
 
     /// `accountHelperOffersInstall`.
@@ -368,11 +397,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tool = self
-            .helpers
-            .tools
-            .iter()
-            .find(|tool| tool.provider() == provider)
-            .cloned()
+            .helper_tool(provider, cx)
             .filter(HelperTool::offers_install)?;
         let name = helper_label(provider);
         let running = tool.running_action();
@@ -381,15 +406,15 @@ impl AccountsTab {
         let tooltip: SharedString = unavailable
             .clone()
             .or_else(|| tool.install_plan())
-            .unwrap_or_else(|| format!("Install {name}"))
+            .unwrap_or_else(|| tr_args("Install {name}", &[("name", name)]))
             .into();
         let button = settings_sized_button(
             p,
             SharedString::from(format!("{id_prefix}-{provider}-install")),
             if installing {
-                format!("Installing {name}…")
+                tr_args("Installing {name}…", &[("name", name)])
             } else {
-                format!("Install {name}")
+                tr_args("Install {name}", &[("name", name)])
             },
             Some(if installing {
                 "modals/settings/loader-2.svg"
@@ -401,11 +426,11 @@ impl AccountsTab {
             SizedButtonSize::Sm,
             installing || unavailable.is_some() || running.is_some(),
             Some(if installing {
-                format!("Installing {name}…").into()
+                tr_args("Installing {name}…", &[("name", name)]).into()
             } else {
                 unavailable
                     .map(SharedString::from)
-                    .unwrap_or_else(|| format!("Installing {name}…").into())
+                    .unwrap_or_else(|| tr_args("Installing {name}…", &[("name", name)]).into())
             }),
             move |page: &mut Self, _window, cx| {
                 page.run_helper_action(provider.to_string(), "install", cx)
@@ -424,135 +449,6 @@ impl AccountsTab {
         )
     }
 
-    /// The Accounts header's ⋯ menu: Refresh accounts, How accounts work, and Claude Swap's and
-    /// Codex Swap's own actions.
-    ///
-    /// CDXC:Settings 2026-11-05 DECISION:
-    /// User picked "In the page's ⋯ menu" for Claude Swap and Codex Swap (Q1333), and wants one Updates page for everything later, so their update UI here stays minimal: each helper is a quiet version line in this menu with Update (or Check for updates), Reinstall and Uninstall…, and only a running action or the Uninstall confirmation shows on the page. Supersedes the 2026-10-14 "one quiet line at the end" footer.
-    /// Since 2026-11-17 (Q3727 "Keep Install, one plain line") a missing helper's Install keeps its row here with one plain line instead of the install plan, and the page also shows the setup row (`render_helper_setup_rows`) while saved accounts wait for it.
-    pub(crate) fn render_page_menu(
-        &mut self,
-        p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        use super::menus::MenuRow;
-        let (busy, refreshing) = {
-            let client = self.client.read(cx);
-            (client.busy, client.refreshing)
-        };
-        let mut rows = vec![
-            MenuRow::action(
-                if refreshing {
-                    "Refreshing…"
-                } else {
-                    "Refresh accounts"
-                },
-                |page, cx| {
-                    let this = cx.weak_entity();
-                    page.account_request(
-                        json!({ "operation": "list", "refresh": true }),
-                        Some(Box::new(move |ok, cx| {
-                            if ok {
-                                let _ = this.update(cx, |page, cx| {
-                                    page.flow_toast(
-                                        "Accounts refreshed",
-                                        "Saved accounts and usage are up to date.",
-                                        cx,
-                                    )
-                                });
-                            }
-                        })),
-                        cx,
-                    );
-                },
-            )
-            .enabled(!busy && !refreshing),
-            MenuRow::action("How accounts work", |page, cx| {
-                page.guide = Some("claude".into());
-                cx.notify();
-            }),
-        ];
-        for provider in super::data::PROVIDERS {
-            let Some(tool) = self
-                .helpers
-                .tools
-                .iter()
-                .find(|tool| tool.provider() == provider)
-                .cloned()
-            else {
-                continue;
-            };
-            let name = helper_label(provider);
-            let running = tool.running_action();
-            if tool.offers_install() {
-                rows.push(
-                    MenuRow::action(format!("Install {name}"), move |page, cx| {
-                        page.run_helper_action(provider.to_string(), "install", cx)
-                    })
-                    .detail(tool.unavailable_reason().unwrap_or_else(|| {
-                        format!(
-                            "Needed for more than one {} account.",
-                            provider_label(provider)
-                        )
-                    }))
-                    .enabled(running.is_none() && tool.unavailable_reason().is_none())
-                    .group(),
-                );
-                continue;
-            }
-            if !tool.installed() {
-                continue;
-            }
-            let version = tool
-                .version()
-                .map(|version| format!(" {version}"))
-                .unwrap_or_default();
-            let state = match (&running, tool.update_available()) {
-                (Some(action), _) => format!("{} {name}…", action_words(action).0),
-                (None, Some(true)) => format!(
-                    "{name}{version} · {} is available",
-                    tool.latest_version().unwrap_or_default()
-                ),
-                (None, Some(false)) => format!("{name}{version} · up to date"),
-                (None, None) => format!("{name}{version}"),
-            };
-            rows.push(MenuRow::note(state).group());
-            let idle = running.is_none() && !self.helpers.checking;
-            if tool.update_available() == Some(true) {
-                rows.push(
-                    MenuRow::action(
-                        format!("Update to {}", tool.latest_version().unwrap_or_default()),
-                        move |page, cx| page.run_helper_action(provider.to_string(), "update", cx),
-                    )
-                    .enabled(idle && tool.can("update")),
-                );
-            } else {
-                rows.push(
-                    MenuRow::action("Check for updates", move |page, cx| {
-                        page.check_helper_updates(provider.to_string(), cx)
-                    })
-                    .enabled(idle),
-                );
-            }
-            rows.push(
-                MenuRow::action("Reinstall", move |page, cx| {
-                    page.run_helper_action(provider.to_string(), "reinstall", cx)
-                })
-                .enabled(idle && tool.can("reinstall")),
-            );
-            rows.push(
-                MenuRow::action("Uninstall…", move |page, cx| {
-                    page.helpers.confirm_uninstall = Some(provider.to_string());
-                    cx.notify();
-                })
-                .detail("Keeps saved logins and shared conversations")
-                .destructive()
-                .enabled(idle && tool.can("uninstall")),
-            );
-        }
-        self.render_more_menu(p, "page", "More account actions", rows, cx)
-    }
-
     /// The missing helper of `provider` and how many saved accounts (paused ones aside) wait for
     /// it, while the Accounts section shows its setup row.
     pub(crate) fn helper_setup_needed(
@@ -561,11 +457,8 @@ impl AccountsTab {
         cx: &gpui::App,
     ) -> Option<(HelperTool, usize)> {
         let tool = self
-            .helpers
-            .tools
-            .iter()
-            .find(|tool| tool.provider() == provider && tool.offers_install())
-            .cloned()?;
+            .helper_tool(provider, cx)
+            .filter(HelperTool::offers_install)?;
         let waiting = self
             .client
             .read(cx)
@@ -602,32 +495,46 @@ impl AccountsTab {
     /// missing: it names the setup row, never a Settings page, and follows that row's state.
     pub(crate) fn helper_missing_sentence(&self, provider: &str, cx: &gpui::App) -> Option<String> {
         let (tool, _) = self.helper_setup_needed(provider, cx)?;
-        let name = helper_label(provider);
         let place = self.helper_place(cx);
+        let named = [
+            ("helper", helper_label(provider)),
+            ("computer", place.as_str()),
+        ];
         Some(if tool.running_action().is_some() {
-            format!("{name} is installing on {place}. You can sign in here when it finishes.")
+            tr_args(
+                "{helper} is installing on {computer}. You can sign in here when it finishes.",
+                &named,
+            )
         } else if tool.failed_install().is_some() {
-            format!("{name} didn't install on {place}. Try again in the {name} row at the top.")
+            tr_args(
+                "{helper} didn't install on {computer}. Try again in the {helper} row at the top.",
+                &named,
+            )
         } else {
-            format!(
-                "Signing in here needs {name}, which isn't on {place} yet. Install it with the button in the {name} row at the top."
+            tr_args(
+                "Signing in here needs {helper}, which isn't on {computer} yet. Install it with the button in the {helper} row at the top.",
+                &named,
             )
         })
     }
 
     /// The Accounts section's first rows: one per missing Claude Swap or Codex Swap that saved
-    /// accounts wait for.
+    /// accounts wait for, `top` as in `render_accounts_section`.
     ///
     /// CDXC:AgentProviders 2026-11-17 DECISION:
     /// User, of a synced Claude account's sign-in failing with "Install Claude Swap in Settings > Accounts first." while on that page, Install only in the ⋯ menu: "how do u expect people to find this install button????? and why does this warning/error refer to the same page i'm already in". They picked a setup row at the top of Accounts (Q3724 C) that says the helper is missing, how many accounts wait for it and what it is (that sentence is the consent, Q3725 A), installs in place and shows the install running; a failed install says why in plain words with Try again and Copy details (Q3726), or the fix Ghostex can run itself (curl and certificates for Codex Swap's installer). "We need exact same ux for codex swap also". The row owns Install on the page: the account's box, its failed sign-in, Add account and the account list name the row instead of a Settings page.
     /// SEE-ALSO: `needsSystemTools` in server/src/accounts/helper_tools.rs `tool_view`; editor.rs, connect.rs, list.rs and manager.rs read `helper_setup_needed`.
-    pub(crate) fn render_helper_setup_rows(
+    pub(super) fn render_helper_setup_rows(
         &mut self,
         p: &SettingsPalette,
+        top: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
         for provider in super::data::PROVIDERS {
+            if self.settled.on_top(Notice::Setup(provider)) != top {
+                continue;
+            }
             if let Some((tool, waiting)) = self.helper_setup_needed(provider, cx) {
                 rows.push(self.render_helper_setup_row(p, provider, &tool, waiting, cx));
             }
@@ -647,12 +554,23 @@ impl AccountsTab {
         let label = provider_label(provider);
         let remote = self.shown_machine_name(cx).is_some();
         let place = self.helper_place(cx);
-        let accounts = if waiting == 1 {
-            format!("1 {label} account needs it")
-        } else {
-            format!("{waiting} {label} accounts need it")
+        let count = waiting.to_string();
+        let named = [
+            ("helper", name),
+            ("agent", label),
+            ("computer", place.as_str()),
+            ("count", count.as_str()),
+        ];
+        // Who waits for it, then what it takes: two whole sentences.
+        let needs_it = |then: String| {
+            let who = if waiting == 1 {
+                tr_args("1 {agent} account needs it on {computer}.", &named)
+            } else {
+                tr_args("{count} {agent} accounts need it on {computer}.", &named)
+            };
+            format!("{who} {then}")
         };
-        let missing = format!("{name} isn't on {place}");
+        let missing = tr_args("{helper} isn't on {computer}", &named);
         let button = |id: &str,
                       text: &'static str,
                       primary: bool,
@@ -690,18 +608,20 @@ impl AccountsTab {
         let (icon, title, detail, controls) = if tool.running_action().is_some() {
             (
                 settings_icon("modals/settings/loader-2.svg", 18.0, p.muted).into_any_element(),
-                format!("Installing {name}…"),
-                format!(
-                    "About a minute. Your {label} accounts can sign in on {place} when it finishes."
+                running_words("install", name),
+                tr_args(
+                    "About a minute. Your {agent} accounts can sign in on {computer} when it finishes.",
+                    &named,
                 ),
                 Vec::new(),
             )
         } else if tool.needs_system_tools() {
             let mut controls = Vec::new();
             let detail = if remote {
-                format!(
-                    "{accounts} there. Its installer needs curl and security certificates first: install them from a terminal on {place}, then check again."
-                )
+                needs_it(tr_args(
+                    "Its installer needs curl and security certificates first: install them from a terminal on {computer}, then check again.",
+                    &named,
+                ))
             } else {
                 controls.push(button(
                     "system-tools",
@@ -717,16 +637,18 @@ impl AccountsTab {
                     }),
                     cx,
                 ));
-                format!(
-                    "{accounts} here. Its installer needs curl and security certificates first; Ghostex installs them in a terminal, where your password is asked."
-                )
+                needs_it(tr_args(
+                    "Its installer needs curl and security certificates first; Ghostex installs them in a terminal, where your password is asked.",
+                    &named,
+                ))
             };
             controls.push(check_again(cx));
             (account_logo(p, provider, 20.0), missing, detail, controls)
         } else if let Some((error, output)) = tool.failed_install() {
             let details = format!("{error}\n\n{output}").trim().to_string();
             let blocked = tool.unavailable_reason().or_else(|| {
-                (!tool.can("install")).then(|| format!("{name} can't be installed here."))
+                (!tool.can("install"))
+                    .then(|| tr_args("{name} can't be installed here.", &[("name", name)]))
             });
             let controls = vec![
                 button(
@@ -752,24 +674,25 @@ impl AccountsTab {
             ];
             (
                 account_logo(p, provider, 20.0),
-                format!("Couldn't install {name}"),
-                plain_install_failure(&format!("{error} {output}")).to_string(),
+                tr_args("Couldn't install {name}", &[("name", name)]),
+                tr(plain_install_failure(&format!("{error} {output}"))).to_string(),
                 controls,
             )
         } else if let Some(reason) = tool.unavailable_reason() {
             (
                 account_logo(p, provider, 20.0),
                 missing,
-                format!("{accounts} on {place}, but {reason}"),
+                needs_it(ghostex_i18n::tr_sent(&reason)),
                 Vec::new(),
             )
         } else {
             (
                 account_logo(p, provider, 20.0),
                 missing,
-                format!(
-                    "{accounts} on {place}. It's a free helper that keeps several {label} logins apart, and installing takes about a minute."
-                ),
+                needs_it(tr_args(
+                    "It's a free helper that keeps several {agent} logins apart, and installing takes about a minute.",
+                    &named,
+                )),
                 self.render_helper_install_button(p, provider, "setup-row", cx)
                     .into_iter()
                     .collect(),
@@ -818,7 +741,7 @@ impl AccountsTab {
             "Codex"
         };
         if tool.offers_install() && running.is_none() {
-            // Installing is in the setup row, the page's ⋯ menu and Add account.
+            // Installing is in the setup row, on its own page and in Add account.
             return Vec::new();
         }
         if !tool.installed() && self.helper_setup_needed(provider, cx).is_some() {
@@ -844,7 +767,7 @@ impl AccountsTab {
                 p,
                 provider,
                 ListItemStatus::Warning,
-                format!("{} {name}…", action_words(action).0),
+                running_words(action, name),
                 Vec::new(),
             ));
         }
@@ -893,7 +816,7 @@ impl AccountsTab {
                         Some(ListItemStatus::Warning),
                         None,
                         super::super::machine_picker::question_naming(
-                            &format!("Uninstall {name}?"),
+                            &ghostex_i18n::tr_args("Uninstall {name}?", &[("name", &name)]),
                             "from",
                             super::super::machine_picker::changed_computer(self.store.read(cx))
                                 .as_deref(),
@@ -901,9 +824,7 @@ impl AccountsTab {
                         Some(
                             div()
                                 .whitespace_normal()
-                                .child(format!(
-                                    "Saved logins and shared conversations stay. Ghostex can't add, reconnect or switch {provider_name} accounts until you install it again."
-                                ))
+                                .child(ghostex_i18n::tr_args("Saved logins and shared conversations stay. Ghostex can't add, reconnect or switch {agent} accounts until you install it again.", &[("agent", &provider_name)]))
                                 .into_any_element(),
                         ),
                         Some(
@@ -952,11 +873,6 @@ fn footer_line(
     text: String,
     buttons: Vec<AnyElement>,
 ) -> AnyElement {
-    let dot = match status {
-        ListItemStatus::Warning => modal_rgba(0xfbbf24, 0.85),
-        ListItemStatus::Success => modal_rgba(0x34d399, 0.8),
-        ListItemStatus::Neutral => modal_rgba(0xffffff, 0.2),
-    };
     h_flex()
         .id(SharedString::from(format!("helper-{provider}-line")))
         .w_full()
@@ -969,7 +885,7 @@ fn footer_line(
                 .flex_shrink_0()
                 .size(px(6.0))
                 .rounded_full()
-                .bg(hsla(dot)),
+                .bg(hsla(status.dot_color(p))),
         )
         .child(
             div()
@@ -980,7 +896,7 @@ fn footer_line(
                 .text_ellipsis()
                 .text_size(px(12.5))
                 .text_color(hsla(p.muted))
-                .child(text),
+                .child(crate::app::window::native_modal_kit::tr_text(text)),
         )
         .children(buttons)
         .into_any_element()

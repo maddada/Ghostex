@@ -1,4 +1,4 @@
-//! The look settings `ghostex theme` reads and changes: every setting on Settings > Interface an
+//! The look settings `ghostex theme` reads and changes: every setting of the app's look an
 //! agent may write, in the groups `ghostex theme read` shows them in, with the words each value is
 //! shown in.
 
@@ -10,17 +10,21 @@ use serde_json::{json, Map, Value};
 
 use crate::ghostex_cli::settings::{self as catalog, CatalogEntry};
 
-/// The Settings pages the look settings are on: the Interface group's Themes, Text & Fonts,
-/// Size & Zoom and Window & Layout. The terminal's look is on Settings > Terminal since 2026-12-27
+/// The sections the look settings are in: Themes, and General's font, size and window rows
+/// (CDXC:Settings 2026-12-28 in the settings catalog's layout.rs). General also has the language
+/// and the start-up switches, so the section counts and not the page. The terminal's look is on Settings > Terminal since 2026-12-27
 /// and still belongs to a theme (`terminal_look`).
 ///
 /// CDXC:Theming 2026-11-20 WHY:
-/// Interface became four pages on 2026-11-18 (CDXC:Settings in the desktop's settings_modal/model.rs), which moved the pane outline, its colour, the work area frame, the pane gap, text strength, fonts and sizes off the `theme` page. Checking only `theme` then refused them, so every agent-made look in Settings > Themes failed with "is not a look setting" (user report 2026-11-20). A look is anything on the Interface pages.
-const LOOK_TABS: &[&str] = &["theme", "textFonts", "sizeZoom", "windowLayout"];
+/// Interface became four pages on 2026-11-18 (CDXC:Settings in the desktop's settings_modal/model.rs), which moved the pane outline, its colour, the work area frame, the pane gap, text strength, fonts and sizes off the `theme` page. Checking only `theme` then refused them, so every agent-made look in Settings > Themes failed with "is not a look setting" (user report 2026-11-20). A look is anything in these sections, whatever page they are on.
+const LOOK_SECTIONS: &[&str] = &["theming", "textFonts", "sizeZoom", "windowLayout"];
 
 fn is_look_setting(entry: &CatalogEntry) -> bool {
-    LOOK_TABS.contains(&entry.tab.as_str())
-        || ghostex_settings_catalog::terminal_look::is_look_key(&entry.key)
+    // How long pop-ups stay is on the Themes page and no part of a look.
+    entry.key != "popUpSeconds"
+        && (entry.tab == "theme"
+            || LOOK_SECTIONS.contains(&entry.section.as_str())
+            || ghostex_settings_catalog::terminal_look::is_look_key(&entry.key))
 }
 
 /// The groups `ghostex theme read` lists the look settings in. A key in none of them is a

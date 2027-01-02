@@ -33,8 +33,8 @@ pub(crate) fn session_line_clear_input(session: &serde_json::Value) -> String {
 
 /// The write of a `/api/sendSessionText` call to a plain shell (no agent in it).
 ///
-/// CDXC:SessionChat 2026-12-03 WHY: Paste in terminal (the desktop's Commands panel, `ghostex run-in-terminal --paste` and the phone, 11.2.1 and later) clears the prompt line with a leading Ctrl+U before the command, which bash and zsh read as "clear the line" but native Windows PowerShell inserts as a literal `^U` (seen 2026-12-03: `PS C:\dev\Ghostex> ^UWrite-Output "paste-in-terminal test"`). gxserver knows the shell, so a leading Ctrl+U sent to a native Windows session is written as PowerShell's own clear (`plain_shell_clear_input`) instead, for every client including phones already installed.
-/// SEE-ALSO: apps/desktop/src/app/session_chat/run_in_terminal.rs, server/src/ghostex_cli/run_in_terminal.rs and apps/mobile/app/src/chat/native/sessionShell.ts send the leading Ctrl+U.
+/// CDXC:SessionChat 2026-12-03 WHY: Paste in terminal (the desktop's Commands panel, `ghostex run-in-terminal --paste` and the phone, 11.2.1 and later) cleared the prompt line with a leading Ctrl+U before the command, which bash and zsh read as "clear the line" but native Windows PowerShell inserts as a literal `^U` (seen 2026-12-03: `PS C:\dev\Ghostex> ^UWrite-Output "paste-in-terminal test"`). gxserver knows the shell, so a leading Ctrl+U sent to a native Windows session is written as PowerShell's own clear (`plain_shell_clear_input`) instead, for every client including phones already installed.
+/// Since 2026-12-28 these ask for a free prompt instead (`atPromptOnly`, shell_prompt.rs), and only phones that have not updated still send the Ctrl+U.
 pub(crate) fn plain_shell_text_step(text: &str) -> SessionChatSendStep {
     if let (Some(clear), Some(rest)) = (plain_shell_clear_input(), text.strip_prefix(CTRL_U)) {
         return SessionChatSendStep::Write(format!("{clear}{rest}"));
@@ -48,5 +48,8 @@ pub(crate) fn plain_shell_text_step(text: &str) -> SessionChatSendStep {
 /// CDXC:Terminal 2026-12-25 WHY: a shell can keep its line through the interrupt (bash with `trap '' INT`, zsh with a `TRAPINT` that returns 0) while something else changes the screen, and the command then joined the old text. Ctrl+U clears that line, except for what is right of the cursor in bash and in zsh's vi mode. The space is there because bash rings the bell for Ctrl+U on an empty line.
 pub(crate) fn interrupted_prompt_text(text: &str) -> String {
     let text = text.strip_prefix(CTRL_U).unwrap_or(text);
+    if let Some(clear) = plain_shell_clear_input() {
+        return format!("{clear}{text}");
+    }
     format!(" {CTRL_U}{text}")
 }

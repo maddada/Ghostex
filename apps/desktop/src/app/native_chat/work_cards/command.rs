@@ -35,10 +35,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
+        let pad_x = dock_row_pad(animate);
         Some(
             self.approval_command_column(key, row, animate, p, cx)?
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
+                .pl(px((pad_x + DOCK_LEAD) * s))
+                .pr(px(pad_x * s))
                 .pb(px(6.0 * s))
                 .into_any_element(),
         )
@@ -200,6 +201,7 @@ impl NativeChatView {
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
+                    this.note_dock_opening();
                     if !this.expanded.remove(&fold_key) {
                         this.expanded.insert(fold_key.clone());
                     }
@@ -239,10 +241,11 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let strip = self.needs_you_command_strip(key, row, true, animate, p, cx)?;
         let s = p.scale;
+        let pad_x = dock_row_pad(animate);
         Some(
             div()
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
+                .pl(px((pad_x + DOCK_LEAD) * s))
+                .pr(px(pad_x * s))
                 .pb(px(6.0 * s))
                 .w_full()
                 .min_w_0()
@@ -265,6 +268,9 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if row["connect"].is_object() {
+            return self.connect_card(key, row, compact, p, cx);
+        }
         let raw_command = text(row, "command");
         let trimmed = raw_command.trim();
         if trimmed.is_empty() {
@@ -277,9 +283,17 @@ impl NativeChatView {
         let can_run = run_action.is_object();
         let s = p.scale;
 
-        // Non-allowlisted commands stay as the quiet Copy-only chip.
+        // Non-allowlisted commands stay as the quiet Copy-only chip. One of several lines is one
+        // line on a row, and a block with all of it on the opened card.
         if !can_run && run_state.is_empty() {
-            return self.dock_command_chip(key, trimmed, &command_to_copy(row), p, cx);
+            let first = ghostex_gx_chat_core::extras::needs_you_command::first_line(trimmed);
+            if first.is_some() && !compact {
+                return self
+                    .approval_command_column(key, row, animate, p, cx)
+                    .map(IntoElement::into_any_element);
+            }
+            let shown = first.as_deref().unwrap_or(trimmed);
+            return self.dock_command_chip(key, shown, &command_to_copy(row), p, cx);
         }
 
         let display_cmd = ghostex_gx_chat_core::extras::needs_you_command::display_command(trimmed);
@@ -376,15 +390,23 @@ impl NativeChatView {
                 );
             }));
 
-            let run_btn = neutral_btn(
-                format!("{prefix}-run:{key}"),
-                "Run it".to_string(),
-                "titlebar/player-play.svg",
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.invoke(run_action.clone(), cx);
-            }));
+            // A command with words of its own ("Sign in") is one button: what it runs is no news.
+            let own_label = text(row, "runLabel");
+            let named = !own_label.is_empty();
+            let (run_label, run_icon) = if named {
+                (own_label, "titlebar/external-link.svg")
+            } else {
+                ("Run it".to_string(), "titlebar/player-play.svg")
+            };
+            let run_btn = neutral_btn(format!("{prefix}-run:{key}"), run_label, run_icon).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(run_action.clone(), cx);
+                }),
+            );
+            if named {
+                return Some(div().flex().child(run_btn).into_any_element());
+            }
 
             return Some(
                 div()
@@ -511,6 +533,7 @@ impl NativeChatView {
                 quiet_btn(format!("{prefix}-out:{key}"), toggle_label, None)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
+                        this.note_dock_opening();
                         if !this.expanded.remove(&toggle_key) {
                             this.expanded.insert(toggle_key.clone());
                         }

@@ -24,6 +24,12 @@ struct RowAvailability {
 }
 
 const ROWS: &[RowAvailability] = &[
+    // Native Codex chats share one on Linux only so far (server/src/acp/codex_share/identity.rs).
+    RowAvailability {
+        key: "codexSharedByNativeChats",
+        only_on: &[Platform::Linux],
+        hidden_while: None,
+    },
     RowAvailability {
         key: "windowGlassBlurRadius",
         only_on: &[],
@@ -55,10 +61,10 @@ const ROWS: &[RowAvailability] = &[
         only_on: &[Platform::MacOs],
         hidden_while: None,
     },
-    // Drawn with Metal (apps/desktop/src/terminal_shaders.rs).
+    // The macOS lights are at the other end of the window from a pane's X, so nothing asks there.
     RowAvailability {
-        key: "terminalShadersEnabled",
-        only_on: &[Platform::MacOs],
+        key: crate::pages::FLOW_ASK_BEFORE_WINDOW_CLOSE,
+        only_on: &[Platform::Windows, Platform::Linux],
         hidden_while: None,
     },
     // CDXC:ManagedTools 2026-10-14 DECISION: User: "SpaceO is macOS-only for now"; its Integrations rows leave Settings, its search and the Help files on Windows and Linux.

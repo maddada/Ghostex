@@ -1,13 +1,14 @@
 //! `ghostex compact-command <session>`: compacts a session's conversation with its agent's own
-//! `/compact` (Claude Code and Codex) and waits for the compaction's turn to end. gxserver decides
+//! `/compact` (Claude Code and Codex) and waits until the agent wrote the compaction down. gxserver decides
 //! who may and refuses a busy session, with the same checks as `clear-command`
 //! (server/src/server/session_clear_http.rs, CDXC:Cli 2026-12-16); this side finds the
 //! session, refuses to run as your terminal from an agent that dropped its session variables, and
-//! watches the session's activity.
+//! asks gxserver how the compaction is going.
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use ghostex_agent_tools::session_token;
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::args::{parse_args, Flags};
@@ -16,12 +17,16 @@ use crate::ghostex_cli::rpc::{call_gxserver_rpc, CliError, CliResult};
 use crate::ghostex_cli::{selector, usage};
 
 const ENDPOINT: &str = "/api/compactSessionConversation";
+const PROGRESS_ENDPOINT: &str = "/api/sessionCompactionProgress";
 /// How long a sleeping session may take to wake and take the command.
 const WAIT_SLEEPING: Duration = Duration::from_secs(120);
 /// How long a compaction may take before the command stops waiting for it.
 const WAIT_COMPACTION: Duration = Duration::from_secs(600);
-/// How long to look for the compaction's turn to start before saying it was not seen.
-const WAIT_START: Duration = Duration::from_secs(30);
+/// How long the session may be idle with no compaction written down before saying it was not seen.
+const WAIT_IDLE: Duration = Duration::from_secs(30);
+/// How long the turn may take to end once its compaction is written down. Work that goes on longer
+/// is the next message's.
+const WAIT_TURN_END: Duration = Duration::from_secs(10);
 /// The exit code for a command that was typed but whose compaction was not seen to run or end.
 const EXIT_SENT_UNCONFIRMED: i32 = 2;
 
@@ -32,35 +37,57 @@ fn timeout(flags: &Flags) -> Option<Duration> {
         .map(Duration::from_secs_f64)
 }
 
-/// How the wait for the compaction's turn ended.
+/// How the wait for the compaction ended.
 enum Watched {
-    /// The session worked and is out of work again.
+    /// The agent wrote the compaction down and is out of work again.
     Finished,
-    /// It never showed as working inside `WAIT_START`.
+    /// The session is idle and no compaction was written down.
     NotSeen,
-    /// It was still working when the wait ran out.
+    /// It was still busy when the wait ran out.
     StillRunning,
 }
 
-fn watch_compaction(reference: &str, limit: Duration, flags: &Flags) -> Watched {
+/// Waits for the compaction asked for at `since` (the send answer's `sentAt`).
+fn watch_compaction(session: &Value, since: &Value, limit: Duration, flags: &Flags) -> Watched {
+    let params = json!({
+        "projectId": session["projectId"],
+        "sessionId": session["sessionId"],
+        "since": since,
+    });
     let started = Instant::now();
-    let mut seen_working = false;
+    let mut seen_busy = false;
+    let mut idle_since = started;
+    let mut recorded_at = None;
     loop {
         sleep(Duration::from_millis(1_000));
-        let activity = selector::find_one_by_id(reference, flags)
-            .and_then(|row| row["activity"].as_str().map(str::to_string));
-        let working = activity.as_deref() == Some("working");
-        if working {
-            seen_working = true;
-        } else if seen_working && activity.is_some() {
-            return Watched::Finished;
+        // A look that fails (gxserver restarting) says nothing; the next one does.
+        if let Ok(progress) = call_gxserver_rpc(PROGRESS_ENDPOINT, &params, flags) {
+            let busy = progress["busy"] == json!(true);
+            if busy {
+                seen_busy = true;
+                idle_since = Instant::now();
+            }
+            match progress["compacted"].as_bool() {
+                Some(true) => {
+                    let recorded = *recorded_at.get_or_insert_with(Instant::now);
+                    if !busy || recorded.elapsed() >= WAIT_TURN_END {
+                        return Watched::Finished;
+                    }
+                }
+                // No history to read: all there is to go by is that it worked and stopped.
+                None if seen_busy && idle_since.elapsed() >= WAIT_TURN_END => {
+                    return Watched::Finished;
+                }
+                _ if idle_since.elapsed() >= WAIT_IDLE => return Watched::NotSeen,
+                _ => {}
+            }
         }
-        let elapsed = started.elapsed();
-        if !seen_working && elapsed >= WAIT_START.min(limit) {
-            return Watched::NotSeen;
-        }
-        if elapsed >= limit {
-            return Watched::StillRunning;
+        if started.elapsed() >= limit {
+            return if seen_busy {
+                Watched::StillRunning
+            } else {
+                Watched::NotSeen
+            };
         }
     }
 }
@@ -84,14 +111,9 @@ pub fn compact_command(args: &[String]) -> CliResult<()> {
         .ok_or_else(|| CliError::Other(usage::compact_command_usage()))?;
     // CDXC:Security 2026-11-20 WHY in clear_command.rs: without its session's `gxs_` token an
     // agent in a Ghostex pane would act as you.
-    let holds_session_token =
-        std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
-            token
-                .trim()
-                .starts_with(crate::security::SESSION_TOKEN_PREFIX)
-        });
+    let holds_session_token = session_token::held().is_token();
     if !holds_session_token && crate::agent_hooks::caller_ancestry().in_session_pane {
-        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so the compaction would run as yours. Run it from the agent's own shell, or from your own terminal outside Ghostex.".into()));
+        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN_FILE), so the compaction would run as yours. Run it from the agent's own shell, or from your own terminal outside Ghostex.".into()));
     }
     let session = selector::resolve_cli_session_selector(&selector_text, flags)?;
     let params = json!({ "projectId": session["projectId"], "sessionId": session["sessionId"] });
@@ -127,7 +149,8 @@ pub fn compact_command(args: &[String]) -> CliResult<()> {
             return Watched::Finished;
         }
         watch_compaction(
-            &reference,
+            &session,
+            &answer["sentAt"],
             timeout(wait_flags).unwrap_or(WAIT_COMPACTION),
             flags,
         )
@@ -160,7 +183,7 @@ pub fn compact_command(args: &[String]) -> CliResult<()> {
             None => println!("Sent {command} to {reference}{size}; not waiting for it to finish."),
             Some(Watched::Finished) => println!("Compacted {reference} with {command}{size}."),
             Some(Watched::NotSeen) => println!(
-                "Sent {command} to {reference}{size}, but it was not seen working on it. Check the session before sending it new work."
+                "Sent {command} to {reference}{size}, but no compaction was seen. Check the session before sending it new work."
             ),
             Some(Watched::StillRunning) => println!(
                 "Sent {command} to {reference}{size}; it is still compacting. A message sent now waits until it ends."

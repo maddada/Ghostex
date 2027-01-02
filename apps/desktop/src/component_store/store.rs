@@ -1,10 +1,42 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 
 use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct VerifiedComponentCacheKey {
+    path: PathBuf,
+    name: String,
+    version: String,
+    platform: String,
+    sha256: Option<String>,
+}
+
+fn verified_component_cache() -> &'static Mutex<HashSet<VerifiedComponentCacheKey>> {
+    static CACHE: OnceLock<Mutex<HashSet<VerifiedComponentCacheKey>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn invalidate_verified_component_cache(name: &str, version: &str, platform: Option<&str>) {
+    if let Ok(mut cache) = verified_component_cache().lock() {
+        cache.retain(|entry| {
+            !(entry.name == name
+                && entry.version == version
+                && platform.is_none_or(|p| entry.platform == p))
+        });
+    }
+}
+
+/// Has the next start check `name`'s files again: one that failed may have lost some since.
+pub(crate) fn forget_verified_component(name: &str) {
+    if let Ok(mut cache) = verified_component_cache().lock() {
+        cache.retain(|entry| entry.name != name);
+    }
+}
 
 pub(crate) const CODE_GRAMMARS_COMPONENT_NAME: &str = "code-grammars";
 pub(crate) const CEF_COMPONENT_NAME: &str = "cef";
@@ -338,6 +370,65 @@ impl ComponentStore {
         self.query_for_platform(&component.name, &component.component_version, platform)
     }
 
+    /// Like `query_current`, but caches a successful deep integrity check in-process for the
+    /// lifetime of this run (invalidated on install/reinstall/uninstall). Avoids re-walking
+    /// thousands of `code-server` files back-to-back on availability check, spawn, and file-open.
+    pub fn query_current_verified_once(&self, name: &str) -> Result<InstalledComponent, String> {
+        let platform = current_platform()?;
+        self.query_current_verified_once_for_platform(name, &platform)
+    }
+
+    pub fn query_current_verified_once_for_platform(
+        &self,
+        name: &str,
+        platform: &str,
+    ) -> Result<InstalledComponent, String> {
+        let component = self.current_component(name, platform)?;
+        let version = component.component_version.as_str();
+        let (marked, path) = self.marked_at(&component.name, version, platform)?;
+        if !marked {
+            return Ok(InstalledComponent {
+                installed: false,
+                name: component.name.clone(),
+                version: version.to_string(),
+                platform: platform.to_string(),
+                path,
+                size_bytes: 0,
+            });
+        }
+        let expected_sha256 = component
+            .platforms
+            .get(platform)
+            .map(|asset| asset.sha256.clone());
+        let cache_key = VerifiedComponentCacheKey {
+            path: path.clone(),
+            name: component.name.clone(),
+            version: version.to_string(),
+            platform: platform.to_string(),
+            sha256: expected_sha256,
+        };
+        if verified_component_cache()
+            .lock()
+            .is_ok_and(|cache| cache.contains(&cache_key))
+        {
+            return Ok(InstalledComponent {
+                installed: true,
+                name: component.name.clone(),
+                version: version.to_string(),
+                platform: platform.to_string(),
+                path,
+                size_bytes: 0,
+            });
+        }
+        let result = self.query_for_platform(&component.name, version, platform)?;
+        if result.installed
+            && let Ok(mut cache) = verified_component_cache().lock()
+        {
+            cache.insert(cache_key);
+        }
+        Ok(result)
+    }
+
     /// Whether the current version is installed and its folder path, without measuring its folder
     /// size (unlike `query_current`, which recursively walks the entire unpacked tree).
     pub fn installed_current_path(&self, name: &str) -> Result<(bool, PathBuf, String), String> {
@@ -533,6 +624,7 @@ impl ComponentStore {
         after_swap(destination, previous_path);
         let installed =
             self.verify_after_swap(name, version, platform, destination, expected_sha256)?;
+        invalidate_verified_component_cache(name, version, Some(platform));
         replacement.commit();
         Ok(installed)
     }
@@ -849,7 +941,7 @@ impl ComponentStore {
         );
         fs::create_dir_all(&install_path)
             .map_err(|error| format!("Could not prepare atomic component install: {error}"))?;
-        unpack_tar_gz(&archive_path, &install_path)?;
+        unpack_component(&archive_path, &install_path)?;
         remove_macos_quarantine(&install_path)?;
         if component.name == CODE_SERVER_COMPONENT_NAME && platform.starts_with("windows-") {
             verify_installed_windows_code_server(
@@ -915,6 +1007,8 @@ impl ComponentStore {
         if !version_path.exists() {
             return Ok(false);
         }
+        // First: a removal that stops halfway must not leave a folder that counts as checked.
+        invalidate_verified_component_cache(name, version, None);
         fs::remove_dir_all(&version_path)
             .map_err(|error| format!("Could not uninstall component {name} {version}: {error}"))?;
         Ok(true)

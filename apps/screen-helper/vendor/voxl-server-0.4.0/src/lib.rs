@@ -27,6 +27,7 @@ mod mp4;
 mod presence;
 mod record;
 mod server;
+mod tile_diff;
 mod tls;
 mod video;
 mod wait;

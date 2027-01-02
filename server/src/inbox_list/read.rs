@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::to_bytes;
 use ghostex_gx_chat_core::headless::{offer_of, HeadlessChat};
+use ghostex_gx_protocol::suggestion_ratings;
 use serde_json::{json, Map, Value};
 
 use crate::coordinators::SessionKey;
@@ -187,6 +188,9 @@ fn print_of(
     coordinator: bool,
     key: &SessionKey,
 ) -> Option<u64> {
+    if crate::autopilot::never_asks(session) {
+        return None;
+    }
     let (project_id, session_id) = (key.0.as_str(), key.1.as_str());
     let runtime = &session["runtimeSettings"];
     let approval = crate::session_approval::session_awaits_approval(session, now);
@@ -233,6 +237,7 @@ struct Seen {
 }
 
 /// The session's chat as its own window would have it, or `None` when it cannot be read.
+#[crate::one_copy]
 pub(crate) async fn chat_of(
     state: &AppState,
     project_id: &str,
@@ -248,6 +253,8 @@ pub(crate) async fn chat_of(
         // As the user reads it, so a secret request says it can be written back about. Whoever is
         // answering is checked when the answer comes (`answerSecretRequest`).
         true,
+        false,
+        false,
         false,
     ))
     .await;
@@ -301,9 +308,10 @@ pub(crate) fn unread_pings(project_id: &str) -> Vec<(String, Vec<String>)> {
 
 /// The list: `{projects: [{projectId, name, muted, leftOut, unread, pings, finished, snoozed,
 /// suggestions, marksPingsRead}], count}`.
+#[crate::one_copy]
 pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
     let inbox_state = state.clone();
-    let (seen, projects, saved) =
+    let (seen, projects, saved, people) =
         crate::server::blocking_section(move || look_over(&inbox_state)).await?;
     {
         let mut kept = kept()
@@ -336,7 +344,7 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
     for (project_id, rows) in saved {
         own.entry(project_id).or_default().extend(rows);
     }
-    Ok(grouped(state, &seen, &projects, own))
+    Ok(grouped(state, &seen, &projects, own, &people))
 }
 
 /// Every session that may have something open, and the projects by id.
@@ -348,6 +356,7 @@ fn look_over(
         Vec<Seen>,
         Vec<(String, String)>,
         HashMap<String, Vec<Value>>,
+        Vec<Value>,
     ),
     String,
 > {
@@ -379,7 +388,7 @@ fn look_over(
                 })
                 .map(|project| {
                     let name = if crate::no_project::is_no_project_project(project) {
-                        ghostex_gx_core::NO_PROJECT_NAME
+                        ghostex_gx_core::CHATS_NAME
                     } else {
                         text(project, "name")
                     };
@@ -437,7 +446,58 @@ fn look_over(
             eprintln!("Inbox could not read saved answers: {error}");
             HashMap::new()
         }),
+        page_answers(state, &sessions),
     ))
+}
+
+const PAGE_ANSWERS: &str = "page-answers:";
+
+/// The page an item of [`page_answers`] is about.
+pub(crate) fn answered_page(item: &str) -> Option<&str> {
+    item.strip_prefix(PAGE_ANSWERS)
+}
+
+/// One finished item per shared page whose visitors' answers the user has not seen
+/// (visual_pages/answer_notices.rs). Opening its page there shows them, which takes it away.
+fn page_answers(state: &AppState, sessions: &[Value]) -> Vec<Value> {
+    crate::visual_pages::answer_notices(&state.paths.root_dir)
+        .into_iter()
+        .map(|notice| {
+            let of = |session: &&Value| {
+                session["projectId"] == notice["projectId"]
+                    && session["sessionId"] == notice["sessionId"]
+            };
+            let session = sessions.iter().find(of);
+            let page_id = text(&notice, "pageId");
+            let mut item = json!({
+                "id": format!("{PAGE_ANSWERS}{page_id}"),
+                "projectId": notice["projectId"],
+                "sessionId": notice["sessionId"],
+                "chat": session.map(crate::coordinators::session_title_of).unwrap_or_default(),
+                "agent": session.map(|session| text(session, "agentId")).unwrap_or_default(),
+                "kind": "report",
+                "finished": true,
+                "title": format!("{} answered: {}", text(&notice, "who"), text(&notice, "title")),
+                "from": "Shared page",
+                "at": notice["at"],
+                "unread": true,
+                "page": {
+                    "url": crate::visual_pages::local_page_url(state, page_id),
+                    "title": notice["title"],
+                    "pageId": page_id,
+                },
+                "read": { "type": "pageAnswersSeen", "pageId": page_id },
+                "who": notice["who"],
+            });
+            item["offer"] = json!(offer_print(&item));
+            item
+        })
+        .collect()
+}
+
+/// The item `answer` is about as it stands now.
+pub(crate) fn page_answers_item(state: &AppState, item: &str) -> Option<Value> {
+    (page_answers(state, &[]).into_iter()).find(|row| row["id"] == item)
 }
 
 /// The user's answers whose chat was deleted before it took them, one row each.
@@ -487,6 +547,8 @@ fn grouped(
     projects: &[(String, String)],
     // Rows that are not read from a chat.
     mut own: HashMap<String, Vec<Value>>,
+    // [`page_answers`].
+    people: &[Value],
 ) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
@@ -515,7 +577,8 @@ fn grouped(
     let mut count = 0;
     let mut listed = Vec::new();
     for (project_id, name) in projects {
-        let muted = choice.muted.contains(project_id);
+        let (muted_itself, by_space) = super::mute_of(project_id, None);
+        let muted = muted_itself || by_space;
         let left_out = choice.left_out.contains(project_id);
         let (mut pings, mut finished, mut snoozed) = (Vec::new(), Vec::new(), Vec::new());
         let mut suggestions = Vec::new();
@@ -554,6 +617,24 @@ fn grouped(
                 }
             }
         }
+        for item in people
+            .iter()
+            .filter(|item| item["projectId"] == **project_id)
+        {
+            // A page that still waits for the user has its line already, which says who answered.
+            let waiting = (pings.iter_mut())
+                .find(|ping: &&mut Value| ping["page"]["pageId"] == item["page"]["pageId"]);
+            let key = (
+                project_id.clone(),
+                text(item, "sessionId").to_string(),
+                text(item, "id").to_string(),
+            );
+            if let Some(ping) = waiting {
+                ping["peopleAnswered"] = item["who"].clone();
+            } else if !marks.answering.contains_key(&key) {
+                finished.push(item.clone());
+            }
+        }
         pings.extend(own.remove(project_id).unwrap_or_default());
         pings.retain(|item| !choice.removed_answers.contains(text(item, "id")));
         // A linked session keeps its own rows here, and its request shows in its Lead's chat too,
@@ -565,7 +646,7 @@ fn grouped(
                     *id == text(item, "id")
                         && (project == project_id
                             || projects.iter().any(|(listed, _)| listed == project)
-                                && !choice.muted.contains(*project)
+                                && super::mute_of(project, None) == (false, false)
                                 && !choice.left_out.contains(*project))
                 })
         });
@@ -575,8 +656,13 @@ fn grouped(
             continue;
         }
         pings.sort_by_key(ping_order);
+        // The newest first; suggestions by their rating, and inside each the newest first.
         for rows in [&mut finished, &mut suggestions] {
-            rows.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(0)));
+            rows.sort_by_key(|item| {
+                let rating = suggestion_ratings::rank(item["priority"].as_str().unwrap_or(""));
+                let newest = std::cmp::Reverse(item["at"].as_i64().unwrap_or(0));
+                (rating, newest)
+            });
         }
         let unread = pings.iter().filter(|item| item["unread"] == true).count();
         if !known {
@@ -586,6 +672,7 @@ fn grouped(
             "projectId": project_id,
             "name": name,
             "muted": muted,
+            "mutedBySpace": by_space && !muted_itself,
             "leftOut": left_out,
             "unread": unread,
             "pings": pings,
@@ -596,23 +683,15 @@ fn grouped(
         }));
     }
     // This gxserver marks a seen item unread again (`restore`, server/inbox_http.rs).
-    json!({ "projects": listed, "count": count, "restores": true, "restoresClosed": true, "takesBack": true, "waitsMs": crate::server::INBOX_MAX_WAIT_MS })
+    json!({ "projects": listed, "count": count, "mutedSpaces": super::muted_spaces(), "restores": true, "restoresClosed": true, "takesBack": true, "waitsMs": crate::server::INBOX_MAX_WAIT_MS })
 }
 
-/// Secret requests first, the oldest of them first, as the chat's own Pings has them, then what
-/// gxserver itself is asked for; then what waits now (an approval names no time), then the newest.
-fn ping_order(item: &Value) -> (u8, i64, String) {
-    let at = item["at"].as_i64();
-    let (rank, at) = if item["kind"] == "secret" {
-        (0, at.unwrap_or(0))
-    } else if item["approvalRequest"].is_object() {
-        (1, at.unwrap_or(0))
-    } else {
-        (2, at.map_or(i64::MIN, |at| -at))
-    };
-    // The chats come by what was last active, and a request in one has no time of its own: its row
-    // and its Allow must not move when another chat does something.
-    (rank, at, text(item, "sessionId").to_string())
+/// The clients' own order (gx-core `ping_order`), then the chat: the chats come by what
+/// was last active, and a request in one has no time of its own. Its row and its Allow must not move
+/// when another chat does something.
+fn ping_order(item: &Value) -> ((u8, std::cmp::Reverse<i64>), String) {
+    let place = ghostex_gx_core::ping_order(item);
+    (place, text(item, "sessionId").to_string())
 }
 
 /// What a row offered when it was shown, sent back with the answer to it.

@@ -121,7 +121,7 @@ impl GhostexGpuiApp {
             local
         };
         let settings = shared_settings::shared_sidebar_settings_snapshot();
-        // Settings > Projects > Default projects folder: where This machine's Local folder and
+        // Settings > Projects > New projects go in: where This machine's Local folder and
         // New project folder start (#419). Remote machines keep their home folder.
         let local = match settings
             .object()

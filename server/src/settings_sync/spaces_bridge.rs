@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ghostex_gx_core::settings_sync::SyncEntry;
+use ghostex_gx_core::settings_sync::{gbot_key, is_gbot_key, SyncEntry};
 use ghostex_gx_core::unified_sidebar::{
     folder_in_repository, merge_repo_identities, origin_keys_of, project_repo_key, repo_identity,
     repository_of_project_key, resolve_repo_identity, RepoIdentity,
@@ -34,8 +34,11 @@ pub(super) fn read_local_spaces(
 ) -> Result<LocalSpacesRead, DomainStateError> {
     let collections = read_sidebar_project_collections(db)?;
     let spaces = read_sidebar_spaces(db)?;
+    let bots: BTreeMap<String, String> = (crate::gbots::all_gbots(db)?.into_iter())
+        .map(|bot| (bot.project_id, gbot_key(&bot.bot_id)))
+        .collect();
     let keys = DomainRepository::new(db, server_id).with_project_metadata(|projects| {
-        repo_keys(projects, entries, KeyBy::RepositoryAndFolder)
+        repo_keys(projects, entries, KeyBy::RepositoryAndFolder, &bots)
     })?;
     Ok(LocalSpacesRead {
         repos: keys.repos,
@@ -54,7 +57,7 @@ pub(super) fn project_repo_keys(
     key_by: KeyBy,
 ) -> Result<RepoKeys, DomainStateError> {
     DomainRepository::new(db, server_id)
-        .with_project_metadata(|projects| repo_keys(projects, entries, key_by))
+        .with_project_metadata(|projects| repo_keys(projects, entries, key_by, &BTreeMap::new()))
 }
 
 /// The Space each project is filed in by what the computers synced, by its key in the entries. For
@@ -105,7 +108,16 @@ pub(super) struct RepoKeys {
 ///
 /// CDXC:SettingsSync 2026-11-08 WHY:
 /// Issue #488: Spaces keyed by the repository alone gave every folder project of one monorepo one `repo/place` entry, so the first sync filed all of them in the Space of the first one (and took the rest out of theirs). Spaces now key a project as the one list does since #461 (`project_repo_key`): its repository plus its folder inside it, so `monorepo/trading` on one computer shares a place with `monorepo/trading` on another and with nothing else. A repository's root keeps the bare key it had.
-fn repo_keys(projects: &[Value], entries: &BTreeMap<String, SyncEntry>, key_by: KeyBy) -> RepoKeys {
+///
+/// `bots` has the key of each GBot's project: the bot itself, which keeps its id when it moves to
+/// another main computer, so it keeps its Space too.
+fn repo_keys(
+    projects: &[Value],
+    entries: &BTreeMap<String, SyncEntry>,
+    key_by: KeyBy,
+    bots: &BTreeMap<String, String>,
+) -> RepoKeys {
+    let mut of_bots: Vec<(String, String)> = Vec::new();
     let mut remotes_probed = true;
     let mut local: Vec<(String, RepoIdentity, Option<String>)> = Vec::new();
     for project in projects {
@@ -120,6 +132,10 @@ fn repo_keys(projects: &[Value], entries: &BTreeMap<String, SyncEntry>, key_by: 
         let Some(project_id) = project.get("projectId").and_then(Value::as_str) else {
             continue;
         };
+        if let Some(key) = bots.get(project_id) {
+            of_bots.push((project_id.to_string(), key.clone()));
+            continue;
+        }
         let path = project
             .get("path")
             .and_then(Value::as_str)
@@ -150,6 +166,7 @@ fn repo_keys(projects: &[Value], entries: &BTreeMap<String, SyncEntry>, key_by: 
     let synced: Vec<RepoIdentity> = entries
         .keys()
         .filter_map(|key| key.strip_prefix("spaces/repo/place/"))
+        .filter(|key| !is_gbot_key(key))
         .map(repository_of_project_key)
         .map(|key| RepoIdentity {
             key: key.to_string(),
@@ -170,6 +187,7 @@ fn repo_keys(projects: &[Value], entries: &BTreeMap<String, SyncEntry>, key_by: 
             let repository = resolve_repo_identity(&identity, &merged, &origins_here).key;
             (project_id, project_repo_key(&repository, folder.as_deref()))
         })
+        .chain(of_bots)
         .collect();
     RepoKeys {
         repos,

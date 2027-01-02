@@ -1,4 +1,4 @@
-//! An island's bar: which chat, terminal or page it shows and how that is doing, its tabs when it holds several, and
+//! An island's bar: which chat it shows and how that is doing, or its tabs, and
 //! New pane, its three dots and its close button. The one the user is in has the controls of Classic's header too (`bar_buttons`).
 //!
 //! CDXC:Islands 2026-12-26 DECISION:
@@ -14,14 +14,16 @@ use gpui_component::ElementExt as _;
 
 use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
+use super::middle::Middle;
 use super::middle_click::BarButton;
-use super::page_bar::{OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
+use super::page_bar::{ADDRESS_MORE, OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
 use super::tabs::{BETWEEN, FROM_EDGE, readable, second_of_two};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
 use crate::app::model::TabSound;
+use crate::app::titlebar::titlebar_buttons_misc::UpdateButtonLook;
 use crate::navigation_history::{BACK_FORWARD_WIDTH, GpuiNavigationHistoryState};
 
 pub(super) const TEXT: f32 = 13.5;
@@ -37,14 +39,25 @@ pub(super) const RADIUS: f32 = 6.0;
 /// Between its parts, and right of its buttons.
 pub(super) const GAP: f32 = 2.0;
 const END: f32 = 6.0;
-/// How much of the bar a page's title has at least.
-const LEAST: f32 = 0.2;
 /// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
 /// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
+/// What a sign (bar_signs.rs) leaves of a title: enough to tell the chat by.
+const TITLE_BESIDE_SIGNS: f32 = 48.0;
+/// How much of the bar the tab of a page on its own has at least.
+const ONE_LEAST: f32 = 0.2;
+/// How wide each tab stays when a page's address beside them needs room.
+const TAB_READABLE: f32 = 110.0;
 /// Kept free beside an island's tabs, to pick the island up by.
 const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
+const PILL_GROUP: &str = "island-drag-pill";
+/// The centered top pill drag handle's grab box and visible pill, at 100% zoom.
+const PILL_HIT_W: f32 = 48.0;
+const PILL_HIT_H: f32 = 12.0;
+const PILL_W: f32 = 28.0;
+const PILL_H: f32 = 3.0;
+const PILL_TOP: f32 = 3.0;
 /// A button there is nothing to press for.
 pub(super) const FAINT: f32 = 0.35;
 /// keys.rs's.
@@ -74,6 +87,7 @@ pub(super) struct BarLook {
     /// The user is in it, and then what it has of the header's controls.
     current: bool,
     slots: Vec<SlotLook>,
+    update: Option<UpdateButtonLook>,
     filled: Option<bool>,
     /// It has Back and Forward, and which of them has somewhere to go.
     back_forward: Option<GpuiNavigationHistoryState>,
@@ -119,9 +133,12 @@ pub(super) fn tab_icon(face: &Face, size: f32) -> AnyElement {
     })
 }
 
-/// What a page's speaker says, while it has one.
+/// What the speaker of a page, or of a chat whose sound plays, says while it has one.
 pub(super) fn sound(face: &Face) -> Option<TabSound> {
-    face.page.as_ref()?.sound
+    match &face.page {
+        Some(page) => page.sound,
+        None => face.heard.then_some(TabSound::Playing),
+    }
 }
 
 pub(super) fn dot(color: Hsla, scale: f32) -> Div {
@@ -202,7 +219,8 @@ pub(super) fn button_that_says(
         .flex()
         .items_center()
         .justify_center()
-        // Pressing a button is not picking up the island.
+        // Pressing a button is not picking up the island or dragging the window.
+        .when(cfg!(target_os = "windows"), |button| button.occlude())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
         .child(titlebar_svg_icon(icon, size * scale, titlebar_icon_color()))
@@ -213,7 +231,8 @@ const SPEAKER_ICON: f32 = 12.0;
 pub(super) const SPEAKER: f32 = 16.0;
 
 impl IslandsStage {
-    /// The speaker of a page that is heard or muted, which mutes it and back.
+    /// The speaker of a page that is heard or muted, which mutes it and back; a chat's pauses its
+    /// sound, which its player starts again.
     pub(super) fn speaker(
         &self,
         page: ContentId,
@@ -221,15 +240,32 @@ impl IslandsStage {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let (id, label) = match sound(face)? {
+            _ if face.heard => ("pause-sound", "Pause sound"),
             TabSound::Playing => ("mute", "Mute tab"),
             TabSound::Muted => ("unmute", "Unmute tab"),
         };
         let icon = sound(face)?.icon();
         let speaker = button(id, icon, (SPEAKER_ICON, SPEAKER), self.scale, label, "");
+        if face.heard {
+            return Some(
+                speaker.on_click(cx.listener(|_, _, _, cx| crate::app::sound_player::pause(cx))),
+            );
+        }
         Some(speaker.on_click(cx.listener(move |_, _, _, cx| {
             let wish = PageWish::ToggleMuted;
             cx.emit(PageAsked { page, wish });
         })))
+    }
+
+    /// Whether `id` is the topmost pane in its column (so its bar touches the top of the window).
+    /// `Width::Fill` widens the column horizontally while keeping stacked tiles vertical, so
+    /// `at.tile == 0` is exact for full-height, filled, and top-of-stack panes alike.
+    pub(super) fn touches_top(&self, id: TileId) -> bool {
+        self.scene
+            .lanes
+            .lane_of(id)
+            .and_then(|lane| lane.find(id))
+            .is_some_and(|at| at.tile == 0)
     }
 
     /// Fills `bar`, which is where the bar goes, `width` wide.
@@ -237,26 +273,29 @@ impl IslandsStage {
     /// CDXC:Islands 2026-12-28 DECISION:
     /// User: "flow title and buttons on the top right of flow pane and notifications dropdown aren't affected in the main window of ghostex by me doing cmd + = and cmd + - please fix". So all of a pane's bar is drawn at the chat's size (`chat_scale`), its height and what can be pressed too. What fits is worked out in the lengths it has at 100%, `width` too, and only what is drawn is multiplied by `scale`, so at any zoom it looks as it does at 100% in a window that much narrower or wider.
     /// SEE-ALSO: `Scene::header` in packages/islands-core (the bar's height, for hits and drops).
+    ///
+    /// CDXC:Islands 2026-12-30 DECISION:
+    /// User (Q3868 top-pill, Q3869 handle-only, Q3870 zoom-window, Q3871 title-drags): hovering any Flow pane titlebar reveals a centered top pill drag handle with zero layout shift; only the handle moves the pane (top or lower stacked panes, and double-clicking the handle toggles Fill). Grabbing anywhere else on a top-row pane's titlebar (including its title text on narrow panes, outside buttons, tabs, address and handle) moves the Ghostex window, and double-clicking it zooms or maximizes the window; lower stacked panes never move the window and empty titlebar space only focuses them.
     pub(super) fn bar(
         &self,
         bar: Div,
         width: f32,
+        touches_top: bool,
         tile: &Tile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let scale = self.scale;
         let at_scale = |length: f32| px(length * scale);
+        let middle = Middle::new(scale, window);
         let width = width / scale;
         let id = tile.id;
         let content = tile.content().id;
         let current = self.is_current(tile);
         let page = self.face(content).and_then(|face| face.page.as_ref());
-        let has_view = tile
-            .tabs
-            .iter()
-            .any(|tab| tab.content.kind == ContentKind::View);
-        let alone = tile.tabs.len() == 1;
+        let adds_tabs = self.adds_tabs(tile);
+        // Its title stands there instead of a tab.
+        let alone = tile.tabs.len() == 1 && !adds_tabs;
         let back_forward = self.bar_back_forward(tile, cx).and_then(|_| {
             let buttons = |app: &mut GhostexGpuiApp, cx: &mut Context<GhostexGpuiApp>| {
                 app.render_back_forward_buttons(scale, cx)
@@ -274,31 +313,33 @@ impl IslandsStage {
         } else {
             0.0
         };
-        let add_tab_room = if has_view { BUTTON + GAP } else { 0.0 };
+        let add_tab_room = if adds_tabs { BUTTON + GAP } else { 0.0 };
         let menu_open = self.open_menu_trigger.as_deref() == Some(menu_trigger(id).as_str());
         let picking = self.picks_new_pane(Some(id));
         let room = width - 2.0 - start - before - END;
         // In a narrow bar a page's address gets shorter first, then the header's controls go, then
-        // the default browser's button, then its title, and Annotate, which has its shortcut too,
-        // goes last.
+        // the default browser's button, and Annotate, which has its shortcut too, goes last. The +
+        // takes its room from the tabs, so none of the header's controls goes because of it.
         let heard = page.is_some_and(|page| page.sound.is_some());
         let marks = ICON + if heard { ICON_GAP + SPEAKER } else { 0.0 };
         let filled = self.fills_window(id);
         // The three dots, fill and the close button.
         let ends = 3.0 * BUTTON + 2.0 * GAP;
-        let free = room - ends - GAP - add_tab_room;
-        let name = match (page, alone) {
-            (Some(_), true) => page_controls_least(true) + GAP + room * LEAST,
-            (Some(_), false) => page_controls_least(true) + GAP + NAME_LEAST,
-            (None, _) => NAME_LEAST,
+        let free = room - ends - GAP;
+        let tabs_least = match tile.tabs.len() == 1 && page.is_some() {
+            true => (room * ONE_LEAST).min(NAME_LEAST),
+            false => NAME_LEAST,
         };
+        let name = tabs_least + page.map_or(0.0, |_| page_controls_least(true) + GAP);
         let spare = free - name;
         let opens =
             page.is_some_and(|page| page.web || self.typed_address(content, page, cx).is_some());
-        let outside = opens && spare >= OUTSIDE;
+        let outside = opens && spare - add_tab_room >= OUTSIDE;
         let outside_room = if outside { OUTSIDE } else { 0.0 };
         let (slots, named) =
             self.bar_slots_in(tile, width, spare - outside_room, free - marks, window, cx);
+        let taken = bar_buttons::width(&slots, named, window);
+        let views = self.bar_views(tile, spare - outside_room - taken);
         let (more_owner, place, places) = {
             // Its menu has what is not in it.
             let mut bars = self.bars.borrow_mut();
@@ -308,6 +349,7 @@ impl IslandsStage {
             drawn.tabs.borrow_mut().clear();
             drawn.buttons.borrow_mut().clear();
             drawn.slots = slots.iter().map(|(slot, ..)| *slot).collect();
+            drawn.views = views.iter().map(|view| view.mode).collect();
             (
                 drawn.more.clone(),
                 drawn.place.clone(),
@@ -323,21 +365,35 @@ impl IslandsStage {
             .iter()
             .any(|(slot, ..)| *slot == HeaderSlot::SessionDetails);
         let cards = current.then(|| self.cards_hang_from_dots(details_too, cx));
-        let buttons = ends + bar_buttons::width(&slots, named, window);
-        let slots = self.render_bar_slots(tile, &slots, named, window, cx);
+        let buttons = ends + taken + views.len() as f32 * (BUTTON + GAP);
+        let slots = self.render_bar_slots(tile, &slots, views, named, window, cx);
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
-        let annotate = beside >= if alone { marks } else { NAME_LEAST };
-        let what_least = beside.min(room * LEAST).max(marks);
-        let add_tab_btn = has_view.then(|| {
-            button(
+        let annotate = beside >= tabs_least;
+        // Left beside a sign: the title's first letters, and of tabs one at its narrowest.
+        let kept = match alone {
+            true => marks + TITLE_BESIDE_SIGNS,
+            false => {
+                let page = page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
+                page + add_tab_room + GRIP + super::tabs::LEAST
+            }
+        };
+        let (signs, signs_width) = self.bar_signs(tile, room - buttons - GAP - kept, window, cx);
+        let add_tab_btn = adds_tabs.then(|| {
+            // The key adds it in the pane the user is in.
+            let tip = match current {
+                true => titlebar_tooltip_label("Add tab", "openBrowserPane"),
+                false => ghostex_i18n::tr("Add tab").to_string().into(),
+            };
+            button_that_says(
                 "add-tab",
                 "titlebar/plus.svg",
                 (13.5, BUTTON),
                 scale,
-                "Add tab",
-                "",
+                ghostex_i18n::tr("Add tab").to_string().into(),
+                tip,
             )
+            .hover(|this| this.bg(titlebar_button_hover_color()))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(AddTabAsked(id));
             }))
@@ -349,43 +405,36 @@ impl IslandsStage {
         let what = div()
             .min_w_0()
             .h_full()
-            // A page's address is in the middle of the bar, or beside the tabs.
+            // A page's address is beside the tabs.
             .map(|what| match page {
-                Some(_) if !alone => what,
-                Some(_) => what.flex_1().min_w(at_scale(what_least)),
+                Some(_) => what,
                 None => what.flex_1(),
             })
             .flex()
             .items_center()
             .map(|what| {
                 if alone {
+                    // CDXC:Islands 2026-12-30 DECISION:
+                    // User: "I don't want to see the dot next to the name of the chat in Flow mode". How the chat is doing (`Face::dot`; done is as blue as the Update button's dot) shows in the sidebar, on a tab, and in the overview, but not behind the title.
                     let Some(face) = self.face(content) else {
                         return what;
                     };
-                    let icon = tab_icon(face, ICON * scale);
-                    let shows = page.is_none_or(|page| {
-                        // It has the space left of a page's buttons and address, which are in the
-                        // middle, and a fifth of the bar at least.
-                        let controls = self.page_controls_width(content, page, annotate, window)
-                            + outside_room;
-                        let side = (room - controls) / 2.0 - GAP;
-                        let side = side.min(room - controls - buttons - 2.0 * GAP);
-                        let title = side.max(what_least) - ICON - ICON_GAP;
-                        readable(text_width(&face.title, TEXT, window), title)
-                    });
+                    let icon = tab_icon(face, middle.icon(ICON * scale));
+                    let words = middle.line(TEXT * scale, window);
                     what.gap(at_scale(ICON_GAP))
                         .child(icon)
-                        .when(shows, |what| what.child(title(face, TEXT * scale)))
-                        .children(face.dot.map(|color| dot(color, scale)))
-                        .children(self.speaker(content, face, cx).map(|speaker| {
-                            let spare = spare_it(false);
-                            speaker.on_prepaint(move |at, _, _| spare(at))
-                        }))
-                        .children(add_tab_btn)
+                        .child(words.of(title(face, TEXT * scale)))
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
-                    let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    let room = room - buttons - signs_width - GAP - page - add_tab_room - GRIP;
+                    let room = room.max(0.0);
+                    // The address stays readable before the tabs get wider than they need.
+                    let readable_tabs = tile.tabs.len() as f32 * (TAB_READABLE + BETWEEN);
+                    let room = match page > 0.0 {
+                        true => room - (room - readable_tabs).clamp(0.0, ADDRESS_MORE),
+                        false => room,
+                    };
                     let spare = spare_it(false);
                     what.gap(at_scale(BETWEEN))
                         .on_children_prepainted(move |at, _, _| {
@@ -398,20 +447,69 @@ impl IslandsStage {
                         .children(add_tab_btn)
                 }
             });
-        bar.id("bar")
+        let pill_min_left = if back_forward.is_some() {
+            start + before
+        } else {
+            0.0
+        };
+        let pill_span = (width - END - buttons - pill_min_left).max(0.0);
+        let pill = (pill_span >= 24.0).then(|| {
+            let pill_hit_w = pill_span.min(PILL_HIT_W);
+            let pill_w = (pill_hit_w - 8.0).clamp(16.0, PILL_W);
+            let pill_max_left = width - END - buttons - pill_hit_w;
+            let pill_left = ((width - pill_hit_w) * 0.5).clamp(pill_min_left, pill_max_left);
+            div()
+                .id("pane-drag-handle")
+                .group(PILL_GROUP)
+                .aria_label(ghostex_i18n::tr("Move pane").to_string())
+                .absolute()
+                .top_0()
+                .left(at_scale(pill_left))
+                .w(at_scale(pill_hit_w))
+                .h(at_scale(PILL_HIT_H))
+                .flex()
+                .justify_center()
+                .cursor_grab()
+                .opacity(0.0)
+                .group_hover(BAR_GROUP, |handle| handle.opacity(1.0))
+                .hover(|handle| handle.opacity(1.0))
+                .when(cfg!(target_os = "windows"), |handle| handle.occlude())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |stage, event, window, cx| {
+                        cx.stop_propagation();
+                        stage.grab(DragSource::Tile(id), event, window, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .w(at_scale(pill_w))
+                        .h(at_scale(PILL_H))
+                        .mt(at_scale(PILL_TOP))
+                        .rounded_full()
+                        .bg(titlebar_text_color().opacity(0.38))
+                        .group_hover(PILL_GROUP, |pill| {
+                            pill.bg(titlebar_active_text_color().opacity(0.80))
+                        }),
+                )
+        });
+        middle
+            .of(bar)
+            .id("bar")
             .group(BAR_GROUP)
             .flex()
             .items_center()
             .pl(at_scale(start))
             .pr(at_scale(END))
             .gap(at_scale(GAP))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |stage, event, window, cx| {
-                    cx.stop_propagation();
-                    stage.grab(DragSource::Tile(id), event, window, cx);
-                }),
-            )
+            .map(|bar| {
+                if touches_top {
+                    crate::app::render::window_drag_region::window_drag_region(bar)
+                } else {
+                    // Lower stacked panes never move the window and only move by their handle.
+                    bar.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                }
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |stage, event: &MouseDownEvent, window, cx| {
@@ -425,6 +523,8 @@ impl IslandsStage {
                 div()
                     .flex_none()
                     .mr(at_scale(space))
+                    .when(cfg!(target_os = "windows"), |group| group.occlude())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(buttons)
                     .on_prepaint(move |at, _, _| spare(at))
             }))
@@ -432,14 +532,15 @@ impl IslandsStage {
             .children(page.map(|page| {
                 let controls = self.page_controls(id, content, page, annotate, outside, cx);
                 let spare = spare_it(false);
-                let middle = div()
+                div()
                     .on_children_prepainted(move |at, _, _| at.into_iter().for_each(&spare))
                     .min_w_0()
+                    .flex_1()
                     .flex()
                     .justify_center()
-                    .child(controls);
-                middle.when(!alone, |middle| middle.flex_1())
+                    .child(controls)
             }))
+            .children(pill)
             .on_prepaint(move |at, _, _| place.set(Some(at)))
             .child(
                 div()
@@ -452,21 +553,19 @@ impl IslandsStage {
                             }
                         }
                     })
-                    .map(|buttons| {
-                        if page.is_some() && alone {
-                            buttons.flex_1().justify_end()
-                        } else {
-                            buttons.flex_none()
-                        }
-                    })
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(at_scale(GAP))
+                    .when(cfg!(target_os = "windows"), |buttons| buttons.occlude())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(!menu_open && !picking && !current, |buttons| {
                         buttons
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
+                            .hover(|buttons| buttons.opacity(1.0))
                     })
+                    .children(signs)
                     .child({
                         let anchor = more_owner.clone();
                         button(
@@ -492,8 +591,9 @@ impl IslandsStage {
                     .child(self.fill_button(id, filled, current, cx))
                     .child({
                         // What the keys do too: of several tabs the one in front.
+                        let last = tile.tabs.len() == 1;
                         let (label, front) =
-                            (if alone { "Close" } else { "Close tab" }, tile.tab().id);
+                            (if last { "Close" } else { "Close tab" }, tile.tab().id);
                         // The keys close in the pane the user is in.
                         let keys = if current { "cmd+w" } else { "" };
                         button(
@@ -514,6 +614,25 @@ impl IslandsStage {
                         ))
                     }),
             )
+    }
+
+    /// Whether the pane shows its tabs also when there is only one, with the + behind the last. Not
+    /// one with chats only.
+    ///
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// User: "just open empty pane tab so he can open something else not just browser, for views we always show the first tab with the + but for chat we don't show + even if multiple chats (if at least 1 of the tabs is not a chat in a pane group then show the +". So web pages, views and plain terminals show it, and it opens the same empty start as an empty pane. An agent's session is a chat in its terminal too. Supersedes the + that only panes with a view had, behind a title that was no tab.
+    pub(super) fn adds_tabs(&self, tile: &Tile) -> bool {
+        tile.tabs.iter().any(|tab| match tab.content.kind {
+            ContentKind::Chat => false,
+            ContentKind::Page => true,
+            // One that waits for a chat or terminal has that one's face, and becomes it.
+            ContentKind::View => self.face(tab.content.id).is_none_or(|face| {
+                face.view_icon.is_some() || face.terminal && face.icon.is_none()
+            }),
+            ContentKind::Terminal => self
+                .face(tab.content.id)
+                .is_some_and(|face| face.icon.is_none()),
+        })
     }
 
     /// Whether the pane has the window to itself, or nothing when it is the only column of its
@@ -581,6 +700,7 @@ impl IslandsStage {
             active: tile.active,
             current: self.is_current(tile),
             slots: self.bar_slots(tile, cx),
+            update: self.bar_update_look(tile, cx),
             filled: self.fills_window(tile.id),
             back_forward: self.bar_back_forward(tile, cx),
             ink: titlebar_text_color(),

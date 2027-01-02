@@ -32,6 +32,8 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use fair_busy::{holds_turn, took_turn};
 pub(crate) use fair_busy::{
     is_off_worker, release_current_thread as release_fair_busy_turn, set_off_worker,
 };

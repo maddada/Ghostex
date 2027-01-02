@@ -643,6 +643,7 @@ impl GpuiCreateWorktreeModalWindow {
                 (
                     vec![ModalSearchableSelectRow {
                         label: EXISTING_EMPTY_ROW.to_string(),
+                        note: None,
                         disabled: true,
                     }],
                     vec![None],
@@ -663,6 +664,7 @@ impl GpuiCreateWorktreeModalWindow {
             if modal_select_filter_matches(&query, &search_text) {
                 rows.push(ModalSearchableSelectRow {
                     label,
+                    note: None,
                     disabled: false,
                 });
                 indices.push(Some(index));
@@ -678,6 +680,7 @@ impl GpuiCreateWorktreeModalWindow {
                 (
                     vec![ModalSearchableSelectRow {
                         label: BRANCH_EMPTY_ROW.to_string(),
+                        note: None,
                         disabled: true,
                     }],
                     vec![None],
@@ -693,6 +696,7 @@ impl GpuiCreateWorktreeModalWindow {
             if modal_select_filter_matches(&query, &label) {
                 rows.push(ModalSearchableSelectRow {
                     label,
+                    note: None,
                     disabled: false,
                 });
                 indices.push(Some(index));
@@ -921,6 +925,7 @@ impl GpuiCreateWorktreeModalWindow {
                 border: p.hairline,
                 focus_border: p.focus_border,
                 text_size: 13.0,
+                radius: crate::app::window::native_modal_kit::MODAL_RADIUS_CONTROL,
             };
         }
         if p.light {
@@ -929,6 +934,7 @@ impl GpuiCreateWorktreeModalWindow {
                 border: modal_rgba(0x000000, 0.16),
                 focus_border: rgb(0x525252),
                 text_size: 13.0,
+                radius: crate::app::window::native_modal_kit::MODAL_RADIUS_CONTROL,
             }
         } else {
             ModalFieldSkin {
@@ -936,6 +942,7 @@ impl GpuiCreateWorktreeModalWindow {
                 border: modal_rgba(0xffffff, 0.08),
                 focus_border: modal_rgba(0xffffff, 0.28),
                 text_size: 13.0,
+                radius: crate::app::window::native_modal_kit::MODAL_RADIUS_CONTROL,
             }
         }
     }
@@ -1138,6 +1145,7 @@ impl GpuiCreateWorktreeModalWindow {
                 &self.prompt,
                 self.field_skin(),
                 TEXTAREA_MIN_HEIGHT,
+                12.0,
                 false,
                 Some({
                     let modal = cx.entity().downgrade();

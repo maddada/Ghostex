@@ -53,7 +53,7 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
     }
     // Dismiss all left a row alone because the user's answer to it is on its way from another
     // device: the row is back, and there is nothing to report (extras/inbox_dismiss_all.rs).
-    if answered_elsewhere(event) {
+    if matches!(event, Event::RpcSettled { outcome, .. } if answered_elsewhere(outcome)) {
         effects.retain(|effect| !matches!(effect, Effect::Toast { .. }));
         state.core.claim_refusal();
     }
@@ -72,16 +72,13 @@ pub fn dispatch(state: &mut ChatState, event: &Event, context: &ChatContext) -> 
     effects
 }
 
-fn answered_elsewhere(event: &Event) -> bool {
-    let Event::RpcSettled { outcome, .. } = event else {
-        return false;
-    };
-    matches!(outcome.as_ref(), RpcOutcome::Err { code: Some(code), .. } if code == "answeredElsewhere")
+pub(crate) fn answered_elsewhere(outcome: &RpcOutcome) -> bool {
+    matches!(outcome, RpcOutcome::Err { code: Some(code), .. } if code == "answeredElsewhere")
 }
 
 /// One settle per family, in assembly order.
 type Settle = fn(&mut ChatState, &Event, &ChatContext) -> Vec<Effect>;
-const SETTLE: [Settle; 10] = [
+const SETTLE: [Settle; 11] = [
     crate::session::settle,
     crate::transcript::settle,
     crate::questions::settle,
@@ -96,6 +93,7 @@ const SETTLE: [Settle; 10] = [
     crate::composer::settle::restore_returned_effect,
     crate::questions::model_switch::open_new_chat,
     crate::extras::settle,
+    crate::extras::coordinator_board::settle_record,
 ];
 
 /// The event's own owner, before any family settles.
@@ -159,6 +157,10 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if !shown {
                 crate::composer::compact_prompt::hold(state);
             }
+            Vec::new()
+        }
+        Event::WindowCovered { covered } => {
+            state.core.window_covered = *covered;
             Vec::new()
         }
         Event::Focus { focused } => {

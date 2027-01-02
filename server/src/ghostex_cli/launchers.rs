@@ -1756,6 +1756,29 @@ mod tests {
     }
 }
 
+/// Turns this process, started as one of the agents' own tool servers, into `ghostex-mcp` with
+/// `args`: the small program beside gxserver that serves the same tools (server/agent-tools).
+/// Returns when this install has none, and the caller serves them itself.
+///
+/// CDXC:Connectors 2026-12-28 WHY:
+/// Chats start `ghostex connectors mcp` and `ghostex tools mcp`, never `ghostex-mcp` itself. A chat's host and its agent's settings keep that command for as long as the chat is open, also across an update or Go back to a version that has no such file: an open Codex chat whose agent started again after Go back would have lost Ghostex's tools. Every version knows these two commands. Windows can't replace a running process, so its copies stay the whole program.
+pub fn become_agent_tools(args: &[&std::ffi::OsStr]) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let Ok(program) = running_program() else {
+            return;
+        };
+        let program = std::fs::canonicalize(&program).unwrap_or(program);
+        if let Some(bin) = package_bin_dir(&program) {
+            // Comes back only when it could not start.
+            let _ = Command::new(bin.join("ghostex-mcp")).args(args).exec();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = args;
+}
+
 /// The `ghostex` CLI shipped beside the running gxserver, else `ghostex` on PATH: what gxserver
 /// tells an agent it starts to run, so the CLI matches the gxserver it talks to (a shell's PATH
 /// may find another Ghostex's).

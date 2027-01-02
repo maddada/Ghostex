@@ -6,7 +6,7 @@
 
 use crate::selectors::QUICK_AUTOMATIONS_PROJECT_ID;
 use ghostex_gx_protocol::PresentationProject;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::core::Core;
@@ -21,7 +21,7 @@ use crate::sidebar_view::{
     LOCAL_MACHINE_ID,
 };
 
-use super::commands::message;
+use super::delete_chat::delete_offer;
 use super::group::MenuGroup;
 use super::host::MenuHost;
 use super::hover::HoverAction;
@@ -70,6 +70,10 @@ pub struct SidebarMenus<'a> {
     filter_catalog: TagCatalog,
     spaces: Option<SpacesState>,
     collections: CollectionsState,
+    /// The project groups of the other computers that have any: the one list draws projects of all of
+    /// them, and a project's group is on its own computer. One without groups is left out, so that
+    /// its connecting alone changes no menu.
+    collections_of: std::collections::BTreeMap<MachineId, CollectionsState>,
     /// This computer's workspaces, while this computer's section is drawn and its daemon has them.
     workspaces: Option<ghostex_gx_protocol::SidebarWorkspacesState>,
     /// The workspace each of this computer's projects is in (worktrees follow their parent).
@@ -92,9 +96,12 @@ pub struct SidebarMenus<'a> {
     /// The drawn orchestrators that have a thread Sleep Inactive Threads would sleep. Left empty
     /// when no orchestrator is drawn, so a list without one never walks the rows for it.
     coordinators_with_inactive_threads: std::collections::HashSet<SessionKey>,
-    /// The drawn projects with a row that looks inactive whose Sleep Inactive (`false`) or Close
-    /// Inactive (`true`) would leave every session alone, as the click resolves it.
-    takes_nothing: BTreeSet<(String, bool)>,
+    /// The drawn projects with a row that looks inactive whose Sleep Inactive would leave every
+    /// session alone, as the click resolves it.
+    sleeps_nothing: HashSet<String>,
+    /// The drawn projects with a row that looks inactive whose Close Inactive would leave every
+    /// session alone, as the click resolves it.
+    closes_nothing: HashSet<String>,
     /// This computer has a Cloud Box, so the Sort & Filter menu offers the Cloud Box filter.
     has_cloud_boxes: bool,
     now_ms: u64,
@@ -103,30 +110,76 @@ pub struct SidebarMenus<'a> {
     below: Option<Vec<Arc<SessionRow>>>,
 }
 
-/// [`SidebarMenus::takes_nothing`]. A project the click refuses (its machine is not live) is left
-/// out: its menu stays as it was.
-fn takes_nothing(core: &Core, view: &SidebarView) -> BTreeSet<(String, bool)> {
-    let mut nothing = BTreeSet::new();
+/// Computes [`SidebarMenus::sleeps_nothing`], [`SidebarMenus::closes_nothing`], and
+/// [`SidebarMenus::coordinators_with_inactive_threads`] in a single `O(S)` pass per live machine.
+/// A project whose machine is not live (refused by the click) is left out so its menu stays as it
+/// was.
+fn compute_bulk_menu_state(
+    core: &Core,
+    view: &SidebarView,
+    selected_machine: &MachineId,
+) -> (HashSet<String>, HashSet<String>, HashSet<SessionKey>) {
+    let mut summaries: HashMap<MachineId, Option<crate::sidebar_actions::MachineBulkSummary>> =
+        HashMap::new();
+    let has_coordinator = view.groups.iter().any(|group| {
+        group
+            .core
+            .sessions
+            .iter()
+            .any(|session| session.row.is_coordinator)
+    });
+    let coordinators = if has_coordinator {
+        summaries
+            .entry(selected_machine.clone())
+            .or_insert_with(|| {
+                crate::sidebar_actions::MachineBulkSummary::build(core, selected_machine)
+            })
+            .as_mut()
+            .map(crate::sidebar_actions::MachineBulkSummary::take_coordinators_with_inactive)
+            .unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
+
+    let mut sleeps_nothing = HashSet::new();
+    let mut closes_nothing = HashSet::new();
     for group in &view.groups {
         if !group.core.sessions.iter().any(project::looks_inactive) {
             continue;
         }
         let id = group.core.group_id.as_str();
-        for (closes, message) in [
-            (false, message::sleep_inactive_project_sessions(id)),
-            (true, message::close_inactive_project_sessions(id)),
-        ] {
-            if crate::sidebar_actions::plan_bulk_request(core, &message)
-                .is_some_and(|request| request.messages.is_empty())
-            {
-                nothing.insert((id.to_string(), closes));
-            }
+        let Some(project) = ProjectKey::parse_sidebar_group_id(id) else {
+            continue;
+        };
+        let Some(summary) = summaries
+            .entry(project.machine.clone())
+            .or_insert_with(|| {
+                crate::sidebar_actions::MachineBulkSummary::build(core, &project.machine)
+            })
+            .as_ref()
+        else {
+            continue;
+        };
+        if !summary.has_sleep_inactive(&project.project_id) {
+            sleeps_nothing.insert(id.to_string());
+        }
+        if !summary.has_close_inactive(&project.project_id) {
+            closes_nothing.insert(id.to_string());
         }
     }
-    nothing
+    (sleeps_nothing, closes_nothing, coordinators)
 }
 
 impl<'a> SidebarMenus<'a> {
+    pub fn project_can_be_muted(&self, group_id: &str) -> bool {
+        crate::keys::ProjectKey::parse_sidebar_group_id(group_id).is_some_and(|project| {
+            project.machine.is_local()
+                || (self.core.presentation().loaded(&project.machine))
+                    .and_then(|loaded| loaded.capabilities.as_ref())
+                    .is_some_and(|capabilities| capabilities.mutes)
+        })
+    }
+
     pub fn new(
         core: &'a Core,
         view: &'a SidebarView,
@@ -141,6 +194,8 @@ impl<'a> SidebarMenus<'a> {
         };
         let store = core.presentation();
         let side_state = store.machine(&machine).map(|entry| entry.side_state());
+        let (sleeps_nothing, closes_nothing, coordinators_with_inactive_threads) =
+            compute_bulk_menu_state(core, view, &machine);
         Self {
             core,
             view,
@@ -236,6 +291,15 @@ impl<'a> SidebarMenus<'a> {
                     .map(CollectionsState::from_local_json)
                     .unwrap_or_default(),
             },
+            collections_of: store
+                .machines()
+                .filter(|(machine, _)| matches!(machine, MachineId::Remote(_)))
+                .filter_map(|(machine, entry)| {
+                    let state = entry.side_state().project_collections.as_ref()?;
+                    let groups = CollectionsState::from_wire(state);
+                    (groups != CollectionsState::default()).then(|| (machine.clone(), groups))
+                })
+                .collect(),
             server_id: store
                 .loaded(&machine)
                 .map(|loaded| loaded.server_id.clone())
@@ -247,28 +311,65 @@ impl<'a> SidebarMenus<'a> {
                     (!server_id.is_empty()).then(|| (machine.clone(), server_id.clone()))
                 })
                 .collect(),
-            coordinators_with_inactive_threads: if view.groups.iter().any(|group| {
-                group
-                    .core
-                    .sessions
-                    .iter()
-                    .any(|session| session.row.is_coordinator)
-            }) {
-                crate::sidebar_actions::coordinators_with_inactive_threads(core, &machine)
-            } else {
-                Default::default()
-            },
-            takes_nothing: takes_nothing(core, view),
+            coordinators_with_inactive_threads,
+            sleeps_nothing,
+            closes_nothing,
             has_cloud_boxes: !core.cloud_boxes().is_empty(),
             now_ms,
             below: None,
         }
     }
 
-    /// One number over what a menu reads from the store besides the row or group it is built for:
-    /// the custom tag catalog, the Spaces, the collections and `takes_nothing`, which a thread in
-    /// another project can change. A host that caches a built menu compares this to know when the
-    /// cached one went stale, because none of them touches the `GroupCore` the menu belongs to.
+    /// Whether Sleep Inactive (`0`) or Close Inactive (`1`) would leave every session in
+    /// `group_id` alone. Snapshot caches compare this per-group so a session flip in one project
+    /// never invalidates unrelated groups' menus.
+    pub fn group_takes_nothing(&self, group_id: &str) -> (bool, bool) {
+        (
+            self.sleeps_nothing.contains(group_id),
+            self.closes_nothing.contains(group_id),
+        )
+    }
+
+    /// One number over what `row_actions` (the per-publish row hover buttons) reads from the store
+    /// besides the row itself and `SidebarSettings`: only `self.catalog` (this machine's custom
+    /// tag catalog). Keeping this separate from [`Self::context_fingerprint`] preserves cached
+    /// session rows across HUD/host, Spaces, collections, workspace, server-id and `takes_nothing`
+    /// updates.
+    pub fn row_context_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.catalog.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// One number over what `collection_menu` reads from the store besides the collection itself
+    /// and `SidebarSettings`.
+    pub fn collection_context_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.catalog.hash(&mut hasher);
+        self.spaces.hash(&mut hasher);
+        self.workspaces.hash(&mut hasher);
+        self.window_workspace_id.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// One number over what `more_menu` reads from the store besides `SidebarSettings`, `MenuHost`
+    /// and drawn groups/filters.
+    pub fn more_menu_context_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.label_catalog.hash(&mut hasher);
+        self.filter_catalog.hash(&mut hasher);
+        self.has_cloud_boxes.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// One number over what project/group menus read from the store besides the group itself,
+    /// `SidebarSettings`, `MenuHost`, per-group `group_takes_nothing`, and per-group
+    /// `project_can_be_muted`.
+    ///
+    /// CDXC:Sidebar 2026-12-28 WHY: `server_id` and `server_ids` are read only by lazy session row menus (`clipboard.rs` / `copy.rs`), never by cached project, collection or more menus, and `takes_nothing` is checked per-group (`group_takes_nothing`). Leaving them out stops startup live/remote connections and single-session idle/working flips from evicting every cached menu. `clone_on` machine tab connectivity (`inputs.host.machines`) and the active Space/machine for `AgentChoicePlace::for_group` are hashed here so remote connects and Space switches refresh affected menus accurately.
     pub fn context_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -277,13 +378,38 @@ impl<'a> SidebarMenus<'a> {
         self.filter_catalog.hash(&mut hasher);
         self.spaces.hash(&mut hasher);
         self.collections.hash(&mut hasher);
+        self.collections_of.hash(&mut hasher);
         self.workspaces.hash(&mut hasher);
         self.project_workspaces.hash(&mut hasher);
+        self.remote_workspaces.hash(&mut hasher);
         self.window_workspace_id.hash(&mut hasher);
-        self.server_id.hash(&mut hasher);
-        self.server_ids.hash(&mut hasher);
-        self.takes_nothing.hash(&mut hasher);
+        self.view.selected_machine_id.hash(&mut hasher);
+        self.view.spaces_enabled.hash(&mut hasher);
+        self.view
+            .spaces
+            .iter()
+            .find(|space| space.selected)
+            .map(|space| space.id.as_str())
+            .hash(&mut hasher);
+        if !self.inputs.settings.separate_by_machine {
+            for tab in &self.inputs.host.machines {
+                tab.machine_id.hash(&mut hasher);
+                tab.label.hash(&mut hasher);
+                tab.this_computer.hash(&mut hasher);
+                tab.is_connected().hash(&mut hasher);
+            }
+        }
         hasher.finish()
+    }
+
+    /// Whether the computer of the project this group is drawn as is out of reach. A project on
+    /// several computers draws as one of them, and is not faded while another can be reached.
+    pub fn own_computer_is_away(&self, group: &GroupView) -> bool {
+        let id = &group.core.group_id;
+        self.view
+            .project_copies(id)
+            .and_then(|copies| copies.iter().find(|copy| copy.group_id == *id))
+            .map_or(group.core.is_stale, |copy| !copy.connected)
     }
 
     /// The group facts every menu of a group and of its rows reads.
@@ -298,7 +424,7 @@ impl<'a> SidebarMenus<'a> {
                 .remote_machine
                 .as_ref()
                 .map(|remote| remote.machine_name.as_str()),
-            is_stale: core.is_stale,
+            is_stale: self.own_computer_is_away(group),
             // A project group and a user-made group can take a session into a new group.
             //
             // CDXC:ContextMenus 2026-09-20 WHY:
@@ -339,6 +465,7 @@ impl<'a> SidebarMenus<'a> {
         let mut menu_group = self.menu_group(group);
         if let Some(target) = &group.core.action_target {
             menu_group.group_id = target.group_id.as_str();
+            menu_group.is_stale = group.core.is_stale;
             menu_group.is_remote = target.remote_machine.is_some();
             menu_group.remote_machine_name = target
                 .remote_machine
@@ -362,6 +489,7 @@ impl<'a> SidebarMenus<'a> {
     /// what a remote row offers, and no session group of this entry to make or join.
     fn row_menu_group(&self, group: &'a GroupView, row: &'a SessionRow) -> MenuGroup<'a> {
         let mut menu_group = self.menu_group(group);
+        menu_group.is_stale = row.is_out_of_reach.unwrap_or(group.core.is_stale);
         // CDXC:ContextMenus 2026-11-12 WHY: a row of another computer drawn in this list (the one
         // list of every computer, a thread under a coordinator here) took the drawn machine's
         // daemon id, so its Copy ID, Copy Link, Copy Details and a drop on a chat box named this
@@ -430,12 +558,10 @@ impl<'a> SidebarMenus<'a> {
         };
         let menu_group = self.row_menu_group(group, &session.row);
         let group_moves = self.group_moves(group, &session.row);
-        let mut menu = session::session_menu(&self.session_input(
-            &menu_group,
-            &session.row,
-            &below,
-            group_moves.as_ref(),
-        ));
+        let mut menu = session::session_menu(&session::SessionMenuInput {
+            delete: delete_offer(self.core, &session.row, &menu_group),
+            ..self.session_input(&menu_group, &session.row, &below, group_moves.as_ref())
+        });
         // A worktree session its parent project lists carries its worktree's Rename and Delete
         // Worktree, since the worktree has no header here (`sidebar_view/worktree_fold.rs`).
         if let Some(worktree) = &session.row.worktree {
@@ -455,12 +581,10 @@ impl<'a> SidebarMenus<'a> {
         let (group, session) = self.find_row(sidebar_session_id)?;
         let menu_group = self.row_menu_group(group, &session.row);
         let group_moves = self.group_moves(group, &session.row);
-        Some(session::session_menu_places(&self.session_input(
-            &menu_group,
-            &session.row,
-            &[],
-            group_moves.as_ref(),
-        )))
+        Some(session::session_menu_places(&session::SessionMenuInput {
+            delete: delete_offer(self.core, &session.row, &menu_group),
+            ..self.session_input(&menu_group, &session.row, &[], group_moves.as_ref())
+        }))
     }
 
     /// What the row's Copy ID copies (`[<session title>](<Global Ref>)`), which a session row
@@ -616,13 +740,12 @@ impl<'a> SidebarMenus<'a> {
                 .and_then(|context| self.project_workspaces.get(&context.project_id))
                 .map(String::as_str),
         );
-        let takes_nothing = |closes| {
-            self.takes_nothing
-                .contains(&(group.core.group_id.clone(), closes))
-        };
+        let (sleeps_nothing, closes_nothing) =
+            self.group_takes_nothing(group.core.group_id.as_str());
+        let no_groups = CollectionsState::default();
         project::project_menu(&project::ProjectMenuInput {
-            sleeps_nothing: takes_nothing(false),
-            closes_nothing: takes_nothing(true),
+            sleeps_nothing,
+            closes_nothing,
             header: header::project_header_rows(
                 &self.action_menu_group(group),
                 &self.inputs.settings,
@@ -632,13 +755,20 @@ impl<'a> SidebarMenus<'a> {
             group: &menu_group,
             sessions: &group.core.sessions,
             collection_id: group.collection_id.as_deref(),
-            collections: &self.collections,
+            collections: match &group.core.remote_machine {
+                Some(remote) => {
+                    let machine = MachineId::Remote(remote.machine_id.clone());
+                    self.collections_of.get(&machine).unwrap_or(&no_groups)
+                }
+                None => &self.collections,
+            },
             spaces: project_spaces.as_deref(),
             hidden_group: self
                 .inputs
                 .ui
                 .hidden_items
                 .hides_group(&group.core.group_id),
+            mutes: self.project_can_be_muted(&group.core.group_id),
             open_targets: &self.host.open_targets,
             clone_on: super::clone_on::clone_on_menu(group, self.inputs),
             workspace: self.workspaces.as_ref().and_then(|workspaces| {
@@ -669,15 +799,8 @@ impl<'a> SidebarMenus<'a> {
     /// CDXC:Sidebar 2026-10-08 DECISION:
     /// User (for the phone, applied to the desktop header too): keep only the agent picker and New agent on the project row and move the other buttons into the 3-dots menu. The ⋯ button opens the same menu as a right click.
     pub fn header_actions(&self, group: &GroupView) -> Vec<MenuItem> {
-        if group.core.lane.is_some() {
-            return Vec::new();
-        }
-        let menu_group = self.action_menu_group(group);
-        let mut actions =
-            header::project_header_actions(&menu_group, &self.inputs.settings, self.host);
-        if !header::project_header_menu_rows(&menu_group, &self.inputs.settings, self.host)
-            .is_empty()
-        {
+        let (has_more, mut actions) = self.header_actions_without_more(group);
+        if has_more {
             actions.insert(
                 0,
                 MenuItem {
@@ -689,6 +812,22 @@ impl<'a> SidebarMenus<'a> {
             );
         }
         actions
+    }
+
+    /// The project header's buttons other than the leading ⋯ ("More") menu, plus whether that
+    /// button should be prepended with [`Self::project_menu`] as its `children`. Lets snapshot
+    /// builders serialize `project_menu(group)` once and reuse its JSON for both the project
+    /// context menu and the header ⋯ button.
+    pub fn header_actions_without_more(&self, group: &GroupView) -> (bool, Vec<MenuItem>) {
+        if group.core.lane.is_some() {
+            return (false, Vec::new());
+        }
+        let menu_group = self.action_menu_group(group);
+        let actions = header::project_header_actions(&menu_group, &self.inputs.settings, self.host);
+        let has_more =
+            !header::project_header_menu_rows(&menu_group, &self.inputs.settings, self.host)
+                .is_empty();
+        (has_more, actions)
     }
 
     /// A collection's context menu.
@@ -753,9 +892,7 @@ impl<'a> SidebarMenus<'a> {
     }
 
     fn more_menu_over(&self, lanes: bool) -> Vec<MenuItem> {
-        let drawn = crate::sidebar_view::toggle_all_project_ids(
-            self.view.groups.iter().map(|group| &group.core.group_id),
-        );
+        let drawn = crate::sidebar_view::foldable_project_ids(self.view.groups.iter());
         navigation::more_menu(&navigation::MoreMenuInput {
             ui: &self.inputs.ui,
             settings: &self.inputs.settings,
@@ -787,8 +924,13 @@ impl<'a> SidebarMenus<'a> {
                     .key
                     .as_ref()
                     .is_some_and(|key| self.coordinators_with_inactive_threads.contains(key)),
+            has_other_computers: self.inputs.host.machines.iter().any(|tab| {
+                tab.machine_id != crate::LOCAL_MACHINE_ID && tab.fed && !tab.this_computer
+            }),
+            grok_accounts: self.host.grok_accounts(group.group_id),
             now_ms: self.now_ms,
             group_moves,
+            delete: None,
         }
     }
 
@@ -808,7 +950,7 @@ impl<'a> SidebarMenus<'a> {
             let from = loaded.and_then(|loaded| loaded.project(&key.project_id));
             from.is_some_and(|project| project.is_no_project)
         });
-        let only_projects = |projects: Vec<(String, String)>| {
+        let only_projects = |projects: Vec<session::SessionProjectTarget>| {
             (!projects.is_empty()).then(|| session::SessionGroupMoves {
                 project_list_id: current.core.group_id.clone(),
                 groups: Vec::new(),
@@ -855,7 +997,7 @@ impl<'a> SidebarMenus<'a> {
     /// lists every computer's chats under this computer's group, so the computer is the row's, not
     /// the group's.
     /// CDXC:Projects 2026-12-24 WHY: they are read from the store and not from the drawn list, which holds the picked Space alone, and at Home that is no project at all.
-    fn project_moves(&self, row: &SessionRow) -> Vec<(String, String)> {
+    fn project_moves(&self, row: &SessionRow) -> Vec<session::SessionProjectTarget> {
         let targets = || {
             let key = row.key.as_ref()?;
             let store = self.core.presentation();
@@ -897,7 +1039,11 @@ impl<'a> SidebarMenus<'a> {
             let projects = loaded.projects().iter().filter(listed);
             Some(
                 projects
-                    .map(|project| (project.project_id.clone(), project.title.clone()))
+                    .map(|project| session::SessionProjectTarget {
+                        project_id: project.project_id.clone(),
+                        name: project.title.clone(),
+                        path: project.path.clone().unwrap_or_default(),
+                    })
                     .collect(),
             )
         };

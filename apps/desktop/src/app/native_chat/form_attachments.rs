@@ -237,6 +237,7 @@ impl NativeChatView {
                 label,
                 paste,
                 dictated_into,
+                modal && self.modal_form_focused.borrow().as_deref() == Some(key),
                 p,
             ))
             .when_some(status, |column, (status, error)| {

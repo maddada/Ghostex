@@ -193,11 +193,34 @@ fn manage_docs_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
     (start <= end && start < total).then_some((start, end))
 }
 
+/// App-bundled Inter font files served only to Ghostex's own Files embed page so `manage.html`
+/// does not ship a duplicate copy of Inter.
+const MANAGE_DOCS_APP_ASSETS_PREFIX: &str = ".ghostex-app-assets/";
+
+fn manage_docs_app_font_asset(url: &str) -> Option<&'static [u8]> {
+    let rest = url.strip_prefix(MANAGE_DOCS_RESOURCE_BASE_URL)?;
+    let rest = get_url_without_query_or_fragment(rest);
+    let asset = rest.strip_prefix(MANAGE_DOCS_APP_ASSETS_PREFIX)?;
+    match asset {
+        "inter-light.ttf" => Some(crate::ui_fonts::INTER_LIGHT_TTF),
+        "inter-regular.ttf" => Some(crate::ui_fonts::INTER_REGULAR_TTF),
+        "inter-medium.ttf" => Some(crate::ui_fonts::INTER_MEDIUM_TTF),
+        "inter-semibold.ttf" => Some(crate::ui_fonts::INTER_SEMIBOLD_TTF),
+        "inter-bold.ttf" => Some(crate::ui_fonts::INTER_BOLD_TTF),
+        "inter-italic.ttf" => Some(crate::ui_fonts::INTER_ITALIC_TTF),
+        _ => None,
+    }
+}
+
 pub(crate) enum ManageDocsResourceBytes {
     /// Local files stream from disk so a large Docs asset is never buffered whole.
     Stream(StreamReader),
     Buffer {
         data: Vec<u8>,
+        offset: usize,
+    },
+    Static {
+        data: &'static [u8],
         offset: usize,
     },
 }
@@ -269,6 +292,17 @@ impl ManageDocsResourceBody {
                 }
                 count
             }
+            ManageDocsResourceBytes::Static { data, offset } => {
+                let available = data.len().saturating_sub(*offset);
+                let count = available.min(bytes_to_read);
+                if count > 0 {
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(data.as_ptr().add(*offset), data_out, count);
+                    }
+                    *offset += count;
+                }
+                count
+            }
         }
     }
 }
@@ -278,6 +312,7 @@ wrap_resource_handler! {
         source: ManageDocsResourceSource,
         relative_path: String,
         range_header: Option<String>,
+        mime_type_override: Option<&'static str>,
         // Whether the requesting document may read the answer (`Access-Control-Allow-Origin`).
         cors: bool,
         body: Arc<Mutex<Option<ManageDocsResourceBody>>>,
@@ -296,15 +331,18 @@ wrap_resource_handler! {
             if let Some(handle_request) = handle_request {
                 *handle_request = 1;
             }
+            let Ok(mut body) = self.body.lock() else {
+                return 0;
+            };
+            if body.is_some() {
+                return 1;
+            }
             let Some(opened) = open_manage_docs_resource(
                 &self.source,
                 &self.relative_path,
                 self.range_header.as_deref(),
             ) else {
                 // Outside the Docs roots or unreadable: cancel the request.
-                return 0;
-            };
-            let Ok(mut body) = self.body.lock() else {
                 return 0;
             };
             *body = Some(opened);
@@ -332,9 +370,11 @@ wrap_resource_handler! {
                 response.set_status(200);
                 response.set_status_text(Some(&CefString::from("OK")));
             }
-            response.set_mime_type(Some(&CefString::from(
-                get_mime_type(&self.relative_path).as_str(),
-            )));
+            let mime_type = self
+                .mime_type_override
+                .map(str::to_string)
+                .unwrap_or_else(|| get_mime_type(&self.relative_path));
+            response.set_mime_type(Some(&CefString::from(mime_type.as_str())));
             let mut headers = string_multimap_alloc();
             if let Some(headers) = headers.as_mut() {
                 /*
@@ -378,6 +418,28 @@ wrap_resource_handler! {
                     .and_then(|body| body.as_ref().map(ManageDocsResourceBody::response_length))
                     .unwrap_or(-1);
             }
+        }
+
+        /// CDXC:Docs 2026-12-28 WHY:
+        /// For a request with a `Range` header CEF opens the resource and then asks it to skip to the range's start itself; without an answer every range past the first byte failed with ERR_REQUEST_RANGE_NOT_SATISFIABLE, so a video whose index is at the end of the file (most phone and screen recordings) never loaded in Files and no long one could jump ahead. `open` has already moved the body there, so the skip only confirms it.
+        fn skip(
+            &self,
+            bytes_to_skip: i64,
+            bytes_skipped: Option<&mut i64>,
+            _callback: Option<&mut ResourceSkipCallback>,
+        ) -> c_int {
+            let start = self
+                .body
+                .lock()
+                .ok()
+                .and_then(|body| body.as_ref().and_then(ManageDocsResourceBody::content_range))
+                .map(|(start, _, _)| start as i64);
+            let at_start = start == Some(bytes_to_skip);
+            if let Some(bytes_skipped) = bytes_skipped {
+                // ERR_FAILED ends the request when the source could not move there.
+                *bytes_skipped = if at_start { bytes_to_skip } else { -2 };
+            }
+            c_int::from(at_start)
         }
 
         #[allow(clippy::not_unsafe_ptr_arg_deref)]
@@ -452,10 +514,31 @@ wrap_resource_request_handler! {
         ) -> Option<ResourceHandler> {
             let request = request?;
             let request_url = CefString::from(&request.url()).to_string();
+            let request_source = manage_embed_request_source(browser, frame);
+            if matches!(request_source, ManageEmbedRequestSource::App)
+                && let Some(font_bytes) = manage_docs_app_font_asset(&request_url)
+            {
+                let total = font_bytes.len() as u64;
+                return Some(GhostexManageDocsResourceHandler::new(
+                    self.source.clone(),
+                    String::new(),
+                    None,
+                    Some("font/ttf"),
+                    true,
+                    Arc::new(Mutex::new(Some(ManageDocsResourceBody::new(
+                        ManageDocsResourceBytes::Static {
+                            data: font_bytes,
+                            offset: 0,
+                        },
+                        Some(total),
+                        None,
+                    )))),
+                ));
+            }
             let relative_path = manage_docs_resource_relative_path(&request_url)?;
             let range_header = CefString::from(&request.header_by_name(Some(&CefString::from("Range"))))
                 .to_string();
-            let cors = match manage_embed_request_source(browser, frame) {
+            let cors = match request_source {
                 ManageEmbedRequestSource::App => true,
                 ManageEmbedRequestSource::HtmlPage { resource_path } => {
                     request.resource_type() == cef::ResourceType::FONT_RESOURCE
@@ -466,6 +549,7 @@ wrap_resource_request_handler! {
                 self.source.clone(),
                 relative_path,
                 (!range_header.trim().is_empty()).then_some(range_header),
+                None,
                 cors,
                 Arc::new(Mutex::new(None)),
             ))
@@ -562,6 +646,7 @@ wrap_request_handler! {
             target_disposition: WindowOpenDisposition,
             _user_gesture: c_int,
         ) -> c_int {
+            let opener = browser.as_deref().cloned();
             if dispatch_external_app_popup(browser, target_url) {
                 return 1;
             }
@@ -584,6 +669,7 @@ wrap_request_handler! {
                 return 0;
             };
             if let Some(requested_url) = browser_popup_target_url_for_shell(target_url) {
+                note_tab_opened_by_page(opener.as_ref(), &requested_url);
                 (self.popup_open_handler)(requested_url, placement);
             }
             1
@@ -678,6 +764,7 @@ wrap_request_handler! {
             user_gesture: c_int,
             _is_redirect: c_int,
         ) -> c_int {
+            let opener = browser.as_deref().cloned();
             let (mut browser, mut frame, mut request) = (browser, frame, request);
             // An HTML file's app links run in its sub-frame, so this comes before the frame check.
             if cancel_external_app_navigation(
@@ -712,6 +799,7 @@ wrap_request_handler! {
                     && (request_url.starts_with("http://") || request_url.starts_with("https://"))
                     && let Some(handler) = self.bridge_event_handler.as_ref()
                 {
+                    note_tab_opened_by_page(opener.as_ref(), &request_url);
                     handler(ProjectWorkareaBridgeEvent::RefusedPageNavigation(request_url));
                 }
                 return 1;
@@ -726,6 +814,7 @@ wrap_request_handler! {
             if (request_url.starts_with("http://") || request_url.starts_with("https://"))
                 && let Some(handler) = self.bridge_event_handler.as_ref()
             {
+                note_tab_opened_by_page(opener.as_ref(), &request_url);
                 handler(ProjectWorkareaBridgeEvent::RefusedPageNavigation(request_url));
             }
             1
@@ -759,6 +848,111 @@ wrap_request_handler! {
                 }
             }
             external_app_resource_request_handler(Some(request))
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    // Checks every subrequest and every redirect target against the sandboxed extension's
+    // allowlist, so an approved website that redirects elsewhere can't lead out of the locked box.
+    pub(crate) struct GhostexExtensionSandboxResourceRequestHandler {
+        surface: ExtensionBridgeSurfaceSpec,
+    }
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(request) = request else {
+                return ReturnValue::CANCEL;
+            };
+            let request_url = CefString::from(&request.url()).to_string();
+            if self.surface.allows_subrequest_url(&request_url) {
+                ReturnValue::CONTINUE
+            } else {
+                ReturnValue::CANCEL
+            }
+        }
+
+        fn on_resource_redirect(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _response: Option<&mut cef::Response>,
+            new_url: Option<&mut CefString>,
+        ) {
+            if let Some(new_url) = new_url {
+                let target = new_url.to_string();
+                if !self.surface.allows_subrequest_url(&target) {
+                    *new_url = CefString::from("");
+                }
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    // Locked box for sidebar extension web pages (Q1862): pins navigation strictly inside the
+    // extension's own `/ext/<id>/` prefix and cancels every subrequest (and redirect) outside its
+    // own files, `/api/ext/v1/`, `data:`, own-origin `blob:`, and the approved `allowedHosts`.
+    pub(crate) struct GhostexExtensionSandboxRequestHandler {
+        surface: ExtensionBridgeSurfaceSpec,
+    }
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: c_int,
+            _is_redirect: c_int,
+        ) -> c_int {
+            let Some(request) = request else {
+                return 1;
+            };
+            let request_url = CefString::from(&request.url()).to_string();
+            if self.surface.matches_url(&request_url) {
+                0
+            } else {
+                1
+            }
+        }
+
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            _target_url: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+        ) -> c_int {
+            1
+        }
+
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _is_navigation: c_int,
+            _is_download: c_int,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            let request = request?;
+            let request_url = CefString::from(&request.url()).to_string();
+            if !self.surface.allows_subrequest_url(&request_url) {
+                return Some(GhostexRefusedResourceRequestHandler::new());
+            }
+            Some(GhostexExtensionSandboxResourceRequestHandler::new(
+                self.surface.clone(),
+            ))
         }
     }
 }

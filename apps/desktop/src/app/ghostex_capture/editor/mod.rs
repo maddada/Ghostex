@@ -3,7 +3,7 @@
 pub(crate) mod export;
 mod frame;
 pub(crate) mod model;
-mod view;
+pub(crate) mod view;
 
 use std::path::PathBuf;
 
@@ -157,7 +157,10 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         App::defer(cx, move |cx| {
             let owner = app.clone();
+            let on_close = app.clone();
             let (bounds, display_id) = crate::app::window::popup_frame::place_global(frame, cx);
+            #[cfg(target_os = "linux")]
+            let in_use = crate::linux_hyprland::usable_areas::workspace_in_use();
             let result = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -181,6 +184,17 @@ impl GhostexGpuiApp {
                 },
                 move |window, cx| {
                     crate::app::window::popup_frame::round_popup_window(window, px(12.0), false);
+                    crate::app::window::window_name::name_window(window, "Edit screenshot", cx);
+                    // The window manager's own key closes it as Escape does, with its place kept.
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let Some(app) = on_close.upgrade() else {
+                            return true;
+                        };
+                        cx.defer(move |cx| {
+                            app.update(cx, |app, cx| app.close_ghostex_capture_editor(cx));
+                        });
+                        false
+                    });
                     let view = cx.new(|cx| EditorView::new(owner, source, reopened, commit, cx));
                     let focus = view.read(cx).focus.clone();
                     focus.focus(window, cx);
@@ -195,6 +209,10 @@ impl GhostexGpuiApp {
             };
             let native = handle
                 .update(cx, |_, window, _| {
+                    #[cfg(target_os = "linux")]
+                    if let Some(in_use) = in_use {
+                        crate::app::window::screen_points::return_to(window, frame, in_use);
+                    }
                     crate::app::helpers::cef_parent_native_view(window)
                         .ok()
                         .map(|view| view as usize)
@@ -204,6 +222,13 @@ impl GhostexGpuiApp {
             if let Some(native) = native {
                 platform::prepare_floating_window(native, true);
                 platform::make_resizable(native, size(px(MIN_WIDTH), px(MIN_HEIGHT)));
+                #[cfg(target_os = "linux")]
+                crate::app::window::screen_points::leave_room_for_shadow(
+                    handle.into(),
+                    native,
+                    frame,
+                    cx,
+                );
             }
             app.update(cx, |app, cx| {
                 app.ghostex_capture.editor = Some(EditorWindow {
@@ -251,13 +276,21 @@ impl GhostexGpuiApp {
 
     /// The picture for the prompt: the original file when nothing changed, else an edited copy.
     /// A chat box picture has none: it goes back to its chat from memory.
-    fn ghostex_capture_editor_file(&mut self, image: &RgbaImage, edited: bool) -> Option<PathBuf> {
+    fn ghostex_capture_editor_file(
+        &mut self,
+        image: &RgbaImage,
+        edited: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
         let original = self.ghostex_capture.editor.as_ref()?.original.clone()?;
         if !edited {
             return Some(original);
         }
         match save::save_png(image, true) {
-            Ok(path) => Some(path),
+            Ok(path) => {
+                save::keep_in_library(&path, cx);
+                Some(path)
+            }
             Err(_) => Some(original),
         }
     }
@@ -269,7 +302,7 @@ impl GhostexGpuiApp {
         source: EditSource,
         cx: &mut Context<Self>,
     ) {
-        let path = self.ghostex_capture_editor_file(&image, edited);
+        let path = self.ghostex_capture_editor_file(&image, edited, cx);
         // Closing remembers the frame, so the target is taken out only after it.
         self.remember_ghostex_capture_editor_frame(cx);
         let Some(editor) = self.ghostex_capture.editor.take() else {
@@ -304,7 +337,7 @@ impl GhostexGpuiApp {
         edited: bool,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.ghostex_capture_editor_file(&image, edited);
+        let _ = self.ghostex_capture_editor_file(&image, edited, cx);
         let mut png = Vec::new();
         if image
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)

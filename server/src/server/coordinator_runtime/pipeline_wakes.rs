@@ -42,6 +42,9 @@ pub(super) fn collect_active_pipeline_wakes(
     }
     let now_utc = chrono::Utc::now();
     let now_iso_str = crate::presentation::now_iso();
+    let open_cloud_runs = crate::cloud_boxes::open_cloud_runs_for_db(db);
+    let told_waits = coordinators::words_now(db, now).waits;
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
     let mut sends = Vec::new();
     for coord in coords {
         if matches!(coord.lifecycle_state.as_deref(), None | Some("stopped")) {
@@ -93,7 +96,28 @@ pub(super) fn collect_active_pipeline_wakes(
                 if matches!(
                     st,
                     coordinators::ThreadState::Working | coordinators::ThreadState::Waiting
-                ) {
+                ) || coordinators::task_wait::detail(&th.project_id, &th.session_id).is_some()
+                    // At rest, and it said what it waits for: the wait its row shows (panel.rs).
+                    || (matches!(
+                        st,
+                        coordinators::ThreadState::Finished | coordinators::ThreadState::Sleeping
+                    ) && told_waits.contains_key(&th_key))
+                    || crate::claude_cloud::waits_on_cloud_subworkers(db, &repository, &th_key)
+                    || (!open_cloud_runs.is_empty()
+                        && th_sess.as_deref().is_some_and(|sess| {
+                            let path = crate::worktree_sessions::read_worktree_session_marker(sess)
+                                .map(|m| m.path)
+                                .or_else(|| {
+                                    sess.get("cwd").and_then(Value::as_str).map(str::to_string)
+                                })
+                                .unwrap_or_default();
+                            let norm = path.trim().trim_end_matches('/');
+                            !norm.is_empty()
+                                && open_cloud_runs
+                                    .iter()
+                                    .any(|r| r.worktree.trim().trim_end_matches('/') == norm)
+                        }))
+                {
                     active_local.insert(th_key);
                 }
             }

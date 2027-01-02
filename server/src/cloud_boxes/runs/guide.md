@@ -41,7 +41,7 @@ SEE AN APP
 THE BOX
   Linux, 8 CPUs where the plan has them, sudo without a password, internet. The project's tools
   aren't on a new one. What you install and build stays, so a second run is quick, until the box has
-  not been used for 3 hours.
+  not been used for 45 minutes.
   --save keeps the box, tools and builds included, as what this project's new boxes start from.
   It sleeps soon after the work ends and then costs almost nothing. `ghostex cloud drop` deletes it.
 

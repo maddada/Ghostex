@@ -791,6 +791,7 @@ impl Render for GpuiNoticeModalWindow {
         let Some(item) = self.items.first().cloned() else {
             return div().id("ghostex-gpui-notice-modal").size_full();
         };
+        crate::app::window::window_name::name_window(window, &item.title, cx);
         let mut content = vec![self.header(&item)];
         content.extend(self.pairing(&item));
         content.extend(self.source(&item));

@@ -60,7 +60,7 @@ const SIDEBAR_USAGE_FROSTED_PADDING: f32 = 4.0;
 /// dark, glass on and off, by reusing the usage section's colour token rather than copying a value.
 /// The usage strip's three fills moved here from the strip's body, and the button
 /// (native_sidebar/new_session_row.rs) draws with them, its hover and pressed fills being the
-/// cards' hover and open steps.
+/// cards' hover and open steps. Since 2026-12-28 it has no fill at rest (top_rows.rs).
 pub(super) struct UsageCardFills {
     pub(super) rest: gpui::Hsla,
     pub(super) hover: gpui::Hsla,
@@ -499,27 +499,47 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         // CDXC:Sidebar 2026-12-27 DECISION: User, picking "One hint at a time": the sidebar shows
         // one card, never three. The most important one that applies shows: the update's notice
-        // about agents in the terminal (agents_in_terminal_card.rs), a phone's update or away card,
-        // else the star request (github_star.rs). The import card of an empty list (import_card.rs)
-        // waits for the first two and goes before the star. While one shows, Getting started folds
+        // about agents in the terminal (agents_in_terminal_card.rs), the question about Unsend after
+        // a message (unsend_card.rs), a phone's update or away card, else the star request
+        // (github_star.rs). The card that suggests Spaces, over the list (space_start/card.rs), and
+        // then the import card of an empty list (import_card.rs) wait for the first three and go
+        // before the star. While one shows, Getting started folds
         // to its one line (getting_started/card.rs).
         let notice = self
             .render_native_sidebar_agents_in_terminal_card(appearance, cx)
+            .or_else(|| self.render_native_sidebar_unsend_card(appearance, cx))
             .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
             .or_else(|| {
+                #[cfg(not(ghostex_web))]
+                if self.space_start_shown(cx) {
+                    return None;
+                }
                 if super::import_card::showing() {
                     return None;
                 }
                 self.render_native_sidebar_star_request(appearance, cx)
             });
+        // Someone answered a shared page, until that is clicked, closed or seen
+        // (page_answers_notice.rs). The web page has no notification feed to read it from.
+        #[cfg(not(ghostex_web))]
+        let page_answers = self.render_native_sidebar_page_answers(appearance, window, cx);
+        #[cfg(ghostex_web)]
+        let page_answers: Option<AnyElement> = None;
+        // Classic's way to Flow (check_out_flow.rs). A page in a browser has no Flow.
+        #[cfg(not(ghostex_web))]
+        let check_out_flow = self.render_native_sidebar_check_out_flow(appearance, cx);
+        #[cfg(ghostex_web)]
+        let check_out_flow: Option<AnyElement> = None;
         v_flex()
             .relative()
             .w_full()
             .flex_shrink_0()
+            .children(page_answers)
             // A new badge, for a few seconds (achievement_notice.rs).
             .children(self.render_native_sidebar_achievement_notice(appearance, cx))
             // The steps, Connect phone and Feedback or Bug (getting_started/).
             .children(self.render_native_sidebar_getting_started(notice, appearance, window, cx))
+            .children(check_out_flow)
             // A computer short of memory or disk, one row each (bottom_rows.rs).
             .children(self.render_native_sidebar_computer_load_rows(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))

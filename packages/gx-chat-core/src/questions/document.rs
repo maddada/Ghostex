@@ -51,6 +51,9 @@ pub fn document_with(
             let mut decorated = decorate_notice(raw, notice, state.session.agent.as_deref());
             if let Some(object) = decorated.as_object_mut() {
                 crate::questions::trust_card::decorate(object);
+                if state.core.screenshot_mode {
+                    crate::questions::removed_account::unname(object);
+                }
                 crate::questions::account_wait::decorate(
                     object,
                     state.core.hide_account_emails,
@@ -159,6 +162,7 @@ pub fn document_with(
             ),
             _ => String::new(),
         },
+        approval_why: crate::questions::approval_why::project(state),
         approval_reason: match prompt.as_ref() {
             Some(InteractivePrompt::Approval { reason, .. }) => reason
                 .as_deref()
@@ -561,6 +565,11 @@ fn decorate_notice(raw: &Value, notice: &TerminalNotice, agent: Option<&str>) ->
                         .cloned()
                         .unwrap_or_default();
                     row.insert("answer".to_string(), answer.unwrap_or(Value::Null));
+                    if !crate::questions::terminal_prompts::terminal_notice_action_shortcut_eligible(
+                        action,
+                    ) {
+                        row.insert("shortcutEligible".to_string(), json!(false));
+                    }
                     if is_approval_notice {
                         let visible = row
                             .get("label")

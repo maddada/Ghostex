@@ -136,8 +136,14 @@ fn system_settings_frame() -> Option<Bounds<Pixels>> {
     unsafe { GhostexGpuiSystemSettingsWindowFrame(&mut x, &mut y, &mut width, &mut height) }.then(
         || {
             Bounds::new(
-                point(px(x as f32), px(y as f32)),
-                size(px(width as f32), px(height as f32)),
+                point(
+                    px(crate::app::app_zoom::from_system_points(x)),
+                    px(crate::app::app_zoom::from_system_points(y)),
+                ),
+                size(
+                    px(crate::app::app_zoom::from_system_points(width)),
+                    px(crate::app::app_zoom::from_system_points(height)),
+                ),
             )
         },
     )
@@ -150,10 +156,10 @@ fn screen_frame(settings: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     // SAFETY: plain values in, four writable doubles out.
     unsafe {
         GhostexGpuiPermissionGuideScreenFrame(
-            f32::from(settings.origin.x) as f64,
-            f32::from(settings.origin.y) as f64,
-            f32::from(settings.size.width) as f64,
-            f32::from(settings.size.height) as f64,
+            crate::app::app_zoom::system_points(f32::from(settings.origin.x)),
+            crate::app::app_zoom::system_points(f32::from(settings.origin.y)),
+            crate::app::app_zoom::system_points(f32::from(settings.size.width)),
+            crate::app::app_zoom::system_points(f32::from(settings.size.height)),
             &mut x,
             &mut y,
             &mut width,
@@ -162,8 +168,14 @@ fn screen_frame(settings: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     }
     .then(|| {
         Bounds::new(
-            point(px(x as f32), px(y as f32)),
-            size(px(width as f32), px(height as f32)),
+            point(
+                px(crate::app::app_zoom::from_system_points(x)),
+                px(crate::app::app_zoom::from_system_points(y)),
+            ),
+            size(
+                px(crate::app::app_zoom::from_system_points(width)),
+                px(crate::app::app_zoom::from_system_points(height)),
+            ),
         )
     })
 }
@@ -449,10 +461,10 @@ impl PermissionGuideView {
                     unsafe {
                         GhostexGpuiCaptureSetWindowFrame(
                             native,
-                            f32::from(frame.origin.x) as f64,
-                            f32::from(frame.origin.y) as f64,
-                            f32::from(frame.size.width) as f64,
-                            f32::from(frame.size.height) as f64,
+                            crate::app::app_zoom::system_points(f32::from(frame.origin.x)),
+                            crate::app::app_zoom::system_points(f32::from(frame.origin.y)),
+                            crate::app::app_zoom::system_points(f32::from(frame.size.width)),
+                            crate::app::app_zoom::system_points(f32::from(frame.size.height)),
                         )
                     };
                 }

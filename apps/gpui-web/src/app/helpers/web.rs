@@ -91,6 +91,15 @@ pub(crate) fn gpui_copy_named_to_clipboard(
     cx.write_to_clipboard(item);
 }
 
+/// The desktop's copied notice names the other computer; the page shows no copy feedback.
+pub(crate) fn gpui_copy_path_to_clipboard(
+    path: String,
+    _computer: Option<&str>,
+    cx: &mut gpui::App,
+) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(path));
+}
+
 /// The desktop converts the picture to PNG and reads the clipboard back
 /// (`helpers/copy_picture.rs`); the browser's clipboard write cannot be read back here, so the
 /// page only writes it.
@@ -379,10 +388,4 @@ pub(crate) fn workspace_background_color() -> gpui::Hsla {
 /// Whether a remote machine's SSH tunnel is waiting for its password (desktop `helpers/remote/ssh_connection_share.rs`). The page opens no tunnels.
 pub(crate) fn gpui_remote_ssh_sign_in_needed(_remote_machine_id: &str) -> bool {
     false
-}
-
-/// The page draws only a few views, so its picker never folds any under More views
-/// (helpers/titlebar/mode_switcher.rs on the desktop).
-pub(crate) fn view_shown_at_once(_mode: crate::app::model::TitlebarMode) -> bool {
-    true
 }

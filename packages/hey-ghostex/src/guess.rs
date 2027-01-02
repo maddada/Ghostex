@@ -1,7 +1,7 @@
 //! Which chat is already picked when the user is done talking, and in what order the others stand
 //! beside it.
 //!
-//! CDXC:HeyGhostex 2026-12-26 DECISION: User: "I want you to figure out a way so I don't need to always tell it which thread to send to or pick from a list; it needs to somehow know without me saying. Anyways usually I should just say the name of the project and it should send to the main coordinator of that project." So there is always a best guess. Here only one the user says it is for ("send this to…") is `sure`. For any other gxserver asks the small model, which may be sure as well (Q3007, "auto"), and in doubt it waits for the user ("send it"), because a message in the wrong chat costs more than a word.
+//! CDXC:HeyGhostex 2026-12-26 DECISION: User: "I want you to figure out a way so I don't need to always tell it which thread to send to or pick from a list; it needs to somehow know without me saying. Anyways usually I should just say the name of the project and it should send to the main coordinator of that project." So there is always a best guess. Here only one the user says it is for ("send this to…") is `sure`. For any other gxserver asks the small model, which may be sure as well (Q3007, "auto"), and in doubt the list comes with the best guess picked. Since 2026-12-28 that one goes without a word too, after a few seconds (by_itself.rs); it used to wait for "send it".
 
 use crate::words::{self, Target};
 

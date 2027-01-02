@@ -153,6 +153,7 @@ pub(crate) fn hub_search_input(
             border: hp.line,
             focus_border: hp.focus_border,
             text_size: 13.0,
+            radius: crate::app::window::native_modal_kit::MODAL_RADIUS_CONTROL,
         },
         10.0,
         window,

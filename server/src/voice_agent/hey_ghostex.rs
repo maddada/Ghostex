@@ -7,14 +7,15 @@
 //!   only its `text` is asked for.
 //! - `/api/heyGhostexPick` `{text, screen?, pointed?: [window], learned?: [{said, id}], targets: [{id,
 //!   title, project, computer?, coordinator, main, lane?, leads, about?: [line], open?}]}`: which chat
-//!   the words are for. Answers `{pick, how}`, or `{ask: true, guess?}` when more than one may be
-//!   meant, and the user picks from the app's own list, where `guess` is picked already. The app sends
+//!   the words are for. Answers `{pick, how}`, or `{ask: true, guess?, likely}` when more than one
+//!   may be meant, and the user picks from the app's own list, where `guess` is picked already. A
+//!   `likely` one goes there by itself after a few seconds. The app sends
 //!   the chats, since it knows those of every connected computer, and what each works on
 //!   (`hey_ghostex_about.rs`).
 //!
 //! CDXC:HeyGhostex 2026-12-24 DECISION: User: "We need an agent, the small agent, to figure out which main coordinator to send this work to. Unless I name a coordinator in my speech, it can send to that, but usually it just needs to know which project I'm talking about and send it to that coordinator." So "send this to…" and "tell…" with a name are picked by rule, and the rest goes to the Quick tasks model; a name it can't be asked about counts, too.
 //!
-//! CDXC:HeyGhostex 2026-12-26 DECISION: User, asked whether a message may go by itself when nobody is named but one chat clearly fits (Q3007): "auto", with the countdown that shows the chat and Change. In doubt the list still comes ("If we aren't sure, we just show a picker", Q2763). Supersedes that only a name in the words makes it sure (2026-12-24). The window in front alone still doesn't: "Ghostex" is a project on two computers, a lane and a Space, and a message was sent to the wrong one by that.
+//! CDXC:HeyGhostex 2026-12-26 DECISION: User, asked whether a message may go by itself when nobody is named but one chat clearly fits (Q3007): "auto", with the countdown that shows the chat and Change. In doubt the list still comes ("If we aren't sure, we just show a picker", Q2763), and since 2026-12-28 the message goes to its `guess` after a few seconds without a word when that one is `likely` (packages/hey-ghostex/src/by_itself.rs). Otherwise it waits. Supersedes that only a name in the words makes it sure (2026-12-24). The window in front alone still doesn't: "Ghostex" is a project on two computers, a lane and a Space, and a message was sent to the wrong one by that.
 
 use axum::http::StatusCode;
 use base64::Engine as _;
@@ -273,20 +274,22 @@ fn prompt(text: &str, seen: &Seen, targets: &[Target], more: &[More]) -> String 
          - Without a name, go by what the request is about: the chat whose last requests and open work it continues, and what the user pointed at.\n\
          - A follow-up (\"also\", \"it still\", \"another issue\") belongs to the chat that has that very subject.\n\
          - Take a thread when the words name it or go on with its own subject; new work for a project goes to its main coordinator.\n\n\
-         Answer with one line of JSON and nothing else: {{\"pick\": <number>, \"sure\": <true or false>}}. \
+         Answer with one line of JSON and nothing else: {{\"pick\": <number>, \"sure\": <true or false>, \"likely\": <true or false>}}. \
          \"sure\" is true when somebody who knows these chats would have no doubt: the words name one, or their subject clearly belongs to one and to no other. \
-         It is false when two chats could be meant, when the words are too general to tell, or when only the screen speaks for it: then the user is asked."
+         It is false when two chats could be meant, when the words are too general to tell, or when only the screen speaks for it: then the user is asked. \
+         \"likely\" matters when \"sure\" is false: it is true when the words themselves speak for the one you picked clearly more than for any other, and false when another fits about as well, or when nothing in the words tells."
     )
 }
 
-/// The model's answer: an index, and whether it is sure.
-fn read_answer(answer: &str, count: usize) -> Option<(Option<usize>, bool)> {
+/// The model's answer: an index, whether it is sure, and else whether that one is likely.
+fn read_answer(answer: &str, count: usize) -> Option<(Option<usize>, bool, bool)> {
     let json = answer.get(answer.find('{')?..=answer.rfind('}')?)?;
     let answer: Value = serde_json::from_str(json).ok()?;
     let number = answer["pick"].as_u64().unwrap_or_default() as usize;
     let pick = (1..=count).contains(&number).then(|| number - 1);
     let sure = answer["sure"] == true;
-    (pick.is_some() || !sure).then_some((pick, sure))
+    let likely = pick.is_some() && answer["likely"] == true;
+    (pick.is_some() || !sure).then_some((pick, sure, likely))
 }
 
 async fn pick(state: &AppState, params: &Value) -> Result<Value, DomainStateError> {
@@ -330,11 +333,12 @@ async fn pick(state: &AppState, params: &Value) -> Result<Value, DomainStateErro
         .as_deref()
         .map(|answer| read_answer(answer, targets.len()))
     {
-        Ok(Some((Some(pick), true))) => {
+        Ok(Some((Some(pick), true, _))) => {
             return Ok(json!({"pick": targets[pick].id, "how": "agent"}))
         }
-        Ok(Some((pick, _))) => {
-            return Ok(json!({"ask": true, "guess": pick.map(|pick| &targets[pick].id)}))
+        Ok(Some((pick, _, likely))) => {
+            let guess = pick.map(|pick| &targets[pick].id);
+            return Ok(json!({"ask": true, "guess": guess, "likely": likely}));
         }
         // Quick tasks are off or the model failed: the user chooses.
         failed => {

@@ -66,6 +66,11 @@ pub(crate) enum GpuiAppModalKind {
     VisualPage,
     Extension(ExtensionId),
     UpdateAvailable,
+    /// What the update brought (whats_new_lifecycle.rs).
+    WhatsNew,
+    /// The bug report and the version to go back to (downgrade_lifecycle.rs). Only the app itself
+    /// opens it: `from_modal_id` doesn't know it.
+    Downgrade,
     /// Name, agent, goal and first request of a new coordinator (new_coordinator_modal_lifecycle.rs).
     NewCoordinator,
     /// Name, instructions and agent of a new GBot (new_gbot_modal_lifecycle.rs).
@@ -96,6 +101,8 @@ pub(crate) enum GpuiAppModalKind {
     /// Import Chats, from the More options menu and the sidebar's import card
     /// (import_chats_lifecycle.rs).
     ImportChats,
+    /// Use Ghostex in Another App, from Quick Access (connect_app_lifecycle.rs).
+    ConnectApp,
     /// "Ghostex closed unexpectedly", opened by the app at the open after a crash
     /// (crash_report_modal_lifecycle.rs), never by a bridge message.
     CrashReport,
@@ -108,8 +115,13 @@ pub(crate) enum GpuiAppModalKind {
     /// Link a PR, an issue or a Linear ticket to a session by hand, from its links list's +
     /// (add_session_link_modal_lifecycle.rs).
     AddSessionLink,
+    /// Pick the computer a coordinator moves to, from its Coordinator submenu
+    /// (gx_store/coordinator_move.rs).
+    MoveCoordinator,
     /// The sudo password of an agent CLI update (agent_update_password_modal_lifecycle.rs).
     AgentUpdatePassword,
+    /// "Update PC?" before an update that ends what runs on another computer (remote_conn/app_update_question.rs).
+    RemoteUpdateConfirm,
     /// The sidebar ⋯ menu's Add link… and a link's Edit… (custom_link_modal_lifecycle.rs).
     CustomLink,
     /// "Paste potentially unsafe text?" for terminal paste protection (terminal_input/paste_and_shortcuts.rs).
@@ -176,6 +188,7 @@ impl GpuiAppModalKind {
                 ExtensionId::new(value.trim_start_matches("extension:")).map(Self::Extension)
             }
             "updateAvailable" => Some(Self::UpdateAvailable),
+            "whatsNew" => Some(Self::WhatsNew),
             "newCoordinator" => Some(Self::NewCoordinator),
             "newGbot" => Some(Self::NewGbot),
             "newBot" => Some(Self::NewBot),
@@ -191,11 +204,14 @@ impl GpuiAppModalKind {
             "coordinatorDetails" => Some(Self::CoordinatorDetails),
             "feedback" => Some(Self::Feedback),
             "importChats" => Some(Self::ImportChats),
+            "connectApp" => Some(Self::ConnectApp),
             "crashReport" => Some(Self::CrashReport),
             "createLinearTicket" => Some(Self::CreateLinearTicket),
             "workLinkPicker" => Some(Self::WorkLinkPicker),
             "addSessionLink" => Some(Self::AddSessionLink),
+            "moveCoordinator" => Some(Self::MoveCoordinator),
             "agentUpdatePassword" => Some(Self::AgentUpdatePassword),
+            "remoteUpdateConfirm" => Some(Self::RemoteUpdateConfirm),
             "customLink" => Some(Self::CustomLink),
             "terminalPasteConfirm" => Some(Self::TerminalPasteConfirm),
             "closeSessionsConfirm" => Some(Self::CloseSessionsConfirm),
@@ -248,6 +264,8 @@ impl GpuiAppModalKind {
             Self::VisualPage => "visualPage",
             Self::Extension(id) => extension_modal_id(id),
             Self::UpdateAvailable => "updateAvailable",
+            Self::WhatsNew => "whatsNew",
+            Self::Downgrade => "downgrade",
             Self::NewCoordinator => "newCoordinator",
             Self::NewGbot => "newGbot",
             Self::NewBot => "newBot",
@@ -263,11 +281,14 @@ impl GpuiAppModalKind {
             Self::CoordinatorDetails => "coordinatorDetails",
             Self::Feedback => "feedback",
             Self::ImportChats => "importChats",
+            Self::ConnectApp => "connectApp",
             Self::CrashReport => "crashReport",
             Self::CreateLinearTicket => "createLinearTicket",
             Self::WorkLinkPicker => "workLinkPicker",
             Self::AddSessionLink => "addSessionLink",
+            Self::MoveCoordinator => "moveCoordinator",
             Self::AgentUpdatePassword => "agentUpdatePassword",
+            Self::RemoteUpdateConfirm => "remoteUpdateConfirm",
             Self::CustomLink => "customLink",
             Self::TerminalPasteConfirm => "terminalPasteConfirm",
             Self::CloseSessionsConfirm => "closeSessionsConfirm",
@@ -276,72 +297,81 @@ impl GpuiAppModalKind {
         }
     }
 
+    /// What the taskbar and the like call its window (window/window_name.rs). A Live page takes its
+    /// page's title once it draws.
     pub(crate) fn window_title(self) -> &'static str {
         match self {
-            Self::BrowserHistory => "Ghostex Browser History",
-            Self::AddProject => "Ghostex Add Project",
-            Self::AgentHooksRequired => "Ghostex Install Required Hooks",
-            Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
-            Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
-            Self::MainComputer => "Ghostex Pick Your Main Computer",
-            Self::Settings => "Ghostex Settings",
-            Self::Docs => "Ghostex Docs",
-            Self::ThemeEditor => "Ghostex Floating Editor",
-            Self::Hotkeys => "Ghostex Hotkeys",
-            Self::MissingProjectFolder => "Ghostex Project Folder Missing",
+            Self::BrowserHistory => "Browser History",
+            Self::AddProject => "Add Project",
+            Self::AgentHooksRequired => "Install Required Hooks",
+            Self::SecurityUpgrade => "Pair Your Devices Again",
+            Self::EasyConnectHelperNotice => "Easy Connect Is More Secure",
+            Self::MainComputer => "Pick Your Main Computer",
+            Self::Settings => "Settings",
+            Self::Docs => "Docs",
+            Self::ThemeEditor => "Floating Editor",
+            Self::Hotkeys => "Hotkeys",
+            Self::MissingProjectFolder => "Project Folder Missing",
             Self::CommandPalette
             | Self::PreviousSessions
             | Self::RecentProjects
             | Self::StashedPrompts
             | Self::QuickAccess
-            | Self::QuickAccessFiles => "Ghostex Quick Access",
-            Self::FindPrompts => "Ghostex Search by Prompt",
-            Self::AgentsHub => "Ghostex Agents Hub",
-            Self::DelayedSend => "Ghostex Session Automations",
-            Self::RenameSession => "Ghostex Rename Session",
-            Self::SessionNote => "Ghostex Session Note",
-            Self::ExportTranscriptResult => "Ghostex Export",
-            Self::ConfigureAgents => "Ghostex Configure Agents",
-            Self::ConfigureActions => "Ghostex Actions",
-            Self::OpenTargets => "Ghostex Open Targets",
+            | Self::QuickAccessFiles => "Quick Access",
+            Self::FindPrompts => "Search by Prompt",
+            Self::AgentsHub => "Agents Hub",
+            Self::DelayedSend => "Session Automations",
+            Self::RenameSession => "Rename Session",
+            Self::SessionNote => "Session Note",
+            Self::ExportTranscriptResult => "Export",
+            Self::ConfigureAgents => "Configure Agents",
+            Self::ConfigureActions => "Actions",
+            Self::OpenTargets => "Open Targets",
             Self::Onboarding => "Welcome to Ghostex",
-            Self::RemoteGxserverInstall => "Ghostex Remote Setup",
+            Self::RemoteGxserverInstall => "Remote Setup",
             Self::RemoteSetup => "Connect a device",
-            Self::Worktree => "Ghostex Add Worktree",
-            Self::DeleteWorktree => "Ghostex Delete Worktree",
-            Self::RenameWorktree => "Ghostex Rename Worktree",
-            Self::EditProject => "Ghostex Edit Project",
+            Self::Worktree => "Add Worktree",
+            Self::DeleteWorktree => "Delete Worktree",
+            Self::RenameWorktree => "Rename Worktree",
+            Self::EditProject => "Edit Project",
             Self::NameAndFace => "Name and face",
             Self::AirSearch => "Search",
-            Self::SidebarSpaceEditor => "Ghostex Space",
-            Self::MermaidDiagram | Self::MarkdownTable | Self::VisualPage => "",
-            Self::Extension(_) => "Ghostex Extension",
-            Self::UpdateAvailable => "Ghostex Update",
-            Self::NewCoordinator => "Ghostex New Coordinator",
-            Self::NewGbot => "Ghostex New GBot",
-            Self::NewBot => "Ghostex New Bot",
-            Self::NativeModeIntro => "Ghostex Native Mode",
+            Self::SidebarSpaceEditor => "Space",
+            Self::MermaidDiagram => "Diagram",
+            Self::MarkdownTable => "Table",
+            Self::VisualPage => "Live page",
+            Self::Extension(_) => "Extension",
+            Self::UpdateAvailable => "Update",
+            Self::WhatsNew => "What's New",
+            Self::Downgrade => "Downgrade",
+            Self::NewCoordinator => "New Coordinator",
+            Self::NewGbot => "New GBot",
+            Self::NewBot => "New Bot",
+            Self::NativeModeIntro => "Native Mode",
             Self::FlowHello => "Ghostex Flow",
-            Self::HexSetup => "Ghostex Dictation",
+            Self::HexSetup => "Dictation",
             Self::HeyGhostexSetup => "Hey Ghostex",
             Self::GhostexWay => "How Ghostex works",
             Self::CoordinatorsV2Intro => "Meet Coordinators v2",
-            Self::GbotSettings => "Ghostex GBot Settings",
-            Self::GbotTeam => "Ghostex GBots Team",
-            Self::MakeCoordinator => "Ghostex Make Coordinator",
-            Self::CoordinatorDetails => "Ghostex Coordinator",
-            Self::Feedback => "Ghostex Send Bug / Feedback",
-            Self::ImportChats => "Ghostex Import Chats",
-            Self::CrashReport => "Ghostex Crash Report",
-            Self::CreateLinearTicket => "Ghostex Create Linear Ticket",
-            Self::WorkLinkPicker => "Ghostex Link Session",
-            Self::AddSessionLink => "Ghostex Add a Link",
-            Self::AgentUpdatePassword => "Ghostex Password",
-            Self::CustomLink => "Ghostex Add Link",
-            Self::TerminalPasteConfirm => "Ghostex Paste",
-            Self::CloseSessionsConfirm => "Ghostex Close",
-            Self::RemoveGettingStarted => "Ghostex Getting started",
-            Self::ChiefNewChat => "Ghostex New Chat",
+            Self::GbotSettings => "GBot Settings",
+            Self::GbotTeam => "GBots Team",
+            Self::MakeCoordinator => "Make Coordinator",
+            Self::CoordinatorDetails => "Coordinator",
+            Self::Feedback => "Send Bug / Feedback",
+            Self::ImportChats => "Import Chats",
+            Self::ConnectApp => "Use Ghostex in Another App",
+            Self::CrashReport => "Crash Report",
+            Self::CreateLinearTicket => "Create Linear Ticket",
+            Self::WorkLinkPicker => "Link Session",
+            Self::AddSessionLink => "Add a Link",
+            Self::MoveCoordinator => "Move Coordinator",
+            Self::AgentUpdatePassword => "Password",
+            Self::RemoteUpdateConfirm => "Update",
+            Self::CustomLink => "Add Link",
+            Self::TerminalPasteConfirm => "Paste",
+            Self::CloseSessionsConfirm => "Close",
+            Self::RemoveGettingStarted => "Getting started",
+            Self::ChiefNewChat => "New Chat",
         }
     }
 
@@ -513,6 +543,9 @@ impl GpuiAppModalKind {
                 px(APP_MODAL_HOST_UPDATE_AVAILABLE_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_UPDATE_AVAILABLE_WINDOW_HEIGHT),
             ),
+            // As wide as the update window and as high as a page (window/whats_new_modal.rs).
+            Self::WhatsNew => size(px(640.0), px(820.0)),
+            Self::Downgrade => size(px(560.0), px(520.0)),
             Self::NewCoordinator => size(
                 px(crate::app::window::NEW_COORDINATOR_MODAL_WIDTH),
                 px(crate::app::window::NEW_COORDINATOR_MODAL_INITIAL_HEIGHT),
@@ -571,6 +604,9 @@ impl GpuiAppModalKind {
             // `IMPORT_CHATS_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/import_chats_modal.rs (the
             // web build has no such window).
             Self::ImportChats => size(px(560.0), px(660.0)),
+            // `CONNECT_APP_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/connect_app_modal.rs (not in
+            // the web build either).
+            Self::ConnectApp => size(px(520.0), px(380.0)),
             Self::CrashReport => size(
                 px(crate::app::window::CRASH_REPORT_MODAL_WIDTH),
                 px(crate::app::window::CRASH_REPORT_MODAL_INITIAL_HEIGHT),
@@ -587,6 +623,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::ADD_SESSION_LINK_MODAL_WIDTH),
                 px(crate::app::window::ADD_SESSION_LINK_MODAL_INITIAL_HEIGHT),
             ),
+            Self::MoveCoordinator => size(
+                px(crate::app::window::MOVE_COORDINATOR_MODAL_WIDTH),
+                px(crate::app::window::MOVE_COORDINATOR_MODAL_INITIAL_HEIGHT),
+            ),
             Self::AgentUpdatePassword => size(
                 px(crate::app::window::AGENT_UPDATE_PASSWORD_MODAL_WIDTH),
                 px(crate::app::window::AGENT_UPDATE_PASSWORD_MODAL_INITIAL_HEIGHT),
@@ -597,7 +637,7 @@ impl GpuiAppModalKind {
             Self::Extension(id) => extension_modal_window_size(id),
             // `TERMINAL_PASTE_CONFIRM_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/terminal_paste_confirm_modal.rs.
             Self::TerminalPasteConfirm => size(px(440.0), px(180.0)),
-            Self::CloseSessionsConfirm => size(
+            Self::CloseSessionsConfirm | Self::RemoteUpdateConfirm => size(
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_WIDTH),
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_INITIAL_HEIGHT),
             ),
@@ -627,7 +667,7 @@ impl GpuiAppModalKind {
             Self::MarkdownTable => size(px(1248.0), px(912.0)),
             Self::VisualPage => size(px(1120.0), px(820.0)),
             // `THEME_EDITOR_WIDTH` / `THEME_EDITOR_HEIGHT` in window/settings_modal/theme_editor/sizes.rs.
-            Self::ThemeEditor => size(px(320.0), px(640.0)),
+            Self::ThemeEditor => size(px(420.0), px(760.0)),
         }
     }
 
@@ -750,6 +790,7 @@ impl GpuiAppModalKind {
             | Self::RemoteSetup
             | Self::Feedback
             | Self::ImportChats
+            | Self::ConnectApp
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro
@@ -787,9 +828,11 @@ impl GpuiAppModalKind {
             | Self::CreateLinearTicket
             | Self::WorkLinkPicker
             | Self::AddSessionLink
+            | Self::MoveCoordinator
             | Self::AgentUpdatePassword
+            | Self::RemoteUpdateConfirm
             | Self::CustomLink => serde_json::Value::Null,
-            Self::UpdateAvailable => serde_json::json!({
+            Self::UpdateAvailable | Self::WhatsNew | Self::Downgrade => serde_json::json!({
                 "modal": self.modal_id(),
                 "type": "open",
             }),

@@ -17,6 +17,8 @@ use super::*;
 const RESOURCE_ACTION_SLOT_WIDTH: f32 = 24.0;
 /// Agents visible above the collapsible "N more" bar in Heaviest first mode.
 const VISIBLE_AGENTS_COLLAPSED: usize = 3;
+/// Chats listed under an opened connector before its "N more chats" line.
+const VISIBLE_CONNECTOR_CHATS: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResourcesSortMode {
@@ -693,6 +695,17 @@ impl GpuiTitlebarReadingPanel {
                         extra_rows: Vec::new(),
                     });
                 }
+                if !snapshot.connectors.is_empty() {
+                    out.push(ResourceSectionView {
+                        label: "CONNECTORS".to_string(),
+                        info_tip: Some((
+                            "Connectors",
+                            "Every chat starts its own copy of each connector. Sleeping a chat ends its copies.",
+                        )),
+                        rows: snapshot.connectors.iter().collect(),
+                        extra_rows: Vec::new(),
+                    });
+                }
                 let agents: Vec<&ServerResourceRow> = active_rows
                     .iter()
                     .copied()
@@ -740,10 +753,11 @@ impl GpuiTitlebarReadingPanel {
                         this_computer.push(row);
                     }
                 }
+                this_computer.extend(snapshot.connectors.iter());
                 let mut grouped: Vec<(String, Vec<&ServerResourceRow>, f64)> = by_project
                     .into_values()
                     .map(|(title, rows)| {
-                        let total_mb: f64 = rows.iter().map(|r| r.memory_mb).sum();
+                        let total_mb: f64 = rows.iter().map(|r| r.shown_memory_mb()).sum();
                         (title, rows, total_mb)
                     })
                     .collect();
@@ -961,7 +975,7 @@ impl GpuiTitlebarReadingPanel {
         {
             return 0.0;
         }
-        row.memory_mb
+        row.shown_memory_mb()
     }
 
     fn effective_row_cpu(&self, row: &ServerResourceRow) -> Option<f64> {
@@ -995,7 +1009,10 @@ impl GpuiTitlebarReadingPanel {
         let is_done = matches!(status, Some(ResourceRowStatus::Done(_)));
         let is_confirming_sleep = confirm_sleep_row.as_deref() == Some(row.id.as_str());
         let hide_chips = is_done && row.kind != ServerResourceRowKind::Tmp;
-        let expandable = !row.children.is_empty() && !is_done;
+        // An agent's connectors have their own rows under CONNECTORS.
+        let children: Vec<&ServerResourceChild> =
+            row.children.iter().filter(|c| !c.connector).collect();
+        let expandable = !children.is_empty() && !is_done;
         let open = expandable && expanded_keys.contains(&row.id);
 
         let subtitle = match &status {
@@ -1305,67 +1322,145 @@ impl GpuiTitlebarReadingPanel {
                             } else {
                                 resource_metric_chip(
                                     TITLEBAR_ICON_DEVICE_DESKTOP,
-                                    format_gpui_resource_memory_compact(row.memory_mb),
+                                    format_gpui_resource_memory_compact(row.shown_memory_mb()),
                                     106.0,
                                 )
                             }),
                     ),
             )
             .when(open, |this| {
+                let all_key = format!("{}:all", row.id);
+                let is_connector = children.iter().any(|c| c.owner_session_id.is_some());
+                let shown = if is_connector && !expanded_keys.contains(&all_key) {
+                    VISIBLE_CONNECTOR_CHATS
+                } else {
+                    children.len()
+                };
+                let hidden = children.get(shown..).unwrap_or_default();
+                let more = (!hidden.is_empty()).then(|| {
+                    let hidden_mb: f64 = hidden.iter().map(|c| c.memory_mb).sum();
+                    h_flex()
+                        .id(format!("gpui-resources-more-chats-{row_index}"))
+                        .min_h(px(24.0))
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_size(px(12.0))
+                        .text_color(chrome_ink().opacity(0.58))
+                        .cursor_pointer()
+                        .hover(|this| this.text_color(chrome_ink().opacity(0.86)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                if let GpuiTitlebarReadingPanelState::Resources {
+                                    expanded_keys,
+                                    ..
+                                } = &mut this.state
+                                {
+                                    expanded_keys.insert(all_key.clone());
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .child(div().flex_1().child(format!("{} more chats", hidden.len())))
+                        .child(resource_metric_chip(
+                            TITLEBAR_ICON_DEVICE_DESKTOP,
+                            format_gpui_resource_memory_compact(hidden_mb),
+                            106.0,
+                        ))
+                });
                 this.child(
                     v_flex()
                         .w_full()
                         .pb(px(8.0))
                         .pr(px(8.0))
                         .pl(px(64.0))
-                        .children(row.children.iter().map(|child| {
-                            let suffix = if let Some(pid) = child.pid {
-                                Some(format!("pid {pid}"))
-                            } else {
-                                child.subtitle.clone()
-                            };
-                            h_flex()
-                                .min_h(px(24.0))
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    h_flex()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_size(px(12.0))
-                                        .text_color(chrome_ink().opacity(0.58))
-                                        .child(crate::app::screenshot_mode::masked_string(
-                                            child.label.clone(),
-                                        ))
-                                        .when_some(suffix, |this, s| {
-                                            this.child(
-                                                div()
-                                                    .ml(px(5.0))
-                                                    .text_color(chrome_ink().opacity(0.40))
-                                                    .child(s),
-                                            )
-                                        }),
-                                )
-                                .child(match child.cpu {
-                                    Some(cpu) => resource_metric_chip(
-                                        "titlebar/cpu.svg",
-                                        format_gpui_resource_cpu_compact(cpu),
-                                        86.0,
-                                    ),
-                                    None => div()
-                                        .flex_shrink_0()
-                                        .w(px(86.0))
-                                        .h(px(24.0))
-                                        .into_any_element(),
-                                })
-                                .child(resource_metric_chip(
-                                    TITLEBAR_ICON_DEVICE_DESKTOP,
-                                    format_gpui_resource_memory_compact(child.memory_mb),
-                                    106.0,
-                                ))
-                        })),
+                        .children(children.iter().take(shown).enumerate().map(
+                            |(child_index, child)| {
+                                let go_to_chat = child
+                                    .owner_project_id
+                                    .clone()
+                                    .zip(child.owner_session_id.clone())
+                                    .map(|(project_id, session_id)| {
+                                        let machine = machine_id.clone();
+                                        self.render_resource_action_btn(
+                                            format!("gpui-res-chat-{row_index}-{child_index}"),
+                                            "titlebar/focus-2.svg",
+                                            false,
+                                            ResourceTooltipSpec::title_only("Go to agent"),
+                                            cx.listener(
+                                                move |this, _event: &MouseDownEvent, window, cx| {
+                                                    window.prevent_default();
+                                                    cx.stop_propagation();
+                                                    let machine = machine.clone();
+                                                    let project_id = project_id.clone();
+                                                    let session_id = session_id.clone();
+                                                    defer_to_main_app(
+                                                        &this.main_app,
+                                                        cx,
+                                                        move |app, _window, cx| {
+                                                            app.focus_resources_session(
+                                                                &machine, project_id, session_id,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    );
+                                                    this.close_popup(window, cx);
+                                                },
+                                            ),
+                                        )
+                                    });
+                                let suffix = if let Some(pid) = child.pid {
+                                    Some(format!("pid {pid}"))
+                                } else {
+                                    child.subtitle.clone()
+                                };
+                                h_flex()
+                                    .min_h(px(24.0))
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        h_flex()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_size(px(12.0))
+                                            .text_color(chrome_ink().opacity(0.58))
+                                            .child(crate::app::screenshot_mode::masked_string(
+                                                child.label.clone(),
+                                            ))
+                                            .when_some(suffix, |this, s| {
+                                                this.child(
+                                                    div()
+                                                        .ml(px(5.0))
+                                                        .text_color(chrome_ink().opacity(0.40))
+                                                        .child(s),
+                                                )
+                                            }),
+                                    )
+                                    .children(go_to_chat)
+                                    .child(match child.cpu {
+                                        Some(cpu) => resource_metric_chip(
+                                            "titlebar/cpu.svg",
+                                            format_gpui_resource_cpu_compact(cpu),
+                                            86.0,
+                                        ),
+                                        None => div()
+                                            .flex_shrink_0()
+                                            .w(px(86.0))
+                                            .h(px(24.0))
+                                            .into_any_element(),
+                                    })
+                                    .child(resource_metric_chip(
+                                        TITLEBAR_ICON_DEVICE_DESKTOP,
+                                        format_gpui_resource_memory_compact(child.memory_mb),
+                                        106.0,
+                                    ))
+                            },
+                        ))
+                        .children(more),
                 )
             })
             .into_any_element()
@@ -1956,6 +2051,7 @@ fn resources_row_icon_path(icon: &str) -> &'static str {
         "cpu" => "titlebar/cpu.svg",
         "ghostex" => "titlebar/ghostex.svg",
         "desktop" => TITLEBAR_ICON_DEVICE_DESKTOP,
+        "plug" => "modals/settings/plug-connected.svg",
         _ => "titlebar/terminal-2.svg",
     }
 }

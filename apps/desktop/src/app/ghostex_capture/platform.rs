@@ -14,6 +14,14 @@ use gpui::{Bounds, Pixels, Point, point, px};
 /// A native window reference: the NSView on macOS, the HWND on Windows, the X11 window id on Linux.
 pub(crate) type NativeWindow = usize;
 
+/// The button's title, for the window manager: nothing shows it.
+#[cfg(target_os = "linux")]
+pub(crate) const BUTTON_TITLE: &str = "Ghostex Capture";
+
+/// What the windows of an area picture are called, with the screen's number after it.
+#[cfg(target_os = "linux")]
+pub(crate) const AREA_TITLE: &str = "Ghostex Capture, screen ";
+
 /// The app the user was in before Ghostex Capture was used, to capture as "current app".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FrontmostApp {
@@ -43,6 +51,13 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
+    fn GhostexGpuiCaptureGlideWindowToFrame(
+        native_view: *mut std::ffi::c_void,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> f64;
     fn GhostexGpuiCaptureCoverScreen(
         native_view: *mut std::ffi::c_void,
         x: f64,
@@ -50,7 +65,6 @@ unsafe extern "C" {
         width: f64,
         height: f64,
     );
-    fn GhostexGpuiCaptureRaiseWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiCaptureSetClickAreas(
         native_view: *mut std::ffi::c_void,
         areas: *const f64,
@@ -72,10 +86,10 @@ unsafe extern "C" {
         width: *mut f64,
         height: *mut f64,
     ) -> bool;
+    fn GhostexGpuiCaptureWindowNumber(native_view: *mut std::ffi::c_void) -> u32;
     fn GhostexGpuiCaptureFrontmostPid() -> i32;
     fn GhostexGpuiScreensHaveSeparateSpaces() -> bool;
     fn GhostexGpuiPrimaryMouseButtonDown() -> bool;
-    fn GhostexGpuiPenPointer(x: *mut f64, y: *mut f64, pressed: *mut bool) -> bool;
     fn GhostexGpuiDetachChildWindow(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiDetachChildWindowWhileDragged(native_view: *mut std::ffi::c_void);
     fn GhostexGpuiWindowHasParent(native_view: *mut std::ffi::c_void) -> bool;
@@ -110,17 +124,49 @@ pub(crate) fn set_window_frame(native: NativeWindow, frame: Bounds<Pixels>, scal
         unsafe {
             GhostexGpuiCaptureSetWindowFrame(
                 native as *mut std::ffi::c_void,
-                f32::from(frame.origin.x) as f64,
-                f32::from(frame.origin.y) as f64,
-                f32::from(frame.size.width) as f64,
-                f32::from(frame.size.height) as f64,
+                crate::app::app_zoom::system_points(f32::from(frame.origin.x)),
+                crate::app::app_zoom::system_points(f32::from(frame.origin.y)),
+                crate::app::app_zoom::system_points(f32::from(frame.size.width)),
+                crate::app::app_zoom::system_points(f32::from(frame.size.height)),
             )
         };
     }
     #[cfg(target_os = "windows")]
     windows::set_frame(native, frame, scale);
     #[cfg(target_os = "linux")]
+    {
+        place_x11_window(native, frame, scale);
+        crate::linux_hyprland::usable_areas::see_window_at(
+            native as u32,
+            frame.map(|side| px((f32::from(side) * scale).round())),
+        );
+    }
+}
+
+/// `set_window_frame` as the X server alone takes it, whatever the desktop makes of it.
+#[cfg(target_os = "linux")]
+pub(crate) fn place_x11_window(native: NativeWindow, frame: Bounds<Pixels>, scale: f32) {
     x11::set_frame(native, frame, scale);
+}
+
+/// `set_window_frame` with the motion macOS fills the screen with. Returns how long the window is on
+/// its way.
+#[cfg(target_os = "macos")]
+pub(crate) fn glide_window_to_frame(
+    native: NativeWindow,
+    frame: Bounds<Pixels>,
+) -> std::time::Duration {
+    let points = |side: Pixels| crate::app::app_zoom::system_points(f32::from(side));
+    let seconds = unsafe {
+        GhostexGpuiCaptureGlideWindowToFrame(
+            native as *mut std::ffi::c_void,
+            points(frame.origin.x),
+            points(frame.origin.y),
+            points(frame.size.width),
+            points(frame.size.height),
+        )
+    };
+    std::time::Duration::from_secs_f64(seconds)
 }
 
 /// Lays a prepared window over the whole of `screen` (GPUI's global space), above the menu bar and
@@ -130,10 +176,10 @@ pub(crate) fn cover_screen(native: NativeWindow, screen: Bounds<Pixels>) {
     unsafe {
         GhostexGpuiCaptureCoverScreen(
             native as *mut std::ffi::c_void,
-            f32::from(screen.origin.x) as f64,
-            f32::from(screen.origin.y) as f64,
-            f32::from(screen.size.width) as f64,
-            f32::from(screen.size.height) as f64,
+            crate::app::app_zoom::system_points(f32::from(screen.origin.x)),
+            crate::app::app_zoom::system_points(f32::from(screen.origin.y)),
+            crate::app::app_zoom::system_points(f32::from(screen.size.width)),
+            crate::app::app_zoom::system_points(f32::from(screen.size.height)),
         )
     };
     #[cfg(not(target_os = "macos"))]
@@ -170,7 +216,7 @@ pub(crate) fn set_window_regions(native: NativeWindow, regions: &[Region], scale
                     bounds.size.height,
                 ]
             })
-            .map(|value| f64::from(f32::from(value)))
+            .map(|value| crate::app::app_zoom::system_points(f32::from(value)))
             .collect();
         // The round corners, the shadow and the scale are the others'.
         let _ = scale;
@@ -205,38 +251,114 @@ pub(crate) fn give_keyboard_back(native: NativeWindow) {
         windows::focus(windows::frontmost().id as usize);
     }
     #[cfg(target_os = "linux")]
-    if crate::linux_hyprland::running_on_hyprland() {
-        crate::linux_hyprland::keyboard::give_back();
-    } else {
+    {
+        // X11 can still send the card what is typed when Hyprland has another app in front.
         x11::give_keyboard_back(native);
+        if crate::linux_hyprland::running_on_hyprland() {
+            crate::linux_hyprland::keyboard::give_back();
+        }
     }
 }
 
-/// Puts a prepared window over the ones `cover_screen` laid on the screens.
+/// The window that has X11's keyboard, for `return_keyboard`: 0 with a Wayland app in front.
+#[cfg(target_os = "linux")]
+pub(crate) fn keyboard_owner() -> Option<NativeWindow> {
+    x11::keyboard_owner()
+}
+
+/// Gives the keyboard back to the window that had it before `native`, unless it is elsewhere now.
+#[cfg(target_os = "linux")]
+pub(crate) fn return_keyboard(native: NativeWindow, before: NativeWindow) {
+    x11::return_keyboard(native, before);
+    crate::linux_hyprland::keyboard::give_back_after_area();
+}
+
+/// Puts a prepared window over the ones `cover_screen` laid on the screens. On macOS its level does
+/// that (`Piece` in hey_ghostex/floating.rs).
 pub(crate) fn raise_window(native: NativeWindow) {
     #[cfg(target_os = "macos")]
-    unsafe {
-        GhostexGpuiCaptureRaiseWindow(native as *mut std::ffi::c_void)
-    };
+    let _ = native;
     #[cfg(target_os = "windows")]
     windows::set_stays_on_top(native, true);
     #[cfg(target_os = "linux")]
     x11::raise(native);
 }
 
+/// A window that pictures of the screen are taken without, by the system's number for it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LeftOut(#[cfg_attr(not(target_os = "macos"), allow(dead_code))] pub(crate) u32);
+
+/// Leaves a window that stays on the screen out of the pictures of it (`grab::grab_area_without`),
+/// until `back_in_pictures`. `None` where the system can't: Windows before version 2004, and Linux.
+pub(crate) fn leave_out_of_pictures(native: NativeWindow) -> Option<LeftOut> {
+    #[cfg(target_os = "macos")]
+    {
+        let number = unsafe { GhostexGpuiCaptureWindowNumber(native as *mut std::ffi::c_void) };
+        (number != 0).then_some(LeftOut(number))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::set_in_pictures(native, false).then_some(LeftOut(0))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = native;
+        None
+    }
+}
+
+pub(crate) fn back_in_pictures(native: NativeWindow) {
+    #[cfg(target_os = "windows")]
+    windows::set_in_pictures(native, true);
+    #[cfg(not(target_os = "windows"))]
+    let _ = native;
+}
+
+/// Shows a prepared window that opened hidden at `frame`, right under `over`, which it never covers.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn show_window_under(
+    native: NativeWindow,
+    over: NativeWindow,
+    frame: Bounds<Pixels>,
+    scale: f32,
+) {
+    #[cfg(target_os = "windows")]
+    windows::show_under(native, over, frame, scale);
+    #[cfg(target_os = "linux")]
+    x11::show_under(native, over, frame, scale);
+}
+
 /// Lets a window be resized from its edges, no smaller than `min`. GPUI gives a window with no
-/// title bar no resize edges on macOS, whatever `is_resizable` says; elsewhere that option does it.
+/// title bar no resize edges on macOS, whatever `is_resizable` says; elsewhere that option
+/// allows it, and the edges come from the system or, on Linux, from the window manager or the window
+/// itself (render/linux_window_edges.rs).
 pub(crate) fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
     #[cfg(target_os = "macos")]
     unsafe {
         GhostexGpuiCaptureMakeResizable(
             native as *mut std::ffi::c_void,
-            f32::from(min.width) as f64,
-            f32::from(min.height) as f64,
+            crate::app::app_zoom::system_points(f32::from(min.width)),
+            crate::app::app_zoom::system_points(f32::from(min.height)),
         )
     };
     #[cfg(not(target_os = "macos"))]
     let _ = (native, min);
+}
+
+/// `set_window_frame` for a window whose `frame` leaves out the shadow Linux gives it.
+pub(crate) fn set_shown_frame(native: NativeWindow, frame: Bounds<Pixels>, scale: f32) {
+    #[cfg(target_os = "linux")]
+    x11::set_shown_frame(native, frame, scale);
+    #[cfg(not(target_os = "linux"))]
+    set_window_frame(native, frame, scale);
+}
+
+/// `window_frame` without the shadow Linux gives a window.
+pub(crate) fn shown_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
+    #[cfg(target_os = "linux")]
+    return x11::shown_frame(native);
+    #[cfg(not(target_os = "linux"))]
+    window_frame(native)
 }
 
 /// Where a window is and how big, in the space `set_window_frame` places it in, read from the OS
@@ -257,12 +379,22 @@ pub(crate) fn window_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
         }
         .then(|| {
             Bounds::new(
-                point(px(x as f32), px(y as f32)),
-                gpui::size(px(width as f32), px(height as f32)),
+                point(
+                    px(crate::app::app_zoom::from_system_points(x)),
+                    px(crate::app::app_zoom::from_system_points(y)),
+                ),
+                gpui::size(
+                    px(crate::app::app_zoom::from_system_points(width)),
+                    px(crate::app::app_zoom::from_system_points(height)),
+                ),
             )
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        x11::window_frame(native)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = native;
         None
@@ -277,6 +409,38 @@ pub(crate) fn window_minimized(native: NativeWindow) -> bool {
     #[cfg(target_os = "windows")]
     return unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsIconic(native as _) } != 0;
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = native;
+        false
+    }
+}
+
+/// Whether Windows holds the window at a size of its own, maximized or snapped to a side: the frame
+/// it goes back to is then another one. False elsewhere.
+pub(crate) fn window_snapped(native: NativeWindow) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowPlacement, GetWindowRect, IsZoomed, WINDOWPLACEMENT,
+        };
+        let hwnd = native as windows_sys::Win32::Foundation::HWND;
+        // SAFETY: both are plain data that Windows fills in, and `hwnd` is a window of this app.
+        let (mut placement, mut now): (WINDOWPLACEMENT, RECT) = unsafe { std::mem::zeroed() };
+        placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        if unsafe { IsZoomed(hwnd) } != 0 {
+            return true;
+        }
+        if unsafe { GetWindowPlacement(hwnd, &mut placement) } == 0
+            || unsafe { GetWindowRect(hwnd, &mut now) } == 0
+        {
+            return false;
+        }
+        let back = placement.rcNormalPosition;
+        let size = |rect: RECT| (rect.right - rect.left, rect.bottom - rect.top);
+        size(back) != size(now)
+    }
+    #[cfg(not(target_os = "windows"))]
     {
         let _ = native;
         false
@@ -433,8 +597,12 @@ pub(crate) fn pointer(scale: f32) -> Option<Point<Pixels>> {
     {
         let _ = scale;
         let (mut x, mut y) = (0f64, 0f64);
-        unsafe { GhostexGpuiPointerScreenLocation(&mut x, &mut y) }
-            .then(|| point(px(x as f32), px(y as f32)))
+        unsafe { GhostexGpuiPointerScreenLocation(&mut x, &mut y) }.then(|| {
+            point(
+                px(crate::app::app_zoom::from_system_points(x)),
+                px(crate::app::app_zoom::from_system_points(y)),
+            )
+        })
     }
     #[cfg(target_os = "windows")]
     {
@@ -446,27 +614,10 @@ pub(crate) fn pointer(scale: f32) -> Option<Point<Pixels>> {
     }
 }
 
-/// [`pointer`], and whether its primary button is held. For any thread. On Wayland it follows the
-/// pointer only over X11 windows.
-pub(crate) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = scale;
-        let (mut x, mut y, mut pressed) = (0f64, 0f64, false);
-        unsafe { GhostexGpuiPenPointer(&mut x, &mut y, &mut pressed) }
-            .then(|| (point(px(x as f32), px(y as f32)), pressed))
-    }
-    #[cfg(target_os = "windows")]
-    {
-        Some((
-            windows::pointer(scale)?,
-            windows::primary_mouse_button_down(),
-        ))
-    }
-    #[cfg(target_os = "linux")]
-    {
-        x11::pen_pointer(scale)
-    }
+/// Whether a mouse button is held over anything but this window.
+#[cfg(target_os = "linux")]
+pub(crate) fn pressed_beside(native: NativeWindow) -> bool {
+    x11::pressed_beside(native)
 }
 
 /// The app the user is in right now, unless it is Ghostex itself: then the last other app.
@@ -611,6 +762,35 @@ mod windows {
                 0,
                 0,
                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+    }
+
+    /// Windows takes a frame to follow. Others can't see the window in a shared screen either
+    /// meanwhile, so it is only for the moment of a picture.
+    pub(super) fn set_in_pictures(native: usize, shown: bool) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        };
+        let who = if shown {
+            WDA_NONE
+        } else {
+            WDA_EXCLUDEFROMCAPTURE
+        };
+        unsafe { SetWindowDisplayAffinity(native as HWND, who) != 0 }
+    }
+
+    pub(super) fn show_under(native: usize, over: usize, frame: Bounds<Pixels>, scale: f32) {
+        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
+        unsafe {
+            SetWindowPos(
+                native as HWND,
+                over as HWND,
+                device(frame.origin.x),
+                device(frame.origin.y),
+                device(frame.size.width),
+                device(frame.size.height),
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
         }
     }
@@ -793,6 +973,62 @@ mod x11 {
         let _ = connection.flush();
     }
 
+    /// The pixels of shadow a window has around it: left, right, top and bottom. Hyprland has it
+    /// draw none.
+    fn shadow(connection: &RustConnection, native: usize) -> [i32; 4] {
+        if crate::linux_hyprland::running_on_hyprland() {
+            return [0; 4];
+        }
+        let read = || -> Option<[i32; 4]> {
+            let extents = atom(connection, b"_GTK_FRAME_EXTENTS")?;
+            let reply = connection
+                .get_property(false, native as u32, extents, AtomEnum::CARDINAL, 0, 4)
+                .ok()?
+                .reply()
+                .ok()?;
+            let sides: Vec<i32> = reply.value32()?.map(|side| side as i32).collect();
+            sides.try_into().ok()
+        };
+        read().unwrap_or_default()
+    }
+
+    /// CDXC:GhostexCapture 2026-12-30 WHY:
+    /// KDE holds a window to the fixed size it says it has. The prompt box said the size it opened with, without its shadow, so it could neither get the room for the shadow nor grow with its text.
+    pub(super) fn set_shown_frame(native: usize, frame: Bounds<Pixels>, scale: f32) {
+        use x11rb::properties::WmSizeHints;
+        if crate::linux_hyprland::running_on_hyprland() {
+            return set_frame(native, frame, scale);
+        }
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let window = native as u32;
+        let [left, right, top, bottom] = shadow(connection, native);
+        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
+        let (width, height) = (
+            device(frame.size.width).max(1) + left + right,
+            device(frame.size.height).max(1) + top + bottom,
+        );
+        let hints = WmSizeHints::get_normal_hints(connection, window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok().flatten());
+        if let Some(mut hints) = hints
+            && hints.max_size.is_some()
+            && hints.min_size == hints.max_size
+        {
+            hints.min_size = Some((width, height));
+            hints.max_size = Some((width, height));
+            let _ = hints.set_normal_hints(connection, window);
+        }
+        let aux = ConfigureWindowAux::new()
+            .x(device(frame.origin.x) - left)
+            .y(device(frame.origin.y) - top)
+            .width(width as u32)
+            .height(height as u32);
+        let _ = connection.configure_window(window, &aux);
+        let _ = connection.flush();
+    }
+
     pub(super) fn set_regions(native: usize, regions: &[super::Region], scale: f32) {
         use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
         use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
@@ -859,6 +1095,20 @@ mod x11 {
         let _ = connection.flush();
     }
 
+    pub(super) fn show_under(native: usize, over: usize, frame: Bounds<Pixels>, scale: f32) {
+        use x11rb::protocol::xproto::StackMode;
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        set_frame(native, frame, scale);
+        let aux = ConfigureWindowAux::new()
+            .sibling(over as u32)
+            .stack_mode(StackMode::BELOW);
+        let _ = connection.configure_window(native as u32, &aux);
+        let _ = connection.map_window(native as u32);
+        let _ = connection.flush();
+    }
+
     pub(super) fn hide(native: usize) -> bool {
         let Some((connection, _)) = connection() else {
             return false;
@@ -885,6 +1135,72 @@ mod x11 {
         let _ = connection.flush();
     }
 
+    /// Only on Hyprland, where a window has no shadow of its own around it.
+    ///
+    /// CDXC:GhostexCapture 2026-12-30 WHY:
+    /// A window can't be asked by GPUI while it handles a key, and Escape is how the prompt box and the picture editor are closed. So where they were left was never kept, and they came back on the main window's monitor.
+    pub(super) fn window_frame(native: usize) -> Option<Bounds<Pixels>> {
+        if !crate::linux_hyprland::running_on_hyprland() {
+            return None;
+        }
+        shown_frame(native)
+    }
+
+    pub(super) fn shown_frame(native: usize) -> Option<Bounds<Pixels>> {
+        let (connection, root) = connection()?;
+        let window = native as u32;
+        let [left, right, top, bottom] = shadow(connection, native);
+        let size = connection.get_geometry(window).ok()?;
+        let corner = connection
+            .translate_coordinates(window, *root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let size = size.reply().ok()?;
+        let pixels = crate::app::window::screen_points::pixels_in_a_point();
+        let ours = |length: f32| px(length / pixels);
+        Some(Bounds::new(
+            point(
+                ours((i32::from(corner.dst_x) + left) as f32),
+                ours((i32::from(corner.dst_y) + top) as f32),
+            ),
+            gpui::size(
+                ours((i32::from(size.width) - left - right) as f32),
+                ours((i32::from(size.height) - top - bottom) as f32),
+            ),
+        ))
+    }
+
+    pub(super) fn keyboard_owner() -> Option<usize> {
+        let (connection, _) = connection()?;
+        Some(connection.get_input_focus().ok()?.reply().ok()?.focus as usize)
+    }
+
+    /// GPUI types into a small window inside its own, so `native` has the keyboard through that too.
+    pub(super) fn return_keyboard(native: usize, before: usize) {
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let Some(owner) = keyboard_owner().map(|owner| owner as u32) else {
+            return;
+        };
+        let inside = || {
+            let tree = connection.query_tree(owner).ok()?.reply().ok()?;
+            (tree.parent == native as u32).then_some(())
+        };
+        if owner == native as u32 || inside().is_some() {
+            let give = |to: u32| {
+                connection
+                    .set_input_focus(InputFocus::PARENT, to, x11rb::CURRENT_TIME)
+                    .is_ok_and(|given| given.check().is_ok())
+            };
+            // That window may have closed meanwhile.
+            if !give(before as u32) {
+                give(x11rb::NONE);
+            }
+        }
+    }
+
     /// Only when `native` has it: the user may be somewhere else by now.
     pub(super) fn give_keyboard_back(native: usize) {
         let Some((connection, _)) = connection() else {
@@ -903,17 +1219,30 @@ mod x11 {
     }
 
     pub(super) fn pointer(scale: f32) -> Option<Point<Pixels>> {
-        pen_pointer(scale).map(|(at, _)| at)
-    }
-
-    pub(super) fn pen_pointer(scale: f32) -> Option<(Point<Pixels>, bool)> {
+        if crate::linux_hyprland::running_on_hyprland()
+            && let Some((x, y)) = crate::linux_hyprland::usable_areas::pointer()
+        {
+            return Some(point(px(x / scale), px(y / scale)));
+        }
         let (connection, root) = connection()?;
         let reply = connection.query_pointer(*root).ok()?.reply().ok()?;
-        let at = point(
+        Some(point(
             px(reply.root_x as f32 / scale),
             px(reply.root_y as f32 / scale),
-        );
-        Some((at, reply.mask.contains(KeyButMask::BUTTON1)))
+        ))
+    }
+
+    pub(super) fn pressed_beside(native: usize) -> bool {
+        let Some((connection, root)) = connection() else {
+            return false;
+        };
+        let reply = connection.query_pointer(*root).ok();
+        reply
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| {
+                let held = KeyButMask::BUTTON1 | KeyButMask::BUTTON2 | KeyButMask::BUTTON3;
+                reply.mask.intersects(held) && reply.child != native as u32
+            })
     }
 
     pub(super) fn frontmost() -> FrontmostApp {

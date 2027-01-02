@@ -1,5 +1,6 @@
 pub mod account_login;
 pub mod account_login_codex;
+pub mod account_login_grok;
 pub mod actions;
 #[path = "agents/shared.rs"]
 pub mod agents;
@@ -12,13 +13,11 @@ pub mod computer_code;
 pub mod computers;
 pub mod connectors;
 pub mod connectors_executor;
-pub mod connectors_mcp;
 pub mod connectors_servers;
 pub mod connectors_setup;
 pub mod flow_limits;
 pub mod launchers;
 mod look_alikes;
-pub mod mcp_stdio;
 pub mod named_files;
 pub mod notify;
 pub mod output;
@@ -44,6 +43,7 @@ pub mod usage;
 pub(crate) use visual_options::check_output;
 pub mod visual_choice_mix;
 pub mod visual_options;
+pub mod visual_page_build;
 pub mod visual_page_check;
 pub mod visual_page_fill;
 pub mod visual_page_media;
@@ -172,6 +172,7 @@ pub(crate) fn only_prints_help(command: &str) -> bool {
     const PRINT_THEIR_OWN: &[&str] = &[
         "agents",
         "needs-you",
+        "question",
         "work",
         "coordinator",
         "settings",

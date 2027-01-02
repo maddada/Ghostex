@@ -23,39 +23,13 @@ impl GhostexGpuiApp {
         let (panel_index, item_index) = at;
         let hint = menu_text(item["turnOff"]["hint"].as_str().unwrap_or_default());
         let label = menu_text(item["label"].as_str().unwrap_or_default());
-        let name = if armed {
-            ghostex_i18n::tr_args("Click again to turn off {name}", &[("name", &label)])
-        } else {
-            ghostex_i18n::tr_args("Turn off {name}", &[("name", &label)])
-        };
-        let red = gpui::rgb(0xdc2626);
-        let button = div()
-            .id(format!("native-menu-turn-off-{panel_index}-{item_index}"))
-            .role(gpui::Role::Button)
-            .aria_label(name)
-            .flex()
-            .flex_none()
+        let name = turn_off_name(&label, armed);
+        let id = format!("native-menu-turn-off-{panel_index}-{item_index}");
+        let button = turn_off_x(id, name, (lit, armed), group, (foreground, hover), scale)
             .absolute()
             .right_0()
             .top(px(3.0 * scale))
-            .items_center()
-            .justify_center()
-            .w(px(22.0 * scale))
-            .h(px(22.0 * scale))
             .mr(px(-4.0 * scale))
-            .rounded(px(4.0 * scale))
-            .when(armed, |button| button.bg(red))
-            .hover(move |button| button.bg(if armed { red.into() } else { hover }))
-            .when(!lit && !armed, |button| {
-                button
-                    .opacity(0.0)
-                    .group_hover(group, |button| button.opacity(1.0))
-            })
-            .child(titlebar_svg_icon(
-                "titlebar/x.svg",
-                14.0 * scale,
-                if armed { gpui::white() } else { foreground },
-            ))
             .on_click(cx.listener(move |app, _, window, cx| {
                 cx.stop_propagation();
                 app.press_native_sidebar_menu_turn_off(panel_index, item_index, false, window, cx);
@@ -129,5 +103,50 @@ impl GhostexGpuiApp {
         panel.replace_items(rows);
         panel.selected = selected.and_then(|selected| panel.selectable_near(selected));
         cx.notify();
+    }
+}
+
+/// The x that turns something off with a second click: red once `armed`, and there while `lit` or
+/// while the pointer is on its `group`.
+pub(crate) fn turn_off_x(
+    id: String,
+    name: impl Into<gpui::SharedString>,
+    (lit, armed): (bool, bool),
+    group: impl Into<gpui::SharedString>,
+    (foreground, hover): (gpui::Hsla, gpui::Hsla),
+    scale: f32,
+) -> gpui::Stateful<gpui::Div> {
+    let red = gpui::rgb(0xdc2626);
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(name)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(22.0 * scale))
+        .h(px(22.0 * scale))
+        .rounded(px(4.0 * scale))
+        .when(armed, |button| button.bg(red))
+        .hover(move |button| button.bg(if armed { red.into() } else { hover }))
+        .when(!lit && !armed, |button| {
+            button
+                .opacity(0.0)
+                .group_hover(group, |button| button.opacity(1.0))
+        })
+        .child(titlebar_svg_icon(
+            "titlebar/x.svg",
+            14.0 * scale,
+            if armed { gpui::white() } else { foreground },
+        ))
+}
+
+/// What the x of the thing `name` is called for a screen reader.
+pub(crate) fn turn_off_name(name: &str, armed: bool) -> String {
+    if armed {
+        ghostex_i18n::tr_args("Click again to turn off {name}", &[("name", name)])
+    } else {
+        ghostex_i18n::tr_args("Turn off {name}", &[("name", name)])
     }
 }

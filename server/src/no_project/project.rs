@@ -12,6 +12,8 @@ use std::sync::OnceLock;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+use ghostex_paths::no_project::folder_key;
+
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::paths::GxserverPaths;
 use crate::server::{schedule_presentation_project_delta, AppState};
@@ -27,35 +29,12 @@ pub const NO_PROJECT_ALIAS: &str = "no-project";
 
 /// The project's folder: empty, made by Ghostex, never a repository.
 pub(crate) fn no_project_folder(paths: &GxserverPaths) -> PathBuf {
-    paths.app_state_dir.join("no-project")
+    ghostex_paths::no_project::folder(&paths.app_state_dir)
 }
 
-fn folder_key(path: &str) -> String {
-    let trimmed = path.trim().trim_end_matches(['/', '\\']);
-    if cfg!(windows) {
-        trimmed.replace('\\', "/").to_lowercase()
-    } else {
-        trimmed.to_string()
-    }
-}
-
-/// The No project folder of the gxserver at `paths`: as written, where it was before the profile
-/// moved to the platform folders, and as the file system resolves it.
+/// The No project folder of the gxserver at `paths`, in every form a project may have it stored.
 fn folder_keys_at(paths: &GxserverPaths) -> Vec<String> {
-    let folder = no_project_folder(paths);
-    let mut keys = vec![folder_key(&folder.to_string_lossy())];
-    if let Some(previous) =
-        ghostex_paths::home_layout::previous_state_path(&paths.home_dir, &paths.app_state_dir)
-    {
-        keys.push(folder_key(&previous.join("no-project").to_string_lossy()));
-    }
-    if let Ok(real) = std::fs::canonicalize(&folder) {
-        let real = folder_key(&real.to_string_lossy());
-        if !keys.contains(&real) {
-            keys.push(real);
-        }
-    }
-    keys
+    ghostex_paths::no_project::folder_keys(&paths.home_dir, &paths.app_state_dir)
 }
 
 /// This gxserver's No project folder, in every form a project may have it stored.
@@ -156,7 +135,8 @@ pub(crate) fn place_create_alias(
 /// gxserver itself (chief/session.rs, gbots/session.rs, shown_commands/terminal.rs) and never pass
 /// here, so they stay; a GBot chat a client creates (`gbot`/`gbotHome` runtime settings), a
 /// create into a session group of the home and a thread its home coordinator starts
-/// (`creator`, CDXC:Projects 2026-11-29 in home_threads.rs) stay too.
+/// (`creator`, CDXC:Projects 2026-11-29 in home_threads.rs) stay too, as does an earlier Ghostex AI
+/// chat that is reopened (Q3465).
 fn is_home_create(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -178,10 +158,12 @@ fn is_home_create(
             .and_then(Value::as_str)
             .is_some_and(|project_id| {
                 super::home_threads::is_thread_of_home_coordinator(db, params, project_id, creator)
+                    || super::home_threads::is_restored_ghostex_ai_chat(db, params, project_id)
             })
 }
 
-/// The setting that names the folder No project chats start in (Settings > Projects > No project).
+/// The setting that names the folder No project chats start in (Settings > Projects > For every
+/// project > Chats without a project start in).
 pub(crate) const NO_PROJECT_CHATS_FOLDER_SETTING: &str = "noProjectChatsFolder";
 
 /// A create in No project without a folder of its own starts in the folder Settings names, else

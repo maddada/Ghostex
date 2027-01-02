@@ -26,10 +26,12 @@ impl GhostexGpuiApp {
         if self.storage_open {
             self.inbox_open = false;
             self.inbox_takeover = None;
-            self.media_gen_open = false;
-            self.media_gen_takeover = None;
+            self.library_open = None;
+            self.library_takeover = None;
             self.achievements_open = false;
             self.achievements_takeover = None;
+            self.live_pages_open = false;
+            self.live_pages_takeover = None;
         } else {
             self.storage_takeover = None;
         }

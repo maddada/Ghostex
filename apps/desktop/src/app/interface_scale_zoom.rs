@@ -4,14 +4,14 @@
 //! `interface_scale.rs`). With Scale areas separately on, each area's own chord handler runs
 //! instead, as before.
 
-use gpui::{Context, Task};
+use gpui::{App, Context, Task};
 use std::cell::Cell;
 
 use crate::GhostexGpuiApp;
-use crate::app::native_chat::zoom::{ZoomStep, set_pending_chat_zoom_percent, step_zoom_percent};
-use crate::ui_fonts::{set_pending_files_zoom_percent, take_pending_files_zoom_percent};
+use crate::app::actions::{ResetFocusedSurfaceZoom, ZoomInFocusedSurface, ZoomOutFocusedSurface};
+use crate::app::native_chat::zoom::{ZoomStep, step_zoom_percent};
 use ghostex_settings_catalog::interface_scale::{
-    INTERFACE_SCALE_SETTING, interface_scale_percent, scale_areas_separately,
+    INTERFACE_SCALE_SETTING, app_zoom_percent, interface_scale_percent, scale_areas_separately,
 };
 
 /// Matches the chat's and Files' zoom saves: a held chord shows every rung at once and saves
@@ -28,6 +28,53 @@ thread_local! {
 struct InterfaceScaleSave(#[allow(dead_code)] Task<()>);
 impl gpui::Global for InterfaceScaleSave {}
 
+/// Draws the whole app at Scale: a chord's value still waiting to be saved, else the saved one.
+/// Call it wherever the settings were read anew.
+pub(crate) fn sync_app_zoom(cx: &mut App) {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let percent = PENDING_INTERFACE_SCALE_PERCENT
+        .with(Cell::get)
+        .unwrap_or(app_zoom_percent(settings.object()) as f32);
+    let zoom = percent / 100.0;
+    let by = zoom / cx.zoom();
+    crate::app::app_zoom::set(zoom);
+    cx.set_zoom(zoom);
+    if by != 1.0 {
+        // The app may be the one asking.
+        cx.defer(move |cx| {
+            for app in crate::app::workspace_windows::workspace_window_apps() {
+                app.update(cx, |app, cx| {
+                    app.zoom_ghostex_capture(by, cx);
+                    app.zoom_hey_ghostex(by, cx);
+                    app.native_docs_forget_window_places();
+                });
+            }
+        });
+    }
+}
+
+/// The chords in a window with no zoom of its own (Settings, a dialog, Search): what has the focus
+/// is asked first, and only what it lets through comes here.
+pub(crate) fn answer_zoom_keys_everywhere(cx: &mut App) {
+    fn step(step: ZoomStep, cx: &mut App) {
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        if scale_areas_separately(settings.object()) {
+            // The key's next binding is the focused area's own zoom, such as a chat's.
+            cx.propagate();
+            return;
+        }
+        // The press is still being handled, perhaps by the app itself.
+        cx.defer(move |cx| {
+            if let Some(app) = crate::app::pending_actions::first_app(cx) {
+                app.update(cx, |app, cx| app.step_interface_scale(step, cx));
+            }
+        });
+    }
+    cx.on_action(|_: &ZoomInFocusedSurface, cx| step(ZoomStep::In, cx));
+    cx.on_action(|_: &ZoomOutFocusedSurface, cx| step(ZoomStep::Out, cx));
+    cx.on_action(|_: &ResetFocusedSurfaceZoom, cx| step(ZoomStep::Reset, cx));
+}
+
 impl GhostexGpuiApp {
     /// Steps Scale by one rung (the chat zoom's), or sets 100% for a reset; false when the areas
     /// scale separately, so the chord goes on to the focused area's own zoom.
@@ -35,6 +82,10 @@ impl GhostexGpuiApp {
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         if scale_areas_separately(settings.object()) {
             return false;
+        }
+        if self.ghostex_capture.capturing || self.hey_ghostex_covers_screens() {
+            // What is on the screen is a picture of it, which has to stay the size it has.
+            return true;
         }
         let current = PENDING_INTERFACE_SCALE_PERCENT
             .with(Cell::get)
@@ -45,11 +96,7 @@ impl GhostexGpuiApp {
             return true;
         }
         PENDING_INTERFACE_SCALE_PERCENT.with(|pending| pending.set(Some(next)));
-        // The chats and Files redraw at the new size now; the sidebar and the terminals follow
-        // when the save lands, since they size from the saved settings.
-        set_pending_chat_zoom_percent(Some(next));
-        set_pending_files_zoom_percent(Some(next));
-        cx.refresh_windows();
+        sync_app_zoom(cx);
         let save = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ZOOM_SAVE_DEBOUNCE).await;
             cx.update(|cx| {
@@ -68,9 +115,7 @@ impl GhostexGpuiApp {
                         log::warn!("Could not save the interface scale: {error}");
                     }
                 }
-                set_pending_chat_zoom_percent(None);
-                take_pending_files_zoom_percent();
-                cx.refresh_windows();
+                sync_app_zoom(cx);
             });
         });
         cx.set_global(InterfaceScaleSave(save));

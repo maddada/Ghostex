@@ -11,7 +11,8 @@
 //! client lays the project's `gitConfig` over the answer.
 //!
 //! Three shapes. A full read (`gitHub` asks for the GitHub CLI probe as well) answers what the
-//! titlebar Git menu and the Git actions need. A diff-stats read (`diffStatsOnly`) answers only the
+//! titlebar Git menu and the Git actions need, and the header's numbers (`diffStats`) when its own
+//! diff has them. A diff-stats read (`diffStatsOnly`) answers only the
 //! project header's numbers, cheaply: `diffNumstat` first, and a repository check only when that
 //! fails, so a poll of a healthy repository spawns one process. A GitHub read (`gitHubOnly`) runs
 //! only the two `gh` probes, for a client that published local facts first.
@@ -21,6 +22,7 @@
 
 pub mod checkout;
 mod diff_stats_cache;
+mod slow_reads;
 
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
@@ -134,6 +136,7 @@ pub(crate) fn list_projects(state: &AppState) -> Result<Vec<Value>, DomainStateE
 }
 
 /// One typed operation against `project_id`.
+#[crate::one_copy]
 pub(crate) async fn run_project_operation(
     endpoint: &str,
     projects: &[Value],
@@ -257,17 +260,44 @@ pub async fn read_project_git_state(
         return read_checkout(params, &projects).await;
     }
     let bypass_backoff = flag("gitHub") || flag("force");
+    // A poll of a project whose Git is slow takes its last answer for a while (slow_reads.rs).
+    let paced = flag("paced") && !bypass_backoff;
+    let folder = projects
+        .first()
+        .and_then(|project| project.get("path"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     if flag("diffStatsOnly") {
         let count_untracked = flag("countUntrackedWhenClean");
+        let kind = slow_reads::Kind::DiffStats { count_untracked };
+        let pace = match slow_reads::look(kind, vec![folder], paced).await {
+            slow_reads::Paced::Resting(answer) => return Ok(answer),
+            slow_reads::Paced::Ask(pace) => pace,
+        };
         return match diff_stats_cache::read_diff_stats_cached(
             &projects,
             count_untracked,
             bypass_backoff,
-            || read_diff_stats(&projects, &project_id, count_untracked, !bypass_backoff),
+            || {
+                pace.time(read_diff_stats(
+                    &projects,
+                    &project_id,
+                    count_untracked,
+                    !bypass_backoff,
+                ))
+            },
         )
         .await
         {
             Err(error) if error.is_command_not_found() => Ok(not_a_repo_diff_stats()),
+            Ok(answer) => {
+                // `null`: the numbers couldn't be read now, so the next poll asks again.
+                if !answer["diffStats"].is_null() {
+                    pace.keep(&answer);
+                }
+                Ok(answer)
+            }
             result => result,
         };
     }
@@ -283,20 +313,32 @@ pub async fn read_project_git_state(
                 false => Ok(None),
             }
         };
+        let repos = std::iter::once(folder)
+            .chain(set.repos.iter().map(|repo| repo.path.to_string()))
+            .collect();
+        let pace = match slow_reads::look(slow_reads::Kind::State, repos, paced).await {
+            slow_reads::Paced::Resting(answer) => return Ok(answer),
+            slow_reads::Paced::Ask(pace) => pace,
+        };
         let state = diff_stats_cache::read_multi_repo_git_state_cached(
             &project,
             &set,
             bypass_backoff,
-            || read_multi_repo_git_state(&project, &set, bypass_backoff),
+            || pace.time(read_multi_repo_git_state(&project, &set, bypass_backoff)),
         );
         let (mut state, git_hub) = tokio::try_join!(state, git_hub)?;
+        pace.keep(&state);
         if let Some(git_hub) = git_hub {
             state["gitHub"] = git_hub;
         }
         return Ok(state);
     }
+    let pace = match slow_reads::look(slow_reads::Kind::State, vec![folder], paced).await {
+        slow_reads::Paced::Resting(answer) => return Ok(answer),
+        slow_reads::Paced::Ask(pace) => pace,
+    };
     let state = match diff_stats_cache::read_git_state_cached(&projects, bypass_backoff, || {
-        read_git_state(&projects, &project_id, false)
+        pace.time(read_git_state(&projects, &project_id, false))
     })
     .await
     {
@@ -306,6 +348,7 @@ pub async fn read_project_git_state(
     let Some(mut state) = state else {
         return Ok(json!({ "isRepo": false }));
     };
+    pace.keep(&state);
     if flag("gitHub") {
         state["gitHub"] = read_git_hub_state(&projects, &project_id).await?;
     }
@@ -690,6 +733,7 @@ async fn read_remotes_cached(
 
 /// The local facts, or `None` when the project is not inside a work tree. `skip_submodules`
 /// leaves out what is inside the repo's submodules (a project that reads them on their own).
+#[crate::one_copy]
 pub(crate) async fn read_git_state(
     projects: &[Value],
     project_id: &str,
@@ -885,6 +929,12 @@ pub(crate) async fn read_git_state(
     let files = merge_changed_files(files);
     let additions: i64 = files.iter().map(|file| file.additions).sum();
     let deletions: i64 = files.iter().map(|file| file.deletions).sum();
+    // The project header's numbers out of the diff this read ran, so a client that asked for the
+    // full state needs no `diffStatsOnly` read beside it. `null` (no commit yet, a clean checkout,
+    // whose `status` does not prove the header's diff empty) sends it there.
+    let diff_stats = head_diff_numstat.map(|(additions, deletions, files)| {
+        json!({ "additions": additions, "deletions": deletions, "files": files, "isRepo": true })
+    });
     let (has_origin_remote, origin_url) = remotes;
     let resolved_provider = crate::source_control::pull_request::resolve_repo_provider_from_origin(
         origin_url.as_deref(),
@@ -895,6 +945,7 @@ pub(crate) async fn read_git_state(
         "behindCount": status.behind,
         "branch": status.branch,
         "deletions": deletions,
+        "diffStats": diff_stats,
         "files": files
             .iter()
             .map(|file| json!({ "additions": file.additions, "deletions": file.deletions, "path": file.path }))
@@ -998,6 +1049,7 @@ fn map_cwd_paths_to_worktree(
     Some(mapped)
 }
 
+#[crate::one_copy]
 async fn read_diff_stats(
     projects: &[Value],
     project_id: &str,

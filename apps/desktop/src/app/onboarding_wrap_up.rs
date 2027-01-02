@@ -27,6 +27,11 @@ pub(crate) fn queue_onboarding_wrap_up() {
     WAY_PAGE_PENDING.store(true, Ordering::Relaxed);
 }
 
+/// The page is still to open: something holds it back, or Ghostex isn't in front.
+pub(crate) fn onboarding_wrap_up_pending() -> bool {
+    WAY_PAGE_PENDING.load(Ordering::Relaxed)
+}
+
 pub(crate) fn note_onboarding_hidden_for_settings() {
     ONBOARDING_HIDDEN_FOR_SETTINGS.store(true, Ordering::Relaxed);
 }
@@ -164,6 +169,21 @@ impl GhostexGpuiApp {
                                         Some(&background),
                                     )
                                     .await
+                                },
+                                |name| async move {
+                                    let answer = crate::app::gx_store::gx_rpc(
+                                        None,
+                                        "/api/ghostexWayAsset",
+                                        serde_json::json!({ "name": name }),
+                                    )
+                                    .await
+                                    .ok()?;
+                                    let encoded = answer.get("bytesBase64")?.as_str()?;
+                                    base64::Engine::decode(
+                                        &base64::engine::general_purpose::STANDARD,
+                                        encoded,
+                                    )
+                                    .ok()
                                 },
                                 window,
                                 cx,

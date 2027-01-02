@@ -988,7 +988,8 @@ pub(super) fn set_native_view_frame(
     } else {
         1.0
     };
-    pointer_focus::note_scale(window, scale);
+    // Chromium's own scale: the page does not grow with the app's zoom.
+    pointer_focus::note_scale(window, scale / f64::from(crate::app::app_zoom::app_zoom()));
     let scaled_x = (x * scale).round() as i32;
     let scaled_y = (y * scale).round() as i32;
     let scaled_width = (width * scale).round().max(1.0) as u32;
@@ -1291,6 +1292,16 @@ pub(super) fn set_native_view_asleep(native_view: *mut c_void, asleep: bool) {
         // Chromium reads its X events only while the pump runs.
         schedule_message_pump_work(0);
     }
+}
+
+/// Lets Chromium draw a hidden page, or stops it again (cef/shell/agent_page_wake.rs). The page's
+/// window stays unmapped, so nobody sees it and it needs no other place.
+pub(super) fn set_native_view_awake_out_of_sight(
+    native_view: *mut c_void,
+    awake: bool,
+    _distance: f64,
+) {
+    set_native_view_asleep(native_view, !awake);
 }
 
 /// Not read on Linux: a Code window switch there waits out its fixed hold.

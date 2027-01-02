@@ -15,6 +15,27 @@ pub const GEOM: Params = Params {
     response: 0.36,
     damping: 0.94,
 };
+/// How islands go to a new place.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Pace {
+    pub(crate) params: Params,
+    /// How fast they set off: at 0 from rest, at 1 at their full speed.
+    pub(crate) push: f32,
+}
+
+pub(crate) const GLIDE: Pace = Pace {
+    params: GEOM,
+    push: 0.0,
+};
+/// CDXC:Islands 2026-12-28 DECISION:
+/// The user, on holding a dragged pane at the top or the side of another one: "it's animating, but there's a delay before it animates". Nothing waited: from rest the spring had gone a tenth of the way after 33 ms, which looks like waiting. So islands set off with a push while something is dragged.
+pub(crate) const MAKE_ROOM: Pace = Pace {
+    params: Params {
+        response: 0.3,
+        damping: 1.0,
+    },
+    push: 0.5,
+};
 /// Lanes and the overview: longer travel, no overshoot.
 pub const TRAVEL: Params = Params {
     response: 0.44,
@@ -59,6 +80,14 @@ impl Spring {
         self.target = target;
     }
 
+    /// `to` with a push. It goes by how far the target moved, so what moves together stays together
+    /// and a target that comes back takes its push back.
+    pub(crate) fn set_off(&mut self, target: f32, push: f32) {
+        let full = std::f32::consts::TAU / self.params.response;
+        self.velocity += (target - self.target) * full * push;
+        self.target = target;
+    }
+
     pub fn snap(&mut self, value: f32) {
         self.value = value;
         self.target = value;
@@ -72,6 +101,23 @@ impl Spring {
         } else {
             self.value += target - self.target;
             self.target = target;
+        }
+    }
+
+    /// The way from `from` to `to` in step with what is left of this one's: both are as far along at
+    /// any time and arrive together, also when this one is fast already.
+    pub fn in_step(&self, from: f32, to: f32) -> Self {
+        let left = self.target - self.value;
+        // From this speed on it would go past its end, which a list has nothing to show for.
+        let most = std::f32::consts::TAU / self.params.response;
+        let speed = match left == 0.0 {
+            true => 0.0,
+            false => (self.velocity / left).clamp(0.0, most),
+        };
+        Self {
+            velocity: speed * (to - from),
+            target: to,
+            ..Self::new(from, self.params)
         }
     }
 

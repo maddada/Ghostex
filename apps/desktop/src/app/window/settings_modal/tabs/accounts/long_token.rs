@@ -1,5 +1,7 @@
-//! "Long-lasting token" in a Claude account's details: one token a year for the user's computers
-//! without a screen, with a switch per computer. gxserver makes, keeps and sends it.
+//! A Claude account's one-year sign-in: one token a year for the user's computers without a screen,
+//! with a switch per computer. gxserver makes, keeps and sends it. It is one row in the account's
+//! Sign-ins (sign_ins.rs) that opens its own page, or the wizard (`year_sign_in.rs`) for an account
+//! the wizard set up.
 //!
 //! CDXC:AgentProviders 2026-12-27 DECISION:
 //! User picked option B on the page "Claude setup token: what it can do for your accounts" (Q2916,
@@ -9,30 +11,37 @@
 //! carries on with the token and says so."): a switch under the token, off until the user turns it on.
 //! SEE-ALSO: server/src/accounts/long_token/mod.rs, packages/gx-protocol/src/long_token.rs,
 //! tabs/cloud_boxes/cloud_logins.rs (the same token for boxes).
+use super::super::super::super::native_modal_kit::{hsla, tr_text};
 use super::super::super::fields::{
-    ListItemStatus, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row, settings_list_item,
-    settings_section, settings_sized_button, switch_control,
+    ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, keep_answer,
+    last_answer, setting_row, settings_list_item, settings_open_row, settings_section,
+    settings_sized_button, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::super::cloud_boxes::CLAUDE_TOKENS_URL;
-use super::AccountsTab;
-use super::data::Account;
+use super::client::PAGE;
+use super::data::{Account, date};
 use super::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
+use super::widgets::account_text;
+use super::{AccountsTab, Pane};
 use ghostex_gx_protocol::long_token::{
     LongToken, LongTokenComputer, LongTokenComputerState, LongTokenState, LongTokensResult,
 };
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
-    px,
+    AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, SharedString,
+    Styled as _, Window, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::time::Duration;
 use web_time::Instant;
 
 const DESCRIPTION: &str = "One approval a year. It can stand in when the sign-in here ends, and run this account on your computers without a screen. claude.ai connectors and Remote Control don't work with it.";
-const NIGHT_COVER_HINT: &str = "When no other account can take its chats, they carry on with the token until you sign in again.";
+const NIGHT_COVER_HINT: &str =
+    "When no other account can take its chats, they carry on with it until you sign in again.";
+const TITLE: &str = "One-year sign-in";
+const TOKENS: &str = "tokens";
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 /// While an approval or a computer's answer is awaited.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
@@ -48,6 +57,10 @@ pub(crate) struct LongTokens {
     /// The computer whose accounts these are; `None` is this one.
     machine: Option<String>,
     tokens: Vec<LongToken>,
+    /// The tokens are gxserver's, now or the last time.
+    known: bool,
+    /// It answered since the page opened, or said why it can't.
+    answered: bool,
     read_at: Option<Instant>,
     /// Newest request; an older one's answer is dropped.
     asked: u64,
@@ -71,13 +84,9 @@ impl LongTokens {
 
 type Press = Box<dyn Fn(&mut AccountsTab, &mut Window, &mut Context<AccountsTab>)>;
 
-fn day(at: Option<&str>) -> Option<String> {
+pub(super) fn day(at: Option<&str>) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(at?).ok()?;
-    Some(
-        at.with_timezone(&chrono::Local)
-            .format("%-d %b %Y")
-            .to_string(),
-    )
+    Some(date(at.with_timezone(&chrono::Local), "%-d %b %Y"))
 }
 
 impl AccountsTab {
@@ -127,10 +136,17 @@ impl AccountsTab {
                         cx.notify();
                         return;
                     }
+                    page.long_tokens.answered = true;
                     match result {
                         Ok(value) => {
                             if let Ok(answer) = serde_json::from_value::<LongTokensResult>(value) {
+                                let mut kept = answer.long_tokens.clone();
+                                for token in &mut kept {
+                                    token.auth_url = None;
+                                }
+                                keep_answer(PAGE, machine.as_deref(), TOKENS, kept);
                                 page.long_tokens.tokens = answer.long_tokens;
+                                page.long_tokens.known = true;
                             }
                         }
                         // The form says it.
@@ -231,18 +247,8 @@ impl AccountsTab {
         .detach();
     }
 
-    /// On another computer's accounts everything works but making a token: its approval page would
-    /// open in that computer's browser, so the row offers pasting one.
-    pub(super) fn render_long_token_section(
-        &mut self,
-        p: &SettingsPalette,
-        account: &Account,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if account.provider() != "claude" {
-            return None;
-        }
+    /// The one-year sign-in as this page last read it, reading it when that is a while ago.
+    fn long_token(&mut self, account: &Account, cx: &mut Context<Self>) -> Option<LongToken> {
         let id = account.id();
         let machine = self.client.read(cx).machine().map(str::to_string);
         if self.long_tokens.machine != machine {
@@ -251,6 +257,12 @@ impl AccountsTab {
                 ..LongTokens::default()
             };
         }
+        if !self.long_tokens.known
+            && let Some(tokens) = last_answer(PAGE, self.long_tokens.machine.as_deref(), TOKENS)
+        {
+            self.long_tokens.tokens = tokens;
+            self.long_tokens.known = true;
+        }
         if self
             .long_tokens
             .paste
@@ -258,11 +270,6 @@ impl AccountsTab {
             .is_some_and(|paste| paste.account_id != id)
         {
             self.long_tokens.paste = None;
-        }
-        if account.on_token_since().is_none()
-            && let Some(held) = account.raw.get("longToken").filter(|held| held.is_object())
-        {
-            return self.render_held_token(p, held);
         }
         let fresh = self
             .long_tokens
@@ -275,75 +282,166 @@ impl AccountsTab {
             .long_tokens
             .tokens
             .iter()
-            .find(|token| token.account_id == id)?
-            .clone();
-        if account.user_disabled() && token.state == LongTokenState::None {
+            .find(|token| token.account_id == id)?;
+        (!account.user_disabled() || token.state != LongTokenState::None).then(|| token.clone())
+    }
+
+    /// The account's row in Sign-ins: how it stands, and the way to change it.
+    pub(super) fn year_row(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if account.provider() != "claude" {
             return None;
         }
-        let mut rows = vec![self.render_token_row(p, &token, cx)];
-        if let Some(paste) = &self.long_tokens.paste {
-            rows.push(paste.render(
+        let id = account.id();
+        let row = |detail: String, value: Option<String>| OpenRow {
+            title: TITLE.into(),
+            detail: Some(detail),
+            value,
+            ..OpenRow::default()
+        };
+        // The wizard set the account up, so the wizard changes it.
+        let year = &account.raw["oneYear"];
+        if year.is_object() && self.client.read(cx).machine().is_none() {
+            let detail = if year["inUse"] == true {
+                "This computer uses it now."
+            } else {
+                "It takes over when the normal sign-in here ends."
+            };
+            return Some(settings_open_row(
                 p,
-                Self::save_token_paste,
-                Self::close_token_paste,
-                window,
+                SharedString::from(format!("account-{id}-year")),
+                row(
+                    detail.into(),
+                    day(year["endsAt"].as_str())
+                        .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)])),
+                ),
+                |page: &mut Self, _window, cx| page.open_year_overview(cx),
                 cx,
             ));
         }
-        if token.state == LongTokenState::Ready {
-            rows.push(self.render_night_cover_row(p, &id, token.night_cover, cx));
+        // This computer runs the account on another computer's: nothing to change here.
+        if account.raw["longToken"]["nightCover"].is_null()
+            && let Some(held) = account.raw.get("longToken").filter(|held| held.is_object())
+        {
+            return Some(held_token_row(p, held));
         }
-        for computer in &token.computers {
-            if token.state == LongTokenState::Ready
-                || computer.state == LongTokenComputerState::Removing
-            {
-                rows.push(self.render_token_computer(p, &id, computer, cx));
+        let token = self.long_token(account, cx);
+        let (known, drawn) = (self.long_tokens.known, format!("{id}:year"));
+        let reading = !known && !self.long_tokens.answered;
+        if reading {
+            self.sign_in_rows.insert(drawn.clone());
+        }
+        let Some(token) = token else {
+            // Its place while it is read, and for as long as the page is open.
+            let words = if reading {
+                "Reading…"
+            } else if !self.sign_in_rows.contains(&drawn) {
+                return None;
+            } else if known {
+                "Not set up"
+            } else {
+                "Couldn't read it"
+            };
+            let detail = div().child(tr_text(words)).into_any_element();
+            return Some(settings_list_item(p, None, None, TITLE, Some(detail), None));
+        };
+        let ends = day(token.ends_at.as_deref())
+            .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)]));
+        let (detail, value) = match &token.state {
+            LongTokenState::Ready if token.night_cover => {
+                ("It takes over when the sign-in ends.", ends)
             }
-        }
-        settings_section(
+            LongTokenState::Ready => ("For your computers without a screen.", ends),
+            LongTokenState::Waiting => ("Approve it in your browser.", None),
+            LongTokenState::Ended => ("It ended.", None),
+            LongTokenState::Error => ("It didn't work.", None),
+            _ => (
+                "Stands in when the sign-in ends.",
+                Some("Not set up".to_string()),
+            ),
+        };
+        let open = Pane::Token(id.clone());
+        Some(settings_open_row(
             p,
-            "Long-lasting token",
-            Some(DESCRIPTION.into()),
-            None,
-            rows,
-        )
-        .map(IntoElement::into_any_element)
+            SharedString::from(format!("account-{id}-token")),
+            row(detail.into(), value),
+            move |page: &mut Self, _window, cx| page.select_pane(open.clone(), cx),
+            cx,
+        ))
     }
 
-    /// This computer runs the account on a token itself.
-    fn render_held_token(&self, p: &SettingsPalette, held: &Value) -> Option<AnyElement> {
-        let from = held["from"].as_str();
-        let title = match from {
-            Some(from) => format!("Runs on a token from {from}"),
-            None => "Runs on a token".to_string(),
-        };
-        let detail = match (day(held["endsAt"].as_str()), from) {
-            (Some(ends), Some(from)) => {
-                format!("Ends {ends}. Change it in this account on {from}.")
+    /// The one-year sign-in's own page. On another computer's accounts everything works but making
+    /// a token: its approval page would open in that computer's browser, so the row offers pasting
+    /// one.
+    pub(super) fn render_token_pane(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = account.id();
+        let name = account_text(&account.shown_name(), self.hide_emails(cx));
+        let title = v_flex()
+            .px(px(2.0))
+            .gap(px(4.0))
+            .child(
+                div()
+                    .text_size(px(20.0))
+                    .line_height(px(26.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(hsla(p.foreground))
+                    .child(tr_text(TITLE)),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .line_height(px(18.0))
+                    .text_color(hsla(p.muted))
+                    .child(format!("{name}. {}", tr_text(DESCRIPTION))),
+            );
+        let mut rows = Vec::new();
+        if let Some(token) = self.long_token(account, cx) {
+            rows.push(self.render_token_row(p, &token, cx));
+            if let Some(paste) = &self.long_tokens.paste {
+                rows.push(paste.render(
+                    p,
+                    Self::save_token_paste,
+                    Self::close_token_paste,
+                    window,
+                    cx,
+                ));
             }
-            (Some(ends), None) => format!("Ends {ends}."),
-            (None, _) => "It lasts a year from the day it was made.".to_string(),
-        };
-        let row = settings_list_item(
-            p,
-            Some(if held["endsSoon"] == true {
-                ListItemStatus::Warning
-            } else {
-                ListItemStatus::Success
-            }),
-            None,
-            div().child(title),
-            Some(div().child(detail).into_any_element()),
-            None,
-        );
-        settings_section(
-            p,
-            "Long-lasting token",
-            Some("claude.ai connectors and Remote Control don't work with it.".into()),
-            None,
-            vec![row],
-        )
-        .map(IntoElement::into_any_element)
+            if token.state == LongTokenState::Ready {
+                rows.push(self.render_night_cover_row(p, &id, token.night_cover, cx));
+            }
+            for computer in &token.computers {
+                if token.state == LongTokenState::Ready
+                    || computer.state == LongTokenComputerState::Removing
+                {
+                    rows.push(self.render_token_computer(p, &id, computer, cx));
+                }
+            }
+        }
+        v_flex()
+            .w_full()
+            .pt(px(4.0))
+            .gap(px(16.0))
+            .child(title)
+            .children(settings_section(p, "", None, None, rows))
+            .into_any_element()
+    }
+
+    /// Leaving the page puts a half-pasted token away with it.
+    pub(super) fn leave_token_pane(&mut self) {
+        if matches!(self.pane, Some(Pane::Token(_))) {
+            self.long_tokens.paste = None;
+            self.long_tokens.ending = None;
+        }
     }
 
     fn render_token_row(
@@ -389,32 +487,30 @@ impl AccountsTab {
                 "Token",
                 match (day(token.made_at.as_deref()), ends) {
                     (Some(made), Some(ends)) if token.boxes => {
-                        format!("Made {made}, ends {ends}. Cloud boxes use it too.")
+                        ghostex_i18n::tr_args("Made {made}, ends {ends}. Cloud boxes use it too.", &[("made", &made), ("ends", &ends)])
                     }
-                    (Some(made), Some(ends)) => format!("Made {made}, ends {ends}."),
+                    (Some(made), Some(ends)) => ghostex_i18n::tr_args("Made {made}, ends {ends}.", &[("made", &made), ("ends", &ends)]),
                     _ => {
                         let added = day(token.added_at.as_deref())
-                            .map(|day| format!("Added {day}. "))
+                            .map(|day| format!("{} ", ghostex_i18n::tr_args("Added {day}.", &[("day", &day)])))
                             .unwrap_or_default();
                         let boxes = if token.boxes {
-                            " Cloud boxes use it too."
+                            format!(" {}", ghostex_i18n::tr("Cloud boxes use it too."))
                         } else {
-                            ""
+                            String::new()
                         };
-                        format!(
-                            "{added}Ghostex doesn't know its end day, so it can't remind you.{boxes}"
-                        )
+                        format!("{added}{}{boxes}", ghostex_i18n::tr("Ghostex doesn't know its end day, so it can't remind you."))
                     }
                 },
             ),
             LongTokenState::Ended => (
                 ListItemStatus::Warning,
-                "Token ended",
-                "Paste or make a new one to go on using it.".to_string(),
+                "It ended",
+                "Approve or paste a new one to go on using it.".to_string(),
             ),
             LongTokenState::Error => (
                 ListItemStatus::Warning,
-                "No token made",
+                "It didn't work",
                 token
                     .detail
                     .clone()
@@ -422,7 +518,7 @@ impl AccountsTab {
             ),
             _ => (
                 ListItemStatus::Neutral,
-                "No token yet",
+                "Not set up",
                 if elsewhere {
                     "Paste one you have, then choose what may use it. To make a new one, open Ghostex on that computer."
                         .to_string()
@@ -573,7 +669,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (account, server) = (account.to_string(), computer.server_id.clone());
-        let mut spec = RowSpec::new(computer.name.clone());
+        let mut spec = RowSpec::named(computer.name.clone());
         if let Some(detail) = &computer.detail {
             spec = spec.hint(detail.clone());
         }
@@ -605,4 +701,39 @@ impl AccountsTab {
             cx,
         )
     }
+}
+
+/// This computer runs the account on a token itself.
+fn held_token_row(p: &SettingsPalette, held: &Value) -> AnyElement {
+    let from = held["from"].as_str();
+    let detail = match (day(held["endsAt"].as_str()), from) {
+        (Some(ends), Some(from)) => ghostex_i18n::tr_args(
+            "This computer uses the one from {from} until {ends}. Change it there.",
+            &[("from", &from), ("ends", &ends)],
+        ),
+        (None, Some(from)) => ghostex_i18n::tr_args(
+            "This computer uses the one from {from}. Change it there.",
+            &[("from", &from)],
+        ),
+        (Some(ends), None) => {
+            ghostex_i18n::tr_args("This computer uses it until {ends}.", &[("ends", &ends)])
+        }
+        (None, None) => "This computer uses it.".to_string(),
+    };
+    settings_list_item(
+        p,
+        (held["endsSoon"] == true).then_some(ListItemStatus::Warning),
+        None,
+        TITLE,
+        Some(
+            div()
+                .child(format!(
+                    "{} {}",
+                    ghostex_i18n::tr(&detail),
+                    ghostex_i18n::tr("claude.ai connectors and Remote Control don't work with it.")
+                ))
+                .into_any_element(),
+        ),
+        None,
+    )
 }

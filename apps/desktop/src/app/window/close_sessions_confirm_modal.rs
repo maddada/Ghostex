@@ -19,6 +19,8 @@ pub(crate) const CLOSE_SESSIONS_CONFIRM_MODAL_INITIAL_HEIGHT: f32 = 190.0;
 pub(crate) enum CloseSessionsConfirmModalCommand {
     /// Confirm button or Enter, carrying the optional checkbox's final state.
     Close { checkbox_checked: bool },
+    /// The button between the two (`other_label`).
+    Other { checkbox_checked: bool },
     /// "Cancel", Escape or the corner close.
     Cancel,
 }
@@ -36,6 +38,7 @@ pub(crate) struct GpuiCloseSessionsConfirmModalWindow {
     checkbox_label: Option<SharedString>,
     checkbox_checked: bool,
     primary_tone: bool,
+    other_label: Option<SharedString>,
     fit: ModalFit,
     focus_handle: FocusHandle,
 }
@@ -76,6 +79,7 @@ impl GpuiCloseSessionsConfirmModalWindow {
             checkbox_label,
             checkbox_checked,
             primary_tone,
+            other_label: None,
             fit: ModalFit::new(),
             focus_handle,
         }
@@ -83,6 +87,13 @@ impl GpuiCloseSessionsConfirmModalWindow {
 
     pub(crate) fn cancel_label(mut self, label: &'static str) -> Self {
         self.cancel_label = label.into();
+        self
+    }
+
+    /// A third button between Cancel and the confirm button, for the other thing that may be meant.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn other_label(mut self, label: &'static str) -> Self {
+        self.other_label = Some(ghostex_i18n::tr(label).to_string().into());
         self
     }
 
@@ -183,7 +194,7 @@ impl Render for GpuiCloseSessionsConfirmModalWindow {
                 .into_any_element();
             body.push(row);
         }
-        let footer = modal_footer(vec![
+        let mut buttons = vec![
             modal_action_button(
                 &p,
                 "close-sessions-confirm-cancel",
@@ -213,7 +224,28 @@ impl Render for GpuiCloseSessionsConfirmModalWindow {
                 },
                 cx,
             ),
-        ]);
+        ];
+        if let Some(label) = self.other_label.clone() {
+            let other = modal_action_button(
+                &p,
+                "close-sessions-confirm-other",
+                label,
+                None,
+                ModalButtonTone::Neutral,
+                false,
+                |this, window, cx| {
+                    let checkbox_checked = this.checkbox_checked;
+                    this.close_window_and_send(
+                        CloseSessionsConfirmModalCommand::Other { checkbox_checked },
+                        window,
+                        cx,
+                    )
+                },
+                cx,
+            );
+            buttons.insert(1, other);
+        }
+        let footer = modal_footer(buttons);
         modal_shell(
             &p,
             "ghostex-gpui-close-sessions-confirm-modal",

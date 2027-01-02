@@ -15,6 +15,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/coordinator_board/ (the side panel),
 //! apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx (the phone's sheet).
 
+use ghostex_gx_protocol::{answer_in_words, answer_with_note, note_beside};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -25,6 +26,7 @@ mod answers;
 mod build;
 mod changes;
 mod kept;
+mod on_record;
 mod pills;
 mod questions;
 mod row;
@@ -34,6 +36,8 @@ pub use answers::*;
 pub use build::*;
 pub use changes::*;
 pub use kept::*;
+pub(crate) use on_record::{bubbles_on_their_way, of_requests, row, OnRecord};
+pub use on_record::{settle_record, AnswersRecord};
 pub use pills::*;
 use questions::*;
 pub use row::*;

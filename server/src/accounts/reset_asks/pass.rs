@@ -10,6 +10,7 @@ use super::peers::PeerAsk;
 use super::record::{self, parse_time, reset_key, Answer, Ask, AskedReset, PeerAnswer, Saved};
 use super::words::{self, Shown};
 use crate::accounts::{
+    autopilot_reset,
     endpoint::account_id,
     model::{DiscoveredAccount, Provider, Registry, SavedAccount, Snapshot},
 };
@@ -122,6 +123,8 @@ struct Live {
     scope: Option<String>,
     requires_limit: bool,
     used_percent: Option<f64>,
+    /// Worth a question now: not one for a single model that still has room.
+    worth_asking: bool,
     left: usize,
 }
 
@@ -172,6 +175,7 @@ fn reading(registry: &Registry, snapshot: &Snapshot, now: DateTime<Utc>) -> Read
                 scope: credit.scope.clone(),
                 requires_limit: credit.requires_limit,
                 used_percent: words::used_percent(found, credit.scope.as_deref()),
+                worth_asking: autopilot_reset::worth_suggesting(found, credit),
                 left: 1,
             });
         }
@@ -271,6 +275,7 @@ impl Chat<'_> {
             .filter_map(|ask| ask.alert.take().map(|title| (ask, title)))
             .collect();
         let count = due.len();
+        let last_day = due.iter().any(|(ask, _)| ask.reminded);
         let Some((first, title)) = due.first() else {
             return;
         };
@@ -288,6 +293,7 @@ impl Chat<'_> {
                     &first.tag,
                     title,
                     count,
+                    last_day,
                 )
             })
             .flatten();
@@ -583,7 +589,7 @@ fn keep_asks(
 }
 
 /// One question per provider for the resets that now expire within 3 days, with those that expire
-/// up to a day after the first.
+/// up to a day after the first. A reset for one model joins once that model's limit has run out.
 fn ask_new(
     chat: &Chat<'_>,
     saved: &mut Saved,
@@ -597,7 +603,8 @@ fn ask_new(
     }
     let mut waiting: BTreeMap<Provider, Vec<&Live>> = BTreeMap::new();
     for live in &reading.live {
-        if live.expires - now > TOO_LATE
+        if live.worth_asking
+            && live.expires - now > TOO_LATE
             && !saved.asks.iter().any(|ask| ask.has(&live.key))
             && !saved.peers.iter().any(|peer| peer.key == live.key)
             && !open_there.contains_key(&live.key)

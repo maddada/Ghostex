@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ghostex_gx_chat_core::menus::catalog::canonical_model_family;
+use ghostex_gx_chat_core::menus::catalog::{canonical_model_family, is_placeholder_model_value};
 use ghostex_settings_catalog::built_in_extensions as features;
 use serde_json::{json, Map, Value};
 
@@ -97,7 +97,10 @@ pub(crate) fn feature_of_switch(key: &str) -> Option<&'static str> {
 /// thread model, or a feature or extension turned on. An undo asks for the same things.
 pub(super) fn asks_first(target: &Target, value: &Value) -> bool {
     match target {
-        Target::ThreadModel { .. } | Target::LowUsage {} => true,
+        Target::ThreadModel { .. }
+        | Target::CaseModels { .. }
+        | Target::CarryOn {}
+        | Target::LowUsage {} => true,
         Target::Extension { .. } => value != &json!(false),
         Target::Settings { keys } => keys.iter().any(|key| {
             let Some(id) = feature_of_switch(key) else {
@@ -186,9 +189,13 @@ fn feature(state: &AppState, params: &Map<String, Value>) -> Result<Plan> {
 
 /// The agents threads can start on here, with their models and efforts.
 async fn agents(state: &Arc<AppState>) -> Result<Vec<Value>> {
-    let view = internal_rpc(state, "/api/readCoordinatorSettings", json!({}))
-        .await
-        .map_err(bad)?;
+    let view = internal_rpc(
+        state,
+        "/api/readCoordinatorSettings",
+        json!({ "allModels": true }),
+    )
+    .await
+    .map_err(bad)?;
     Ok(view["agents"].as_array().cloned().unwrap_or_default())
 }
 
@@ -213,11 +220,16 @@ fn find_agent<'a>(agents: &'a [Value], name: &str) -> Result<&'a Value> {
         })
 }
 
+/// CDXC:Coordinators 2027-01-01 WHY: #3686. `models` is the setup's shortlist, where a newer GPT hides an older one that still runs. Settings saves any model the agent has, so a name not on the shortlist is looked up in `allModels` too.
 fn find_model<'a>(agent: &'a Value, name: &str) -> Result<&'a Value> {
-    let models = agent["models"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let list = |key: &str| agent[key].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let (models, all) = (list("models"), list("allModels"));
     let wanted = key_of(name);
     models
         .iter()
+        .chain(all.iter().filter(|model| {
+            !is_placeholder_model_value(model["value"].as_str().unwrap_or_default())
+        }))
         .find(|model| {
             ["value", "label"]
                 .iter()
@@ -225,8 +237,13 @@ fn find_model<'a>(agent: &'a Value, name: &str) -> Result<&'a Value> {
         })
         .ok_or_else(|| {
             let names: Vec<&str> = models.iter().filter_map(|m| m["value"].as_str()).collect();
+            let more = if all.len() > models.len() {
+                " `ghostex coordinator options` lists every model."
+            } else {
+                ""
+            };
             bad(format!(
-                "{} has no model \"{name}\". Use one of: {}.",
+                "{} has no model \"{name}\". Use one of: {}.{more}",
                 agent["name"].as_str().unwrap_or("This agent"),
                 names.join(", ")
             ))
@@ -257,6 +274,98 @@ fn find_effort(model: &Value, name: &str) -> Result<(String, String)> {
         })
 }
 
+/// The models `--models` names, first one first: "claude claude-opus-5-6 high, codex gpt-6". The
+/// second word is the model's value and the third the effort; an agent alone gets its usual ones.
+/// Answers them and how the card says them ("Claude Opus 5.6 at High effort, then Codex GPT-6").
+fn model_list(agents: &[Value], list: &str) -> Result<(Vec<Value>, String)> {
+    let mut models = Vec::new();
+    let mut words = Vec::new();
+    for one in list.split(',').map(str::trim).filter(|one| !one.is_empty()) {
+        let mut parts = one.split_whitespace();
+        let agent = find_agent(agents, parts.next().unwrap_or_default())?;
+        let wanted = parts
+            .next()
+            .or_else(|| agent["defaultModel"].as_str())
+            .unwrap_or_default();
+        let model = find_model(agent, wanted)?;
+        let effort = match parts.next() {
+            Some(name) => Some(find_effort(model, name)?),
+            None => find_effort(model, model["defaultEffort"].as_str().unwrap_or_default()).ok(),
+        };
+        if parts.next().is_some() {
+            return Err(bad(format!(
+                "\"{one}\" is not an agent, a model and an effort. Separate the models with commas."
+            )));
+        }
+        let (effort, label) = effort.unwrap_or_default();
+        let at = if label.is_empty() {
+            String::new()
+        } else {
+            format!(" at {label} effort")
+        };
+        words.push(format!(
+            "{} {}{at}",
+            agent["name"].as_str().unwrap_or_default(),
+            model["label"].as_str().unwrap_or_default()
+        ));
+        models.push(json!({
+            "agent": agent["agentId"],
+            "model": model["value"],
+            "effort": effort,
+        }));
+    }
+    if models.is_empty() || models.len() > crate::coordinators::MODELS_MAX {
+        return Err(bad(format!(
+            "Name one to {} models, the first one first.",
+            crate::coordinators::MODELS_MAX
+        )));
+    }
+    Ok((models, words.join(", then ")))
+}
+
+/// The models of one case of a coordinator's Control panel.
+async fn case_models(state: &Arc<AppState>, params: &Map<String, Value>) -> Result<Plan> {
+    let (models, words) = model_list(&agents(state).await?, text(params, "models"))?;
+    let key = (
+        text(params, "projectId").to_string(),
+        text(params, "sessionId").to_string(),
+    );
+    let db = crate::joined_chat::switch::open(state)?;
+    let (when, _) = crate::coordinators::control::case_models(&db, &key, text(params, "case"))?;
+    let case = if when.is_empty() {
+        "everything else".to_string()
+    } else {
+        format!("\"{when}\"")
+    };
+    Ok(Plan {
+        target: Target::CaseModels {
+            project_id: key.0,
+            session_id: key.1,
+            when,
+        },
+        value: json!(models),
+        ask: format!("Use {words} for the Control panel case {case}"),
+        done: format!("The Control panel case {case} now uses {words}"),
+        asks_first: true,
+    })
+}
+
+fn carry_on(params: &Map<String, Value>) -> Result<Plan> {
+    let on = wanted_on(params)?;
+    let what = if on {
+        "goes on with the next model in its list"
+    } else {
+        "waits for you"
+    };
+    Ok(Plan {
+        target: Target::CarryOn {},
+        value: json!(on),
+        ask: format!("When a thread's model runs out, it {what}"),
+        done: format!("When a thread's model runs out, it now {what}"),
+        asks_first: true,
+    })
+}
+
 async fn thread_model(state: &Arc<AppState>, params: &Map<String, Value>) -> Result<Plan> {
     let work = match text(params, "work") {
         "large" => "large",
@@ -269,8 +378,24 @@ async fn thread_model(state: &Arc<AppState>, params: &Map<String, Value>) -> Res
     let now = target.read(state).await?;
     let current = |key: &str| now[key].as_str().unwrap_or_default().to_string();
     let given = |key: &str| Some(text(params, key).to_string()).filter(|text| !text.is_empty());
+    if let Some(list) = given("models") {
+        let (mut models, words) = model_list(&agents, &list)?;
+        let mut value = models.remove(0);
+        if !models.is_empty() {
+            value["then"] = json!(models);
+        }
+        return Ok(Plan {
+            target,
+            value,
+            ask: format!("Use {words} for new threads doing {work} work"),
+            done: format!("New threads doing {work} work now use {words}"),
+            asks_first: true,
+        });
+    }
     if given("agent").is_none() && given("model").is_none() && given("effort").is_none() {
-        return Err(bad("Say what to use: --agent, --model or --effort."));
+        return Err(bad(
+            "Say what to use: --agent, --model or --effort, or --models for a list.",
+        ));
     }
     let agent = find_agent(&agents, &given("agent").unwrap_or(current("agent")))?;
     let same_agent = agent["agentId"] == now["agent"];
@@ -291,13 +416,18 @@ async fn thread_model(state: &Arc<AppState>, params: &Map<String, Value>) -> Res
         .as_ref()
         .map(|(_, label)| format!(" at {label} effort"))
         .unwrap_or_default();
+    let mut value = json!({
+        "agent": agent["agentId"],
+        "model": model["value"],
+        "effort": effort.map(|(value, _)| value).unwrap_or_default(),
+    });
+    // The first model alone changes; the ones after it stay.
+    if let Some(then) = now.get("then") {
+        value["then"] = then.clone();
+    }
     Ok(Plan {
         target,
-        value: json!({
-            "agent": agent["agentId"],
-            "model": model["value"],
-            "effort": effort.map(|(value, _)| value).unwrap_or_default(),
-        }),
+        value,
         ask: format!("Use {name} {label}{at} for new threads doing {work} work"),
         done: format!("New threads doing {work} work now use {name} {label}{at}"),
         asks_first: true,
@@ -658,6 +788,8 @@ pub(super) async fn plan(state: &Arc<AppState>, params: &Map<String, Value>) -> 
     match text(params, "control") {
         "feature" => feature(state, params),
         "threadModel" => thread_model(state, params).await,
+        "caseModels" => case_models(state, params).await,
+        "carryOn" => carry_on(params),
         "lowUsage" => low_usage(state, params).await,
         "agentDefault" => agent_default(state, params).await,
         "agentShown" => agent_shown(state, params).await,

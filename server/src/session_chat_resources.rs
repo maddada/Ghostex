@@ -904,6 +904,23 @@ fn thread_pages_with_overlay(
         .collect())
 }
 
+/// The session's own pages that ask nothing and still wait to be looked at (lower case ids), as
+/// every client lists them.
+///
+/// CDXC:Coordinators 2026-12-28 WHY:
+/// Nine pages the user had opened on 10 December stood in Review as new again on the 28th, and each page published added one more. A session's own list of published pages holds the newest 80 (`PUBLISHED_LIMIT`), and the refresh forgot that a page was opened once it had left that list, while this index, which the Inbox reads, still had it waiting. What keeps an open is that the Inbox still lists the page.
+pub(crate) fn waiting_status_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashSet<String> {
+    read_entries(db, project_id, session_id)
+        .into_iter()
+        .filter(|entry| entry.status == "waiting" && entry.seen_only())
+        .map(|entry| entry.id.to_ascii_lowercase())
+        .collect()
+}
+
 /// The pages the threads of coordinator `project_id`/`session_id` published without pasting their
 /// block and that still wait (lower case ids): the thread entries the coordinator's chat lifts into
 /// its Inbox (gx-chat-core `resource_index::add_linked_pages`), a page that asks nothing as a status.
@@ -1005,6 +1022,70 @@ pub(crate) fn ensure_indexed(
     }
 }
 
+struct InFlightGuard((String, String));
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut flying) = in_flight().lock() {
+            flying.remove(&self.0);
+        }
+    }
+}
+
+type IndexJob = (AppState, String, String);
+
+type IndexQueue = std::sync::Arc<(
+    std::sync::Mutex<std::collections::VecDeque<IndexJob>>,
+    std::sync::Condvar,
+)>;
+
+fn index_worker_queue() -> &'static IndexQueue {
+    static QUEUE: std::sync::OnceLock<IndexQueue> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let pair = std::sync::Arc::new((
+            std::sync::Mutex::new(std::collections::VecDeque::<IndexJob>::new()),
+            std::sync::Condvar::new(),
+        ));
+        // Bounded background pool prevents a 2,000-thread spawn storm when opening a large coordinator.
+        for index in 0..4 {
+            let worker_pair = std::sync::Arc::clone(&pair);
+            let _ = std::thread::Builder::new()
+                .name(format!("ghostex-resource-index-{index}"))
+                .spawn(move || loop {
+                    let job = {
+                        let (lock, wake) = &*worker_pair;
+                        let mut queue =
+                            lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        loop {
+                            if let Some(job) = queue.pop_front() {
+                                break job;
+                            }
+                            queue = wake
+                                .wait(queue)
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        }
+                    };
+                    let (state, project_id, session_id) = job;
+                    let _guard = InFlightGuard((project_id.clone(), session_id.clone()));
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        crate::session_chat_open_questions::index_only(
+                            &state,
+                            &project_id,
+                            &session_id,
+                        );
+                    }))
+                    .is_err()
+                    {
+                        eprintln!(
+                            "[gxserver] Resource index worker panicked for {project_id}/{session_id}"
+                        );
+                    }
+                });
+        }
+        pair
+    })
+}
+
 fn start_index(state: &AppState, project_id: &str, session_id: &str) {
     let key = (project_id.to_string(), session_id.to_string());
     let started = in_flight()
@@ -1014,13 +1095,13 @@ fn start_index(state: &AppState, project_id: &str, session_id: &str) {
     if !started {
         return;
     }
-    let state = state.clone();
-    std::thread::spawn(move || {
-        crate::session_chat_open_questions::index_only(&state, &key.0, &key.1);
-        if let Ok(mut flying) = in_flight().lock() {
-            flying.remove(&key);
-        }
-    });
+    let (lock, wake) = &**index_worker_queue();
+    if let Ok(mut queue) = lock.lock() {
+        queue.push_back((state.clone(), key.0, key.1));
+        wake.notify_one();
+    } else if let Ok(mut flying) = in_flight().lock() {
+        flying.remove(&key);
+    }
 }
 
 /// The largest reply read back for one resource; a bigger one is not a form someone wrote.
@@ -1380,6 +1461,24 @@ mod tests {
         write_entries(&db, "asleep", "linked", &[cover, section]).unwrap();
         let sent = frame_index(&db, "asleep", "linked");
         assert_eq!(sent[1]["url"], "http://127.0.0.1:58744/visual/section");
+    }
+
+    /// The open of a page that left the newest 80 is kept for as long as the Inbox lists the page.
+    #[test]
+    fn a_status_page_waits_until_it_is_settled_however_old_it_is() {
+        let (_temp, db) = database();
+        let mut old = entry("Old-Status", "page", "waiting", 1);
+        old.linked_from = Some("published".into());
+        old.awaits_seen = true;
+        let mut asks = entry("asks", "page", "waiting", 2);
+        asks.untagged_questions = true;
+        let mut read = entry("read", "page", "answered", 3);
+        read.awaits_seen = true;
+        write_entries(&db, "statuses", "own", &[old, asks, read]).unwrap();
+        assert_eq!(
+            waiting_status_page_ids(&db, "statuses", "own"),
+            HashSet::from(["old-status".to_string()])
+        );
     }
 
     #[test]

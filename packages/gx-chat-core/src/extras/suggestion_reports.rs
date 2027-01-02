@@ -9,6 +9,7 @@
 //! apps/mobile/app/src/chat/native/cards/SuggestionReports.tsx (the phone's).
 
 use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::suggestion_types::WHY_DRAFT;
 use serde_json::{json, Value};
 
 use super::inbox_statuses::sent_label;
@@ -44,7 +45,7 @@ pub(super) fn of(note: &Value, context: &ChatContext) -> Value {
         let own = text(report, "id");
         json!({
             "id": own,
-            // "5 Dec · Fix the sidebar"
+            // "3d · Fix the sidebar"
             "from": from.join(" \u{b7} "),
             "title": text(report, "title"),
             "body": ask_markdown(text(report, "detail")),
@@ -87,15 +88,19 @@ pub(super) fn of(note: &Value, context: &ChatContext) -> Value {
     })
 }
 
-/// "3 times", "+1", "3 times +1": what the row of a card with more than its own words says in place
-/// of its time. Empty for any other.
+/// "x3", "+1", "x3 +1": what the row of a card with more than its own words says left of its rating.
+/// Empty for any other.
+///
+/// CDXC:Inbox 2026-12-29 DECISION:
+/// User, of a row that ended in "P3  2 times": "please here for 2 times we need to move that to just say x2 x3 to the left of P0". The row keeps its time beside its rating.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/row_rest.rs `repeat_mark`, apps/mobile/app/src/inbox/RatingMark.tsx.
 pub(super) fn count_label(note: &Value) -> String {
     let related = list(note)
         .filter(|report| report["related"] == true)
         .count();
     let times = note["times"].as_u64().unwrap_or(1);
     [
-        (times > 1).then(|| format!("{times} times")),
+        (times > 1).then(|| format!("x{times}")),
         (related > 0).then(|| format!("+{related}")),
     ]
     .into_iter()
@@ -116,7 +121,7 @@ pub(super) fn dismiss_why(state: &ChatState, id: &str, key: &str, title: &str) -
         return Value::Null;
     }
     json!({
-        "key": format!("{key}:why"),
+        "key": format!("{key}{WHY_DRAFT}"),
         // Only dismisses: it is no message to the agent, so nothing of it goes in the chat box.
         "sendOnly": true,
         "sendLabel": ghostex_gx_protocol::suggestion_types::DISMISS,

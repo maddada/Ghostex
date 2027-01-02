@@ -29,6 +29,10 @@ use crate::prelude::*;
 pub(crate) const GPUI_REMOTE_GXSERVER_REQUEST_FAILED: &str = "Remote gxserver request failed.";
 pub(crate) const GPUI_REMOTE_HOOKS_UPDATE_REQUIRED: &str = "Remote Ghostex needs an update.";
 pub(crate) const GPUI_REMOTE_HOOKS_TIMED_OUT: &str = "The remote computer did not answer in time.";
+/// Returned by `start_gpui_remote_sidebar_rpc` when an older remote gxserver does not expose
+/// `/api/closeSessions` (HTTP 404/426), so batch close falls back ONLY for older daemons and never
+/// bypasses refusals or transport/timeout errors.
+pub(crate) const GPUI_REMOTE_CLOSE_SESSIONS_UNSUPPORTED: &str = "closeSessionsUnsupported";
 
 /// What a waited caller's failure toast says: the machine's own reason when it rejected the
 /// request, else the caller's `fallback`, which names what did not happen.
@@ -51,6 +55,22 @@ pub(crate) enum GpuiRemoteSidebarRpcMode {
     /// Nobody does: a refusal or a failure is a toast here, which is what a bridge request with no
     /// request id has always got.
     FireAndForget,
+}
+
+/// What a chat's row and a new chat ask of their computer, and a link carries
+/// (server/src/connected_computers/scope.rs).
+fn goes_over_a_link(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/createAgentSession"
+            | "/api/startSessionProvider"
+            | "/api/sleepSession"
+            | "/api/wakeSession"
+            | "/api/killSession"
+            | "/api/closeSessions"
+            | "/api/sendSessionMessage"
+            | "/api/queueSessionChatPrompt"
+    )
 }
 
 impl GhostexGpuiApp {
@@ -84,7 +104,7 @@ impl GhostexGpuiApp {
             .and_then(|params| gpui_remote_sidebar_request_params(path, params))
         else {
             if mode == GpuiRemoteSidebarRpcMode::FireAndForget {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Couldn't do that there",
                     "Ghostex couldn't send this to the other computer. Try again.",
@@ -93,9 +113,14 @@ impl GhostexGpuiApp {
             }
             return refused();
         };
-        let Some(target) = self.gpui_remote_gxserver_request_target(remote_machine_id) else {
+        let target = if goes_over_a_link(path) {
+            self.gpui_remote_gxserver_chat_target(remote_machine_id)
+        } else {
+            self.gpui_remote_gxserver_request_target(remote_machine_id)
+        };
+        let Some(target) = target else {
             if mode == GpuiRemoteSidebarRpcMode::FireAndForget {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Remote action unavailable",
                     "Reconnect that computer from the sidebar, then try again.",
@@ -135,6 +160,17 @@ impl GhostexGpuiApp {
                         {
                             return Err(GPUI_REMOTE_HOOKS_UPDATE_REQUIRED.to_string());
                         }
+                        if path.as_str() == "/api/closeSessions" && matches!(status_code, 404 | 426)
+                        {
+                            return Err(GPUI_REMOTE_CLOSE_SESSIONS_UNSUPPORTED.to_string());
+                        }
+                        // It has no such session any more, so there is nothing left to close.
+                        if path == "/api/killSession"
+                            && serde_json::from_str::<serde_json::Value>(&body)
+                                .is_ok_and(|answer| answer["error"] == "notFound")
+                        {
+                            return Ok(serde_json::json!({}));
+                        }
                         return Err(gpui_gxserver_rejection_message(&body).unwrap_or_else(failed));
                     }
                     parse_gpui_gxserver_rpc_result(&body).map_err(|_| failed())
@@ -142,7 +178,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if result.is_err() && mode == GpuiRemoteSidebarRpcMode::FireAndForget {
-                    this.dispatch_gpui_app_modal_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote action failed",
                         "It didn't finish on that computer. Try again.",

@@ -15,6 +15,12 @@ use crate::json::J;
 /// CDXC:Theming 2026-12-14 DECISION:
 /// User: "i love the ghostex theme that i have on my windows pc a lot, please make this the 2nd theme after the default one (with the exact image and everything and even the bg dimming, literally everything)". Their Windows computer runs Orchid Dusk over its artwork, so Orchid Dusk is now an art theme second in the row, right after Default, with that computer's exact settings: the orchid-dusk artwork at dimming 45 and blur 0 drawn in Dither (`windowArtStyle`), glass tints 86 and 76, the slow dim Ink animation (speed 0.3, brightness 25) for Animated, and its own colours and Rose Pine terminal. Fonts stay out (CDXC:Theming 2026-11-21 below).
 ///
+/// CDXC:Theming 2026-12-30 DECISION:
+/// User: "Please replace the settings for the second theme with the one I have right now applied on my Mac 16." Their MacBook 16 ran Orchid Dusk with more of its artwork showing, so it keeps its id, name, artwork and colours and takes that computer's glass tints, 72 and 62 (86 and 76 before), and Animated background, Aurora at speed 1 and brightness 60 (Ink before). Supersedes those values of 2026-12-14. Whoever has Orchid Dusk keeps their own values until they pick it again or press Reset. That computer's light mode is a setup of its own (CDXC:Theming 2026-12-03 in setups.rs), so this stays a dark theme.
+///
+/// CDXC:Theming 2026-12-28 DECISION:
+/// User: "pls take my theme from mac 16 and set it as 3rd default theme". Their MacBook 16 runs Night Garden's artwork and text colours changed into a look of its own, so it is its own theme, Moss Garden, right after Orchid Dusk, with that computer's exact dark-mode settings: the deep green window colour at depth 96.5 with contrast 0.5, the night-garden artwork in Dither and black and white at dimming 75, and glass tints 77 and 67. Its light mode is Default's, so this stays a dark theme, and Night Garden stays as it was.
+///
 /// CDXC:Theming 2026-11-28 DECISION:
 /// User, on the themes review page: Polar Night "seems just like default theme" (it had Default's own colours and artwork), Glasshouse "way too crowded wallpaper man do another one that fits pls, keep the theme greenish tho", Red Earth "tone down the color pls", and "I want a few agent generated light themes please". Polar Night is cold graphite with ice-white text and an aurora green accent over its own artwork (pack ice under a faint aurora, `polar-floe`), painted like the other art themes (Colourfulness Full); Default keeps the artwork Polar Night had. Glasshouse was replaced again on 2026-11-29 (below). Red Earth's artwork is the same dunes at half the saturation, and its colours are dusty clay instead of ember red. Four light art themes follow the dark ones: Morning Tide, Sage Hill, Lilac Hour and Rice Paper, each with its own generated artwork (Codex image generation, like the others), the clean light fills and text, grey text, accent and status colours at 4.5:1 or more over their window colour with the artwork showing through.
 ///
@@ -55,11 +61,11 @@ pub const THEME_GALLERY: J = J::Arr(&[
                 ("windowArtDim", J::Str("45")),
                 ("windowArtBlur", J::Str("0")),
                 ("windowArtStyle", J::Str("dither")),
-                ("windowGlassLiveStyleDark", J::Str("ink")),
-                ("windowGlassLiveSpeed", J::Str("0.3")),
-                ("windowGlassLiveBrightness", J::Str("25")),
-                ("windowGlassSidebarOpacityDark", J::Str("86")),
-                ("windowGlassWorkAreaTintDark", J::Str("76")),
+                ("windowGlassLiveStyleDark", J::Str("aurora")),
+                ("windowGlassLiveSpeed", J::Str("1")),
+                ("windowGlassLiveBrightness", J::Str("60")),
+                ("windowGlassSidebarOpacityDark", J::Str("72")),
+                ("windowGlassWorkAreaTintDark", J::Str("62")),
                 ("showActivePaneOutline", J::Str("false")),
                 ("workspaceActivePaneBorderColor", J::Str("#d69bb5")),
                 ("workspacePaneGap", J::Str("6")),
@@ -72,6 +78,48 @@ pub const THEME_GALLERY: J = J::Arr(&[
                 ("dark.success", J::Str("#9cc49a")),
                 ("dark.warning", J::Str("#e0bd84")),
                 ("dark.danger", J::Str("#e2727a")),
+            ]),
+        ),
+    ]),
+    J::Obj(&[
+        ("id", J::Str("moss-garden")),
+        ("name", J::Str("Moss Garden")),
+        ("label", J::Str("Moss")),
+        ("art", J::Bool(true)),
+        (
+            "prompt",
+            J::Str("Give Ghostex the Moss Garden art theme: a near-black moss green window, soft white text, orchid pink accents and wildflowers drawn in black and white dither dots."),
+        ),
+        (
+            "changes",
+            J::Obj(&[
+                ("darkThemePreset", J::Str("custom")),
+                ("customSidebarTitlebarBackgroundTintColor", J::Str("#072a0b")),
+                ("themeSidebarContrast", J::Str("0.5")),
+                ("themeWorkAreaContrast", J::Str("0.5")),
+                ("customSidebarTitlebarBackgroundDarknessPercent", J::Str("96.5")),
+                ("windowArt", J::Str("night-garden")),
+                ("windowArtDim", J::Str("75")),
+                ("windowArtBlur", J::Str("0")),
+                ("windowArtStyle", J::Str("dither")),
+                ("windowArtMonochrome", J::Str("true")),
+                ("windowGlassLiveStyleDark", J::Str("aurora")),
+                ("windowGlassLiveSpeed", J::Str("1")),
+                ("windowGlassLiveBrightness", J::Str("60")),
+                ("windowGlassSidebarOpacityDark", J::Str("77")),
+                ("windowGlassWorkAreaTintDark", J::Str("67")),
+                ("showActivePaneOutline", J::Str("false")),
+                ("workspaceActivePaneBorderColor", J::Str("#d8a8ce")),
+                ("workspacePaneGap", J::Str("6")),
+                ("sessionChatTextStrengthPercent", J::Str("0")),
+                ("terminalGhosttyTheme", J::Str("Rose Pine")),
+                ("dark.accent", J::Str("#d8a8ce")),
+                ("dark.focusRing", J::Str("#d8a8ce")),
+                ("dark.text", J::Str("#eee4ec")),
+                ("dark.mutedText", J::Str("#b2a2b1")),
+                ("dark.success", J::Str("#9cbf8c")),
+                ("dark.warning", J::Str("#d9b46a")),
+                ("dark.danger", J::Str("#e06c75")),
             ]),
         ),
     ]),

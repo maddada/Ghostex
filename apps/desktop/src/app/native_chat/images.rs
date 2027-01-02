@@ -17,6 +17,7 @@ use gpui::{
     AnyElement, Context, ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderImage, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px, svg,
 };
+use gpui_base::horizontal_scroller;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -262,7 +263,7 @@ pub(crate) struct ChatImageCache {
     /// Cover-cropped copies keyed by the picture's `source_id` and the device pixels it is painted
     /// at, so a zoom change rasterizes once more, scrolling never resizes anything, and a tile is
     /// drawn from its copy even after the picture's bytes have been let go.
-    thumbnails: RefCell<HashMap<(u64, u32), Kept<ChatImageThumbnail>>>,
+    thumbnails: RefCell<HashMap<(u64, u32, u32), Kept<ChatImageThumbnail>>>,
     /// Filmstrip copies at the picture's own shape, keyed like `thumbnails` by the strip's height
     /// and widest frame.
     strip: RefCell<HashMap<(u64, u32, u32), Kept<ChatStripPicture>>>,
@@ -302,7 +303,7 @@ impl ChatImageCache {
         let rows_drawn_at = self.rows_drawn_at.get().filter(|_| on_screen);
         enum Slot {
             Entry(u64),
-            Thumbnail((u64, u32)),
+            Thumbnail((u64, u32, u32)),
             Strip((u64, u32, u32)),
             Diagram((String, bool)),
         }
@@ -671,12 +672,16 @@ fn decode_upright(bytes: &[u8]) -> Option<image::DynamicImage> {
     Some(decoded)
 }
 
-/// Shrinks one picture to the square it is painted in, off the UI thread.
+/// Shrinks one picture to the box it is painted in, off the UI thread.
 ///
 /// The crop is centred, which is what React's `object-fit: cover` does, and the sampling averages
 /// every source pixel that lands in a tile pixel instead of picking one of them, which is the
 /// difference between a readable screenshot and noise.
-fn build_thumbnail(picture: &gpui::Image, pixels: u32) -> Option<RenderImage> {
+pub(super) fn build_thumbnail(
+    picture: &gpui::Image,
+    to_width: u32,
+    to_height: u32,
+) -> Option<RenderImage> {
     if picture.format == ImageFormat::Svg {
         return None;
     }
@@ -692,17 +697,25 @@ fn build_thumbnail(picture: &gpui::Image, pixels: u32) -> Option<RenderImage> {
     }
     let decoded = decode_upright(&picture.bytes)?;
     let (width, height) = (decoded.width(), decoded.height());
-    let side = width.min(height);
-    let square = decoded
-        .crop_imm((width - side) / 2, (height - side) / 2, side, side)
+    // The largest part of the picture with the box's shape.
+    let scale = (width as f32 / to_width as f32).min(height as f32 / to_height as f32);
+    let part_width = ((to_width as f32 * scale).round() as u32).clamp(1, width);
+    let part_height = ((to_height as f32 * scale).round() as u32).clamp(1, height);
+    let part = decoded
+        .crop_imm(
+            (width - part_width) / 2,
+            (height - part_height) / 2,
+            part_width,
+            part_height,
+        )
         .into_rgba8();
-    let mut data = if side >= pixels {
-        image::imageops::thumbnail(&square, pixels, pixels)
+    let mut data = if part_width >= to_width && part_height >= to_height {
+        image::imageops::thumbnail(&part, to_width, to_height)
     } else {
         image::imageops::resize(
-            &square,
-            pixels,
-            pixels,
+            &part,
+            to_width,
+            to_height,
             image::imageops::FilterType::Triangle,
         )
     };
@@ -854,8 +867,36 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> ChatImageTile {
+        let side = thumbnail_pixels(p);
+        self.chat_image_cropped(image, side, side, cx)
+    }
+
+    /// The preview's small picture, `width` x `height` points; nothing while it is on its way.
+    pub(super) fn chat_image_small(
+        &self,
+        image: &Value,
+        (width, height): (f32, f32),
+        cx: &Context<Self>,
+    ) -> Option<gpui::Img> {
+        let device = |side: f32| (side * THUMBNAIL_PIXEL_RATIO).ceil().max(1.0) as u32;
+        match self.chat_image_cropped(image, device(width), device(height), cx) {
+            ChatImageTile::Uri(url) => Some(img(url)),
+            ChatImageTile::Thumbnail(picture) => Some(img(picture)),
+            ChatImageTile::Whole(bytes) => Some(img(bytes)),
+            ChatImageTile::Loading | ChatImageTile::Unavailable(_) => None,
+        }
+    }
+
+    /// The picture shrunk once to `width` x `height` device pixels, its middle filling them.
+    fn chat_image_cropped(
+        &self,
+        image: &Value,
+        width: u32,
+        height: u32,
+        cx: &Context<Self>,
+    ) -> ChatImageTile {
         // A shrunk copy is drawn without the picture's bytes, which the cache may have let go.
-        let key = image_source_id(image).map(|id| (id, thumbnail_pixels(p)));
+        let key = image_source_id(image).map(|id| (id, width, height));
         let shrunk = key.and_then(|key| {
             drawn(&self.images.thumbnails, &key, |thumbnail| match thumbnail {
                 ChatImageThumbnail::Ready(thumbnail) => {
@@ -888,7 +929,7 @@ impl NativeChatView {
         let source = picture.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { build_thumbnail(&source, key.1).map(Arc::new) });
+            .spawn(async move { build_thumbnail(&source, key.1, key.2).map(Arc::new) });
         cx.spawn(async move |this, cx| {
             let thumbnail = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -926,14 +967,15 @@ impl NativeChatView {
         release_chat_pictures(released, cx);
     }
 
-    /// The pictures of the open preview (or the one owed to this pane when it is shown again) and
-    /// the composer's attachment tiles, which are drawn whenever the chat is.
+    /// The picture the open preview shows (or the one owed to this pane when it is shown again) with
+    /// the one on each side, and the composer's attachment tiles, which are drawn whenever the chat is.
     fn pinned_pictures(&self) -> Vec<u64> {
         let viewer = self
             .image_viewer
             .request
             .iter()
-            .flat_map(|request| request.images.iter().filter_map(image_source_id));
+            .flat_map(|request| request.shown_and_beside().iter())
+            .filter_map(image_source_id);
         let composer = self
             .composer_references
             .iter()
@@ -1392,7 +1434,17 @@ impl NativeChatView {
             _ => None,
         };
         if let Some(picture) = thumbnail_at(&source, side, p) {
-            return tile.child(picture).into_any_element();
+            // A row-sized tile has no room for the button; its menu and the preview have Download.
+            let id = format!("{message_id}:{index}");
+            let button = (side >= VISUAL.thumbnail_size)
+                .then(|| self.picture_button(&id, image, &source, p, cx))
+                .flatten();
+            return tile
+                .relative()
+                .group(picture_group(&id))
+                .child(picture)
+                .children(button)
+                .into_any_element();
         }
         // A file that has since gone, or bytes that would not decode: still a tile that opens the
         // preview, where the card says why (image_viewer/unavailable.rs).
@@ -1482,7 +1534,10 @@ impl NativeChatView {
                     chat.open_transcript_picture(&open, cx);
                 }))
                 .file_menu(image_file_path(image), cx)
+                .relative()
+                .group(picture_group(id))
                 .child(picture)
+                .children(self.picture_button(id, image, &source, p, cx))
                 .into_any_element(),
             // The picture's words with the crossed photo before them, still opening the preview
             // so its card can say why the picture is not there.
@@ -1534,6 +1589,34 @@ impl NativeChatView {
                     .into_any_element()
             }
         }
+    }
+
+    /// Download on a picture's corner, under the pointer (`picture_group`).
+    fn picture_button(
+        &self,
+        id: &str,
+        image: &Value,
+        source: &ChatImageTile,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        // A web address GPUI draws by itself has no file and no bytes here.
+        let has_picture = match source {
+            ChatImageTile::Thumbnail(_) | ChatImageTile::Whole(_) => true,
+            ChatImageTile::Uri(_) => image_file_path(image).is_some(),
+            ChatImageTile::Loading | ChatImageTile::Unavailable(_) => false,
+        };
+        let press = has_picture.then(|| self.picture_download_press(image, cx))??;
+        Some(
+            crate::app::helpers::download_button::picture_download_button(
+                format!("chat-image-download:{id}"),
+                &file_name_of(&text(image, "label")),
+                picture_group(id),
+                p.scale * 0.85,
+                p.window_glass,
+                press,
+            ),
+        )
     }
 
     /// The picture a filmstrip tile paints, shrunk once to the strip's height at its own shape, with
@@ -1629,19 +1712,26 @@ impl NativeChatView {
         } else {
             (VISUAL.strip_height, VISUAL.strip_max_width)
         };
+        let key = gpui::SharedString::from(format!("chat-image-strip:{id}"));
+        let scroll = self
+            .nested_scrolls
+            .borrow_mut()
+            .entry(key.clone())
+            .or_default()
+            .clone();
         let row =
             div()
-                .id(gpui::SharedString::from(format!("chat-image-strip:{id}")))
+                .id(key)
                 .flex()
                 .items_start()
                 .gap(px(VISUAL.strip_gap * s))
-                .min_w_0()
-                .flex_1()
+                .w_full()
                 .pb(px(VISUAL.strip_padding_bottom * s))
                 .overflow_x_scroll()
                 // A wheel turned over the strip still scrolls the transcript; only a sideways swipe
                 // moves the strip.
                 .restrict_scroll_to_axis()
+                .track_scroll(&scroll)
                 .children((0..strip.images.len()).map(|index| {
                     self.strip_tile(id, &strip.images, index, height, max_width, p, cx)
                 }));
@@ -1665,7 +1755,14 @@ impl NativeChatView {
                         .child(marker),
                 )
             })
-            .child(row)
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .flex_1()
+                    .child(row)
+                    .child(horizontal_scroller(&scroll)),
+            )
             .into_any_element()
     }
 
@@ -1729,6 +1826,7 @@ impl NativeChatView {
             .map_or(1.6, |(width, height)| width as f32 / height as f32);
         let width = (height * aspect).min(max_width);
         let frame_height = width / aspect;
+        let group = picture_group(&format!("{id}:{index}"));
         let frame = div()
             .w(px(width * s))
             .h(px(frame_height * s))
@@ -1747,9 +1845,10 @@ impl NativeChatView {
             } else {
                 gpui::black()
             })
-            .group_hover("chat-strip-tile", |frame| {
+            .group_hover(group.clone(), |frame| {
                 frame.border_color(gpui::white().opacity(0.28))
             });
+        let button = self.picture_button(&format!("{id}:{index}"), image, &source, p, cx);
         let picture = |picture: gpui::Img| {
             picture
                 .size_full()
@@ -1776,7 +1875,9 @@ impl NativeChatView {
                     ),
             ),
         };
-        tile.group("chat-strip-tile")
+        // The button is on the picture, not on the tile, which is wider than a narrow one.
+        let frame = frame.relative().children(button);
+        tile.group(group)
             // A narrow picture still leaves its name room to be read.
             .w(px(width.max(VISUAL.caption_min_width) * s))
             .flex()
@@ -1810,6 +1911,11 @@ impl NativeChatView {
             )
             .into_any_element()
     }
+}
+
+/// The hover group of one picture, which its Download button shows with.
+fn picture_group(id: &str) -> gpui::SharedString {
+    format!("chat-picture:{id}").into()
 }
 
 /// The card an agent's picture becomes when its bytes cannot be shown: the crossed photo in a

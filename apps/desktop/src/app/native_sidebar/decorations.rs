@@ -2,8 +2,8 @@ use super::{appearance::SidebarAppearance, model::NativeSidebarSession};
 use crate::{GhostexGpuiApp, app::helpers::*};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px, rgb,
+    AnyElement, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, px, rgb,
 };
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use serde_json::{Value, json};
@@ -31,14 +31,31 @@ impl GhostexGpuiApp {
             }
             _ => icon,
         };
+        let icon = self.icon_or_waiting(session, icon, appearance);
         // CDXC:Coordinators 2026-11-25 WHY: the crown is what names a coordinator, and a user who did not know it could not tell the coordinator from its workers, so it says so in the sidebar's tooltip (a gold one says main coordinator, CDXC:Coordinators 2026-11-12), plus what a click does while it folds threads. Chief of Staff's crown and a clock keep their own meaning.
         let is_coord = super::threads::is_coordinator(session);
-        let crown_tooltip = (((is_coord && !session.is_chief) || (!is_coord && fold.is_some()))
+        // A GBot's chat wears no crown (icons.rs): the flower says who opened it, an agent's logo
+        // only what a click does while it folds threads.
+        let gbot_chat = super::gbots_rows::is_gbots_chat(session);
+        let from_ghostex_ai = super::gbots_rows::opened_by_ghostex_ai(session);
+        let named = (is_coord && !gbot_chat) || from_ghostex_ai;
+        let crown_tooltip = (!session.is_chief
+            && (named || fold.is_some())
             && !(delayed || closing)
             && self.native_sidebar.pointer_inside
             && self.native_sidebar.menu.is_none()
             && !cx.has_active_drag())
         .then(|| {
+            if gbot_chat {
+                return match (from_ghostex_ai, fold) {
+                    (true, Some(true)) => "Opened by Ghostex AI: click to show its threads",
+                    (true, Some(false)) => "Opened by Ghostex AI: click to hide its threads",
+                    (true, None) => "Opened by Ghostex AI",
+                    (false, Some(true)) => "Click to show its threads",
+                    (false, _) => "Click to hide its threads",
+                }
+                .to_string();
+            }
             if !is_coord {
                 return match fold {
                     Some(true) => "Lead: click to show its workers".to_string(),
@@ -118,6 +135,7 @@ impl GhostexGpuiApp {
             })
             .when_some(crown_tooltip, |identity, tooltip| {
                 let scale = appearance.scale;
+                let tooltip = ghostex_i18n::tr(&tooltip).to_string();
                 identity.managed_discrete_tooltip_with_placement(
                     tooltip_span.placement(),
                     appearance.tooltip_delay,
@@ -160,16 +178,46 @@ impl GhostexGpuiApp {
                     .into_any_element(),
             );
         }
-        if session.has_composer_draft {
-            // CDXC:Sessions 2026-09-21 DECISION:
-            // User: the composer-draft dot is #B9D8FA in both themes (was white on dark, near-black on light).
+        if session.has_composer_draft || session.queued_prompt_count > 0 {
             decorations.push(composer_draft_dot(scale).into_any_element());
         }
         decorations
     }
 }
 
-/// The dot at the top of a row's icon that says something is typed in it and not sent.
+impl GhostexGpuiApp {
+    /// `icon`, or the turning ring while the click on the row waits for its computer
+    /// (app/row_wait.rs), in the same place and no bigger.
+    pub(crate) fn icon_or_waiting(
+        &self,
+        session: &NativeSidebarSession,
+        icon: AnyElement,
+        appearance: &SidebarAppearance,
+    ) -> AnyElement {
+        self.waiting_ring(&session.session_id, appearance)
+            .unwrap_or(icon)
+    }
+
+    pub(super) fn waiting_ring(
+        &self,
+        row_id: &str,
+        appearance: &SidebarAppearance,
+    ) -> Option<AnyElement> {
+        (self.row_waiting_for_its_computer() == Some(row_id)).then(|| {
+            super::machine_notice::spinning_loader(
+                format!("session-waits-{row_id}"),
+                13.0 * appearance.scale,
+                appearance.chrome_icon,
+            )
+        })
+    }
+}
+
+/// The dot at the top of a row's icon that says something is typed in it and not sent, or sent and
+/// still waiting for the agent (`unsent_messages_line`).
+///
+/// CDXC:Sessions 2026-12-28 DECISION:
+/// User, shown the dot in both looks: #0C74A6 on light, where the pale blue is hard to see, and #B9D8FA on dark as before (2026-09-21, which had #B9D8FA in both).
 pub(super) fn composer_draft_dot(scale: f32) -> gpui::Div {
     div()
         .absolute()
@@ -177,39 +225,20 @@ pub(super) fn composer_draft_dot(scale: f32) -> gpui::Div {
         .top(px(8.5 * scale))
         .size(px(6.0 * scale))
         .rounded_full()
-        .bg(rgb(0xb9d8fa))
+        .bg(chrome_color(0xb9d8fa, 0x0c74a6))
 }
 
-// In the row's flex layout so the title gives up exactly the badge's width.
-pub(crate) fn queue_badge(session: &NativeSidebarSession, scale: f32) -> Option<AnyElement> {
-    let failed = session
-        .details
-        .get("queuedPromptFailedCount")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        > 0;
-    (session.queued_prompt_count > 0 || failed).then(|| {
-        div()
-            .flex_shrink_0()
-            .min_w(px(14.0 * scale))
-            .h(px(14.0 * scale))
-            .px(px(3.0 * scale))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .bg(rgb(if failed { 0xff6b6b } else { 0xf6c945 }))
-            .text_color(rgb(0x1d1704))
-            .text_size(px(11.0 * scale))
-            .font_weight(FontWeight::BOLD)
-            .child(if session.queued_prompt_count == 0 {
-                "!".to_owned()
-            } else if session.queued_prompt_count > 99 {
-                "99+".to_owned()
-            } else {
-                session.queued_prompt_count.to_string()
-            })
-            .into_any_element()
+/// The user's own messages the row's agent does not have yet, as the tooltip and a screen reader
+/// say it. `queued_prompt_count` leaves out what agents sent, and holds one that could not be sent.
+///
+/// CDXC:Sessions 2026-12-28 DECISION:
+/// User, of the yellow circle with the number of waiting messages: "I don't like this big-ass circle that says 1 inside it. Why do we have this? Why can't we just show a blue dot", and of the other numbers with a circle behind them on the sidebar's rows: "let's get rid of those". A waiting message is the small blue dot on the row's icon (`composer_draft_dot`), the one a typed and unsent text has: both are words of the user the agent does not have yet, and the blue dot at the row's end stays the finished chat's. How many there are is in the row's tooltip.
+/// WHY: the red dot of a message that could not be sent is not decided here. gxserver's `sendFailure` gives it with its reason (gx-core rows.rs) and takes it away on Dismiss, while the message stays in the queue.
+pub(super) fn unsent_messages_line(session: &NativeSidebarSession) -> Option<String> {
+    let count = session.queued_prompt_count;
+    (count > 0).then(|| {
+        let messages = ghostex_gx_protocol::plural(count as usize, "message", "messages");
+        format!("{messages} not delivered yet")
     })
 }
 

@@ -19,7 +19,7 @@ pub(crate) fn is_joined_divider(id: &str) -> bool {
 }
 
 /// The line of another agent, not of another place.
-pub(super) fn is_switch(id: &str) -> bool {
+pub(crate) fn is_switch(id: &str) -> bool {
     id.starts_with(SWITCHED)
 }
 
@@ -34,9 +34,12 @@ pub(crate) fn switched(
     to: &str,
     icon: &str,
     back: bool,
+    because: Option<&str>,
     at: i64,
 ) -> SessionChatMessage {
-    let text = if back {
+    let text = if let Some(because) = because {
+        because.to_string()
+    } else if back {
         format!("Switched back to {to}")
     } else {
         format!("Switched from {from} to {to}")

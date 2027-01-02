@@ -85,8 +85,21 @@ pub(super) fn ordinary_send_queues(state: &ChatState, text: &str, has_images: bo
         && !crate::questions::page_import::is_exported_answers(text)
         // Line-leading commands (including /side and /btw) keep their agent-specific handling.
         && matches!(classify_send(text, &[], None), SendClassification::Chat)
+        // Answers collected in the chat box go as a tapped one does (`questions/box_answers.rs`).
+        && !(state.core.answer_tap_in_chat && crate::questions::box_answers::is_answers(text))
         && (has_images || state.composer.attachment_slots.iter().any(|slot| slot.hold.is_none())
             || crate::questions::inline_answers::typed_answers(state, text).is_none())
+}
+
+/// Whether answers collected in the chat box wait for the agent to finish its turn, when the
+/// Advanced setting says so, as a click's do (`forms::dispatch_answers`).
+pub(super) fn answers_queue(state: &ChatState, text: &str) -> bool {
+    use crate::questions::{answer_pills::expand_cards, box_answers::is_answers};
+    state.core.answers_wait_for_idle
+        && crate::composer::document::queue(state)
+            .capabilities
+            .can_queue
+        && (state.core.answer_tap_in_chat && is_answers(text) || expand_cards(text).is_some())
 }
 
 /// `send`, `queue` and `compact`, which are one arm in the TypeScript.
@@ -130,9 +143,39 @@ pub fn begin_named(
     caret: Option<usize>,
     named: Option<String>,
 ) -> Vec<Effect> {
+    begin_with_pause(
+        state,
+        context,
+        mode,
+        text,
+        version,
+        image_paths,
+        interrupt,
+        caret,
+        named,
+        false,
+    )
+}
+
+/// [`begin_named`], with `start_paused` for Stash (Q3826): queues the message already paused,
+/// even when the agent is idle.
+#[allow(clippy::too_many_arguments)]
+pub fn begin_with_pause(
+    state: &mut ChatState,
+    context: &ChatContext,
+    mode: SubmissionMode,
+    text: &str,
+    version: Option<crate::composer::queue::DraftVersion>,
+    image_paths: Vec<String>,
+    interrupt: bool,
+    caret: Option<usize>,
+    named: Option<String>,
+    start_paused: bool,
+) -> Vec<Effect> {
     // The answers an exported page gave, pasted into the chat box, go to gxserver's import, which
     // sends the agent the page's own answers message (`questions/page_import.rs`).
-    if mode != SubmissionMode::Compact
+    if !start_paused
+        && mode != SubmissionMode::Compact
         && image_paths.is_empty()
         && crate::questions::page_import::is_exported_answers(text)
     {
@@ -170,6 +213,20 @@ pub fn begin_named(
         }),
         version => version,
     };
+    // A question card's pill in the chat box goes as the answers message it holds, as the card's
+    // own Send answers sends it (`questions/box_answers.rs`): the draft's next revision, for the
+    // reason given at the envelope below.
+    let written = text;
+    let collected = mode != SubmissionMode::Compact && answers_queue(state, written);
+    let cards = crate::questions::answer_pills::expand_cards(written);
+    let text = cards.as_deref().unwrap_or(text);
+    let version = match (&cards, version) {
+        (Some(_), Some(version)) => Some(crate::composer::queue::DraftVersion {
+            revision: version.revision + 1,
+            ..version
+        }),
+        (_, version) => version,
+    };
     // A message that only answers one-click questions goes as the answers their pills send (the
     // SessionChat 2026-11-06 DECISION on `typed_answers`): this send carries the first, and each
     // other goes as its own answers message, as a click on its pill would send it.
@@ -182,11 +239,11 @@ pub fn begin_named(
             .any(|slot| slot.hold.is_none());
     let mut answers = match mode {
         SubmissionMode::Compact => None,
-        _ if !image_paths.is_empty() || attaching_waits => None,
+        _ if start_paused || !image_paths.is_empty() || attaching_waits => None,
         _ => crate::questions::inline_answers::typed_answers(state, text),
     }
     .unwrap_or_default();
-    let typed = (!answers.is_empty()).then(|| text.to_string());
+    let typed = (!answers.is_empty() || cards.is_some()).then(|| written.to_string());
     let envelope = (!answers.is_empty()).then(|| {
         let (form, first) = answers.remove(0);
         crate::transcript::question_forms::answers_message(&form, &first)
@@ -220,23 +277,29 @@ pub fn begin_named(
         }),
         (_, version) => version,
     };
-    // A side chat starts now whatever the main agent is doing: it is never queued behind it.
+    // A side chat starts now whatever the main agent is doing: it is never queued behind it, and
+    // Stash refuses it (`actions::submit_now`).
     let side_chat = crate::composer::side_chat::starts_side_chat(state, text);
     let mode = if side_chat && mode == SubmissionMode::Queue {
         SubmissionMode::Send
-    } else if typed.is_some()
-        && state.core.answers_wait_for_idle
-        && crate::composer::document::queue(state)
-            .capabilities
-            .can_queue
+    } else if collected
+        || (envelope.is_some()
+            && state.core.answers_wait_for_idle
+            && crate::composer::document::queue(state)
+                .capabilities
+                .can_queue)
     {
-        // Answers wait for the agent to finish its turn when the Advanced setting says so, as a
-        // click's do (`forms::dispatch_answers`).
+        // Answers typed as "Q12: words" wait for the agent as well (`answers_queue`).
         SubmissionMode::Queue
     } else {
         mode
     };
     let send_request_id = submission_send_request_id(state, context, mode, text, named);
+    if start_paused {
+        if let Some(id) = send_request_id.as_deref() {
+            crate::composer::queue_early::pause_waiting(state, id);
+        }
+    }
     let capabilities = crate::composer::document::queue(state).capabilities;
     let steps = match submission_steps(
         text,
@@ -319,6 +382,7 @@ pub fn begin_named(
         slow: false,
         resend: false,
         unsend,
+        start_paused,
     };
     draw_at_enter(state, context, &mut submission);
     let mut effects = start_or_wait(state, context, submission);
@@ -549,7 +613,21 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         return Vec::new();
     };
     let Some(phase) = submission.phases.first().copied() else {
+        let sent = (!submission.handoff).then(|| {
+            (
+                submission.typed_text().to_string(),
+                submission.version.clone(),
+            )
+        });
         let mut effects = finish(state);
+        if let Some((text, version)) = sent {
+            effects.extend(crate::questions::box_answers::sent(
+                state,
+                context,
+                &text,
+                version.as_ref(),
+            ));
+        }
         effects.extend(start_next(state, context));
         return effects;
     };
@@ -728,13 +806,14 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             vec![effect]
         }
         SendPhase::QueueText => {
+            let start_paused = submission.start_paused;
             let send_request_id = submission.send_request_id.clone();
             let version = version.filter(|_| !submission.draft_unsaved);
             let mut params = json!({ "text": queued_text, "draftVersion": version });
             if !submission.image_paths.is_empty() {
                 params["imagePaths"] = json!(submission.image_paths);
             }
-            if hold_for_gate(state, context) {
+            if !start_paused && hold_for_gate(state, context) {
                 return Vec::new();
             }
             let request_id = state.core.allocate_request_id();
@@ -742,6 +821,9 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             crate::composer::delivery::call_left(state, context);
             if let Some(id) = send_request_id {
                 params["sendRequestId"] = json!(id);
+                crate::composer::queue_early::mark(state, Some(&id), &mut params);
+            } else if start_paused {
+                params["paused"] = json!(true);
             }
             crate::composer::unsend::name_copy(state, context, &mut params);
             vec![Effect::SendRpc {
@@ -795,6 +877,11 @@ fn holds_head(state: &ChatState, phase: SendPhase) -> bool {
 /// stays clear, and the sends waiting behind it go on (and are held too while the computer is
 /// offline).
 fn hold_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    if let Some(mut effects) = crate::composer::queue_early::keep_from_agent(state, context) {
+        effects.extend(start_next(state, context));
+        state.core.publish_after(&effects);
+        return effects;
+    }
     let Some(submission) = state.composer.submitting.as_ref() else {
         return Vec::new();
     };
@@ -1108,6 +1195,10 @@ pub fn settle_request(
             ) {
                 sends::adopt_queued_prompt_id(state, &pending_id, &queued);
             }
+            let queued_as = (state.composer.submitting.as_ref())
+                .filter(|submission| submission.phases.first() == Some(&SendPhase::QueueText))
+                .and_then(|submission| submission.send_request_id.clone());
+            crate::composer::queue_early::queued(state, queued_as.as_deref(), result);
             // Every queue mutation answers with the whole authoritative queue, so an optimistic
             // step that lost a race self-corrects on the next line instead of rolling back.
             if let Some(queue) = result.get("queue").and_then(Value::as_array) {

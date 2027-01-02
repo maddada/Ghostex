@@ -17,4 +17,5 @@ pub(crate) mod runtime_surfaces;
 pub(crate) mod shell_state;
 pub(crate) mod source_code_server;
 pub(crate) mod tab_scroll;
+pub(crate) mod view_switch;
 pub(crate) mod view_visibility;

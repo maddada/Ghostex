@@ -351,6 +351,25 @@ const excalidrawMermaidMenuEntries = [
 ];
 
 /**
+ * CDXC:Docs 2026-12-26 WHY: the user asked for the smallest app that keeps every feature (the "max around 55mb" plan of 2026-12-26). Excalidraw carries a font cutter (HarfBuzz and a WOFF2 packer as base64 WebAssembly, 1.8 MB, more than half of the drawing editor) for one thing: an SVG export embeds only the letters it uses. These stand-ins embed the font file whole instead, which is what Excalidraw itself does when the cutter fails, so the SVG looks the same and is some tens of KB larger. PNG export, copying and editing never used it.
+ */
+const excalidrawFontCutterStandIns: Record<string, string> = {
+  './subset-shared.chunk.js': `
+    export const Commands = { Subset: 'SUBSET' };
+    export const toBase64 = async (font) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(new Blob([font], { type: 'font/woff2' }));
+      });
+    export const subsetToBase64 = (font) => toBase64(font);
+  `,
+  // No worker address: Excalidraw then calls subsetToBase64 itself, without a word in the console.
+  './subset-worker.chunk.js': 'export const WorkerUrl = undefined;',
+};
+
+/**
  * CDXC:Docs 2026-10-21 DECISION: The user chose to drop Excalidraw's unused locales and its Mermaid-to-Excalidraw tool to shrink the app (about 4 MB of docs-runtime chunks). The Files view never passes `langCode`, so every non-English locale resolves to one empty module; `@excalidraw/mermaid-to-excalidraw` (Mermaid, langium, cytoscape, dagre, KaTeX) resolves to a stub whose parse rejects, which Excalidraw's paste handler already catches and pastes the text as text. The menu item is cut from the minified source and `aiEnabled={false}` in excalidraw-editor.tsx removes the command-palette entries. The build fails if an Excalidraw upgrade changes the menu code, so the entry can never come back as a broken button.
  */
 function trimExcalidrawBundle(build: esbuild.PluginBuild): void {
@@ -361,6 +380,17 @@ function trimExcalidrawBundle(build: esbuild.PluginBuild): void {
   );
   build.onLoad({ filter: /.*/, namespace: 'excalidraw-unused-locale' }, () => ({
     contents: 'export default {};',
+    loader: 'js',
+  }));
+  let excalidrawBundled = false;
+  const standInsUsed = new Set<string>();
+  build.onResolve({ filter: /^\.\/subset-(shared|worker)\.chunk\.js$/ }, (args) => {
+    if (!excalidrawDistFile.test(args.importer)) return undefined;
+    standInsUsed.add(args.path);
+    return { path: args.path, namespace: 'excalidraw-font-cutter' };
+  });
+  build.onLoad({ filter: /.*/, namespace: 'excalidraw-font-cutter' }, (args) => ({
+    contents: excalidrawFontCutterStandIns[args.path],
     loader: 'js',
   }));
   build.onResolve({ filter: /^@excalidraw\/mermaid-to-excalidraw$/ }, (args) => ({
@@ -383,7 +413,15 @@ function trimExcalidrawBundle(build: esbuild.PluginBuild): void {
       }
       contents = contents.replace(entry, '');
     }
+    excalidrawBundled = true;
     return { contents, loader: 'js', resolveDir: path.dirname(args.path) };
+  });
+  build.onEnd(() => {
+    if (excalidrawBundled && standInsUsed.size !== Object.keys(excalidrawFontCutterStandIns).length) {
+      throw new Error(
+        "Excalidraw's font cutter moved to other files; update excalidrawFontCutterStandIns in apps/desktop/vite.config.ts."
+      );
+    }
   });
 }
 

@@ -6,8 +6,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-/// The MCP server's name: its tools read `mcp__ghostex__<tool>`.
-pub const MCP_SERVER_NAME: &str = "ghostex";
+use ghostex_agent_tools::catalog::MCP_SERVER_NAME;
 
 const MCP_ARGS: [&str; 2] = ["tools", "mcp"];
 
@@ -278,13 +277,3 @@ pub(crate) fn native_tool_args(family: &str) -> Vec<String> {
         })
         .collect()
 }
-
-/// What the server says it is for. An agent reads it beside the tools, so it also carries the rule
-/// for using them.
-///
-/// CDXC:AgentSandbox 2026-12-19 DECISION:
-/// User (Q1997 to Q1999): Native chats have the tools and Terminal-based ones the command, and an agent is told which it has.
-///
-/// CDXC:AgentSandbox 2026-12-19 WHY:
-/// The rule is here and not in the Ghostex note: Codex keeps the developer instructions a conversation started with, so a chat switched between Native and Terminal-based, or started before it had the tools, would go on with the wrong ones. It does announce this text when the server comes, and says the server went, on every resume; it shows only the first 250 characters there, so the rule comes first (measured on 0.179.0).
-pub const SERVER_ABOUT: &str = "Ghostex's commands as tools: call them instead of running `ghostex` in the shell. Words join with underscores and flags keep their names (`ghostex needs-you add` is needs_you_add); the tool `ghostex` runs any other command. Your sandbox may cut a `ghostex` run in the shell off from Ghostex, so wherever you are told to run one, call its tool: `ghostex needs-you add \"Pick a color\" --answer Red --answer Blue` is needs_you_add with {\"title\": \"Pick a color\", \"answer\": [\"Red\", \"Blue\"]}, and `ghostex agents close <ref>` is ghostex with {\"args\": [\"agents\", \"close\", \"<ref>\"]}. They show the user a Live page, ask them something or add a to-do, request a secret, report a work item, read other chats, and message or start agents. The user is asked before a call messages or starts an agent or changes something else. Only `ghostex visual build` is for the shell: it just writes a file.";

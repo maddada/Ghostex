@@ -70,8 +70,9 @@ pub(super) struct Waiting {
 }
 
 /// What waits on the user in a session, counted as its pink dot counts it
-/// (`pendingQuestionCount`): while it sleeps, only a coordinator's. What only the user may allow has
-/// the red shield (`awaitingApproval`) instead, asleep too.
+/// (`pendingQuestionCount`): while it sleeps, a coordinator's or a released Native chat's open
+/// to-dos. What only the user may allow has the red shield (`awaitingApproval`) instead, asleep
+/// too.
 ///
 /// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the earlier rule, only the questions of the latest turn, for the list; the announcements keep it (`SessionInfo::state`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,6 +143,8 @@ pub(super) struct Shown {
     pub(super) turn_over: bool,
     /// Its agent's own question card is open while its title still says working.
     pub(super) question_card: bool,
+    /// Its project is muted: a call says nothing of it unless the user asks (inbox_list/mutes.rs).
+    pub(super) muted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +201,9 @@ impl SessionInfo {
     /// something open and a chat that does not go on by itself are among them.
     fn order(&self) -> u8 {
         match self.shown_state() {
+            state if self.shown.muted && (state.waits() || state == VoiceState::Sleeping) => {
+                VoiceState::Finished.order()
+            }
             VoiceState::Sleeping | VoiceState::Finished if self.waits_on_user() => {
                 VoiceState::WaitingOnQuestion.order()
             }
@@ -278,6 +284,9 @@ impl SessionInfo {
             "agent": self.agent,
             "state": attention::listed_as(self.attention(), self.shown_state()),
         });
+        if self.shown.muted {
+            value["mutedByUser"] = json!(true);
+        }
         if let Some(computer) = &self.computer {
             value["computer"] = json!(computer.name);
         }
@@ -307,6 +316,7 @@ impl SessionInfo {
 
 #[derive(Clone, Debug)]
 pub(super) struct ProjectInfo {
+    pub(super) muted: bool,
     pub(super) project_id: String,
     pub(super) name: String,
     pub(super) path: String,
@@ -376,6 +386,48 @@ pub(super) fn list_sessions(state: &AppState) -> Result<Vec<SessionInfo>, String
         return list_sessions_in(&db, server_id, &mut Vec::new());
     }
     Ok(rows)
+}
+
+/// An open chat as [`open_chats`] lists it.
+pub(crate) struct OpenChat {
+    pub(crate) project_id: String,
+    pub(crate) session_id: String,
+    pub(crate) waits_on_user: bool,
+    /// What it is and how it stands, in the words a call uses.
+    pub(crate) said: Value,
+}
+
+/// This computer's open chats for the apps outside Ghostex (`outside_apps/look.rs`), waiting ones
+/// first. Blocking.
+pub(crate) fn open_chats(state: &AppState) -> Result<Vec<OpenChat>, String> {
+    let rows = sorted(list_sessions(state)?);
+    let said = |row: &SessionInfo| {
+        let full = row.to_tool_value();
+        let mut said = json!({ "chat": row.reference() });
+        for key in [
+            "title",
+            "project",
+            "agent",
+            "state",
+            "waitingOn",
+            "waitingForYou",
+            "questionCardOpen",
+        ] {
+            if let Some(value) = full.get(key) {
+                said[key] = value.clone();
+            }
+        }
+        said
+    };
+    Ok(rows
+        .iter()
+        .map(|row| OpenChat {
+            project_id: row.project_id.clone(),
+            session_id: row.session_id.clone(),
+            waits_on_user: row.waits_on_user(),
+            said: said(row),
+        })
+        .collect())
 }
 
 /// `bells` takes the sessions only a look at their screen can tell about.
@@ -487,6 +539,10 @@ pub(super) fn session_info(
     };
     let (questions, needs_you) = crate::presentation::unanswered_asks(session);
     let for_you = match state {
+        VoiceState::Sleeping if crate::acp::session_is_non_cli(session) => ForYou {
+            needs_you,
+            ..Default::default()
+        },
         VoiceState::Sleeping => ForYou::default(),
         _ => ForYou {
             questions,
@@ -499,9 +555,11 @@ pub(super) fn session_info(
             .then_some(VoiceState::WaitingOnApproval),
         attention: attention::attention(session, thread),
         turn_over: thread == ThreadState::Finished,
-        question_card: crate::session_approval::session_awaits_answer(session)
+        question_card: !crate::autopilot::never_asks(session)
+            && crate::session_approval::session_awaits_answer(session)
             && !crate::session_approval::session_holds_permission_card(session)
             && !crate::model_switch_question::writes_summary(session),
+        muted: (projects.iter()).any(|project| project.project_id == project_id && project.muted),
     };
     let waiting = match shown.attention {
         Some(Attention::Blocked | Attention::NeedsALook) => blocked_state(session)
@@ -660,6 +718,7 @@ pub(super) fn project_info(project: &Value) -> Option<ProjectInfo> {
         name,
         path,
         computer: None,
+        muted: crate::inbox_list::is_muted(project),
     })
 }
 
@@ -686,6 +745,7 @@ pub(super) async fn list_sessions_async(state: &Arc<AppState>) -> Result<Vec<Ses
 
 /// Every open session here and on the connected computers, and the computers that could not be
 /// read (Agent access off, or not answering), with why.
+#[crate::one_copy]
 pub(super) async fn list_everywhere_async(state: &Arc<AppState>) -> Result<SessionsRead, String> {
     let local_state = state.clone();
     let (local, elsewhere) = tokio::join!(

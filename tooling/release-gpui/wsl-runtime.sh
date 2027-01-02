@@ -80,5 +80,6 @@ ARCHIVE="$OUTPUT/$PACKAGE_NAME.zip"
 	cd "$STAGE_ROOT"
 	zip -X -q -r "$ARCHIVE" "$PACKAGE_NAME"
 )
+release_gpui_assert_size_budget "$ARCHIVE"
 release_gpui_write_manifest "$OUTPUT" "gxserver-wsl-windows-$ARCH" "$VERSION" "$ARCHIVE"
 printf 'Built WSL gxserver %s release payload in %s\n' "$ARCH" "$OUTPUT"

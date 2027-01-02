@@ -36,13 +36,13 @@ impl BrowserProfileId {
 pub(crate) const BROWSER_PROFILE_NAME_MAX_CHARS: usize = 40;
 
 /// CDXC:Browser 2026-12-06 DECISION:
-/// User (#1261): "Show a button at the bottom of the profile list that says \"Modify...\", and when you click on that, it opens the settings page that allows you to modify. This settings page needs to be next to the browser-related pages, like files and links. We can have one there called \"Browser Profiles\", and then you can edit there the name of the profile. Let's say you can delete it, and you can put a different icon for it too, okay?" A profile keeps the name and the icon (one of the command icons, `SPACE_EDITOR_ICONS`) picked on Settings > Browser Profiles; with none it reads "Profile N" and shows its number. Delete is offered for every profile but Default, asks first naming the projects and the Links page still using it, moves their pages to Default and clears the profile's cookies, sign-ins and history. Supersedes the 2026-06-23 rule that profiles have generated names only.
+/// User (#1261): "Show a button at the bottom of the profile list that says \"Modify...\", and when you click on that, it opens the settings page that allows you to modify. This settings page needs to be next to the browser-related pages, like files and links. We can have one there called \"Browser Profiles\", and then you can edit there the name of the profile. Let's say you can delete it, and you can put a different icon for it too, okay?" A profile keeps the name and the icon (one of the command icons, `SPACE_EDITOR_ICONS`) picked on Settings > Browser > Browser Profiles; with none it reads "Profile N" and shows its number. Delete is offered for every profile but Default, asks first naming the projects and the Links page still using it, moves their pages to Default and clears the profile's cookies, sign-ins and history. Supersedes the 2026-06-23 rule that profiles have generated names only.
 /// SEE-ALSO: apps/desktop/src/app/browser_profile_settings.rs (the Settings messages and Delete), apps/desktop/src/app/window/settings_modal/tabs/browser_profiles.rs (the page).
 pub(crate) struct BrowserProfileModel {
     pub(crate) profiles: Vec<BrowserProfileId>,
     pub(crate) active_profile: BrowserProfileId,
     pub(crate) next_profile_id: u64,
-    /// Names picked on Settings > Browser Profiles; a profile without one reads "Profile N".
+    /// Names picked on Settings > Browser > Browser Profiles; a profile without one reads "Profile N".
     pub(crate) names: HashMap<BrowserProfileId, String>,
     /// Icon ids (command icon ids) picked there; a profile without one shows its number.
     pub(crate) icons: HashMap<BrowserProfileId, String>,

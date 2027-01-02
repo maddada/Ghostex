@@ -9,7 +9,7 @@ const SESSION_TAG: &str = "ZMX_SESSION";
 pub(super) fn user_processes() -> Vec<ProcessRow> {
     let uid = unsafe { libc::getuid() };
     let mut arguments = ProcArgs::default();
-    all_pids()
+    let mut rows: Vec<ProcessRow> = all_pids()
         .into_iter()
         .filter_map(|pid| {
             let info = short_info(pid)?;
@@ -32,7 +32,13 @@ pub(super) fn user_processes() -> Vec<ProcessRow> {
                 session_tag,
             })
         })
-        .collect()
+        .collect();
+    super::processes::tag_shared_codex_commands(&mut rows, |pid| {
+        arguments
+            .read(pid as i32)
+            .and_then(|bytes| environment_value(bytes, SESSION_TAG))
+    });
+    rows
 }
 
 /// phys_footprint, the figure Activity Monitor shows as Memory (compressed pages included).

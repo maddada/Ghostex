@@ -76,11 +76,14 @@ impl GhostexGpuiApp {
                     window,
                 );
             }
-            Some(super::place::TakeoverPage::MediaGen) => {
-                let media_gen = self.media_gen_takeover_view(window, cx);
+            Some(
+                page @ (super::place::TakeoverPage::Library | super::place::TakeoverPage::MediaGen),
+            ) => {
+                let media = page == super::place::TakeoverPage::MediaGen;
+                let library = self.render_library_page(media, window, cx);
                 return self.render_takeover_native_column(
-                    "ghostex-gpui-media-gen-takeover",
-                    gpui::AnyView::from(media_gen).into_any_element(),
+                    "ghostex-gpui-library-takeover",
+                    library,
                     layout,
                     window,
                 );
@@ -90,6 +93,15 @@ impl GhostexGpuiApp {
                 return self.render_takeover_native_column(
                     "ghostex-gpui-achievements-takeover",
                     gpui::AnyView::from(achievements).into_any_element(),
+                    layout,
+                    window,
+                );
+            }
+            Some(super::place::TakeoverPage::LivePages) => {
+                let live_pages = self.live_pages_takeover_view(window, cx);
+                return self.render_takeover_native_column(
+                    "ghostex-gpui-live-pages-takeover",
+                    gpui::AnyView::from(live_pages).into_any_element(),
                     layout,
                     window,
                 );

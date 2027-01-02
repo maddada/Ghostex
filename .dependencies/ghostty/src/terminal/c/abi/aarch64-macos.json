@@ -41,14 +41,14 @@
           "offset": 0,
           "size": 8,
           "type": "pointer",
-          "elem": "function",
+          "elem": "GhosttyAllocatorAllocFn",
           "const": true
         },
         "resize": {
           "offset": 8,
           "size": 8,
           "type": "pointer",
-          "elem": "function",
+          "elem": "GhosttyAllocatorResizeFn",
           "const": true,
           "nullable": true
         },
@@ -56,7 +56,7 @@
           "offset": 16,
           "size": 8,
           "type": "pointer",
-          "elem": "function",
+          "elem": "GhosttyAllocatorRemapFn",
           "const": true,
           "nullable": true
         },
@@ -64,7 +64,7 @@
           "offset": 24,
           "size": 8,
           "type": "pointer",
-          "elem": "function",
+          "elem": "GhosttyAllocatorFreeFn",
           "const": true
         },
         "reserved": {
@@ -527,6 +527,38 @@
         },
         "y": {
           "offset": 10,
+          "size": 2,
+          "type": "u16"
+        }
+      }
+    },
+    "GhosttyKeyEventWin32": {
+      "kind": "struct",
+      "size": 8,
+      "align": 2,
+      "fields": {
+        "virtual_key": {
+          "offset": 0,
+          "size": 2,
+          "type": "u16"
+        },
+        "scan_code": {
+          "offset": 2,
+          "size": 2,
+          "type": "u16"
+        },
+        "extended": {
+          "offset": 4,
+          "size": 1,
+          "type": "bool"
+        },
+        "has_unicode_char": {
+          "offset": 5,
+          "size": 1,
+          "type": "bool"
+        },
+        "unicode_char": {
+          "offset": 6,
           "size": 2,
           "type": "u16"
         }
@@ -2592,6 +2624,7 @@
         "KITTY_FLAGS": 6,
         "MACOS_OPTION_AS_ALT": 7,
         "BACKARROW_KEY_MODE": 8,
+        "WIN32_INPUT": 9,
         "MAX_VALUE": 2147483647
       },
       "keys": {
@@ -2624,6 +2657,10 @@
           "type": "GhosttyOptionAsAlt"
         },
         "BACKARROW_KEY_MODE": {
+          "direction": "in",
+          "type": "bool"
+        },
+        "WIN32_INPUT": {
           "direction": "in",
           "type": "bool"
         }
@@ -4285,7 +4322,7 @@
         "CURSOR_VISIBLE": 7,
         "KITTY_KEYBOARD_FLAGS": 8,
         "SCROLLBAR": 9,
-        "CURSOR_STYLE": 10,
+        "CURSOR_SGR_STYLE": 10,
         "MOUSE_TRACKING": 11,
         "TITLE": 12,
         "PWD": 13,
@@ -4318,6 +4355,8 @@
         "CLIPBOARD_WRITE_MAX_BYTES": 40,
         "MOUSE_SHAPE": 41,
         "MEMORY_USAGE": 42,
+        "MOUSE_SHIFT_CAPTURE": 43,
+        "MODIFY_OTHER_KEYS_STATE_2": 44,
         "MAX_VALUE": 2147483647
       },
       "keys": {
@@ -4357,7 +4396,7 @@
           "direction": "out",
           "type": "GhosttyTerminalScrollbar"
         },
-        "CURSOR_STYLE": {
+        "CURSOR_SGR_STYLE": {
           "direction": "out",
           "type": "GhosttyStyle"
         },
@@ -4492,6 +4531,14 @@
         "MEMORY_USAGE": {
           "direction": "out",
           "type": "GhosttyTerminalMemoryUsage"
+        },
+        "MOUSE_SHIFT_CAPTURE": {
+          "direction": "out",
+          "type": "bool"
+        },
+        "MODIFY_OTHER_KEYS_STATE_2": {
+          "direction": "out",
+          "type": "bool"
         }
       }
     },
@@ -5154,6 +5201,133 @@
       "kind": "opaque",
       "size": 8,
       "align": 8
+    },
+    "GhosttyAllocatorAllocFn": {
+      "kind": "callback",
+      "size": 8,
+      "align": 8,
+      "params": [
+        {
+          "type": "pointer",
+          "elem": "opaque",
+          "const": false,
+          "nullable": true
+        },
+        {
+          "type": "u64"
+        },
+        {
+          "type": "u8"
+        },
+        {
+          "type": "u64"
+        }
+      ],
+      "return": {
+        "type": "pointer",
+        "elem": "opaque",
+        "const": false,
+        "nullable": true
+      }
+    },
+    "GhosttyAllocatorFreeFn": {
+      "kind": "callback",
+      "size": 8,
+      "align": 8,
+      "params": [
+        {
+          "type": "pointer",
+          "elem": "opaque",
+          "const": false,
+          "nullable": true
+        },
+        {
+          "type": "pointer",
+          "elem": "opaque",
+          "const": false
+        },
+        {
+          "type": "u64"
+        },
+        {
+          "type": "u8"
+        },
+        {
+          "type": "u64"
+        }
+      ],
+      "return": {
+        "type": "void"
+      }
+    },
+    "GhosttyAllocatorRemapFn": {
+      "kind": "callback",
+      "size": 8,
+      "align": 8,
+      "params": [
+        {
+          "type": "pointer",
+          "elem": "opaque",
+          "const": false,
+          "nullable": true
+        },
+        {
+          "type": "pointer",
+          "elem": "opaque",
+          "const": false
+        },
+        {
+          "type": "u64"
+        },
+        {
+          "type": "u8"
+        },
+        {
+          "type": "u64"
+        },
+        {
+          "type": "u64"
+        }
+      ],
+      "return": {
+        "type": "pointer",
+        "elem": "opaque",
+        "const": false,
+        "nullable": true
+      }
+    },
+    "GhosttyAllocatorResizeFn": {
+      "kind": "callback",
+      "size": 8,
+      "align": 8,
+      "params": [
+        {
+          "type": "pointer",
+          "elem": "opaque",
+          "const": false,
+          "nullable": true
+        },
+        {
+          "type": "pointer",
+          "elem": "opaque",
+          "const": false
+        },
+        {
+          "type": "u64"
+        },
+        {
+          "type": "u8"
+        },
+        {
+          "type": "u64"
+        },
+        {
+          "type": "u64"
+        }
+      ],
+      "return": {
+        "type": "bool"
+      }
     },
     "GhosttyClipboardReadReplyFn": {
       "kind": "callback",

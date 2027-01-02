@@ -21,6 +21,7 @@ use super::view::{
     FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView, NeedsYou,
     ProjectContextView, RemoteMachineView, SessionRow, SessionView, ThreadTally, WorktreeView,
 };
+use super::worker_order::WorkerOrder;
 
 /// Where a group's rows come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +64,8 @@ pub(crate) struct ProjectContextInput {
     pub(crate) bot_runs_today: u64,
     pub(crate) work_mode: bool,
     pub(crate) autopilot: Option<bool>,
+    pub(crate) muted: bool,
+    pub(crate) muted_by_space: bool,
     pub(crate) work_linear: bool,
     pub(crate) work_linear_create: bool,
     pub(crate) work_pull_requests: bool,
@@ -77,6 +80,9 @@ pub(crate) struct ProjectContextInput {
     /// The No project project (`PresentationProject::is_no_project`): drawn only while it
     /// holds a session (`is_empty_no_project` in assemble.rs), and its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
+    /// Only an agent's worker made its folder a project (`PresentationProject::added_by_agent`):
+    /// drawn only while it holds a session (`is_empty_worker_folder` in assemble.rs).
+    pub(crate) added_by_agent: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
     /// project group is never drawn.
@@ -119,7 +125,7 @@ pub(crate) struct GroupPlan {
     pub(crate) project: Option<Arc<ProjectContextInput>>,
     /// The remote machine this group belongs to, with the raw project id in that machine's daemon.
     pub(crate) remote_machine: Option<RemoteMachineView>,
-    /// The machine's stream is down while its rows are still held.
+    /// [`GroupCore::is_stale`](super::view::GroupCore::is_stale).
     pub(crate) is_stale: bool,
     /// [`GroupCore::machine_names`]: set by the one-list merge (`merged.rs`).
     pub(crate) machine_names: Vec<super::view::MachineChip>,
@@ -129,6 +135,19 @@ pub(crate) struct GroupPlan {
     pub(crate) folded_worktrees: Vec<FoldedWorktreePlan>,
     /// What a chat's own line needs (`lanes.rs`), and whether that is open.
     pub(crate) lane: Option<(LanePlan, bool)>,
+}
+
+impl GroupPlan {
+    /// Whether only agents' workers made this entry's folders projects, a folded worktree's included.
+    pub(crate) fn is_worker_folder(&self) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|project| project.added_by_agent)
+            && self
+                .folded_worktrees
+                .iter()
+                .all(|worktree| worktree.project.added_by_agent)
+    }
 }
 
 /// A worktree project whose rows a parent project's plan took (`worktree_fold.rs`).
@@ -157,6 +176,8 @@ pub(crate) struct GroupBuild {
     pub(crate) tag_filtered_out: bool,
     /// The next moment a row moves section or place on its own.
     pub(crate) deadline_ms: Option<u64>,
+    /// The order its unfolded coordinators' workers are drawn in; none while the group is folded.
+    pub(crate) worker_order: WorkerOrder,
 }
 
 impl GroupBuild {
@@ -194,6 +215,7 @@ pub(crate) fn build_group(
     now_ms: u64,
     reusable_folded_worktrees: Option<Arc<Vec<FoldedWorktree>>>,
     skip_folded_worktrees: bool,
+    waits_in_groups: usize,
 ) -> GroupBuild {
     let rows: Vec<Arc<SessionRow>> = plan.rows.iter().map(|row| row.row.clone()).collect();
     let is_active = focus.active_group_id.as_deref() == Some(plan.group_id.as_str());
@@ -235,6 +257,12 @@ pub(crate) fn build_group(
                 nesting: Default::default(),
                 machine_fold: None,
                 thread_of: None,
+                crew_working: row.counts_its_crew()
+                    && row
+                        .key
+                        .as_ref()
+                        .and_then(|key| thread_tallies.get(key))
+                        .is_some_and(|tally| tally.crew_working),
                 is_multi_selected: ui
                     .selected_session_ids
                     .iter()
@@ -251,6 +279,7 @@ pub(crate) fn build_group(
         mut lead,
         layout,
         tag_filtered_out,
+        worker_order,
         ..
     } = lay_out_group_rows(
         &store_rows,
@@ -267,17 +296,28 @@ pub(crate) fn build_group(
             .row
             .key
             .as_ref()
-            .filter(|_| session.row.folds_threads())
+            .filter(|_| session.row.folds_threads() || session.row.is_chief)
             .and_then(|key| thread_tallies.get(key))
         {
             session.nesting.threads = *tally;
+            // Ghostex AI's workers stand in other groups and hide their own dots, so its row says
+            // what they need, as `nest_threads` does for a coordinator with its threads under it.
+            if session.row.is_chief {
+                let mut dots = session
+                    .row
+                    .crew_working_dot(tally.crew_working, tally.needs_you)
+                    .unwrap_or_default();
+                dots.approval |= tally.needs_you && tally.approval == 0;
+                session.nesting.team_status = dots;
+            }
         }
         session.thread_of = thread_drawn_apart(&session.row, &session.nesting, coordinator_titles);
     }
     let summary = group_summary(&sessions);
     let collapsed = match &plan.lane {
         Some((_, open)) => !open,
-        None => ui.collapse.collapsed_groups.contains(&plan.group_id),
+        // Ghostex AI is one row, with nothing to fold.
+        None => !is_home && ui.collapse.collapsed_groups.contains(&plan.group_id),
     };
     let core =
         GroupCore {
@@ -289,11 +329,30 @@ pub(crate) fn build_group(
                     plan,
                     project,
                     super::own_rows::own_row_count(&sessions),
+                    summary.muted_waiting + waits_in_groups,
                     home_folder,
                 )
             }),
             is_active,
-            project_context: plan.project.as_deref().map(project_context_view),
+            project_context: plan.project.as_deref().map(|project| {
+                let mut project = project_context_view(project);
+                // One computer's copy of a merged project is muted and another's isn't (it was away
+                // then): its chats still tell the user, so the header offers Mute.
+                let machine = (plan.remote_machine.as_ref())
+                    .map_or(super::LOCAL_MACHINE_ID, |machine| &machine.machine_id);
+                let tells = |row: &RowRef| {
+                    !row.row.muted
+                        && row.row.coordinator_parent.is_none()
+                        && (row.row.key.as_ref()).is_some_and(|key| {
+                            key.machine.remote_id().unwrap_or(super::LOCAL_MACHINE_ID) != machine
+                        })
+                };
+                if plan.machine_names.len() > 1 && plan.rows.iter().any(tells) {
+                    project.muted = false;
+                    project.muted_by_space = false;
+                }
+                project
+            }),
             summary,
             collapsed,
             lane: plan
@@ -343,6 +402,11 @@ pub(crate) fn build_group(
             .iter()
             .filter_map(|row| row_deadline_ms(row, now_ms))
             .min(),
+        worker_order: if collapsed {
+            WorkerOrder::default()
+        } else {
+            worker_order
+        },
         core: Arc::new(core),
         store_rows,
         tag_filtered_out,
@@ -371,6 +435,8 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         bot_gateway_running: project.bot_gateway_running,
         work_mode: project.work_mode,
         autopilot: project.autopilot,
+        muted: project.muted,
+        muted_by_space: project.muted_by_space,
         work_linear: project.work_linear,
         work_linear_create: project.work_linear_create,
         work_pull_requests: project.work_pull_requests,
@@ -395,6 +461,7 @@ pub(crate) struct GroupLayout {
     pub(crate) lead: Option<SessionView>,
     /// The tag filter is on and left the group empty.
     pub(crate) tag_filtered_out: bool,
+    pub(crate) worker_order: WorkerOrder,
 }
 
 /// A group's rows (in the group's own order) as the list draws them: sorted into display order, tag
@@ -457,13 +524,24 @@ pub(crate) fn lay_out_group_rows(
         .filter(|id| lane_lead != Some(id.as_str()))
         .filter(|id| !ui.collapse.expanded_coordinators.contains(id))
         .collect();
-    let (mut sessions, mut section_by_session) = nest_threads(
+    // A lane's coordinator folded by the heading over its threads, which stands only while the lane
+    // has chats of its own.
+    let resting = lane_lead.filter(|lead| {
+        !ui.collapse.expanded_coordinators.contains(*lead)
+            && sessions.iter().any(|session| {
+                session.row.coordinator_parent.is_none() && session.row.sidebar_session_id != **lead
+            })
+    });
+    let (mut sessions, mut section_by_session, worker_order) = nest_threads(
         sessions,
         settings.enable_session_parking,
         settings.group_working_sessions,
         &held,
         &folded_coordinators,
         &ui.collapse.expanded_coordinator_older_threads,
+        &ui.opened_last,
+        &ui.worker_order,
+        resting,
         now_ms,
     );
     super::chief::order_home_machine_rows(&mut sessions, &mut section_by_session, is_home);
@@ -506,6 +584,7 @@ pub(crate) fn lay_out_group_rows(
         section_by_session,
         layout,
         tag_filtered_out,
+        worker_order,
     }
 }
 
@@ -514,9 +593,13 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     let mut summary = GroupSummary::default();
     for session in sessions {
         let row = &session.row;
-        // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`).
-        if row.counted_working() {
+        // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`); its
+        // coordinator counts as working for it (`SessionView::crew_working`).
+        if session.counted_working() {
             summary.working_count += 1;
+        }
+        if row.waits_muted() {
+            summary.muted_waiting += 1;
         }
         match row.counted_needs_you() {
             Some(NeedsYou::Approval) => summary.approval_count += 1,
@@ -524,7 +607,7 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
             Some(NeedsYou::Attention) => summary.attention_count += 1,
             None => {}
         }
-        if row.counted_background_work() {
+        if session.counted_background_work() {
             summary.background_work_count += 1;
         }
         let is_terminal_or_browser = row.is_browser
@@ -559,6 +642,7 @@ mod summary_tests {
             nesting: RowNesting::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         }
     }
 

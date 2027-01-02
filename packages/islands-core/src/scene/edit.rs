@@ -74,13 +74,21 @@ impl Scene {
                 self.relayout(true);
                 true
             }
-            LaneNext => self.go_lane(self.lanes.at() as i32 + 1),
-            LanePrev => self.go_lane(self.lanes.at() as i32 - 1),
+            LaneNext => self.walk_to_lane(self.lanes.at() as i32 + 1),
+            LanePrev => self.walk_to_lane(self.lanes.at() as i32 - 1),
             Lane(i) => self.go_lane(i as i32),
             LaneById(id) => {
                 self.recall(|l| l.id == id);
                 let at = self.lanes.index(id);
                 at.is_some_and(|at| self.go_lane(at as i32))
+            }
+            DropLane(id) => {
+                if !self.lanes.all().any(|l| l.id == id && l.is_empty()) {
+                    return false;
+                }
+                self.lanes.remove(id);
+                self.relayout(true);
+                true
             }
         }
     }
@@ -90,6 +98,17 @@ impl Scene {
         self.overview.to(0.0);
     }
 
+    /// To the lane beside this one, which the opposite step finds again (`Lanes::walked`). Returns
+    /// whether it is another lane than before.
+    pub(crate) fn walk_to_lane(&mut self, to: i32) -> bool {
+        let from = self.lanes.current().map(|lane| lane.id);
+        let went = self.go_lane(to);
+        if let Some(from) = from.filter(|_| went) {
+            self.lanes.walk_from(from);
+        }
+        went
+    }
+
     /// Returns whether it is another lane than before.
     pub(crate) fn go_lane(&mut self, to: i32) -> bool {
         if to < 0 || to as usize >= self.lanes.list().len() {
@@ -97,6 +116,10 @@ impl Scene {
         }
         let (from, to) = (self.lanes.at(), to as usize);
         let changed = from != to;
+        if changed {
+            // The gap that is held belongs to the lane that goes out of view.
+            self.resize_drop();
+        }
         self.jump(from, to);
         self.lanes.go(to);
         self.lane_pos.to(to as f32);
@@ -163,7 +186,7 @@ impl Scene {
         if self.in_overview() {
             return self.step_row(dir);
         }
-        self.go_lane(self.lanes.at() as i32 + dir)
+        self.walk_to_lane(self.lanes.at() as i32 + dir)
     }
 
     /// Goes to it where it is open. Otherwise it opens in `row`: right of the island that has the
@@ -199,6 +222,10 @@ impl Scene {
     /// Goes to it where it is open. Otherwise it takes the place of the first of `over` that is the
     /// tab in front of an island of `row`'s lane, and with none of them there it opens as in `open`.
     pub fn open_over(&mut self, content: Content, row: &Row, over: &[ContentId]) {
+        // With another chat the user is somewhere else than where they walked to.
+        if matches!(content.kind, ContentKind::Chat | ContentKind::Terminal) {
+            self.lanes.end_walk();
+        }
         self.recall(|l| l.id == row.lane || l.place(content.id).is_some());
         let front = |id: &ContentId| {
             let place = self.lanes.get(row.lane)?.place(*id)?;
@@ -359,6 +386,7 @@ impl Scene {
         anim.go(
             Rect::new(r.x + r.w * 0.03, r.y + r.h * 0.03, r.w * 0.94, r.h * 0.94),
             Motion::Glide,
+            GLIDE,
         );
         anim.opacity.to(0.0);
         let map = self.lane_map(lane);
@@ -385,6 +413,10 @@ impl Scene {
             self.relayout(true);
             return true;
         }
+        if self.lanes.current().is_some_and(|lane| lane.id == at) {
+            // While the numbers of the columns beside the gap still fit.
+            self.resize_drop();
+        }
         self.fade_out(id);
         let Some(lane) = self.lanes.get_mut(at) else {
             return false;
@@ -394,6 +426,7 @@ impl Scene {
             return false;
         };
         lane.columns[f.col].tiles.remove(f.tile);
+        lane.keep_if_empty();
         if lane.columns[f.col].tiles.is_empty() && focused == Some(id) {
             lane.columns.remove(f.col);
             lane.focus = Focus {
@@ -431,9 +464,35 @@ impl Scene {
         true
     }
 
+    /// The island with `content` stays as wide as it is, whatever takes its place there. With `kind`
+    /// it is one that just opened, and as wide as one with that. When a column comes or goes the lane
+    /// is laid out as usual again.
+    ///
+    /// CDXC:Islands 2026-12-29 DECISION:
+    /// User: "when I click on New Chat in the empty pane, it animates very weirdly. Please fix it". The empty pane turns into the chat where it is, at its size, and nothing beside it moves. An empty pane gets more of the view than a chat, so without this the panes changed their widths when the chat was there.
+    pub fn as_wide_as(&mut self, content: ContentId, kind: Option<ContentKind>) {
+        let Some(place) = self.lanes.place(content) else {
+            return;
+        };
+        let Some(lane) = self.lanes.get_mut(place.lane) else {
+            return;
+        };
+        let (at, columns) = (lane.find(place.tile), lane.columns.len());
+        let Some(column) = at.and_then(|at| lane.columns.get_mut(at.col)) else {
+            return;
+        };
+        let weights = column.tiles.iter().map(|tile| {
+            let like = kind.filter(|_| tile.id == place.tile);
+            weight(like.unwrap_or(tile.content().kind))
+        });
+        let now = weights.fold(1.0, f32::max);
+        column.held.get_or_insert((now, columns));
+        self.relayout(true);
+    }
+
     /// Drops empty columns and lanes with nothing open, and keeps each lane's focus where it was.
     ///
-    /// CDXC:Islands 2026-12-23 WHY: every project is a lane, about 40 of them, so a window has only those something is open in and the sidebar has all.
+    /// CDXC:Islands 2026-12-23 WHY: every project is a lane, about 40 of them, so a window has only those something is open in and the sidebar has all. Since 2026-12-28 also those the user emptied (`Lane::kept`).
     pub(crate) fn tidy(&mut self) {
         for lane in self.lanes.list_mut() {
             let focused = lane.columns.get(lane.focus.col).map(|c| c.id);
@@ -443,7 +502,7 @@ impl Scene {
             }
             lane.clamp_focus();
         }
-        let gone = |l: &&Lane| l.is_empty();
+        let gone = |l: &&Lane| l.is_over();
         while let Some(id) = self.lanes.list().iter().find(gone).map(|l| l.id) {
             self.lanes.remove(id);
         }

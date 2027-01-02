@@ -628,6 +628,7 @@ enum BoxReading {
     Unreadable,
 }
 
+#[crate::one_copy]
 async fn box_reading(target: &SessionChatSendTarget, text: &str) -> BoxReading {
     let Some(agent) = agent_of(target) else {
         return BoxReading::Unreadable;
@@ -676,6 +677,7 @@ pub(crate) fn box_holds_only(shown: &str, text: &str) -> bool {
 /// Clears the box when it holds the message and nothing else; answers whether it now is free of
 /// it. A box holding anything else is left alone, so text the user typed in the terminal is never
 /// erased.
+#[crate::one_copy]
 async fn lift_out(target: &SessionChatSendTarget, text: &str) -> bool {
     match box_reading(target, text).await {
         BoxReading::HoldsIt => {}
@@ -696,6 +698,7 @@ async fn lift_out(target: &SessionChatSendTarget, text: &str) -> bool {
 }
 
 /// Start: sends the waiting first message. Answers whether there was one.
+#[crate::one_copy]
 pub(crate) async fn start(
     state: &AppState,
     project_id: &str,
@@ -733,6 +736,7 @@ pub(crate) async fn start(
 /// the chat box, a form's answers, `ghostex agents send`) starts the first message, so it goes
 /// behind it; a slash command alone (`/model`, `/effort`) runs with the first message taken out of
 /// the box, and the watch types it back once the command is done. Raw keys (Shift+Tab) pass.
+#[crate::one_copy]
 pub(crate) async fn before_send(
     state: &AppState,
     project_id: &str,

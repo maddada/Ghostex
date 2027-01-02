@@ -171,7 +171,13 @@ pub(crate) fn is_bot_conversation(repository: &DomainRepository<'_>, project_id:
 
 /// The `launchSettings` keys that make a project a bot's: Hermes's (`isBot`, `botProfile`) and
 /// a GBot's (`isBot`, `gbotsBotId`).
-const BOT_PROJECT_MARKS: [&str; 3] = ["isBot", "botProfile", crate::gbots::BOT_PROJECT_KEY];
+const BOT_PROJECT_MARKS: [&str; 4] = [
+    "isBot",
+    "botProfile",
+    crate::gbots::BOT_PROJECT_KEY,
+    // Not a bot's: a folder an agent's worker made a project (agents/worker_folders.rs).
+    crate::agents::worker_folders::ADDED_BY_AGENT_KEY,
+];
 
 /// `params` of a project create, add or update from a caller that is not one of the user's own
 /// devices, with the bot marks in its `launchSettings` as `stored` has them: the stored project

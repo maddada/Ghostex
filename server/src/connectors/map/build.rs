@@ -448,7 +448,30 @@ pub(crate) fn read_connectors_map(
             workspace_map(state, &workspace.id, &workspace.name, &columns, &executor)
         })
         .collect::<Vec<_>>();
+    let claude_homes: Vec<PathBuf> = if sign_ins_allowed {
+        claude_columns(&home, &registry, &[])
+            .into_iter()
+            .filter_map(|column| column.settings)
+            .map(|settings| settings.path)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let folders: Vec<PathBuf> = crate::server::visible_project_paths(&db)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(path, _)| PathBuf::from(path))
+        .collect();
     Ok(json!({
+        // What "Start connectors only when used" is about; empty while it is off. A
+        // client can say itself whether it wants them (`programs`).
+        "programs": super::super::connectors_a_program_provides(
+            &state.paths,
+            params.get("programs").and_then(Value::as_bool),
+            claude_homes,
+            ghostex_paths::agent_homes::codex_home(&home, true),
+            folders,
+        ),
         "workspacesEnabled": crate::workspaces::workspaces_feature_enabled(),
         "signInsReadable": sign_ins_allowed,
         "workspaces": workspaces,

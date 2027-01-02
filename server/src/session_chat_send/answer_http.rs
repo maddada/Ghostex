@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::autopilot_terminal_card::{asks_another, readable_request};
 use ghostex_gx_protocol::snooze::SnoozeFor;
 
 /*
@@ -50,6 +51,7 @@ SEE-ALSO: packages/gx-chat-core/src/questions/terminal_prompts.rs and actions.rs
 */
 /// Checks that the answer targets the prompt its card showed; returns the notice it was checked
 /// against when the answer names one (`noticeDetectedAt`).
+#[crate::one_copy]
 async fn verify_answer_targets_shown_prompt(
     state: &AppState,
     target: &SessionChatSendTarget,
@@ -147,6 +149,7 @@ async fn verify_answer_targets_shown_prompt(
 
 /// Refuses an answer to a Native chat's approval once its stored card is right again, so the card
 /// the user pressed is gone (or shows what is asked now) by the time they read why.
+#[crate::one_copy]
 async fn refuse_native_approval(
     state: &AppState,
     target: &SessionChatSendTarget,
@@ -158,19 +161,40 @@ async fn refuse_native_approval(
     domain_error_response(endpoint_path, request_id, error)
 }
 
-fn permission_prompt_seen_at(
-    notice: Option<&crate::session_chat_notice::SessionChatTerminalNotice>,
-) -> Option<String> {
-    notice
-        .filter(|notice| notice.kind == "permissionPrompt")
-        .map(|notice| notice.detected_at.clone())
+fn permission_prompt_in(
+    notice: Option<crate::session_chat_notice::SessionChatTerminalNotice>,
+) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
+    notice.filter(|notice| notice.shows_approval())
+}
+
+/// What the terminal asks now, a plan or another dialog included: a hook's card can stand for any.
+async fn question_now(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
+    let agent = session_chat_agent_for_session(&target.session);
+    let read = crate::session_chat_options::SessionChatOptionDetector::new(state)
+        .detect(
+            &target.project_id,
+            &target.session_id,
+            agent.as_deref(),
+            true,
+        )
+        .await;
+    crate::session_chat_notice::resolve_session_chat_terminal_notice(
+        &target.project_id,
+        &target.session_id,
+        read.notice,
+    )
+    .filter(|notice| notice.blocks_input() || notice.dialog.is_some())
 }
 
 /// Remembers how a terminal approval was answered: on its prompt's rows, or on the hook's card.
 fn note_terminal_approval(
+    state: &AppState,
     target: &SessionChatSendTarget,
     params: &serde_json::Map<String, Value>,
-    permission_notice: Option<String>,
+    permission_notice: Option<crate::session_chat_notice::SessionChatTerminalNotice>,
     allowed: bool,
 ) {
     if permission_notice.is_none() && params.get("kind").and_then(Value::as_str) != Some("approval")
@@ -180,19 +204,46 @@ fn note_terminal_approval(
     let prompt = crate::agents::session_chat_prompt_setting(&target.session)
         .as_deref()
         .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+    // The answer is a key, which goes to the prompt that is up, whatever the hook's card asks: an
+    // agent that makes two requests at once shows the first and stores the last.
+    let up = permission_notice.or_else(|| {
+        permission_prompt_in(
+            crate::session_chat_options::cached_session_chat_terminal_notice(
+                state,
+                &target.project_id,
+                &target.session_id,
+            ),
+        )
+    });
+    let prompt = prompt.filter(|card| {
+        !up.as_ref()
+            .and_then(readable_request)
+            .is_some_and(|shown| asks_another(&shown, card))
+    });
     over_approvals::note_answered_approval(
         &target.project_id,
         &target.session_id,
         prompt.as_ref(),
-        permission_notice,
+        up.map(|up| up.detected_at),
         allowed,
     );
+    over_approvals::note_typed(&target.project_id, &target.session_id);
+}
+
+/// Refuses another agent for `thread` while its account keeps its chats apart.
+fn may_switch_agent(state: &AppState, thread: &(String, String)) -> Result<(), DomainStateError> {
+    let db = crate::joined_chat::switch::open(state)?;
+    let session = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(&thread.0, &thread.1)?
+        .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
+    crate::accounts::apart::leaving::refuse(&db, &session)
 }
 
 /*
 CDXC:Coordinators 2026-11-05 DECISION:
 User: answer a thread's approval card from its coordinator's chat, "and u pick whatever i picked here". The coordinator's chat sends the thread's own answer (the one the thread's card would send) for the thread's session, plus `relayedFrom` naming the coordinator and the card. It is applied only while that card is still the thread's (coordinators/relay.rs `begin_relayed_answer`), then through every guard the thread's own card has; an applied one writes the thread's "Approved from <coordinator>" line. Only a person's click sends one: the CLI refuses `relayedFrom` (ghostex_cli/rpc.rs).
 */
+#[crate::one_copy]
 pub(crate) async fn handle_answer_session_chat_prompt_http(
     state: &AppState,
     caller: Option<&crate::security::Principal>,
@@ -323,11 +374,39 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     // thread, here or on its computer, and then the same thread goes on with that agent below
     // (joined_chat/switch.rs). One on another computer, or whose new agent did not start, is
     // carried on in a new thread by the coordinator instead.
-    let switch_agent = relayed
-        .as_ref()
-        .and_then(|_| body.pointer("/params"))
+    let switch_agent = body
+        .pointer("/params")
         .filter(|params| params["kind"] == "switchAgent")
         .map(|params| params["agentId"].as_str().unwrap_or("claude").to_string());
+    // The same pick on the thread's own card (accounts/next_model.rs `Offer`).
+    if let (None, Some(agent_id)) = (&relayed, &switch_agent) {
+        return switch_on_own_card(state, caller, endpoint_path, request_id, body, agent_id).await;
+    }
+    // The thread's own computer looks at its account before the wait is stopped: a coordinator can
+    // answer a card without the button, and the card can be from before the account was kept apart.
+    // How it waits now, for a switch that doesn't come about: Stop ends the wait.
+    let mut waiting = crate::accounts::next_model::Waiting::default();
+    let asks_to_switch = switch_agent.is_some()
+        || peer_relayed && body.pointer("/params/switchesAgent") == Some(&json!(true));
+    if let Some(relayed) = relayed
+        .as_ref()
+        .filter(|relayed| asks_to_switch && relayed.server_id.is_none())
+    {
+        let (worker_state, relayed) = (state.clone(), relayed.clone());
+        let may = tokio::task::spawn_blocking(move || {
+            let may = may_switch_agent(&worker_state, &relayed.thread);
+            if may.is_err() {
+                crate::coordinators::settle_answer(&worker_state, &relayed, false);
+            }
+            may.map(|()| crate::accounts::next_model::waiting(&worker_state, &relayed.thread))
+        })
+        .await
+        .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
+        match may {
+            Ok(now) => waiting = now,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+        }
+    }
     let rerouted = relayed.as_ref().map(|relayed| {
         let mut body = body.clone();
         if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
@@ -336,6 +415,9 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             if switch_agent.is_some() {
                 params.insert("kind".into(), json!("stopRecovery"));
                 params.remove("agentId");
+                if relayed.server_id.is_some() {
+                    params.insert("switchesAgent".into(), json!(true));
+                }
             }
             relayed.name_clicked_approval(params);
         }
@@ -454,15 +536,19 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             let agent_id = agent_id.to_string();
             // The new agent takes a moment to come up; the click is answered before that.
             tokio::spawn(async move {
-                let switched = here
-                    && crate::joined_chat::switch::carry_on_with(
+                let switched = if here {
+                    crate::accounts::next_model::switch_from_card(
                         &state,
                         &relayed_thread,
                         &agent_id,
+                        waiting,
                     )
-                    .await;
-                let message = if switched {
-                    crate::coordinators::switched_agent_message(&thread_ref, &title, &agent_id)
+                    .await
+                } else {
+                    None
+                };
+                let message = if let Some(label) = &switched {
+                    crate::coordinators::switched_agent_message(&thread_ref, &title, label)
                 } else if is_coordinator {
                     crate::coordinators::switch_agent_message(&thread_ref, &title, &agent_id)
                 } else {
@@ -480,6 +566,8 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             });
         }
     }
+    // A thread on another computer: that computer's own list follows, and it is read from there.
+    let elsewhere = (relayed.as_ref()).is_some_and(|relayed| relayed.server_id.is_some());
     if let Some(relayed) = relayed {
         let applied = response.response.status().is_success();
         // A terminal key or Turn on leaves the card open (`non_final`): the thread still shows it.
@@ -492,9 +580,67 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
         })
         .await;
     }
+    if response.response.status().is_success() && !elsewhere {
+        // Every other answer shows in the readings after it.
+        if let Some(params) = read_domain_rpc_params(rerouted.as_ref().unwrap_or(body))
+            .ok()
+            .filter(|params| {
+                let kind = params.get("kind").and_then(Value::as_str);
+                matches!(kind, Some("approval" | "terminalChoice"))
+            })
+        {
+            crate::coordinators::question_answered(state, &params).await;
+        }
+    }
     response
 }
 
+/// Switch to <model> on a limited thread's own card: its wait ends like Stop, then the same thread
+/// goes on with that agent, which takes a moment to come up.
+async fn switch_on_own_card(
+    state: &AppState,
+    caller: Option<&crate::security::Principal>,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+    agent_id: &str,
+) -> RoutedResponse {
+    let mut stop = body.clone();
+    let mut thread = (String::new(), String::new());
+    if let Some(params) = stop.get_mut("params").and_then(Value::as_object_mut) {
+        let id = |key: &str| {
+            let value = params.get(key).and_then(Value::as_str);
+            value.unwrap_or_default().to_string()
+        };
+        thread = (id("projectId"), id("sessionId"));
+        params.insert("kind".into(), json!("stopRecovery"));
+        params.remove("agentId");
+    }
+    let (worker, key, wanted) = (state.clone(), thread.clone(), agent_id.to_string());
+    let may = tokio::task::spawn_blocking(move || {
+        may_switch_agent(&worker, &key)?;
+        crate::accounts::next_model::offers(&worker, &key, &wanted)?;
+        Ok(crate::accounts::next_model::waiting(&worker, &key))
+    })
+    .await
+    .unwrap_or_else(|error| Err(DomainStateError::corrupt_state(error.to_string())));
+    let waiting = match may {
+        Ok(waiting) => waiting,
+        Err(error) => return domain_error_response(endpoint_path, request_id, error),
+    };
+    let response =
+        answer_session_chat_prompt(state, caller, endpoint_path, request_id, &stop, false).await;
+    if response.response.status().is_success() {
+        let (state, agent_id) = (std::sync::Arc::new(state.clone()), agent_id.to_string());
+        tokio::spawn(async move {
+            crate::accounts::next_model::switch_from_card(&state, &thread, &agent_id, waiting)
+                .await;
+        });
+    }
+    response
+}
+
+#[crate::one_copy]
 async fn answer_session_chat_prompt(
     state: &AppState,
     caller: Option<&crate::security::Principal>,
@@ -655,6 +801,7 @@ async fn answer_session_chat_prompt(
                 request.insert("operation".to_string(), json!(kind));
             }
         }
+        crate::accounts::named_by::mark_call(caller, peer_user_click, &mut request);
         let state = state.clone();
         let result = tokio::task::spawn_blocking(move || {
             crate::accounts::endpoint::dispatch(&state, &request)
@@ -1151,7 +1298,16 @@ async fn answer_session_chat_prompt(
     }
     // A Media Gen model-picker or spend-approval card is answered in gxserver (crate::media::cards).
     if let Some(answered) = settles_card
-        .then(|| crate::media::answer_media_card_from_chat(state, &target.session, &params))
+        .then(|| {
+            let own_call = caller.is_some_and(|caller| {
+                crate::server::own_call_card_gate::is_session_itself(
+                    caller,
+                    &target.project_id,
+                    &target.session_id,
+                )
+            });
+            crate::media::answer_media_card_from_chat(state, &target.session, &params, own_call)
+        })
         .flatten()
     {
         return match answered {
@@ -1166,7 +1322,10 @@ async fn answer_session_chat_prompt(
     // A notice action (Install OpenCode 2, Restart) is answered by gxserver, not by the OpenCode
     // conversation, which may not exist yet (session_chat_agent_restart.rs).
     if session_chat_agent_for_session(&target.session).as_deref() == Some("opencode")
-        && kind != "restartAgent"
+        && !matches!(
+            kind,
+            "restartAgent" | "asyncQuestion" | "dismissAsyncQuestion"
+        )
         && !crate::acp::session_is_acp(&target.session)
         && crate::acp::channel::live(&target.project_id, &target.session_id, "approve").is_none()
     {
@@ -1217,13 +1376,18 @@ async fn answer_session_chat_prompt(
                 },
             );
         };
-        if session_chat_agent_for_session(&target.session).as_deref() != Some("codex") {
+        // CDXC:SessionChat 2026-12-31 WHY:
+        // Skip only takes the card away, so it never depends on the agent: an old question of Codex's in a chat another agent has now, or one Codex's terminal can't close, stayed for good (GitHub #3598). Codex goes on without an answer either way.
+        let skip = kind == "dismissAsyncQuestion";
+        let codex_has_chat =
+            session_chat_agent_for_session(&target.session).as_deref() == Some("codex");
+        if !codex_has_chat && !skip {
             return domain_error_response(
                 endpoint_path,
                 request_id,
                 DomainStateError {
-                    code: "invalidParams",
-                    message: "Only Codex supports asynchronous questions.".into(),
+                    code: "conflict",
+                    message: "Codex asked this earlier and doesn't have this chat any more, so your answer was not sent.".into(),
                 },
             );
         }
@@ -1253,7 +1417,7 @@ async fn answer_session_chat_prompt(
         } else {
             None
         };
-        if crate::acp::session_is_acp(&target.session) {
+        if !codex_has_chat || crate::acp::session_is_acp(&target.session) {
             if let Some(text) = answer_text {
                 if let Err(error) = crate::acp::channel::steer(&state.paths, &target, &text).await {
                     return domain_error_response(endpoint_path, request_id, error);
@@ -1288,6 +1452,7 @@ async fn answer_session_chat_prompt(
         .await;
         let answer = match answer {
             Ok(Ok(answer)) => answer,
+            _ if skip => None,
             result => {
                 return domain_error_response(
                     endpoint_path,
@@ -1302,16 +1467,45 @@ async fn answer_session_chat_prompt(
                 );
             }
         };
+        // A skipped card is gone at once; closing the question in Codex's own list too is an extra.
+        if skip {
+            if let Err(error) = crate::session_chat_async_questions::dismiss(
+                state,
+                &target.project_id,
+                &target.session_id,
+                question_id,
+            ) {
+                return domain_error_response(
+                    endpoint_path,
+                    request_id,
+                    DomainStateError {
+                        code: "internalError",
+                        message: error.to_string(),
+                    },
+                );
+            }
+        }
         if let Some(answer) = answer {
-            if let Err(error) = execute_session_chat_send(
+            let driven = execute_session_chat_send(
                 &target.project_id,
                 &target.session_id,
                 &target.zmx_name,
                 "asyncQuestion",
                 vec![SessionChatSendStep::DriveCodexAsyncQuestion(answer)],
             )
-            .await
-            {
+            .await;
+            if let Err(error) = driven {
+                if skip {
+                    eprintln!(
+                        "[gxserver] a skipped question stays in Codex's own list: {}",
+                        error.message
+                    );
+                    return routed_json(
+                        Some(endpoint_path),
+                        StatusCode::OK,
+                        rpc_success(request_id, json!({ "queued": false })),
+                    );
+                }
                 return domain_error_response(
                     endpoint_path,
                     request_id,
@@ -1375,7 +1569,10 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_agent_sign_in::ACTION_OPEN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
+                    | crate::accounts::removed_account::ACTION_USE_OWN_LOGIN
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE
+                    | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_COMPACT_FULL_CHAT
                     | crate::no_project::ACTION_MOVE
                     | crate::no_project::ACTION_STAY
             )
@@ -1794,7 +1991,7 @@ async fn answer_session_chat_prompt(
                 Ok(verified) => verified,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
-            permission_notice = permission_prompt_seen_at(verified.as_ref());
+            permission_notice = permission_prompt_in(verified.clone());
             let omp = session_chat_agent_for_session(&target.session)
                 .map(|agent| {
                     crate::session_chat_follower::omp_agent_for_pi_transcript(
@@ -1804,6 +2001,18 @@ async fn answer_session_chat_prompt(
                 })
                 .as_deref()
                 == Some("omp");
+            // The hook's card names no prompt, and the key goes to the one that is up: one that
+            // certainly asks something else (another request made at the same time) gets nothing.
+            if permission_notice.is_none() && !omp && params.contains_key("promptTool") {
+                permission_notice = question_now(state, &target).await;
+                let card = crate::agents::session_chat_prompt_setting(&target.session)
+                    .as_deref()
+                    .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+                let shown = permission_notice.as_ref().and_then(readable_request);
+                if (shown.zip(card)).is_some_and(|(shown, card)| asks_another(&shown, &card)) {
+                    return domain_error_response(endpoint_path, request_id, prompt_changed());
+                }
+            }
             // CDXC:SessionChat 2026-11-29 WHY: An Allow that names no card (an older client, the CLI) was typed as `1` whatever the screen showed, so on an Antigravity panel whose card is answered only in the terminal it ran "Yes, run command" (the security review of #862). A terminal Antigravity session stores no hook card (agy fires no hook that names its request), so only a row pick, which reads the screen as it is written, ever answers its panel: every such Allow is refused, also when the screen cannot be read or changes before the queued key is written (the security review of #866). For other agents an Allow is refused while the card shown is answered only in the terminal. Deny stays an Escape. A Native session answered above.
             if !approval_send.is_empty() && !omp {
                 let antigravity =
@@ -1861,9 +2070,15 @@ async fn answer_session_chat_prompt(
                     },
                 ]
             } else if approval_send.is_empty() {
-                vec![crate::session_chat_send::SessionChatSendStep::Write(
-                    crate::session_chat_send::SESSION_CHAT_INTERRUPT.to_string(),
-                )]
+                let escape = crate::session_chat_send::SESSION_CHAT_INTERRUPT;
+                (!omp)
+                    .then(|| approval_key_steps(&target, escape, verified.as_ref()))
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        vec![crate::session_chat_send::SessionChatSendStep::Write(
+                            escape.to_string(),
+                        )]
+                    })
             } else if omp {
                 // OMP reads a typed "1" as the start of a "deny and send" message, so a notice's
                 // Allow is the Approve row of the dialog it shows now (`detect_omp_permission_picker`).
@@ -1902,9 +2117,11 @@ async fn answer_session_chat_prompt(
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 }
             } else {
-                vec![crate::session_chat_send::SessionChatSendStep::Write(
-                    approval_send.to_string(),
-                )]
+                approval_key_steps(&target, approval_send, verified.as_ref()).unwrap_or_else(|| {
+                    vec![crate::session_chat_send::SessionChatSendStep::Write(
+                        approval_send.to_string(),
+                    )]
+                })
             }
         }
         "question" => {
@@ -2512,7 +2729,7 @@ async fn answer_session_chat_prompt(
                 Ok(verified) => verified,
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
-            permission_notice = permission_prompt_seen_at(verified.as_ref());
+            permission_notice = permission_prompt_in(verified.clone());
             let agent = session_chat_agent_for_session(&target.session).map(|agent| {
                 crate::session_chat_follower::omp_agent_for_pi_transcript(&target.session, agent)
             });
@@ -2664,7 +2881,11 @@ async fn answer_session_chat_prompt(
                 }
                 Vec::new()
             } else {
-                crate::session_chat_send::build_terminal_picker_answer_steps(&answer_key)
+                (verified.as_ref())
+                    .and_then(|notice| approval_key_steps(&target, &answer_key, Some(notice)))
+                    .unwrap_or_else(|| {
+                        crate::session_chat_send::build_terminal_picker_answer_steps(&answer_key)
+                    })
             }
         }
         _ => {
@@ -2709,7 +2930,7 @@ async fn answer_session_chat_prompt(
                 .unwrap_or_default()
                 .is_empty();
     if kind == "approval" || kind == "terminalChoice" {
-        note_terminal_approval(&target, &params, permission_notice, !denied_approval);
+        note_terminal_approval(state, &target, &params, permission_notice, !denied_approval);
     }
     if denied_approval {
         if let Some(answered) = crate::agents::session_chat_prompt_setting(&target.session)

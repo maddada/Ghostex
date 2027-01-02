@@ -46,6 +46,7 @@ fn named_key(key: &str) -> Option<(i32, i32, Option<u16>)> {
         "enter" => (0x0D, 36, Some('\r' as u16)),
         "backspace" => (0x08, 51, None),
         "delete" => (0x2E, 117, None),
+        "insert" => (0x2D, 114, None),
         "tab" => (0x09, 48, None),
         "escape" => (0x1B, 53, None),
         "left" => (0x25, 123, None),
@@ -91,6 +92,7 @@ fn mac_named_key_character(key: &str) -> Option<u16> {
         "left" => 0xF702,
         "right" => 0xF703,
         "delete" => 0xF728,
+        "insert" => 0xF746,
         "home" => 0xF729,
         "end" => 0xF72B,
         "pageup" => 0xF72C,
@@ -233,6 +235,7 @@ fn native_key_code(vk: i32, _mac: i32) -> i32 {
         0x23 => 115,
         0x28 => 116,
         0x22 => 117,
+        0x2d => 118,
         0x2e => 119,
         0x70..=0x79 => 67 + (vk - 0x70),
         0x7a => 95,
@@ -304,8 +307,30 @@ fn char_key_code(vk: i32, unit: u16) -> i32 {
     }
 }
 
-/// The CEF events for one gpui key press (`down`) or release.
-pub fn offscreen_key_events(keystroke: &gpui::Keystroke, down: bool) -> Vec<OffscreenKey> {
+/// Builds a single `CEF_KEYEVENT_CHAR` event (used on Windows when `WM_CHAR` from
+/// `TranslateMessage` pairs with an earlier `WM_KEYDOWN` `RawKeyDown`).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn offscreen_char_event(
+    vk: i32,
+    native_key_code: i32,
+    unit: u16,
+    modifiers: u32,
+) -> OffscreenKey {
+    OffscreenKey {
+        kind: OffscreenKeyKind::Char,
+        windows_key_code: char_key_code(vk, unit),
+        native_key_code,
+        character: unit,
+        unmodified_character: unit,
+        modifiers,
+    }
+}
+
+fn offscreen_key_events_inner(
+    keystroke: &gpui::Keystroke,
+    down: bool,
+    include_chars: bool,
+) -> Vec<OffscreenKey> {
     let modifiers = offscreen_modifiers(&keystroke.modifiers, None);
     let key = keystroke.key.as_str();
     let (vk, mac, named_char) = match named_key(key) {
@@ -378,7 +403,7 @@ pub fn offscreen_key_events(keystroke: &gpui::Keystroke, down: bool) -> Vec<Offs
         return vec![event(OffscreenKeyKind::KeyUp, vk, first, unmodified)];
     }
     let mut events = vec![event(OffscreenKeyKind::RawKeyDown, vk, first, unmodified)];
-    if let Some(units) = text {
+    if include_chars && let Some(units) = text {
         let single = units.len() == 1;
         events.extend(units.into_iter().map(|unit| {
             event(
@@ -390,6 +415,21 @@ pub fn offscreen_key_events(keystroke: &gpui::Keystroke, down: bool) -> Vec<Offs
         }));
     }
     events
+}
+
+/// The CEF events for one gpui key press (`down`) or release.
+pub fn offscreen_key_events(keystroke: &gpui::Keystroke, down: bool) -> Vec<OffscreenKey> {
+    offscreen_key_events_inner(keystroke, down, true)
+}
+
+/// Only the `CEF_KEYEVENT_RAWKEYDOWN` for a key press (no `CHAR` events), used on Windows when
+/// `TranslateMessage` delivers the real `WM_CHAR` (dead keys, AltGr, normal typing).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn offscreen_key_down_only(keystroke: &gpui::Keystroke) -> OffscreenKey {
+    offscreen_key_events_inner(keystroke, true, false)
+        .into_iter()
+        .next()
+        .expect("down always yields a RawKeyDown")
 }
 
 #[cfg(all(test, target_os = "macos"))]

@@ -8,8 +8,13 @@
 //!
 //! CDXC:SessionChat 2026-12-05 WHY:
 //! A browser link opens with no gxserver token and can be copied, so only the user's own apps make one (an agent's session token is refused), and it reaches as little as it can. A file inside the project gets the project's folder link, as Files' Open in Browser does. A file outside it opens for a phone only when the session's chat names it (the rule `chat_file.rs` keeps for Files: a phone's device token never counts as this computer's, and the phone app and its SSH bridge both mark their calls `chatOnly`, since a phone set up over SSH alone calls with this computer's own token), and for an agent's `ghostex` in a Ghostex terminal the same way; the desktop and web apps on this computer's token (here, or a connected computer's desktop) open any file they are asked to, since the person chose it (`ghostex open`, a terminal link, a chat link) and that token already reaches every file here. An outside page that loads files beside it (HTML, SVG, Markdown) gets a link to its own folder and below, the folder rule Files' HTML viewer has (CDXC:Docs 2026-11-14 in html-viewer.tsx), only when that folder is a folder of its own: never a hidden file or a folder with a hidden part (`~/.config/…`, `~/.local/share/…`), the home folder or one right under it (`~/Downloads`, `~/Desktop`, `~/Documents`), anything in `~/Library` or `~/AppData`, a temp folder itself (`/tmp`, `/var/tmp`, the system's temp folder) or a folder right under the top of the disk. Every other file gets a link to that one file (Neon review of PR #1197: a folder link for `~/Downloads` or `~/.config` read everything in it).
+//!
+//! CDXC:Docs 2026-12-30 DECISION:
+//! User (Q3770), asked whether Download may also fetch documents and ZIPs from folders outside a chat's project: "yes", with the page's limits: the phone only files the chat itself links, checked here; the user's other computers any file of these kinds; keys, sign-ins, Ghostex's own data, private lock links and network addresses stay closed. So `download` widens only the kinds ([`downloads_only`]); who may ask, the chat rule, a link's real target and the closed places are the browser link's own.
 
 use std::path::{Path, PathBuf};
+
+use ghostex_paths::chat_link::{find_elided_absolute_path, find_relative_chat_link, FoundChatLink};
 
 use serde_json::{json, Map, Value};
 
@@ -24,7 +29,7 @@ pub const BROWSER_LINK_ACTION: &str = "browserLink";
 const BROWSER_EXTENSIONS: &[&str] = &[
     "html", "htm", "svg", "pdf", "md", "markdown", "mdx", "txt", "log", "csv", "json", "xml",
     "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "mp4", "m4v", "webm", "ogv", "mp3",
-    "m4a", "wav", "ogg", "oga", "opus", "flac",
+    "m4a", "wav", "ogg", "oga", "opus", "flac", "aac",
 ];
 
 /// Why an outside file the chat does not name gets no link.
@@ -46,21 +51,28 @@ pub struct BrowserLinkRequest {
     pub path: String,
     /// Set by the phone app and its SSH bridge: the chat rule applies whoever's token carried it.
     pub chat_only: bool,
+    /// Set by a Download: documents, archives and installers get a link too.
+    pub download: bool,
 }
 
 /// The parameter the phone app and its SSH bridge set on their browser link calls.
 pub const BROWSER_LINK_CHAT_ONLY: &str = "chatOnly";
 
+/// The parameter a Download sets on its browser link calls. A Ghostex from before it answers as if
+/// it wasn't there: these kinds are refused.
+pub const BROWSER_LINK_DOWNLOAD: &str = "download";
+
 /// What a `browserLink` path is, once resolved against the project.
 pub enum BrowserLinkTarget {
     /// A file under the project's folder: its folder link.
     Inside { root: PathBuf, relative: String },
-    /// A file outside it, served only when the chat names `named` (the path as asked) and, when
-    /// `asked` (the same path, absolute) is itself a link, the file it points at too.
+    /// A file outside it, served only when the chat names `named` (the path as asked) and
+    /// `target` (its real path, when that is another one). One check for every way a chat writes a
+    /// path. Links among the folders above (macOS's `/tmp` is `/private/tmp`) are left alone.
     Outside {
         file: PathBuf,
         named: String,
-        asked: String,
+        target: Option<String>,
     },
 }
 
@@ -84,12 +96,23 @@ pub fn browser_link_request(params: &Map<String, Value>) -> Option<BrowserLinkRe
             .get(BROWSER_LINK_CHAT_ONLY)
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        download: params
+            .get(BROWSER_LINK_DOWNLOAD)
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
 /// Whether a browser shows a file of this name well.
 pub fn opens_in_browser(path: &Path) -> bool {
     BROWSER_EXTENSIONS.contains(&lowercase_extension(path).as_str())
+}
+
+/// Whether a file of this name is a document, an archive or an installer, which only a Download
+/// asks for.
+fn downloads_only(path: &Path) -> bool {
+    use ghostex_gx_chat_core::transcript::media_files::document_or_archive_noun;
+    document_or_archive_noun(&path.to_string_lossy()).is_some()
 }
 
 fn lowercase_extension(path: &Path) -> String {
@@ -106,6 +129,7 @@ pub fn browser_link_target(
     project_path: &str,
     working_directory: Option<&str>,
     path: &str,
+    download: bool,
 ) -> Result<BrowserLinkTarget, String> {
     if path.is_empty() || path.contains('\0') {
         return Err("Select a file to open.".to_string());
@@ -116,11 +140,9 @@ pub fn browser_link_target(
     let root = ghostex_paths::chat_link::real_path(Path::new(project_path))
         .ok_or_else(|| "The active project root is unavailable.".to_string())?;
     let asked = expanded_chat_file_path(path);
-    let (asked, file) = if asked.is_absolute() {
-        let file = ghostex_paths::chat_link::real_path(&asked).or_else(|| {
-            ghostex_paths::chat_link::resolve_elided_absolute_path(&asked.to_string_lossy())
-        });
-        (asked, file)
+    let found = if asked.is_absolute() {
+        let shortened = asked.to_string_lossy().into_owned();
+        FoundChatLink::at(asked).or_else(|| find_elided_absolute_path(&shortened))
     } else {
         let mut bases = vec![root.clone()];
         bases.extend(
@@ -128,16 +150,19 @@ pub fn browser_link_target(
                 .map(PathBuf::from)
                 .filter(|folder| folder.is_absolute() && folder != &root),
         );
-        let file = ghostex_paths::chat_link::resolve_relative_chat_link(path, &bases);
-        let asked = file.clone().unwrap_or_else(|| root.join(&asked));
-        (asked, file)
+        find_relative_chat_link(path, &bases)
     };
-    let file =
-        file.ok_or_else(|| "That file is not on the session computer any more.".to_string())?;
+    let found =
+        found.ok_or_else(|| "That file is not on the session computer any more.".to_string())?;
+    let target = found
+        .leads_elsewhere()
+        .then(|| found.real.to_string_lossy().into_owned());
+    let file = found.real;
     if !file.is_file() {
         return Err("That path is not a file.".to_string());
     }
-    if !opens_in_browser(&file) {
+    // Asked of the real file, so a link's own name can't pass one kind off as another.
+    if !opens_in_browser(&file) && !(download && downloads_only(&file)) {
         return Err("A browser can't show this kind of file.".to_string());
     }
     match file.strip_prefix(&root) {
@@ -149,7 +174,7 @@ pub fn browser_link_target(
         Err(_) => Ok(BrowserLinkTarget::Outside {
             file,
             named: path.to_string(),
-            asked: asked.to_string_lossy().into_owned(),
+            target,
         }),
     }
 }
@@ -170,10 +195,6 @@ pub fn browser_link_answer(
     target: Result<BrowserLinkTarget, String>,
     named: bool,
 ) -> Value {
-    let mut answer = json!({
-        "action": BROWSER_LINK_ACTION,
-        "requestId": request.request_id,
-    });
     let link = target.and_then(|target| match target {
         // A file in a hidden folder of the project (`.github/x.html`), which folder links never
         // serve, gets a link to that one file.
@@ -188,6 +209,18 @@ pub fn browser_link_answer(
         BrowserLinkTarget::Outside { .. } if !named => Err(BROWSER_LINK_NOT_NAMED.to_string()),
         BrowserLinkTarget::Outside { file, .. } => outside_link(&file),
     });
+    one_file_link_answer(request, link)
+}
+
+/// The answer that hands out `link`, or says why there is none.
+pub(crate) fn one_file_link_answer(
+    request: &BrowserLinkRequest,
+    link: Result<String, String>,
+) -> Value {
+    let mut answer = json!({
+        "action": BROWSER_LINK_ACTION,
+        "requestId": request.request_id,
+    });
     match link {
         Ok(link) => answer["linkPath"] = json!(link),
         Err(error) => answer["error"] = json!(error),
@@ -196,12 +229,14 @@ pub fn browser_link_answer(
 }
 
 /// A page gets its own folder when [`own_folder`] says it is one; everything else gets the one
-/// file.
+/// file, a page in the agents' folder too: other chats' files lie beside it.
 fn outside_link(file: &Path) -> Result<String, String> {
     let page = PAGE_EXTENSIONS.contains(&lowercase_extension(file).as_str());
     if let (true, Some(folder), Some(name)) = (page, file.parent(), file.file_name()) {
         let name = name.to_string_lossy();
-        if !name.starts_with('.') && own_folder(folder) {
+        let shared =
+            || crate::library::is_in_agents_folder(&crate::paths::get_gxserver_paths(None), folder);
+        if !name.starts_with('.') && own_folder(folder) && !shared() {
             return crate::file_links::folder_link_path(folder, &name);
         }
     }

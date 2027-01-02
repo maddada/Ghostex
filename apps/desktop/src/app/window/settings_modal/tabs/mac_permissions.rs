@@ -6,20 +6,21 @@
 //!
 //! The rows, their words and the user's decisions: packages/gx-protocol/src/mac_permissions.rs.
 use super::super::super::native_modal_kit::*;
-use super::super::computer_title::{back_to_this_computer, title_line};
+use super::super::computer_title::{back_to_this_computer, icon_here, title_line};
 use super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, FoldFrame, FoldRow,
     ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, SettingsPage, computer_dropdown, icon,
     settings_button, settings_fold_row, settings_icon, settings_note_row, settings_section,
 };
 use super::super::model::SettingsTabId;
-use super::super::page::{PageBlock, page_header, settings_page};
+use super::super::page::{INTRO_GAP, PageBlock, intro_line, page_header, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::TabSearch;
 use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
 use super::machine_picker::{THIS_COMPUTER, request_machine_states, store_choices};
 use super::updates::spinner;
+use crate::app::gx_chat::session_directory::machine_icon;
 use ghostex_gx_protocol::mac_permissions::{
     MAC_PERMISSIONS_ENDPOINT, MacPermissionGroup, MacPermissionId, MacPermissionRow,
     MacPermissionState, MacPermissions, MacPermissionsSummary,
@@ -352,10 +353,13 @@ impl MacPermissionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let place = match mac.machine_id {
-            None => "this Mac",
+            None => ghostex_i18n::tr("this Mac"),
             Some(_) => mac.name.as_str(),
         };
-        let intro = format!("What macOS lets Ghostex do on {place}.");
+        let intro = ghostex_i18n::tr_args(
+            "What macOS lets Ghostex do on {place}.",
+            &[("place", &place.to_string())],
+        );
         // The title names the Mac like every page's (../computer_title.rs), among Macs only.
         if macs.len() > 1 {
             let picker = self.picker(p, macs, mac, window, cx);
@@ -364,7 +368,7 @@ impl MacPermissionsTab {
             .then(|| back_to_this_computer(p, &self.store, cx));
             return v_flex()
                 .w_full()
-                .gap(px(4.0))
+                .gap(px(INTRO_GAP))
                 .child(title_line(
                     p,
                     SettingsTabId::MacPermissions,
@@ -372,14 +376,7 @@ impl MacPermissionsTab {
                     picker,
                     back,
                 ))
-                .child(
-                    div()
-                        .px(px(2.0))
-                        .text_size(px(13.5))
-                        .line_height(px(19.0))
-                        .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr(&intro).to_string()),
-                )
+                .child(intro_line(p, &intro).px(px(2.0)))
                 .into_any_element();
         }
         page_header(SettingsTabId::MacPermissions, p, Some(intro)).into_any_element()
@@ -393,6 +390,7 @@ impl MacPermissionsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let here = icon_here(self.store.read(cx));
         let options = macs
             .iter()
             .map(|mac| ComputerOption {
@@ -401,11 +399,7 @@ impl MacPermissionsTab {
                     .clone()
                     .unwrap_or_else(|| THIS_COMPUTER.to_string()),
                 name: mac.name.clone(),
-                icon: Some(crate::app::gx_chat::session_directory::machine_icon(
-                    mac.machine_id
-                        .as_deref()
-                        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
-                )),
+                icon: Some(mac.machine_id.as_deref().map_or(here, machine_icon)),
                 this_computer: mac.machine_id.is_none(),
                 unavailable: None,
             })
@@ -453,7 +447,14 @@ impl MacPermissionsTab {
             return Some(summary_card(
                 p,
                 Some(spinner(p, "mac-permissions-walk", 22.0)),
-                format!("{step} of {steps}: {}", id.title()),
+                ghostex_i18n::tr_args(
+                    "{step} of {count}: {title}",
+                    &[
+                        ("step", &step.to_string()),
+                        ("count", &steps.to_string()),
+                        ("title", ghostex_i18n::tr(id.title())),
+                    ],
+                ),
                 "Do this one in System Settings. The next one opens by itself.",
                 Some(stop),
             ));
@@ -515,11 +516,12 @@ impl MacPermissionsTab {
                 None,
             ),
         };
+        let (title, body) = summary_words(summary, other);
         Some(summary_card(
             p,
             mark.map(IntoElement::into_any_element),
-            summary.title(other),
-            summary.body(other),
+            title,
+            body,
             button,
         ))
     }
@@ -538,15 +540,16 @@ impl MacPermissionsTab {
             return summary_card(
                 p,
                 Some(spinner(p, "mac-permissions-there", 22.0)),
-                format!("The steps are open on {name}"),
+                ghostex_i18n::tr_args("The steps are open on {name}", &[("name", &name)]),
                 "This page updates when someone there is done.",
                 None,
             );
         }
         let showing = other.is_some_and(|other| other.showing);
+        let (title, body) = summary_words(summary, Some(name));
         let body = other
             .and_then(|other| other.show_error.clone())
-            .unwrap_or_else(|| summary.body(Some(name)));
+            .unwrap_or(body);
         let id = machine_id.to_string();
         let button = settings_button(
             p,
@@ -559,7 +562,7 @@ impl MacPermissionsTab {
             move |page: &mut Self, _window, cx| page.show_there(id.clone(), cx),
             cx,
         );
-        summary_card(p, None, summary.title(Some(name)), body, Some(button))
+        summary_card(p, None, title, body, Some(button))
     }
 
     fn stop_button(
@@ -605,11 +608,17 @@ impl MacPermissionsTab {
             })
             .child(state_label(p, row))
             .children(self.row_button(p, row, shown, walking, cx));
-        let detail = row.detail();
+        let detail = match row.state {
+            MacPermissionState::OutOfDate => ghostex_i18n::tr_args(
+                "macOS still lists an older {program}. Allow swaps it for this one.",
+                &[("program", id.listed_as())],
+            ),
+            _ => row.detail(),
+        };
         let what = h_flex()
             .id(SharedString::from(format!("mac-permission-{}", id.id())))
             .role(gpui::Role::Button)
-            .aria_label(id.title())
+            .aria_label(ghostex_i18n::tr(id.title()))
             .aria_expanded(open)
             .flex_1()
             .flex_basis(px(210.0))
@@ -725,7 +734,7 @@ impl MacPermissionsTab {
         shown: &Shown,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let major = shown.list.as_ref().and_then(|list| list.macos_major);
+        let macos = shown.list.as_ref().and_then(|list| list.macos());
         let show = shown.other.is_none().then(|| {
             settings_button(
                 p,
@@ -747,7 +756,7 @@ impl MacPermissionsTab {
         opened(p)
             .pl(px(ROW_PADDING_X + ICON_SIZE + ICON_GAP))
             .children(
-                id.lists(major)
+                id.lists(macos)
                     .into_iter()
                     .map(|list| pair(p, list, id.listed_as(), false)),
             )
@@ -827,13 +836,15 @@ impl MacPermissionsTab {
         };
         let name = &mac.name;
         match self.others.get(machine_id) {
-            Some(other) if other.too_old => {
-                format!("Update Ghostex on {name} to see its permissions here.")
-            }
-            Some(other) if other.answered => {
-                format!("Open Ghostex on {name} once to see its permissions here.")
-            }
-            _ => format!("Asking {name}…"),
+            Some(other) if other.too_old => ghostex_i18n::tr_args(
+                "Update Ghostex on {name} to see its permissions here.",
+                &[("name", &name)],
+            ),
+            Some(other) if other.answered => ghostex_i18n::tr_args(
+                "Open Ghostex on {name} once to see its permissions here.",
+                &[("name", &name)],
+            ),
+            _ => ghostex_i18n::tr_args("Asking {name}…", &[("name", &name)]),
         }
     }
 }
@@ -959,6 +970,35 @@ fn pair(p: &SettingsPalette, left: &str, right: &str, left_names_it: bool) -> An
                 .child(ghostex_i18n::tr(right).to_string()),
         )
         .into_any_element()
+}
+
+/// The card's two lines. Those with a number or a name in them are said here, the others where the
+/// card draws them; gx-protocol has them all in English (`MacPermissionsSummary`).
+fn summary_words(summary: MacPermissionsSummary, other: Option<&str>) -> (String, String) {
+    use MacPermissionsSummary::{AllAllowed, AllNeededAllowed, Missing, NeedsRestart};
+    let title = match (summary, other) {
+        (Missing(1), Some(name)) => {
+            ghostex_i18n::tr_args("1 thing is off on {name}", &[("name", name)])
+        }
+        (Missing(count), Some(name)) => ghostex_i18n::tr_args(
+            "{count} things are off on {name}",
+            &[("count", &count.to_string()), ("name", name)],
+        ),
+        (Missing(count), None) if count != 1 => {
+            ghostex_i18n::tr_args("{count} things to allow", &[("count", &count.to_string())])
+        }
+        (NeedsRestart, Some(name)) => {
+            ghostex_i18n::tr_args("Restart Ghostex on {name} to finish", &[("name", name)])
+        }
+        _ => summary.title(other),
+    };
+    let body = match (summary, other) {
+        (AllAllowed | AllNeededAllowed, Some(name)) => {
+            ghostex_i18n::tr_args("Nothing left to do on {name}.", &[("name", name)])
+        }
+        _ => summary.body(other),
+    };
+    (title, body)
 }
 
 fn summary_card(

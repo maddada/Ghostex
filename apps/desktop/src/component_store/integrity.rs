@@ -1015,7 +1015,7 @@ mod tests {
         )
         .unwrap();
 
-        // Pre-14.4 install without .ghostex-component-files.json stays installed (no forced 150 MB
+        // Pre-15.0 install without .ghostex-component-files.json stays installed (no forced 150 MB
         // re-download on update).
         assert!(
             store

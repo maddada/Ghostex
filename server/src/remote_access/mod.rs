@@ -3,6 +3,7 @@ pub mod computer_link_keys;
 pub mod computer_pairing;
 pub mod computer_ssh_key;
 pub mod connect_back;
+mod devices_shape;
 pub mod easy_connect_addresses;
 pub mod http;
 pub mod identity;

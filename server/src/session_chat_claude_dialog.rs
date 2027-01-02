@@ -831,6 +831,7 @@ pub(crate) async fn capture_claude_dialog(zmx_name: &str) -> Option<TerminalDial
     ))
 }
 
+#[crate::one_copy]
 pub(crate) async fn answer_claude_dialog(
     target: &SessionChatSendTarget,
     params: &Map<String, Value>,

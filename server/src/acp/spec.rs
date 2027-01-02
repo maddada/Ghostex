@@ -295,6 +295,7 @@ fn quote_acp_launch_arg(value: &str, windows: bool) -> String {
 pub struct AcpAccountWrapper {
     pub bin: String,
     pub slot: String,
+    pub require_session: bool,
 }
 
 /// Server-generated structured launch profile for `ghostex acp-host`. Native launches of the
@@ -338,6 +339,12 @@ pub struct AcpLaunchProfile {
     pub claude_config_dir: Option<String>,
     /// The custom agent whose own saved Command the host runs (acp/custom_command.rs).
     pub custom_agent: Option<String>,
+    /// That agent, or the chat's own launch, is set to Ask for everything; false for one that
+    /// follows this computer's or its project's level.
+    pub custom_agent_asks: bool,
+    /// The chat itself names Ask (its Mode menu, a GBot's own level), told by gxserver with the
+    /// switch to Terminal-based; false for a chat that only follows.
+    pub chat_asks: bool,
 }
 
 /// Build the `ghostex acp-host` launch command with Ghostex's server-generated structured profile.
@@ -446,6 +453,9 @@ fn build_acp_host_launch_command_for_platform(
         if is_valid_account_wrapper(family, wrapper) {
             parts.push("--account-wrapper-slot".to_string());
             parts.push(quote_acp_launch_arg(&wrapper.slot, windows));
+            if family == "claude" && wrapper.require_session {
+                parts.push("--account-require-session".into());
+            }
         }
     }
     if let Some(hub_id) = profile
@@ -499,7 +509,7 @@ fn build_acp_host_launch_command_for_platform(
         parts.push("--full-gbot-connectors".to_string());
     }
     if profile.gbot_api_chat {
-        parts.push("--gbot-api-chat".to_string());
+        parts.push(super::GBOT_API_CHAT_FLAG.to_string());
     }
     if profile.gbot_computer_use_off {
         parts.push("--gbot-computer-use-off".to_string());
@@ -558,6 +568,9 @@ fn build_acp_host_launch_command_for_platform(
     {
         parts.push("--custom-agent".to_string());
         parts.push(quote_acp_launch_arg(id, windows));
+        if profile.custom_agent_asks {
+            parts.push("--custom-agent-asks".to_string());
+        }
     }
     parts.join(" ")
 }
@@ -819,6 +832,8 @@ pub(crate) fn account_wrapper_helper_name(family: &str) -> Option<&'static str> 
     match family {
         "claude" => Some("cswap"),
         "codex" => Some("xswap"),
+        // An account of Grok Build is a folder (accounts/grok_homes.rs), not another program.
+        "grok" => Some("grok"),
         _ => None,
     }
 }
@@ -842,13 +857,13 @@ pub(crate) fn resolve_account_wrapper_executable(family: &str) -> Option<String>
 }
 
 /// How many leading words of a command are Ghostex's own account wrapper for the family
-/// (`<path/>cswap|xswap run <slot> [--share-history] --`, as accounts/launch.rs writes an
+/// (`<path/>cswap|xswap run <slot> [--share-history|--no-share-history [--require-session]] --`, as accounts/launch.rs writes an
 /// account's command); 0 when the command does not start with one.
 ///
 /// CDXC:NativeApprovals 2026-12-10 WHY:
 /// A Native Claude chat ("Maestro PM") showed "Custom flags ignored" naming `cswap run 3 --share-history --`: its saved command was an account's command Ghostex itself wrote, and the card read the wrapper as a custom binary and flags. Native runs a chat on its own account (`account_wrapper_from_ghostex_account`), so the wrapper is never a user's flag; only the CLI words after `--` are checked.
 pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) -> usize {
-    let Some(helper) = account_wrapper_helper_name(family) else {
+    let Some(helper) = account_wrapper_helper_name(family).filter(|_| family != "grok") else {
         return 0;
     };
     let word = |at: usize| words.get(at).map(|w| w.as_ref());
@@ -867,7 +882,13 @@ pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) ->
         return 0;
     }
     let mut at = 3;
-    if word(at) == Some("--share-history") {
+    if matches!(word(at), Some("--share-history" | "--no-share-history")) {
+        at += 1;
+    }
+    if family == "claude"
+        && word(at - 1) == Some("--no-share-history")
+        && word(at) == Some("--require-session")
+    {
         at += 1;
     }
     if word(at) != Some("--") {
@@ -876,8 +897,24 @@ pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) ->
     at + 1
 }
 
+/// The folder a Native Grok chat's account runs in, or why it can't run there: `None` for a chat
+/// on no account.
+pub(super) fn grok_account_folder(
+    family: &str,
+    profile: &AcpLaunchProfile,
+) -> Option<Result<String, String>> {
+    let wrapper = profile
+        .account_wrapper
+        .as_ref()
+        .filter(|w| family == "grok" && is_valid_account_wrapper(family, w))?;
+    Some(
+        crate::accounts::grok_homes::native_folder(&wrapper.slot)
+            .map(|folder| folder.to_string_lossy().into_owned()),
+    )
+}
+
 pub(crate) fn is_valid_account_wrapper(family: &str, wrapper: &AcpAccountWrapper) -> bool {
-    matches!(family, "claude" | "codex") && is_valid_account_wrapper_slot(&wrapper.slot)
+    matches!(family, "claude" | "codex" | "grok") && is_valid_account_wrapper_slot(&wrapper.slot)
 }
 
 /// Derive a validated `AcpAccountWrapper` strictly from Ghostex's own server-side account state
@@ -892,14 +929,30 @@ pub(crate) fn account_wrapper_from_ghostex_account(
     let expected_helper = match family {
         "claude" => "cswap",
         "codex" => "xswap",
+        "grok" => {
+            let runtime = runtime_settings?;
+            // The number stays behind when a chat goes back to the computer's own sign-in.
+            runtime.get("accountId")?.as_str()?;
+            let slot = runtime.get("accountSlot")?.as_str()?.trim();
+            return is_valid_account_wrapper_slot(slot).then(|| AcpAccountWrapper {
+                bin: "grok".to_string(),
+                require_session: false,
+                slot: slot.to_string(),
+            });
+        }
         _ => return None,
     };
+    let mut require_session = false;
     let slot_from_cmd = account_command
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|cmd| {
             let tokens = tokenize_cli_command(cmd);
             let (_, base_tokens) = split_leading_env_assignments(tokens);
+            let base_tokens = match base_tokens.as_slice() {
+                [first, rest @ ..] if first == "&" => rest,
+                words => words,
+            };
             let first = base_tokens.first()?;
             let base = first
                 .rsplit(['/', '\\'])
@@ -912,6 +965,10 @@ pub(crate) fn account_wrapper_from_ghostex_account(
                 return None;
             }
             let slot = base_tokens.get(2)?.trim();
+            require_session = family == "claude"
+                && base_tokens
+                    .get(3)
+                    .is_some_and(|word| word == "--no-share-history");
             is_valid_account_wrapper_slot(slot).then(|| slot.to_string())
         });
     let slot = slot_from_cmd.or_else(|| {
@@ -923,7 +980,11 @@ pub(crate) fn account_wrapper_from_ghostex_account(
             .map(str::to_string)
     })?;
     let bin = resolve_account_wrapper_executable(family)?;
-    Some(AcpAccountWrapper { bin, slot })
+    Some(AcpAccountWrapper {
+        bin,
+        slot,
+        require_session,
+    })
 }
 
 fn is_safe_model_or_effort_token(value: &str) -> bool {
@@ -1049,6 +1110,12 @@ pub(crate) fn ignored_owner_command_tokens(
     let mut ignored: Vec<String> = envs
         .into_iter()
         .filter(|(k, _)| !super::claude_config_dir::is_honored_variable(family, k))
+        // An account's folder is Ghostex's own word, and the host starts Grok Build in it.
+        .filter(|(k, folder)| {
+            !(family == "grok"
+                && k == "GROK_HOME"
+                && crate::accounts::grok_homes::is_account_folder(folder))
+        })
         .map(|(k, _)| format!("{k}=..."))
         .collect();
     let Some(first) = base_tokens.first() else {
@@ -1285,16 +1352,21 @@ pub fn build_acp_server_argv(
     let wrapper = profile
         .account_wrapper
         .as_ref()
-        .filter(|w| is_valid_account_wrapper(spec.family, w))
+        .filter(|w| spec.family != "grok" && is_valid_account_wrapper(spec.family, w))
         .and_then(|w| {
             let bin = resolve_account_wrapper_executable(spec.family)?;
             Some(AcpAccountWrapper {
                 bin,
                 slot: w.slot.clone(),
+                require_session: w.require_session,
             })
         });
 
     let mut envs: Vec<(String, String)> = Vec::new();
+    // An account whose folder is gone starts nothing, rather than another account.
+    if let Some(folder) = grok_account_folder(spec.family, profile) {
+        envs.push(("GROK_HOME".to_string(), folder.ok()?));
+    }
     if spec.family == "claude" {
         envs.push((
             "CLAUDE_CODE_ENTRYPOINT".to_string(),
@@ -1329,7 +1401,11 @@ pub fn build_acp_server_argv(
         }
         let mut args = vec!["run".to_string(), wrapper.slot];
         if spec.family == "claude" {
-            args.push("--share-history".to_string());
+            args.extend(
+                crate::accounts::launch::claude_history_flags(wrapper.require_session)
+                    .iter()
+                    .map(|flag| flag.to_string()),
+            );
         }
         args.push("--".to_string());
         args.extend(acp_args.iter().map(|s| (*s).to_string()));
@@ -1519,6 +1595,9 @@ pub(crate) fn build_ghostex_claude_settings_json(
         settings.insert("env".to_string(), serde_json::Value::Object(env_map));
     }
     crate::agents::write_compaction_into_settings(&mut settings);
+    if crate::coordinators::launched_as_coordinator() || crate::coordinators::launched_as_worker() {
+        crate::agents::claude_managed_settings::write_into(&mut settings);
+    }
     crate::model_switch_question::write_into_settings(
         &mut settings,
         profile,
@@ -1596,8 +1675,9 @@ pub(crate) fn validated_ghostex_prompt_file(raw: Option<&str>) -> Option<String>
 }
 
 /// The interactive CLI's flags for a Native session's Auto or Auto-edits level, on a switch to
-/// Terminal-based. Ask (and an agent without these modes) keeps the CLI's own default; Full access
-/// is the agent's accept-all flag.
+/// Terminal-based. Ask (and an agent without these modes) keeps the CLI's own default, except for a
+/// Claude chat that names Ask itself (`AcpLaunchProfile::chat_asks`); Full access is the agent's
+/// accept-all flag.
 ///
 /// CDXC:AgentProviders 2026-11-25 WHY:
 /// The mirror of GitHub #746 (`terminal_approval_level` in channel.rs, Terminal -> Native): a Native chat in Auto or Auto-edits switched to Terminal-based restarted its CLI in the agent's default mode and asked before each edit or command. The flags are the ones Terminal-based launches already use for these levels: Auto is Settings > Agents Permission mode "Auto" (`apply_auto_permission_mode` in agents/accept_all.rs: Claude `--permission-mode auto`, Codex `--approve-for-me`), Auto-edits is a GBot chat's "edits" launch (`apply_approval` in gbots/session.rs: Claude `--permission-mode acceptEdits`, Codex `--sandbox workspace-write --ask-for-approval on-request`).
@@ -1622,6 +1702,15 @@ fn cli_switch_permission_args(
             "on-request",
         ],
         _ => &[],
+    }
+}
+
+/// [`cli_switch_permission_args`] for a chat that itself names Ask. Claude hears it too, behind
+/// the agent's own command, so a mode named in there doesn't win over the chat's.
+pub(crate) fn chats_ask_args(family: &str) -> &'static [&'static str] {
+    match family {
+        "claude" => &["--permission-mode", "default"],
+        _ => cli_switch_permission_args(family, super::AcpApprovalLevel::Ask),
     }
 }
 
@@ -1671,16 +1760,21 @@ pub fn build_cli_switch_argv_with_options(
     let wrapper = profile
         .account_wrapper
         .as_ref()
-        .filter(|w| is_valid_account_wrapper(spec.family, w))
+        .filter(|w| spec.family != "grok" && is_valid_account_wrapper(spec.family, w))
         .and_then(|w| {
             let bin = resolve_account_wrapper_executable(spec.family)?;
             Some(AcpAccountWrapper {
                 bin,
                 slot: w.slot.clone(),
+                require_session: w.require_session,
             })
         });
 
     let mut envs: Vec<(String, String)> = Vec::new();
+    // One that can't run was refused in words by the caller (host/entry.rs).
+    if let Some(Ok(folder)) = grok_account_folder(spec.family, profile) {
+        envs.push(("GROK_HOME".to_string(), folder));
+    }
     if wrapper.is_none() {
         if let Some(hub_id) = profile.hub_id.as_deref() {
             if let Some(dir) = resolve_hub_profile_dir(spec.family, hub_id) {
@@ -1977,11 +2071,12 @@ pub fn build_cli_switch_argv_with_options(
             }
         }
     } else {
-        inner_args.extend(
+        let args = if profile.chat_asks && approval_level == super::AcpApprovalLevel::Ask {
+            chats_ask_args(spec.family)
+        } else {
             cli_switch_permission_args(spec.family, approval_level)
-                .iter()
-                .map(|arg| arg.to_string()),
-        );
+        };
+        inner_args.extend(args.iter().map(|arg| arg.to_string()));
     }
 
     let full_gbot_terminal = profile.full_gbot_connectors
@@ -2062,6 +2157,15 @@ pub fn build_cli_switch_argv_with_options(
         spec.family,
         full_gbot_terminal,
     ));
+    if let Some(cwd) = cwd {
+        inner_args.extend(crate::connectors::when_used_args(
+            spec.family,
+            profile,
+            &envs,
+            &inner_args,
+            Path::new(cwd),
+        ));
+    }
     if spec.family == "claude" {
         inner_args.extend(slack_args(profile));
     }
@@ -2073,6 +2177,9 @@ pub fn build_cli_switch_argv_with_options(
         .and_then(super::custom_command::command_argv)
     {
         envs.extend(custom_envs);
+        if read_only || !accept_all {
+            super::custom_command::keep_own_mode(spec.family, profile.custom_agent_asks, &mut args);
+        }
         args.extend(inner_args);
         return (envs, program, args);
     }
@@ -2080,7 +2187,11 @@ pub fn build_cli_switch_argv_with_options(
     if let Some(wrapper) = wrapper {
         let mut args = vec!["run".to_string(), wrapper.slot];
         if spec.family == "claude" {
-            args.push("--share-history".to_string());
+            args.extend(
+                crate::accounts::launch::claude_history_flags(wrapper.require_session)
+                    .iter()
+                    .map(|flag| flag.to_string()),
+            );
         }
         if !inner_args.is_empty() {
             args.push("--".to_string());
@@ -2104,6 +2215,34 @@ pub fn build_cli_switch_argv_with_options(
 #[cfg(test)]
 mod claude_conversation_tests {
     use super::*;
+
+    #[test]
+    fn a_private_claude_wrapper_keeps_its_profile_on_a_terminal_switch() {
+        let command = "cswap run 2 --no-share-history --require-session --";
+        assert_eq!(
+            account_wrapper_width("claude", &tokenize_cli_command(command)),
+            6
+        );
+        let profile = AcpLaunchProfile {
+            account_wrapper: account_wrapper_from_ghostex_account("claude", None, Some(command)),
+            ..Default::default()
+        };
+        let (_, _, args) = build_cli_switch_argv_with_options(
+            spec_for_family("claude").unwrap(),
+            None,
+            None,
+            crate::acp::AcpApprovalLevel::Ask,
+            false,
+            &profile,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            &args[..4],
+            ["run", "2", "--no-share-history", "--require-session"]
+        );
+    }
 
     fn switch_args(id: &str) -> Vec<String> {
         build_cli_switch_argv_with_options(

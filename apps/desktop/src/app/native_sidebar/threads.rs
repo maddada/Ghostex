@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::{
     appearance::SidebarAppearance,
     model::{NativeSidebarGroup, NativeSidebarSession},
+    section_rows::SectionPart,
 };
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
@@ -190,7 +191,11 @@ const THREAD_APART_ICON: &str = "titlebar/corner-down-right.svg";
 /// `thread_drawn_apart`): its title, empty when that coordinator is not listed. `None` on a
 /// nested thread (its tree line says it) and on every other row.
 pub(crate) fn thread_apart_coordinator(session: &NativeSidebarSession) -> Option<&str> {
-    if !is_coordinator_thread(session) || thread_depth(session) > 0.0 {
+    // A GBot's chat Ghostex AI opened says so with the flower and its tooltip (icons.rs).
+    if !is_coordinator_thread(session)
+        || thread_depth(session) > 0.0
+        || super::gbots_rows::opened_by_ghostex_ai(session)
+    {
         return None;
     }
     session.details.get("threadOf").and_then(Value::as_str)
@@ -529,7 +534,7 @@ impl OlderThreadsRow {
     }
 }
 
-fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> {
+pub(super) fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> {
     let threads = session.details.get("coordinatorThreads")?;
     let number = |key: &str| threads.get(key).and_then(Value::as_u64).unwrap_or(0);
     let count = number("older");
@@ -549,8 +554,7 @@ fn older_threads_row(session: &NativeSidebarSession) -> Option<OlderThreadsRow> 
 }
 
 impl GhostexGpuiApp {
-    /// A heading's rows, with each expanded coordinator's "N older threads" row after the last row
-    /// of its tree. The rows between two of those stay one virtualized list.
+    /// Rows with each expanded coordinator's "N older threads" row after the last row of its tree.
     pub(super) fn render_native_session_rows(
         &self,
         group: &NativeSidebarGroup,
@@ -558,45 +562,30 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        if !sessions
-            .iter()
-            .any(|session| older_threads_row(session).is_some())
-        {
-            return self.render_native_session_list(group, sessions, appearance, cx);
-        }
-        let mut parts = Vec::new();
-        let mut segment = Vec::new();
-        let mut open: Vec<OlderThreadsRow> = Vec::new();
-        let close = |row: OlderThreadsRow,
-                     segment: &mut Vec<Arc<NativeSidebarSession>>,
-                     parts: &mut Vec<AnyElement>,
-                     cx: &mut gpui::Context<Self>| {
-            if !segment.is_empty() {
-                parts.push(self.render_native_session_list(
-                    group,
-                    std::mem::take(segment),
-                    appearance,
-                    cx,
-                ));
-            }
-            parts.push(self.render_older_threads_row(row, appearance, cx));
-        };
-        for session in sessions {
-            let depth = thread_depth(&session);
-            while open.last().is_some_and(|row| row.depth >= depth) {
-                let row = open.pop().expect("checked above");
-                close(row, &mut segment, &mut parts, cx);
-            }
-            if let Some(row) = older_threads_row(&session) {
-                open.push(row);
-            }
-            segment.push(session);
-        }
-        while let Some(row) = open.pop() {
-            close(row, &mut segment, &mut parts, cx);
-        }
-        if !segment.is_empty() {
-            parts.push(self.render_native_session_list(group, segment, appearance, cx));
+        let parts = super::section_rows::section_parts(sessions, self);
+        self.render_native_section_parts(group, parts, appearance, cx)
+    }
+
+    pub(super) fn render_native_section_parts(
+        &self,
+        group: &NativeSidebarGroup,
+        parts: Vec<SectionPart>,
+        appearance: &SidebarAppearance,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let mut parts: Vec<AnyElement> = parts
+            .into_iter()
+            .map(|part| match part {
+                SectionPart::Rows(run) => {
+                    self.render_native_session_list(group, run, appearance, cx)
+                }
+                SectionPart::OlderThreads(row) => {
+                    self.render_older_threads_row(row, appearance, cx)
+                }
+            })
+            .collect();
+        if parts.len() == 1 {
+            return parts.remove(0);
         }
         v_flex()
             .w_full()
@@ -757,7 +746,7 @@ impl crate::GhostexGpuiApp {
             cx,
         );
         let _ = self.react_to_native_sidebar_session_click(session_id, cx);
-        self.reveal_floating_sessions(cx);
+        self.reveal_opened_session(session_id, cx);
     }
 }
 

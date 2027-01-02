@@ -18,6 +18,13 @@ impl GhostexGpuiApp {
         match payload["page"].as_str().unwrap_or_default() {
             "inbox" => self.show_inbox_page(cx),
             "achievements" => self.show_achievements_page(None, cx),
+            "live-pages" => self.show_live_pages_place(cx),
+            "library" | "media" => {
+                let media = payload["page"] == "media";
+                if self.library_open != Some(media) {
+                    self.web_toggle_library(media, cx);
+                }
+            }
             "devices" => self.open_app_modal_from_bridge(
                 json!({ "modal": "settings", "type": "open", "initialTab": "remote" }),
                 cx,

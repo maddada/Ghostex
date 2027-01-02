@@ -9,9 +9,11 @@ use super::super::palette::SettingsPalette;
 use super::controls::{ButtonVariant, settings_button};
 use super::dialog_sheet::settings_dialog_sheet;
 use super::row::settings_list_item;
+use super::steady::{Off, skeleton};
+use crate::app::screenshot_mode::screenshot_mode_on;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, IntoElement, ListAlignment, ListState,
+    AnyElement, App, Context, Div, FocusHandle, IntoElement, ListAlignment, ListState,
     ParentElement as _, SharedString, Styled as _, Window, div, list, px,
 };
 use gpui_component::v_flex;
@@ -29,25 +31,62 @@ pub(crate) struct LogDialogHandle {
     count: Rc<Cell<usize>>,
 }
 
+/// A row's `summary` as the screen shows it. It may hold the newest entry, so it follows Broadcast
+/// mode as the entries in the dialog do.
+fn shown_summary(summary: &str, broadcast_mode: bool) -> String {
+    if broadcast_mode {
+        ghostex_gx_chat_core::screen_mask::mask_text(summary).into_owned()
+    } else {
+        summary.to_string()
+    }
+}
+
 /// The page's row for a log: its name, `summary` under it, and Open log, which runs `on_open`
-/// (the page then keeps the handle [`open_log_dialog`] returns).
+/// (the page then keeps the handle [`open_log_dialog`] returns) unless it is `off`.
 pub(crate) fn settings_log_row<V: 'static>(
     p: &SettingsPalette,
     id: &'static str,
     label: impl Into<SharedString>,
     summary: impl Into<SharedString>,
+    off: impl Into<Off>,
     on_open: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let label: SharedString = label.into();
     let summary: SharedString = summary.into();
+    let summary = shown_summary(&summary, screenshot_mode_on());
+    let summary = div().child(summary);
+    log_row(p, id, label.into(), summary, off.into(), on_open, cx)
+}
+
+/// [`settings_log_row`] while the log is still to come: what stands under its name is a skeleton.
+pub(crate) fn settings_log_row_coming<V: 'static>(
+    p: &SettingsPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    on_open: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let likely = div().child(ghostex_i18n::tr("Nothing yet"));
+    let summary = div().flex().child(skeleton(p, likely));
+    log_row(p, id, label.into(), summary, Off::No, on_open, cx)
+}
+
+fn log_row<V: 'static>(
+    p: &SettingsPalette,
+    id: &'static str,
+    label: SharedString,
+    summary: Div,
+    off: Off,
+    on_open: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let button = settings_button(
         p,
         id,
         "Open log",
         None,
         ButtonVariant::Outline,
-        false,
+        off,
         None,
         on_open,
         cx,
@@ -57,7 +96,7 @@ pub(crate) fn settings_log_row<V: 'static>(
         None,
         None,
         label,
-        Some(div().child(summary).into_any_element()),
+        Some(summary.into_any_element()),
         Some(button),
     )
 }
@@ -187,4 +226,37 @@ pub(crate) fn settings_log_dialog<V: 'static>(
         window,
         cx,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_summary;
+    use crate::app::broadcast_known_values::{contribute, values};
+
+    #[test]
+    fn the_newest_entry_in_a_row_follows_broadcast_mode() {
+        contribute("logRowTest", values(["Quillon Farrow"]));
+        let private = [
+            "quillon@harbour-shop.example",
+            "sk-ant-api03-AbCdEf0123456789AbCdEf0123456789",
+            "Quillon Farrow",
+        ];
+        // The preview program compiles this page too, but keeps no list of private names
+        // (bin/native_modal_demo/updates_menu_app.rs).
+        let keeps_names = !module_path!().starts_with("native_modal_demo::");
+        for secret in private {
+            let summary = format!("Latest: Guest: use {secret} please");
+            assert_eq!(shown_summary(&summary, false), summary);
+            if secret == "Quillon Farrow" && !keeps_names {
+                continue;
+            }
+
+            let shown = shown_summary(&summary, true);
+            assert!(!shown.contains(secret), "{shown}");
+            assert!(shown.starts_with("Latest: Guest: use "), "{shown}");
+            assert!(shown.ends_with(" please"), "{shown}");
+        }
+        assert_eq!(shown_summary("Nothing yet", true), "Nothing yet");
+        contribute("logRowTest", []);
+    }
 }

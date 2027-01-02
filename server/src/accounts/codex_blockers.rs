@@ -28,7 +28,6 @@ pub(crate) fn pids_in_refusal(output: &str) -> Vec<u32> {
 
 /// Ghostex sessions whose zmx daemon is an ancestor of a blocking process, plus the count of blocking processes outside any session (the Codex app, a plain terminal).
 pub(crate) fn describe(state: &AppState, pids: &[u32]) -> Value {
-    let owners = zmx_owners(pids);
     let mut sessions = Vec::new();
     let mut seen = HashSet::new();
     let mut others = 0;
@@ -36,18 +35,28 @@ pub(crate) fn describe(state: &AppState, pids: &[u32]) -> Value {
     let repository = db
         .as_ref()
         .map(|db| DomainRepository::new(db, &state.metadata.server_id));
-    for owner in owners {
-        let found = owner
+    let mut found = Vec::new();
+    for (pid, owner) in pids.iter().zip(zmx_owners(pids)) {
+        let owned = owner
             .as_deref()
             .and_then(ids_from_zmx_name)
             .and_then(|(project, session)| {
                 let row = repository.as_ref()?.get_session(project, session).ok()??;
                 Some((project.to_string(), session.to_string(), row))
             });
-        let Some((project, session, row)) = found else {
-            others += 1;
-            continue;
+        let owned = match owned {
+            Some(session) => vec![session],
+            None => repository
+                .as_ref()
+                .map(|repository| chats_in_shared_codex(repository, *pid))
+                .unwrap_or_default(),
         };
+        if owned.is_empty() {
+            others += 1;
+        }
+        found.extend(owned);
+    }
+    for (project, session, row) in found {
         if !seen.insert((project.clone(), session.clone())) {
             continue;
         }
@@ -60,6 +69,37 @@ pub(crate) fn describe(state: &AppState, pids: &[u32]) -> Value {
         sessions.push(json!({"projectId": project, "sessionId": session, "title": title}));
     }
     json!({"sessions": sessions, "others": others})
+}
+
+/// The Native chats whose shared Codex (acp/codex_share/) the process `pid` is, or whose wrapper
+/// started it: no session's `zmx` is above that one.
+fn chats_in_shared_codex(repository: &DomainRepository, pid: u32) -> Vec<(String, String, Value)> {
+    let Ok(rows) = repository.list_sessions(None) else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .filter(crate::acp::session_is_acp)
+        .filter_map(|row| {
+            let project = row["projectId"].as_str()?.to_string();
+            let session = row["sessionId"].as_str()?.to_string();
+            crate::acp::channel::live(&project, &session, "state")?;
+            let state = crate::acp::channel::channel_state(&project, &session)?;
+            let codex = state.pointer("/sharedAgent/codexPid")?.as_i64()?;
+            below(pid, codex).then_some((project, session, row))
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn below(pid: u32, codex: i64) -> bool {
+    crate::zmx::process_tree_rows_below(&[codex])
+        .iter()
+        .any(|row| row.pid() == i64::from(pid))
+}
+
+#[cfg(not(unix))]
+fn below(pid: u32, codex: i64) -> bool {
+    codex == i64::from(pid)
 }
 
 /// CDXC:AgentProviders 2026-09-28 DECISION:

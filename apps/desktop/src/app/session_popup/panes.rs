@@ -354,6 +354,7 @@ impl GhostexGpuiApp {
             && let Some(source) = popup.layout.pane_id_for_session(tab)
         {
             popup.layout.split_tab_to_pane(source, pane, tab, zone);
+            popup.wants_keyboard = true;
         }
         self.session_popup_save_open_list();
         self.session_popup_settle(cx);

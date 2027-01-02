@@ -129,7 +129,8 @@ const PayloadDecodeError = std.Io.Reader.Error ||
         /// Native page backing memory could not be allocated.
         OutOfMemory,
 
-        /// The caller-provided page does not have the advertised capacity.
+        /// The caller-provided page has fewer rows than the advertised
+        /// capacity, or differs from it in any other capacity field.
         InvalidDestinationCapacity,
     };
 
@@ -225,6 +226,7 @@ pub const Decoder = struct {
     }
 
     /// Return the exact native capacity advertised by the PAGE header.
+    /// This is the smallest capacity `decode` accepts.
     pub fn capacity(self: *const Decoder) TerminalPageCapacity {
         return self.header.pageCapacity() catch unreachable;
     }
@@ -237,15 +239,22 @@ pub const Decoder = struct {
 
     /// Decode the remaining payload into caller-owned native page storage.
     ///
-    /// The destination must be freshly initialized with `capacity`. `alloc`
-    /// is used only for temporary staging, ID remaps, and integrity-check
-    /// storage.
+    /// The destination must be freshly initialized with `capacity`. It may
+    /// have more rows than `capacity`, which leaves room for rows written
+    /// after the restore (see `PageList.fillPooled`). Every other field
+    /// must match exactly. `alloc` is used only for temporary staging, ID
+    /// remaps, and integrity-check storage.
     pub fn decode(
         self: *Decoder,
         destination: *TerminalPage,
         alloc: Allocator,
     ) DecodeError!void {
-        if (!std.meta.eql(destination.capacity, self.capacity())) {
+        var expected = self.capacity();
+        if (destination.capacity.rows < expected.rows) {
+            return error.InvalidDestinationCapacity;
+        }
+        expected.rows = destination.capacity.rows;
+        if (!std.meta.eql(destination.capacity, expected)) {
             return error.InvalidDestinationCapacity;
         }
 
@@ -388,7 +397,8 @@ fn decodePayload(
 }
 
 /// Decode PAGE tables and grid after the header into initialized native page
-/// storage with the exact advertised capacity and dimensions.
+/// storage with at least the advertised capacity and exactly the advertised
+/// dimensions.
 fn decodePayloadBody(
     reader: *std.Io.Reader,
     alloc: Allocator,
@@ -1017,20 +1027,27 @@ test "framed PAGE keeps every link of a map larger than the hint" {
         .id = .{ .implicit = 1 },
         .uri = "https://example.com/large",
     });
+    // In Debug builds every setHyperlink checks the whole page. Pause the
+    // checks while linking tens of thousands of cells, and check once after.
     var count: usize = 0;
-    outer: for (0..rows) |y| {
-        for (0..cols) |x| {
-            if (count == linked) break :outer;
-            const rac = page.getRowAndCell(x, y);
-            rac.cell.* = .{
-                .content_tag = .codepoint,
-                .content = .{ .codepoint = .{ .data = 'L' } },
-            };
-            if (count > 0) page.hyperlink_set.use(page.memory, id);
-            try page.setHyperlink(rac.row, rac.cell, id);
-            count += 1;
+    {
+        page.pauseIntegrityChecks(true);
+        defer page.pauseIntegrityChecks(false);
+        outer: for (0..rows) |y| {
+            for (0..cols) |x| {
+                if (count == linked) break :outer;
+                const rac = page.getRowAndCell(x, y);
+                rac.cell.* = .{
+                    .content_tag = .codepoint,
+                    .content = .{ .codepoint = .{ .data = 'L' } },
+                };
+                if (count > 0) page.hyperlink_set.use(page.memory, id);
+                try page.setHyperlink(rac.row, rac.cell, id);
+                count += 1;
+            }
         }
     }
+    try page.verifyIntegrity(std.testing.allocator);
     try std.testing.expectEqual(linked, page.hyperlinkCount());
 
     var encoded: std.Io.Writer.Allocating = .init(std.testing.allocator);
@@ -1489,6 +1506,67 @@ test "decode normalizes invalid grid semantics" {
     try std.testing.expect(!third.hasGrapheme());
 }
 
+test "round trip keeps every grapheme of a full page" {
+    const testing = std.testing;
+
+    // Fill a page's grapheme memory to the last chunk, then check that a
+    // round trip restores every cluster. Every cell but the last holds a
+    // one-chunk suffix. The last cell holds a longer suffix, which the
+    // decoder reaches when only that suffix's own chunks are left.
+    //
+    // Each case is the length of the last suffix in codepoints. A chunk
+    // holds four codepoints, so the lengths are the first to need 2, 3,
+    // 4, 5 and 9 chunks, plus the longest a cell can store.
+    const suffix: [terminal_page.grapheme_max_len]u21 = @splat(0x0301);
+    for ([_]usize{ 5, 9, 13, 17, 33, 64 }) |last_len| {
+        var page = try TerminalPage.init(.{
+            .cols = 64,
+            .rows = 8,
+            .grapheme_bytes = 8192,
+        });
+        defer page.deinit();
+
+        // A chunk is 16 bytes. `last` is the index of the last cell,
+        // chosen so that its suffix uses up the remaining chunks.
+        const chunks = @divExact(page.grapheme_alloc.capacityBytes(), 16);
+        const last = chunks - (try std.math.divCeil(usize, last_len, 4));
+        for (0..last + 1) |i| {
+            const rac = page.getRowAndCell(i % 64, i / 64);
+            rac.cell.* = .init('a');
+            try page.setGraphemes(
+                rac.row,
+                rac.cell,
+                suffix[0..if (i == last) last_len else 1],
+            );
+        }
+
+        // Every chunk is in use.
+        try testing.expectEqual(
+            page.grapheme_alloc.capacityBytes(),
+            page.grapheme_alloc.usedBytes(page.memory),
+        );
+
+        var encoded: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer encoded.deinit();
+        try encodePayload(&page, &encoded.writer);
+
+        var reader: std.Io.Reader = .fixed(encoded.written());
+        var decoded = try decodePayload(&reader, testing.allocator);
+        defer decoded.deinit();
+        try decoded.verifyIntegrity(testing.allocator);
+
+        try testing.expectEqual(
+            page.capacity.grapheme_bytes,
+            decoded.capacity.grapheme_bytes,
+        );
+        for (0..last + 1) |i| try testing.expectEqualSlices(
+            u21,
+            page.lookupGrapheme(page.getRowAndCell(i % 64, i / 64).cell).?,
+            decoded.lookupGrapheme(decoded.getRowAndCell(i % 64, i / 64).cell) orelse &.{},
+        );
+    }
+}
+
 test "decode rejects capacity exceeding maximum page size" {
     const cases = [_]Header{
         .{
@@ -1928,7 +2006,7 @@ test "decode reuses duplicate hyperlinks" {
     // Overwriting the sole linked cell must make the deduplicated entry dead.
     // Any surviving reference belongs to the decode-time wire table, not the
     // native page.
-    decoded.clearCells(decoded.getRow(0), 0, 1);
+    decoded.clearCells(decoded.getRow(0), 0, 1, .{});
     try std.testing.expectEqual(@as(usize, 0), decoded.hyperlink_set.count());
 }
 
@@ -2076,4 +2154,63 @@ test "decode ignores empty hyperlink strings" {
         try std.testing.expect(!cell.hyperlink);
         try std.testing.expectEqual(null, decoded.lookupHyperlink(cell));
     }
+}
+
+test "decode ignores a hyperlink URI larger than the string capacity" {
+    const header: Header = .{
+        .columns = 1,
+        .rows = 1,
+        .style_count = 0,
+        .hyperlink_count = 1,
+        .style_capacity = 0,
+        .hyperlink_capacity_bytes = 256,
+        .grapheme_capacity_bytes = 0,
+        .string_capacity_bytes = 2048,
+    };
+
+    // Generate the cell reference through the native grid encoder.
+    var grid_page = try TerminalPage.init(.{
+        .cols = 1,
+        .rows = 1,
+        .hyperlink_bytes = 256,
+        .string_bytes = 16,
+    });
+    defer grid_page.deinit();
+    const encoded_hyperlink_id = try grid_page.insertHyperlink(.{
+        .id = .{ .implicit = 1 },
+        .uri = "uri",
+    });
+    const grid_cell = grid_page.getRowAndCell(0, 0);
+    grid_cell.cell.* = .init('A');
+    try grid_page.setHyperlink(
+        grid_cell.row,
+        grid_cell.cell,
+        encoded_hyperlink_id,
+    );
+    var grid_bytes: [64]u8 = undefined;
+    var grid_writer: std.Io.Writer = .fixed(&grid_bytes);
+    try grid.encode(&grid_page, &grid_writer);
+
+    // An implicit entry whose URI is one byte longer than the capacity.
+    var encoded: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer encoded.deinit();
+    try header.encode(&encoded.writer);
+    try io.writeInt(
+        &encoded.writer,
+        TerminalHyperlinkId,
+        encoded_hyperlink_id,
+    );
+    try encoded.writer.writeAll("\x01\x01\x00\x00\x00");
+    try io.writeInt(&encoded.writer, u32, 2049);
+    try encoded.writer.splatByteAll('a', 2049);
+    try encoded.writer.writeAll(grid_writer.buffered());
+
+    var reader: std.Io.Reader = .fixed(encoded.written());
+    var decoded = try decodePayload(&reader, std.testing.allocator);
+    defer decoded.deinit();
+
+    try std.testing.expectEqual(@as(usize, 0), decoded.hyperlink_set.count());
+    const cell = decoded.getRowAndCell(0, 0).cell;
+    try std.testing.expectEqual(@as(u21, 'A'), cell.codepoint());
+    try std.testing.expect(!cell.hyperlink);
 }

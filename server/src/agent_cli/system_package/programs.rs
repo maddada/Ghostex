@@ -88,6 +88,7 @@ impl Program {
     /// test-server`, recognised by the owner-key file store it alone opts into) may name a folder
     /// of stand-ins. A release build never reads the variable, and while stand-ins are on `pkexec`
     /// and `sudo` are always the folder's own (missing means no prompt), never the system's.
+    /// Without a stand-in folder a test server's two name a file that can't exist.
     pub(super) fn path(self) -> PathBuf {
         let system = PathBuf::from(self.system_path());
         match stand_in_folder() {
@@ -98,6 +99,12 @@ impl Program {
                 } else {
                     system
                 }
+            }
+            None if matches!(self, Program::Pkexec | Program::Sudo)
+                && crate::config::is_test_server() =>
+            {
+                PathBuf::from("/nonexistent/test-server")
+                    .join(system.file_name().unwrap_or_default())
             }
             None => system,
         }

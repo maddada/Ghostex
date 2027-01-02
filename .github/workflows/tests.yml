@@ -8,8 +8,13 @@ name: Tests
 #
 # Left out: tests marked #[ignore] (they need a real agent, a running Ghostex or a private network),
 # anything only macOS or Windows compiles, and the phone app's own suite, which lives in its repository.
+#
+# CDXC:Build 2026-12-28 WHY: a pull request of ours runs the test jobs only when it touches data,
+# sync, sign-in, releases or the like (`careful` in tooling/pick-test-jobs.sh). Ordinary changes are
+# tested on a cloud box before the merge and here on main, so nobody waits for a free runner.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -44,6 +49,8 @@ jobs:
       contents: read
       actions: read
     outputs:
+      full: ${{ steps.filter.outputs.full }}
+      untested: ${{ steps.filter.outputs.untested }}
       server: ${{ steps.filter.outputs.server }}
       crates: ${{ steps.filter.outputs.crates }}
       desktop: ${{ steps.filter.outputs.desktop }}
@@ -61,11 +68,33 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          GH_TOKEN: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && github.token || '' }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: tooling/pick-test-jobs.sh
+
+  # A job of its own: every pull request runs it, and a fault here doesn't stop the tests.
+  pins:
+    name: No library goes back to an older version
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+      - name: Compare the pinned libraries with main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: tooling/check-library-pins.sh
 
   checks:
     name: Types, formatting and TypeScript tests
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -74,18 +103,12 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
           submodules: false
-      - name: No library goes back to an older version
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: tooling/check-library-pins.sh
       # Some tests compare the phone's copy of a rule with the original.
       - name: Check out the phone app
         run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Install JavaScript dependencies
         run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
       - name: Install the pinned Rust formatter
@@ -98,7 +121,7 @@ jobs:
         run: cargo xtask desktop-typecheck
       - name: TypeScript tests
         if: ${{ !cancelled() }}
-        run: cargo xtask test
+        run: tooling/run-clean-test-env.sh cargo xtask test
 
   # CDXC:Build 2026-12-25 WHY: Compiling gxserver-core with unit tests and as a library at
   # the same time exceeds the runner's 16 GB. CLI unit tests depend on the normal library,
@@ -123,7 +146,7 @@ jobs:
       # Tests run the hooks Ghostex writes for agents with it.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Restore Cargo registry cache
         uses: actions/cache/restore@v6
         with:
@@ -138,7 +161,8 @@ jobs:
       - name: Server core unit tests
         if: matrix.part == 'unit'
         working-directory: server
-        run: cargo test --locked --no-fail-fast -p gxserver-core --lib
+        run: |
+          "$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p gxserver-core --lib
       - name: Server library
         if: matrix.part != 'unit'
         working-directory: server
@@ -146,16 +170,19 @@ jobs:
       - name: CLI unit tests and server command tests
         if: matrix.part != 'unit'
         working-directory: server
-        run: cargo test --locked --no-fail-fast -p gxserver --lib --bins --test '*'
+        run: |
+          "$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p gxserver -p ghostex-agent-tools --lib --bins --test '*'
       - name: Server documentation tests
         if: ${{ !cancelled() && matrix.part != 'unit' }}
         working-directory: server
-        run: cargo test --locked --doc
+        run: |
+          "$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --doc
       # The packages without a Cargo.lock of their own, tested with the versions the server uses.
       - name: Shared package tests
         if: ${{ !cancelled() && matrix.part != 'unit' }}
         working-directory: server
         run: >-
+          "$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh"
           cargo test --locked --no-fail-fast
           -p ghostex-gx-core -p ghostex-gx-chat-core -p ghostex-gx-protocol -p ghostex-gx-visual
           -p ghostex-gx-cloud -p ghostex-paths -p ghostex-settings-catalog -p ghostex-owner-keys
@@ -180,7 +207,7 @@ jobs:
       # The screen helper's build bundles its web page with the repository's esbuild.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - name: Install JavaScript dependencies
         run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
       - name: Install the screen helper's libraries
@@ -200,6 +227,7 @@ jobs:
             packages/gx-chat-wasm
             apps/history-cli
             apps/screen-helper
+            server/answer-box
             server/collab
             server/push-relay
             server/share-relay
@@ -211,7 +239,7 @@ jobs:
             packages=()
             # Its copy of the screen streamer carries our own changes and tests.
             [[ "$crate" == apps/screen-helper ]] && packages=(-p ghostex-screen -p voxl-server)
-            (cd "$crate" && cargo test --locked --no-fail-fast "${packages[@]}") || failed+=("$crate")
+            (cd "$crate" && "$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast "${packages[@]}") || failed+=("$crate")
             echo "::endgroup::"
           done
           if ((${#failed[@]})); then
@@ -232,12 +260,13 @@ jobs:
         include:
           - name: Desktop app
             crate: apps/desktop
-            tests: -p ghostex-gpui -p ghostex-gx-client -p ghostex-gx-chat-client
+            # The feature turns on the tests that draw the Settings pages; without it they are skipped silently.
+            tests: -p ghostex-gpui -p ghostex-gx-air-core -p ghostex-gx-client -p ghostex-gx-chat-client --features ghostex-gpui/modal-demo-snapshot
           - name: Web app
             crate: apps/gpui-web
             tests: --lib
     env:
-      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache/codecs
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
     steps:
       - uses: actions/checkout@v6
@@ -250,7 +279,7 @@ jobs:
         id: cache_keys
         run: |
           {
-            printf 'cef=%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)"
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
             printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
           } >> "$GITHUB_OUTPUT"
       - name: Restore Cargo registry cache
@@ -295,13 +324,28 @@ jobs:
         run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
       - name: Run the tests
         working-directory: ${{ matrix.crate }}
-        run: cargo test --locked --no-fail-fast ${{ matrix.tests }}
+        run: |
+          "$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast ${{ matrix.tests }}
 
-  # One check that stands for all of them: a job this change didn't need counts as passed.
+  # Red on purpose, so a draft whose change has to wait for these tests never looks green without them.
+  untested:
+    name: Not tested yet, still a draft
+    needs: changes
+    if: needs.changes.outputs.untested == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Say why
+        run: |
+          echo "::error::This change touches data, sync, sign-in, releases or the like, and a draft isn't tested. Mark it ready for review to start the tests."
+          exit 1
+
+  # One check that stands for all of them: a job this change didn't need counts as passed. It is
+  # skipped, not green, for an ordinary pull request, because nothing was tested here.
   result:
     name: Tests passed
-    needs: [changes, checks, server, crates, desktop]
-    if: ${{ always() }}
+    needs: [changes, pins, checks, server, crates, desktop]
+    if: ${{ always() && needs.changes.outputs.full != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

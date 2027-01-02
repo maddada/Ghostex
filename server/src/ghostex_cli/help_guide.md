@@ -69,7 +69,7 @@ they ask for one.
    ghostex coordinator setup threads simple --agent codex   # which model new threads use
    ghostex agents default claude --model opus --effort high # what its new chats start on
    ghostex agents hide <agent>                # hide an agent nobody uses
-   ghostex projects close --unused-for 30d    # tidy the sidebar (chats stay)
+   ghostex projects close <project>|--unused-for 30d [--dry-run] # tidy the sidebar (chats stay; also reopen)
    ghostex spaces                             # Spaces: create, rename, delete, add, remove
    ghostex notifications clear --before today # clear what is finished
    ghostex open-page usage                    # an Open button for a page of the app
@@ -86,8 +86,8 @@ they ask for one.
 
 4. To restyle Ghostex ("make it darker", "a blue theme", "more see-through",
    "a bigger font"), use `ghostex theme`. It changes the look settings of
-   the Settings > Interface pages (Themes, Text & Fonts, Size & Zoom, Window
-   & Layout) and the terminal's look (Settings > Terminal), several at once as
+   Settings > Themes, the font, size and window rows of Settings > General
+   and the terminal's look (Settings > Terminal), several at once as
    one change the user can undo:
 
    ```bash
@@ -194,7 +194,7 @@ they ask for one.
    guide promises is
    missing from the playbook, say so: a coordinator only learns it from there.
    Threads on another computer need that computer connected in Settings >
-   Devices > Computers this machine connects to with Agent access on (`ghostex computers` lists
+   Devices with Agents can use it on (`ghostex computers` lists
    them) and Ghostex 10.44 or later on both computers.
 
    To check a connection, open Settings > Devices, or run

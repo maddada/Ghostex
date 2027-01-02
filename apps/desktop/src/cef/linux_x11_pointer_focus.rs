@@ -13,7 +13,7 @@ static OWNERS: Mutex<Option<HashMap<X11Window, X11Window>>> = Mutex::new(None);
 /// their CEF browser id so `SubstructureNotify` `DestroyNotify` events for any Aura child wake
 /// phase 2 without a lost-wakeup window between `QueryTree` and child registration.
 static WATCHED_CLOSING_PARENTS: Mutex<Option<HashMap<X11Window, i32>>> = Mutex::new(None);
-/// GPUI's scale for each CEF window, from `set_native_view_frame`; Chromium draws at the same scale
+/// The display's scale for each CEF window, from `set_native_view_frame`; Chromium draws at the same scale
 /// (`append_platform_command_line_switches`), so it turns X pixels into the page's view coordinates.
 static SCALES: Mutex<Option<HashMap<X11Window, f64>>> = Mutex::new(None);
 

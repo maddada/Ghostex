@@ -60,3 +60,28 @@ pub fn with_header_pin(settings: &Map<String, Value>, key: &str, pinned: bool) -
     pins.insert(key.to_string(), Value::Bool(pinned));
     Value::Object(pins)
 }
+
+/// The start of a view's key among the pins: `view:<slug>`.
+const VIEW_PIN_PREFIX: &str = "view:";
+
+/// Whether the view `slug` is pinned to the bar of a pane in Ghostex Flow. None is at first.
+///
+/// CDXC:Islands 2026-12-28 DECISION:
+/// User, of the menu of New pane: "allow me to pin from here to the top bar if someone wants". So a view is pinned beside the bar's other controls, with the same words and in the same setting, which Classic's header leaves alone, for its views have tabs.
+pub fn view_pinned(settings: &Map<String, Value>, slug: &str) -> bool {
+    let pins = settings.get(HEADER_PINS_KEY);
+    let pin = pins.and_then(|pins| pins.get(format!("{VIEW_PIN_PREFIX}{slug}")));
+    pin == Some(&Value::Bool(true))
+}
+
+/// The pins of `settings` with the view `slug` pinned or not.
+pub fn with_view_pin(settings: &Map<String, Value>, slug: &str, pinned: bool) -> Value {
+    with_header_pin(settings, &format!("{VIEW_PIN_PREFIX}{slug}"), pinned)
+}
+
+/// Whether any view is pinned.
+pub fn any_view_pinned(settings: &Map<String, Value>) -> bool {
+    let pins = settings.get(HEADER_PINS_KEY).and_then(Value::as_object);
+    let mut pins = pins.into_iter().flatten();
+    pins.any(|(key, pin)| key.starts_with(VIEW_PIN_PREFIX) && *pin == Value::Bool(true))
+}

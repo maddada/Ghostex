@@ -10,8 +10,8 @@ use super::{boxes, limits};
 use crate::agentbox::run_boxes;
 use crate::paths::GxserverPaths;
 
-/// An unused box is deleted after this; the project's saved box stays.
-const UNUSED_MS: i64 = 3 * 3600 * 1000;
+/// An unused box is deleted after this (45 minutes, SAF-2); the project's saved box stays.
+const UNUSED_MS: i64 = 45 * 60 * 1000;
 /// Outputs and files of old runs.
 const KEEP_RUNS_MS: i64 = 3 * 24 * 3600 * 1000;
 /// Deleted boxes, for what the last seven days cost (`costs.rs`).

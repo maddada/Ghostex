@@ -11,6 +11,7 @@
 //! (the GPUI web build too) and apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx, which only
 //! lay out what this gives.
 
+use crate::session::sends;
 use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState};
@@ -70,7 +71,7 @@ fn age_words(verb: &str, now_ms: i64, at_ms: i64) -> String {
     }
 }
 
-/// The short age at a row's title line: "now", "33m", "26h", "3d".
+/// The short age at a row's title line: "now", "33m", "23h", "3d".
 fn short_age(now_ms: i64, at_ms: i64) -> String {
     crate::transcript::message_time::age_label(now_ms, at_ms)
 }
@@ -190,6 +191,8 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         },
         "who": who,
         "agent": if by_coordinator { Value::Null } else { builder.get("agent").cloned().unwrap_or(Value::Null) },
+        // CDXC:ClaudeCloud 2026-12-30 DECISION: user picked "icon" for how work with a Claude cloud subworker looks: the same orange cloud a cloud row has, beside the worker's own icon, and no words.
+        "claudeCloud": builder["claudeCloud"] == true,
         "byCoordinator": by_coordinator,
         // `who` and `asked` are the old grey line; phones from before `age` still draw them.
         "asked": asked,
@@ -529,6 +532,7 @@ pub fn handle(
                 .being_built
                 .mention_sends
                 .insert(request_id);
+            sends::begin_press_message(state, context, request_id, &message);
             state.core.request_publish();
             vec![crate::effect::Effect::SendRpc {
                 request_id,
@@ -605,6 +609,7 @@ pub fn handle(
                 .being_built
                 .restart_sends
                 .insert(request_id, id.clone());
+            sends::begin_press_message(state, context, request_id, &message);
             state.core.request_publish();
             vec![crate::effect::Effect::SendRpc {
                 request_id,

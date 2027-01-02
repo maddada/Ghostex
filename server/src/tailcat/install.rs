@@ -1,9 +1,10 @@
 use std::{
+    any::Any,
     fs::{self, File},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -50,11 +51,18 @@ pub(crate) struct InstallationStatus {
     pub error: Option<String>,
 }
 
+fn installation() -> MutexGuard<'static, InstallationStatus> {
+    INSTALLATION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub(crate) fn installation_status() -> InstallationStatus {
-    INSTALLATION.lock().unwrap().clone()
+    installation().clone()
 }
 
 /// A failure the user reads (`plain`) and the detail gxserver logs.
+#[derive(Debug)]
 struct Failure {
     plain: String,
     detail: String,
@@ -71,10 +79,31 @@ impl Failure {
 
 type Step<T> = Result<T, Failure>;
 
-const NO_NETWORK: &str = "Ghostex couldn't download what the Easy Connect helper needs. Check that this computer is online, then try again.";
-const BUILD_FAILED: &str = "The Easy Connect helper didn't build on this computer. Try again; if it fails the same way, send feedback so we can look at it.";
+const NO_NETWORK: &str =
+    "Ghostex couldn't reach the download server, so check that this computer is online and try again.";
+const BUILD_FAILED: &str =
+    "The Easy Connect helper didn't build on this computer, so try again or send feedback if it keeps happening.";
+const INSTALL_STOPPED: &str =
+    "The Easy Connect helper's install stopped unexpectedly before it finished, so try again.";
+const DISK_FULL: &str =
+    "There isn't enough free disk space to save the Easy Connect helper, so free some room and try again.";
+const SAVE_FAILED: &str =
+    "Ghostex couldn't save the Easy Connect helper on this computer, so check disk space and permissions and try again.";
 #[cfg(target_os = "linux")]
-const DOWNLOAD_REFUSED: &str = "The Easy Connect helper download didn't pass Ghostex's safety checks, so it wasn't installed. Try again; if it fails the same way, send feedback so we can look at it.";
+const DOWNLOAD_REFUSED: &str =
+    "The Easy Connect helper download didn't pass Ghostex's safety checks, so it wasn't installed.";
+#[cfg(target_os = "linux")]
+const DOWNLOAD_BLOCKED: &str =
+    "Something on your network blocked the Easy Connect helper download, so check Download proxy in Settings > Updates and try again.";
+#[cfg(target_os = "linux")]
+const DOWNLOAD_SERVER: &str =
+    "The download server couldn't finish sending the Easy Connect helper, so try again in a few minutes.";
+#[cfg(target_os = "linux")]
+const INVALID_PROXY: &str =
+    "The Download proxy address in Settings > Updates isn't valid, so check it and try again.";
+#[cfg(target_os = "linux")]
+const DOWNLOAD_FAILED: &str =
+    "Ghostex couldn't finish downloading the Easy Connect helper, so try again.";
 
 /// The prebuilt helper a Linux release seals as an on-demand component (`components.tailcat` in
 /// on-demand-resources.json, tooling/tailcat/build-component.sh).
@@ -135,68 +164,128 @@ pub(crate) fn start_update(paths: GxserverPaths, runtime: TailcatRuntime) -> boo
 }
 
 fn start_job(paths: GxserverPaths, runtime: TailcatRuntime, updating: bool) -> bool {
-    let mut status = INSTALLATION.lock().unwrap();
-    if status.running {
+    start_job_with(updating, move || {
+        if updating {
+            update(&paths, &runtime)
+        } else {
+            install(&paths)?;
+            runtime.forget_binary_version();
+            progress("Starting Easy Connect…");
+            start_tailcat_from_persisted_state(&paths, &runtime);
+            Ok(())
+        }
+    })
+}
+
+fn finish_job(error: Option<String>) {
+    let succeeded = error.is_none();
+    *installation() = InstallationStatus {
+        running: false,
+        updating: false,
+        progress: None,
+        error,
+    };
+    // Settings > Updates reads the helper's new version (or its absence) on its next ask.
+    crate::updates::items::changed(crate::updates::items::EASY_CONNECT_ITEM, succeeded);
+}
+
+/// Clears `INSTALLATION.running` if the worker thread unwinds before `finish`.
+struct JobGuard {
+    finished: bool,
+}
+
+impl JobGuard {
+    fn finish(mut self, error: Option<String>) {
+        self.finished = true;
+        finish_job(error);
+    }
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            finish_job(Some(INSTALL_STOPPED.into()));
+        }
+    }
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        text
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.as_str()
+    } else {
+        "panicked"
+    }
+}
+
+/// Runs `work` on its own OS thread without requiring a Tokio runtime context.
+///
+/// CDXC:RemotePairing 2026-12-30 WHY:
+/// Linux startup checks for a missing helper on the `gx-tailcat-startup` OS thread (outside
+/// Tokio). Calling `tokio::spawn` there panicked immediately after setting `running = true`,
+/// leaving `INSTALLATION.running` stuck forever so Settings' Install did nothing until restart.
+/// Everything in an install or update is blocking I/O, so a named OS thread with `catch_unwind`
+/// and a drop guard works from any thread and always clears `running` after any failure, panic
+/// or thread-spawn error.
+fn start_job_with<F>(updating: bool, work: F) -> bool
+where
+    F: FnOnce() -> Step<()> + Send + 'static,
+{
+    {
+        let mut status = installation();
+        if status.running {
+            return false;
+        }
+        *status = InstallationStatus {
+            running: true,
+            updating,
+            progress: Some(if updating {
+                "Getting ready to update the Easy Connect helper…".into()
+            } else {
+                "Getting ready to install the Easy Connect helper…".into()
+            }),
+            error: None,
+        };
+    }
+    let spawned = std::thread::Builder::new()
+        .name("gx-tailcat-install".to_string())
+        .spawn(move || {
+            let guard = JobGuard { finished: false };
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+            let error = match outcome {
+                Ok(Ok(())) => None,
+                Ok(Err(failure)) => {
+                    eprintln!(
+                        "[gxserver] Easy Connect helper {} failed: {}",
+                        if updating { "update" } else { "install" },
+                        failure.detail
+                    );
+                    Some(failure.plain)
+                }
+                Err(payload) => {
+                    eprintln!(
+                        "[gxserver] Easy Connect helper job stopped: {}",
+                        panic_message(payload.as_ref())
+                    );
+                    Some(INSTALL_STOPPED.into())
+                }
+            };
+            guard.finish(error);
+        });
+    if let Err(error) = spawned {
+        eprintln!(
+            "[gxserver] Easy Connect helper {} thread failed to start: {error}",
+            if updating { "update" } else { "install" },
+        );
+        finish_job(Some(INSTALL_STOPPED.into()));
         return false;
     }
-    *status = InstallationStatus {
-        running: true,
-        updating,
-        progress: Some(if updating {
-            "Getting ready to update the Easy Connect helper…".into()
-        } else {
-            "Getting ready to install the Easy Connect helper…".into()
-        }),
-        error: None,
-    };
-    drop(status);
-    tokio::spawn(async move {
-        let outcome = tokio::task::spawn_blocking(move || {
-            if updating {
-                update(&paths, &runtime)
-            } else {
-                install(&paths)?;
-                progress("Starting Easy Connect…");
-                start_tailcat_from_persisted_state(&paths, &runtime);
-                Ok(())
-            }
-        })
-        .await;
-        let error = match outcome {
-            Ok(Ok(())) => None,
-            Ok(Err(failure)) => {
-                eprintln!(
-                    "[gxserver] Easy Connect helper {} failed: {}",
-                    if updating { "update" } else { "install" },
-                    failure.detail
-                );
-                Some(failure.plain)
-            }
-            Err(error) => {
-                eprintln!("[gxserver] Easy Connect helper job stopped: {error}");
-                Some(
-                    "The Easy Connect helper's install stopped before it finished. Try again."
-                        .into(),
-                )
-            }
-        };
-        *INSTALLATION.lock().unwrap() = InstallationStatus {
-            running: false,
-            updating: false,
-            progress: None,
-            error,
-        };
-        // Settings > Updates reads the helper's new version (or its absence) on its next ask.
-        crate::updates::items::changed(
-            crate::updates::items::EASY_CONNECT_ITEM,
-            INSTALLATION.lock().unwrap().error.is_none(),
-        );
-    });
     true
 }
 
 fn progress(message: &str) {
-    INSTALLATION.lock().unwrap().progress = Some(message.into());
+    installation().progress = Some(message.into());
 }
 
 struct InstallDirectory(PathBuf);
@@ -238,11 +327,72 @@ fn build_directory(paths: &GxserverPaths) -> Step<InstallDirectory> {
     Ok(directory)
 }
 
+fn looks_disk_full(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "no space left",
+        "not enough space",
+        "disk full",
+        "enospc",
+        "os error 28",
+        "os error 112",
+    ]
+    .iter()
+    .any(|sign| lower.contains(sign))
+}
+
 fn save_failure(error: &std::io::Error) -> Failure {
-    Failure::new(
-        format!("Ghostex couldn't save the Easy Connect helper on this computer ({error}). Check that the disk has room, then try again."),
-        error,
-    )
+    let plain =
+        if error.kind() == std::io::ErrorKind::StorageFull || looks_disk_full(&error.to_string()) {
+            DISK_FULL
+        } else {
+            SAVE_FAILED
+        };
+    Failure::new(plain, error)
+}
+
+#[cfg(target_os = "linux")]
+fn prebuilt_download_failure(error: crate::components::DownloadError) -> Failure {
+    use crate::components::DownloadFailureReason;
+    let plain = match error.reason {
+        DownloadFailureReason::Offline => NO_NETWORK,
+        DownloadFailureReason::Blocked => DOWNLOAD_BLOCKED,
+        DownloadFailureReason::Server => DOWNLOAD_SERVER,
+        DownloadFailureReason::Checksum => DOWNLOAD_REFUSED,
+        DownloadFailureReason::Other => {
+            if looks_disk_full(&error.message) {
+                DISK_FULL
+            } else if error.message.starts_with("Could not write ") {
+                SAVE_FAILED
+            } else if error.message.starts_with("The proxy address in Settings") {
+                INVALID_PROXY
+            } else {
+                DOWNLOAD_FAILED
+            }
+        }
+    };
+    Failure::new(plain, error.message)
+}
+
+#[cfg(target_os = "linux")]
+fn prebuilt_unpack_failure(error: String) -> Failure {
+    let plain = if looks_disk_full(&error) {
+        DISK_FULL
+    } else if error.starts_with("Could not save ")
+        || error.starts_with("Could not install ")
+        || error.starts_with("Could not preserve ")
+        || error.starts_with("Could not inspect ")
+    {
+        SAVE_FAILED
+    } else {
+        let lower = error.to_ascii_lowercase();
+        if lower.contains("permission denied") || lower.contains("read-only file system") {
+            SAVE_FAILED
+        } else {
+            DOWNLOAD_REFUSED
+        }
+    };
+    Failure::new(plain, error)
 }
 
 /// The pinned helper in `directory`, ready to move into place: on Linux the prebuilt one the
@@ -356,14 +506,7 @@ fn download_prebuilt(
             ));
         }
     })
-    .map_err(|error| {
-        let plain = if error.reason == crate::components::DownloadFailureReason::Offline {
-            NO_NETWORK
-        } else {
-            DOWNLOAD_REFUSED
-        };
-        Failure::new(plain, error.message)
-    })?;
+    .map_err(prebuilt_download_failure)?;
     progress("Unpacking the Easy Connect helper…");
     let unpacked = directory.join("component");
     let name = managed_tailcat_binary()
@@ -382,12 +525,12 @@ fn download_prebuilt(
                 .ok_or_else(|| "the download holds no tailcat".to_string())
         },
     )
-    .map_err(|error| Failure::new(DOWNLOAD_REFUSED, error))?;
+    .map_err(prebuilt_unpack_failure)?;
     let helper = unpacked.join(&name);
     use sha2::Digest as _;
     let helper_sha = fs::read(&helper)
         .map(|bytes| hex::encode(sha2::Sha256::digest(&bytes)))
-        .map_err(|error| Failure::new(DOWNLOAD_REFUSED, error))?;
+        .map_err(|error| save_failure(&error))?;
     if !helper_sha.starts_with(&helper_sha_prefix) {
         return Err(Failure::new(
             DOWNLOAD_REFUSED,
@@ -781,4 +924,253 @@ fn read_tail(path: &Path) -> std::io::Result<String> {
     let mut detail = Vec::new();
     file.read_to_end(&mut detail)?;
     Ok(String::from_utf8_lossy(&detail).trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct ResetInstallation;
+
+    impl Drop for ResetInstallation {
+        fn drop(&mut self) {
+            *installation() = InstallationStatus {
+                running: false,
+                updating: false,
+                progress: None,
+                error: None,
+            };
+        }
+    }
+
+    fn wait_until_idle() -> InstallationStatus {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = installation_status();
+            if !status.running {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "install job stayed marked running past deadline"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn start_job_runs_outside_tokio_blocks_duplicates_and_recovers_after_failure_or_panic() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _reset = ResetInstallation;
+
+        // 1. Start from a plain OS thread with no Tokio runtime entered (the Linux startup path),
+        //    hold the job open briefly to prove a second concurrent start is refused, then fail.
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let started = std::thread::spawn(move || {
+            start_job_with(false, move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                Err(Failure::new(NO_NETWORK, "simulated offline"))
+            })
+        })
+        .join()
+        .expect("starting outside Tokio must not panic");
+        assert!(started);
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("worker started");
+        assert!(installation_status().running);
+
+        // Never two downloads at once.
+        let duplicate = start_job_with(false, || Ok(()));
+        assert!(!duplicate);
+
+        let _ = release_tx.send(());
+        let after_failure = wait_until_idle();
+        assert!(!after_failure.running);
+        assert_eq!(after_failure.error.as_deref(), Some(NO_NETWORK));
+
+        // 2. A panic inside the worker clears `running` and surfaces a plain reason.
+        let panicked = std::thread::spawn(|| {
+            start_job_with(false, || -> Step<()> {
+                panic!("simulated worker crash");
+            })
+        })
+        .join()
+        .expect("starting panicking job outside Tokio must not panic caller");
+        assert!(panicked);
+        let after_panic = wait_until_idle();
+        assert!(!after_panic.running);
+        assert_eq!(after_panic.error.as_deref(), Some(INSTALL_STOPPED));
+
+        // 3. After both failure and crash, a retry works immediately without a restart.
+        let retried = start_job_with(false, || Ok(()));
+        assert!(retried);
+        let after_retry = wait_until_idle();
+        assert!(!after_retry.running);
+        assert_eq!(after_retry.error, None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn prebuilt_download_verifies_valid_archive_and_refuses_bad_checksum_or_signature() {
+        use sha2::Digest as _;
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _reset = ResetInstallation;
+
+        let script = format!("#!/bin/sh\nif [ \"$1\" = \"version\" ]; then\n  echo \"{TAILCAT_VERSION}\"\n  exit 0\nfi\nexit 1\n");
+        let helper_sha = hex::encode(sha2::Sha256::digest(script.as_bytes()));
+        let component_version = format!("{TAILCAT_VERSION}-{}", &helper_sha[..12]);
+
+        let mut tar_builder = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::default(),
+        ));
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(script.len() as u64);
+        header.set_mode(0o755);
+        tar_builder
+            .append_data(&mut header, "tailcat", script.as_bytes())
+            .expect("append helper to tar");
+        let archive_bytes = tar_builder
+            .into_inner()
+            .expect("finish tar")
+            .finish()
+            .expect("finish gzip");
+        let archive_sha = hex::encode(sha2::Sha256::digest(&archive_bytes));
+        let archive_len = archive_bytes.len() as u64;
+
+        let mut corrupt_bytes = archive_bytes.clone();
+        corrupt_bytes[0] ^= 0xff;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
+        let port = listener.local_addr().expect("local addr").port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_server = Arc::clone(&stop);
+        let good_payload = archive_bytes;
+        let bad_payload = corrupt_bytes;
+
+        let server = std::thread::spawn(move || {
+            while !stop_server.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                if stop_server.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut req = [0_u8; 2048];
+                let Ok(read) = stream.read(&mut req) else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&req[..read]);
+                let path = head
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                match path {
+                    "/good.tar.gz" => {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            good_payload.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(&good_payload);
+                    }
+                    "/bad-checksum.tar.gz" => {
+                        let header = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            bad_payload.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(&bad_payload);
+                    }
+                    "/server-error.tar.gz" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\nboom",
+                        );
+                    }
+                    _ => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                }
+            }
+        });
+
+        struct StopServer {
+            stop: Arc<AtomicBool>,
+            port: u16,
+            thread: Option<std::thread::JoinHandle<()>>,
+        }
+        impl Drop for StopServer {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::SeqCst);
+                let _ = TcpStream::connect(("127.0.0.1", self.port));
+                if let Some(thread) = self.thread.take() {
+                    let _ = thread.join();
+                }
+            }
+        }
+        let _stop_server = StopServer {
+            stop,
+            port,
+            thread: Some(server),
+        };
+
+        let base = crate::components::SealedComponent {
+            name: TAILCAT_COMPONENT.to_string(),
+            component_version,
+            platform: crate::components::platform_dir(),
+            url: format!("http://127.0.0.1:{port}/good.tar.gz"),
+            asset_name: "tailcat.tar.gz".to_string(),
+            sha256: archive_sha,
+            size_bytes: archive_len,
+            signature: None,
+        };
+
+        // Valid archive downloads, verifies, unpacks and passes version check.
+        let good_dir = tempfile::tempdir().expect("good tempdir");
+        let helper = download_prebuilt(&base, good_dir.path()).expect("valid prebuilt download");
+        assert_eq!(
+            read_tailcat_binary_version(&helper).as_deref(),
+            Some(TAILCAT_VERSION)
+        );
+
+        // Wrong checksum is refused with the safety-checks message.
+        let bad_dir = tempfile::tempdir().expect("bad checksum tempdir");
+        let mut bad_checksum = base.clone();
+        bad_checksum.url = format!("http://127.0.0.1:{port}/bad-checksum.tar.gz");
+        let err = download_prebuilt(&bad_checksum, bad_dir.path())
+            .expect_err("wrong checksum must be refused");
+        assert_eq!(err.plain, DOWNLOAD_REFUSED);
+
+        // Wrong signature is refused even in debug builds.
+        let bad_sig_dir = tempfile::tempdir().expect("bad signature tempdir");
+        let mut bad_sig = base.clone();
+        bad_sig.signature = Some("invalid-signature".to_string());
+        let err =
+            download_prebuilt(&bad_sig, bad_sig_dir.path()).expect_err("wrong signature refused");
+        assert_eq!(err.plain, DOWNLOAD_REFUSED);
+
+        // HTTP 500 surfaces a server-error message instead of a checksum refusal.
+        let server_err_dir = tempfile::tempdir().expect("server error tempdir");
+        let mut server_err = base;
+        server_err.url = format!("http://127.0.0.1:{port}/server-error.tar.gz");
+        let err =
+            download_prebuilt(&server_err, server_err_dir.path()).expect_err("HTTP 500 must fail");
+        assert_eq!(err.plain, DOWNLOAD_SERVER);
+    }
 }

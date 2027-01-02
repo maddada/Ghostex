@@ -221,16 +221,25 @@ impl GhostexGpuiApp {
         group_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.islands_on() {
+            let group = group_id.clone();
+            let start = |this: &mut Self, cx: &mut gpui::Context<Self>| {
+                this.start_new_agent_session_target(Some(group_id), cx)
+            };
+            self.islands_start_chat(&group, start, cx);
+            return;
+        }
         self.start_new_agent_session_target(Some(group_id), cx);
     }
 
-    fn start_new_agent_session_target(
+    /// Whether it still has to find out where agents can run, and starts the agent then.
+    pub(crate) fn start_new_agent_session_target(
         &mut self,
         target_group_id: Option<String>,
         cx: &mut gpui::Context<Self>,
-    ) {
+    ) -> bool {
         let Some(agent) = self.last_used_agent_for_group(target_group_id.as_deref()) else {
-            return;
+            return false;
         };
         match self.new_agent_session_box_default(&agent, target_group_id.as_deref(), cx) {
             // No status has been answered yet (just after start): decide once the read finishes.
@@ -241,8 +250,12 @@ impl GhostexGpuiApp {
                     },
                     cx,
                 );
+                true
             }
-            default => self.start_new_agent_session_at(agent, target_group_id, default, cx),
+            default => {
+                self.start_new_agent_session_at(agent, target_group_id, default, cx);
+                false
+            }
         }
     }
 
@@ -267,7 +280,7 @@ impl GhostexGpuiApp {
                 "{} can't run in a box, so it started on this computer",
                 agent.name
             );
-            self.dispatch_gpui_workspace_action_toast("info", &title, "", cx);
+            self.dispatch_gpui_sidebar_toast("info", &title, "", cx);
             return None;
         }
         Some(default)
@@ -290,7 +303,7 @@ impl GhostexGpuiApp {
                     "{} isn't ready, so it started on this computer",
                     ghostex_gx_core::agentbox_location_label(default)
                 );
-                self.dispatch_gpui_workspace_action_toast("info", &title, "", cx);
+                self.dispatch_gpui_sidebar_toast("info", &title, "", cx);
             }
             ready
         });
@@ -374,9 +387,11 @@ impl GhostexGpuiApp {
         let remote_machine_id = group_id
             .and_then(ghostex_gx_core::ProjectKey::parse_sidebar_group_id)
             .and_then(|project| project.machine.remote_id().map(str::to_string));
-        if let Some(machine_id) = remote_machine_id {
-            let hud = self.gx_store_remote_sidebar_hud(&machine_id)?;
-            let hud_agents = hud["agents"].as_array()?;
+        let there = remote_machine_id.as_deref();
+        let there = there.and_then(|machine_id| self.gx_store_remote_sidebar_hud(machine_id));
+        if let Some((hud, hud_agents)) =
+            there.and_then(|hud| Some((hud, hud["agents"].as_array()?)))
+        {
             let primary = self.project_agent_id_at(hud_agents, &place).or_else(|| {
                 fallback_launcher_agent_id(hud_agents, hud["defaultAgentId"].as_str(), &place)
             });
@@ -384,7 +399,7 @@ impl GhostexGpuiApp {
                 .into_iter()
                 .next();
         }
-        let hud_agents = self
+        let mut hud_agents = self
             .new_thread_picker_agents
             .clone()
             .or_else(|| {
@@ -397,6 +412,14 @@ impl GhostexGpuiApp {
                 self.gx_store_launch_hud()
                     .and_then(|hud| hud["agents"].as_array().cloned())
             })?;
+        // Nobody knows the agents of a computer that isn't connected. One that both have is asked
+        // for then, so that the start says what is wrong and Try again starts it.
+        if remote_machine_id.is_some() {
+            hud_agents.retain(|agent| {
+                let id = agent["agentId"].as_str();
+                id.is_some_and(|id| !id.starts_with("custom-"))
+            });
+        }
         let default_agent_id = self
             .gx_store
             .runtime_facts
@@ -494,7 +517,9 @@ impl GhostexGpuiApp {
             return false;
         }
         let Some(chat) = self.untouched_agent_chats.iter().find(|chat| {
-            target_project_id == Some(chat.project_id.as_str()) && chat.agent_id == agent_id
+            target_project_id == Some(chat.project_id.as_str())
+                && chat.agent_id == agent_id
+                && !self.did_not_start_in_tab(chat.shell_session_id)
         }) else {
             return false;
         };

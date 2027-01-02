@@ -92,6 +92,10 @@ pub(crate) struct FloatingRevealPanel {
     pub(crate) width: f32,
 }
 
+/// How long the main window's focus may take to come back once the panel's window has closed.
+pub(crate) const FLOATING_REVEAL_FOCUS_RETURNS: std::time::Duration =
+    std::time::Duration::from_millis(400);
+
 /// The slide, on the two backends that have to run it themselves.
 ///
 /// CDXC:Sidebar 2026-09-20 WHY:
@@ -132,6 +136,20 @@ pub(crate) struct FloatingRevealState {
     /// What the gesture that armed or requested the reveal asked for. Cleared when the panel
     /// closes.
     pub(crate) want: FloatingRevealContent,
+    /// The floating sidebar was pinned and stands over the docked one until that is drawn
+    /// (pin.rs).
+    pub(crate) pinning: bool,
+    /// How high the floating sidebar's top row was drawn last.
+    pub(crate) top_row: std::cell::Cell<f32>,
+    /// The last sweep of a pin found the docked sidebar drawn at rest.
+    pub(crate) docked_drawn: bool,
+    /// The sidebar was closed while it was being pinned: the panel slides away wherever the
+    /// pointer is.
+    pub(crate) leaving: bool,
+    /// The sidebar was closed, and nothing floats it back until the pointer has left its place.
+    pub(crate) held: Option<super::pin::RevealHeld>,
+    /// When the panel's window was last taken away.
+    pub(crate) closed_at: Option<Instant>,
     /// The docked sidebar has the pointer, which keeps a panel open beside it.
     #[cfg(not(target_os = "macos"))]
     pub(crate) sidebar_hovered: bool,
@@ -157,6 +175,18 @@ fn window_controls_state(fullscreen: bool) -> (bool, bool) {
 }
 
 impl GhostexGpuiApp {
+    /// Whether the window may be inactive only because the panel's own window just went.
+    ///
+    /// CDXC:Sidebar 2026-12-29 WHY:
+    /// On Linux the main window loses the focus twice within a few milliseconds when the panel's window closes (X11 reports the pointer's window as focused in between), so the first return must not end the wait. A press on the rail while the sidebar floats closes the panel and opens a menu, and that moment closed the menu again: the rail's right-click menus needed a second click. Nothing tells that moment from the user leaving for another app, so menus stay at first and `close_menus_unless_focus_returns` (workspace_windows/open.rs) looks once more and closes them if the focus stayed away.
+    pub(crate) fn floating_reveal_took_focus_along(&self) -> bool {
+        cfg!(target_os = "linux")
+            && self
+                .floating_reveal
+                .closed_at
+                .is_some_and(|at| at.elapsed() < FLOATING_REVEAL_FOCUS_RETURNS)
+    }
+
     /// The reveal exists while something is folded away: the collapsed sidebar, or the sessions
     /// column an expanded view has taken the workarea from.
     pub(crate) fn floating_reveal_eligible(&self) -> bool {
@@ -174,14 +204,15 @@ impl GhostexGpuiApp {
     pub(crate) fn floating_reveal_left_inset(&self) -> f32 {
         // The rail stays at the window's left edge, so a panel floats beside it (app/sidebar_rail/).
         let rail = self.sidebar_rail_width();
-        if self.sidebar_column_shown() && !self.floating_reveal_content().sidebar {
+        let folded = self.floating_sidebar_folded();
+        if folded && self.sidebar_closes_to_column() && !self.floating_reveal_content().sidebar {
             // Only the sidebar takes the column's place.
             rail + self.sidebar_closed_extent()
-        } else if self.sidebar_layout_collapsed() && rail > 0.0 {
+        } else if folded && rail > 0.0 {
             // Beside the rail the work area card starts at the rail's edge with no gutter
             // (`work_area_frame_left_gutter`), and so does the panel, level with the card.
             rail
-        } else if self.sidebar_layout_collapsed() {
+        } else if folded {
             rail + self
                 .floating_reveal_card_inset(self.floating_reveal_content())
                 .max(FLOATING_REVEAL_LEFT_GAP)
@@ -192,7 +223,10 @@ impl GhostexGpuiApp {
 
     /// The width the panel opens from: the narrow column's, whose place the sidebar takes.
     pub(crate) fn floating_reveal_closed_width(&self) -> f32 {
-        if self.sidebar_column_shown() && self.floating_reveal_content().sidebar {
+        if self.floating_sidebar_folded()
+            && self.sidebar_closes_to_column()
+            && self.floating_reveal_content().sidebar
+        {
             self.sidebar_closed_extent()
         } else {
             0.0
@@ -236,7 +270,7 @@ impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-12-17 WHY:
     /// User: "i have remote screen in the rail, and i have the sidebar collapsed, when i click on remote screen button it shows this pop up, then when i move my mouse to try hover on the items to select one it just expands the rail and blocks me every time". A rail menu hangs beside the rail, over the left-edge strip, so the pointer crosses the strip on its way to the menu's rows. While a rail menu is open the strip arms nothing, as the rail's own hover reveal already waits (`hold_sidebar_rail_reveal_for_menu`). The same while the rail's other icons are open (`sidebar_rail_holds_reveal`).
     pub(crate) fn arm_floating_reveal_from_strip(&mut self, want: FloatingRevealContent) {
-        if self.sidebar_rail_holds_reveal() {
+        if self.sidebar_rail_holds_reveal() || self.floating_reveal.held.is_some() {
             return;
         }
         if self.floating_reveal.panel.is_none() {
@@ -276,10 +310,20 @@ impl GhostexGpuiApp {
         self.schedule_floating_reveal_focus(cx);
     }
 
+    /// After a click on a row. One that is kept until its computer is connected has nothing to show
+    /// yet (app/row_wait.rs reveals it then).
+    pub(crate) fn reveal_opened_session(&mut self, row_id: &str, cx: &mut gpui::Context<Self>) {
+        if self.row_waiting_for_its_computer() != Some(row_id) {
+            self.reveal_floating_sessions(cx);
+        }
+    }
+
     /// What is folded away and could float back.
     pub(crate) fn floating_reveal_available(&self) -> FloatingRevealContent {
         FloatingRevealContent {
-            sidebar: self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window,
+            sidebar: self.sidebar_collapsed
+                || self.sidebar_hidden_for_narrow_window
+                || self.floating_reveal.pinning,
             agents_column: self.view_panel_maximized() && !self.islands_on(),
         }
     }
@@ -318,9 +362,10 @@ impl GhostexGpuiApp {
 
     /// macOS: the main window shows its own traffic lights, with the sidebar docked or hidden, and
     /// in full screen, where macOS shows them only with the menu bar and the floating sidebar does
-    /// not carry them. Always false on Windows and Linux, which have no lights on the left.
+    /// not carry them, but not under a Live page that has the whole window
+    /// (native_inbox/in_window.rs). Always false on Windows and Linux, which have no lights on the left.
     pub(crate) fn window_controls_shown(&self) -> bool {
-        window_controls_state(self.main_window_fullscreen).0
+        !self.window_lights_away && window_controls_state(self.main_window_fullscreen).0
     }
 
     /// The window's top-left keeps room for its traffic lights (`sidebar_toggle_leading_x`).

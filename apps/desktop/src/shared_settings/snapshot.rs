@@ -70,6 +70,11 @@ impl SharedSidebarSettingsSnapshot {
                 .get(ghostex_i18n::SETTING_KEY)
                 .and_then(Value::as_str),
         );
+        ghostex_i18n::clock::set_from_setting(
+            object
+                .get(ghostex_i18n::clock::SETTING_KEY)
+                .and_then(Value::as_str),
+        );
         Self {
             revision,
             content_hash,
@@ -266,6 +271,28 @@ impl SharedSidebarSettingsSnapshot {
         let saved = saved.and_then(serde_json::Value::as_str);
         let shortcut = saved.unwrap_or(ghostex_settings_catalog::help::HEY_GHOSTEX_SHORTCUT);
         Some(shortcut.trim().to_string()).filter(|shortcut| !shortcut.is_empty())
+    }
+
+    /// How long a pause ends what is said to Hey Ghostex; zero for only "over".
+    pub fn hey_ghostex_pause(&self) -> std::time::Duration {
+        self.seconds_choice(ghostex_settings_catalog::help::HEY_GHOSTEX_PAUSE)
+    }
+
+    /// How long Hey Ghostex waits before it sends to the chat it picked; zero for "send it".
+    pub fn hey_ghostex_picked_wait(&self) -> std::time::Duration {
+        self.seconds_choice(ghostex_settings_catalog::help::HEY_GHOSTEX_PICKED_WAIT)
+    }
+
+    /// A choice of seconds, or "off"; `setting` is its key and its default.
+    fn seconds_choice(&self, setting: (&str, &str)) -> std::time::Duration {
+        let (key, default) = setting;
+        let saved = self.object.get(key).and_then(serde_json::Value::as_str);
+        let seconds = match saved.unwrap_or(default) {
+            "off" => 0,
+            // At most a minute, whatever a settings file says.
+            saved => saved.parse().or(default.parse()).unwrap_or(0).min(60),
+        };
+        std::time::Duration::from_secs(seconds)
     }
 
     /// Whether a prompt sent from Ghostex Capture also shows its session in the Ghostex window.

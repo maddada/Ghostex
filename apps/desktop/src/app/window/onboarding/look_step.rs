@@ -293,7 +293,7 @@ impl GpuiOnboardingWindow {
                 } else {
                     theme.dark
                 };
-                let preview = theme_preview(&values, dark, &mut artwork, PREVIEW_HEIGHT, 8.0);
+                let preview = theme_preview(&values, dark, &mut artwork, PREVIEW_HEIGHT, 8.0, cx);
                 let id = theme.id.clone();
                 let hover = css_mix(p.foreground, 0.04, p.panel);
                 div()

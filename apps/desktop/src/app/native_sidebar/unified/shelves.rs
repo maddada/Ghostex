@@ -87,6 +87,7 @@ impl GhostexGpuiApp {
                     )
                     .on_click(cx.listener(move |app, _, _, cx| {
                         cx.stop_propagation();
+                        app.note_native_sidebar_opening(false);
                         let host = &mut app.gx_store.unified_sidebar;
                         if !host.saved.toggled_shelves.remove(&key) {
                             host.saved.toggled_shelves.insert(key.clone());

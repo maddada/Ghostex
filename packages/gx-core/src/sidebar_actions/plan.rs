@@ -48,7 +48,12 @@ pub enum ActionEffect {
     /// clipboard and the copy sound plays. The text is passed on exactly as it arrived, because
     /// `normalizeNonEmptyString` tests the trimmed value and returns the original.
     /// `name` is what the text is, for the copied notice, when the row that copied says so.
-    CopyText { text: String, name: Option<String> },
+    /// `computer` is the other computer a copied path is on, which the notice says instead.
+    CopyText {
+        text: String,
+        name: Option<String>,
+        computer: Option<String>,
+    },
     /// `window.ghostexGpui.postNativeProjectPathAction(payload)`: the fixed native bridge, with
     /// the payload already in its wire shape.
     NativeProjectPathAction { payload: Value },

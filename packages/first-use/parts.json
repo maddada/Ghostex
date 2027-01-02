@@ -1,0 +1,59 @@
+{
+  "parts": [
+    {
+      "name": "screen-helper",
+      "title": "the screen helper",
+      "contract": "1",
+      "holds": {
+        "darwin": "GhostexScreen.app/Contents/MacOS/ghostex-screen",
+        "linux": "ghostex-screen",
+        "windows": "ghostex-screen.exe"
+      }
+    },
+    {
+      "name": "video-converter",
+      "title": "the video converter",
+      "contract": "1",
+      "holds": {
+        "darwin": "ghostex-video-convert"
+      }
+    },
+    {
+      "name": "code-grammars-common",
+      "title": "code colours",
+      "contract": "1",
+      "holds": {
+        "darwin": "libghostex_code_grammars_common.dylib",
+        "linux": "libghostex_code_grammars_common.so",
+        "windows": "ghostex_code_grammars_common.dll"
+      }
+    },
+    {
+      "name": "diagrams-maths",
+      "title": "diagrams and maths",
+      "contract": "1",
+      "holds": {
+        "darwin": "libghostex_diagrams_maths.dylib",
+        "linux": "libghostex_diagrams_maths.so",
+        "windows": "ghostex_diagrams_maths.dll"
+      }
+    },
+    {
+      "name": "prompt-editor",
+      "title": "the prompt editor",
+      "contract": "1",
+      "holds": {
+        "darwin": "GhostexEditor.app/Contents/MacOS/GhostexEditor",
+        "windows": "GhostexEditor.exe"
+      }
+    },
+    {
+      "name": "sounds",
+      "title": "the other sounds",
+      "contract": "1",
+      "holds": {
+        "any": "glass.mp3"
+      }
+    }
+  ]
+}

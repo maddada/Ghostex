@@ -3,6 +3,9 @@
 //!
 //! CDXC:QuickAccess 2026-12-25 DECISION:
 //! User picked "groups" for the results: one list with a heading per kind, names first and messages in a group of their own, so late results from a slower computer never push a row away. The order: a best match when it is no chat, Chats, In messages, Projects, Inbox and Live pages, Commands, Settings, Files, GBots and automations, Saved prompts; four chats, five messages and three of the rest, each heading saying how many more there are. For a search this replaces the 2026-11-27 choice of one list, best match first, on the Sessions tab.
+//!
+//! CDXC:QuickAccess 2026-12-29 DECISION:
+//! User's picks on "Search for 15.1: find your Live pages": the Live pages leave the Inbox's group for one of their own right after Chats (pages.rs), and the search also finds snoozed and answered Inbox items, the coordinators' work items by number and title (a click opens the chat that did the work), and Spaces by name (a click goes there).
 
 use serde_json::Value;
 
@@ -33,9 +36,9 @@ use crate::text_search::{fold_into, folded_terms, highlights, Folded, Scorer};
 pub(crate) const FOUND: &str = "found:";
 /// Rows a group keeps ready: more than any list shows at once, so a key press never builds
 /// thousands of rows for a single letter.
-const ROWS_READY: usize = 200;
+pub(crate) const ROWS_READY: usize = 200;
 /// A name that only differs by a letter from what was typed.
-const NEARLY: f64 = 0.4;
+pub(crate) const NEARLY: f64 = 0.4;
 /// The score of a name in which every typed word starts a word.
 const NAMED: f64 = 1.8;
 
@@ -83,7 +86,7 @@ impl<'a> Matcher<'a> {
     }
 
     /// Whether each typed word is in the folded name, or one letter off a word of it.
-    fn nearly(&self, name: &str) -> bool {
+    pub(crate) fn nearly(&self, name: &str) -> bool {
         use ghostex_settings_catalog::search::within_one_edit;
         let mut words: Option<Vec<Vec<char>>> = None;
         self.terms.iter().all(|term| {
@@ -108,16 +111,16 @@ impl<'a> Matcher<'a> {
         highlights(text, self.terms)
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.terms.is_empty()
     }
 }
 
 /// One thing that matched, before its row is made.
-struct Ranked<T> {
-    score: f64,
-    at: i64,
-    item: T,
+pub(crate) struct Ranked<T> {
+    pub(crate) score: f64,
+    pub(crate) at: i64,
+    pub(crate) item: T,
 }
 
 fn rank<T>(found: &mut Vec<Ranked<T>>) {
@@ -126,19 +129,19 @@ fn rank<T>(found: &mut Vec<Ranked<T>>) {
 }
 
 /// A group before its rows are cut to what it shows.
-struct Block {
+pub(crate) struct Block {
     key: &'static str,
     heading: &'static str,
     /// The kind that lists all of them.
     tab: QuickAccessTab,
     cap: usize,
-    total: usize,
-    best: f64,
-    rows: Vec<QuickAccessRow>,
+    pub(crate) total: usize,
+    pub(crate) best: f64,
+    pub(crate) rows: Vec<QuickAccessRow>,
 }
 
 impl Block {
-    fn new<T>(
+    pub(crate) fn new<T>(
         key: &'static str,
         heading: &'static str,
         tab: QuickAccessTab,
@@ -294,10 +297,20 @@ pub(crate) fn found_row(
         armed: false,
         can_activate: true,
         chat_match: None,
+        picture: None,
     }
 }
 
-fn with_time(mut row: QuickAccessRow, at: i64, now_ms: i64) -> QuickAccessRow {
+/// The parts that say something, with dots between.
+pub(crate) fn joined<const N: usize>(parts: [&str; N]) -> String {
+    parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+pub(crate) fn with_time(mut row: QuickAccessRow, at: i64, now_ms: i64) -> QuickAccessRow {
     if let QuickAccessRow::Found { trailing, .. } = &mut row {
         *trailing = super::text::time_since(at, now_ms);
     }
@@ -328,11 +341,23 @@ impl QuickAccessController {
         if self.searches_chats() {
             blocks.extend(self.chat_blocks(&matcher, data, now_ms));
         }
+        if self.searches_pages() {
+            // Under the chats found by name, over the ones found by their messages.
+            let at = blocks.len().min(1);
+            blocks.insert(at, self.page_block(&matcher, data, now_ms));
+        }
         if all {
             blocks.push(self.project_block(&matcher, data));
+            blocks.push(self.space_block(&matcher, data));
         }
         if all || self.tab == QuickAccessTab::Inbox {
-            blocks.extend(self.inbox_blocks(&matcher, data, now_ms));
+            let pages = blocks.iter().find(|block| block.key == "pages");
+            let listed = pages.map_or(&[][..], |pages| {
+                &pages.rows[..pages.rows.len().min(pages.cap)]
+            });
+            let inbox = self.inbox_block(&matcher, data, now_ms, listed);
+            blocks.push(inbox);
+            blocks.push(self.work_block(&matcher, data, now_ms));
         }
         if all {
             blocks.push(self.command_block(&matcher, data, armed_command));
@@ -570,7 +595,7 @@ impl QuickAccessController {
     }
 
     /// The names read from this computer and every connected one the sidebar still has.
-    fn computers<'a>(
+    pub(crate) fn computers<'a>(
         &'a self,
         data: &'a QuickAccessData,
     ) -> impl Iterator<Item = (&'a str, &'a ComputerNames)> {
@@ -675,34 +700,52 @@ impl QuickAccessController {
         )
     }
 
-    /// What waits in the Inbox, then every Live page. One group for a search.
-    fn inbox_blocks(
+    /// What is in the Inbox, and for a search what is snoozed there and what the user answered.
+    /// `listed` are the Live pages a group of their own shows already.
+    fn inbox_block(
         &self,
         matcher: &Matcher<'_>,
         data: &QuickAccessData,
         now_ms: i64,
-    ) -> Vec<Block> {
-        let mut waiting: Vec<Ranked<QuickAccessRow>> = Vec::new();
+        listed: &[QuickAccessRow],
+    ) -> Block {
+        let mut found: Vec<Ranked<QuickAccessRow>> = Vec::new();
         for item in &data.inbox {
+            if item.snoozed && matcher.is_empty() {
+                continue;
+            }
             let Some(score) = matcher.score_text(&item.title, &item.detail) else {
                 continue;
             };
-            let detail = [
-                item.detail.as_str(),
-                if item.waiting { "Waiting for you" } else { "" },
-            ]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
-            waiting.push(Ranked {
-                score: if item.waiting { score + 0.05 } else { score },
+            let shown = |row: &QuickAccessRow| match row {
+                QuickAccessRow::Found {
+                    picture: Some(picture),
+                    ..
+                } => picture.page_id == item.page_id,
+                _ => false,
+            };
+            if !item.page_id.is_empty() && listed.iter().any(shown) {
+                continue;
+            }
+            let state = if item.snoozed {
+                "Snoozed"
+            } else if item.waiting {
+                "Waiting for you"
+            } else {
+                ""
+            };
+            found.push(Ranked {
+                score: if item.waiting && !item.snoozed {
+                    score + 0.05
+                } else {
+                    score
+                },
                 at: item.at,
                 item: with_time(
                     found_row(
                         format!("inbox:{}", item.id),
                         &item.title,
-                        detail,
+                        joined([item.detail.as_str(), state]),
                         QuickAccessIcon::asset(&item.icon, None),
                         matcher,
                     ),
@@ -711,72 +754,131 @@ impl QuickAccessController {
                 ),
             });
         }
-        let mut pages: Vec<Ranked<(&str, &super::names::PageName)>> = Vec::new();
-        for (machine, names) in self.computers(data) {
-            for page in &names.pages {
-                // A page that waits in the Inbox is listed as that.
-                if data.inbox.iter().any(|item| item.page_id == page.id) {
-                    continue;
-                }
-                if let Some(score) = matcher.score(&page.title.folded, "live page") {
-                    pages.push(Ranked {
+        if !matcher.is_empty() {
+            for (machine, names) in self.computers(data) {
+                let computer = data.machine_name(machine);
+                for ask in &names.answered {
+                    let Some(score) = matcher.score(&ask.question.folded, &ask.answer.folded)
+                    else {
+                        continue;
+                    };
+                    let answer = format!("You answered {}", ask.answer.text);
+                    found.push(Ranked {
                         score,
-                        at: page.created_at,
-                        item: (machine, page),
+                        at: ask.at,
+                        item: with_time(
+                            found_row(
+                                format!(
+                                    "answered:{machine}\u{1f}{}\u{1f}{}\u{1f}{}",
+                                    ask.opens.0, ask.opens.1, ask.tag
+                                ),
+                                &ask.question.text,
+                                joined([ask.project.as_str(), computer, answer.as_str()]),
+                                QuickAccessIcon::asset("circle-check", None),
+                                matcher,
+                            ),
+                            ask.at,
+                            now_ms,
+                        ),
                     });
                 }
             }
         }
-        let page_row = |(machine, page): (&str, &super::names::PageName)| {
-            let detail = ["Live page", data.machine_name(machine)]
-                .into_iter()
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ");
-            with_time(
-                found_row(
-                    format!("page:{machine}\u{1f}{}", page.id),
-                    &page.title.text,
-                    detail,
-                    QuickAccessIcon::asset("file-type-html", None),
-                    matcher,
-                ),
-                page.created_at,
-                now_ms,
-            )
-        };
-        if matcher.is_empty() {
-            return vec![
-                Block::new("inbox", "Inbox", QuickAccessTab::Inbox, 3, waiting, |row| {
-                    row
-                }),
-                Block::new(
-                    "pages",
-                    "Live pages",
-                    QuickAccessTab::Inbox,
-                    3,
-                    pages,
-                    page_row,
-                ),
-            ];
+        Block::new("inbox", "Inbox", QuickAccessTab::Inbox, 3, found, |row| row)
+    }
+
+    /// The coordinators' work items by number and title, open and finished. Only for a search: a
+    /// coordinator's own sheet lists them.
+    fn work_block(&self, matcher: &Matcher<'_>, data: &QuickAccessData, now_ms: i64) -> Block {
+        let mut found = Vec::new();
+        let searched = self
+            .computers(data)
+            .filter(|_| !matcher.is_empty())
+            .flat_map(|(machine, names)| names.work.iter().map(move |item| (machine, item)));
+        for (machine, item) in searched {
+            let Some(score) = matcher.score(&item.title.folded, &item.project.folded) else {
+                continue;
+            };
+            let open = item.status != "finished";
+            found.push(Ranked {
+                score: if open { score + 0.05 } else { score },
+                at: item.at,
+                item: (machine, item),
+            });
         }
-        rank(&mut pages);
-        let total = waiting.len() + pages.len();
-        waiting.extend(pages.into_iter().take(ROWS_READY).map(|page| Ranked {
-            score: page.score,
-            at: page.at,
-            item: page_row(page.item),
-        }));
-        let mut block = Block::new(
-            "inbox",
-            "Inbox and Live pages",
+        Block::new(
+            "work",
+            "Work items",
             QuickAccessTab::Inbox,
             3,
-            waiting,
-            |row| row,
-        );
-        block.total = total;
-        vec![block]
+            found,
+            |(machine, item)| {
+                let status = match item.status.as_str() {
+                    "finished" => "Finished",
+                    "moving" => "In progress",
+                    "waiting" => "Waiting",
+                    _ => "Later",
+                };
+                with_time(
+                    found_row(
+                        format!(
+                            "work:{machine}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+                            item.opens.0,
+                            item.opens.1,
+                            item.coordinator.0,
+                            item.coordinator.1,
+                            item.number
+                        ),
+                        &item.title.text,
+                        joined([
+                            item.project.text.as_str(),
+                            data.machine_name(machine),
+                            status,
+                        ]),
+                        QuickAccessIcon::asset("list-check", None),
+                        matcher,
+                    ),
+                    item.at,
+                    now_ms,
+                )
+            },
+        )
+    }
+
+    /// The Spaces of the sidebar, by name.
+    fn space_block(&self, matcher: &Matcher<'_>, data: &QuickAccessData) -> Block {
+        const SHOWN: usize = 5;
+        let mut found = Vec::new();
+        for space in data.spaces.iter().filter(|_| !matcher.is_empty()) {
+            if let Some(score) = matcher.score_text(&space.name, "space") {
+                found.push(Ranked {
+                    score,
+                    at: 0,
+                    item: space,
+                });
+            }
+        }
+        // No kind lists the Spaces, so none are held back behind a "more".
+        rank(&mut found);
+        found.truncate(SHOWN);
+        Block::new(
+            "spaces",
+            "Spaces",
+            QuickAccessTab::RecentProjects,
+            SHOWN,
+            found,
+            |space| {
+                let icon = QuickAccessIcon::image(space.logo.as_deref())
+                    .unwrap_or_else(|| QuickAccessIcon::asset("stack", Some(space.color.as_str())));
+                found_row(
+                    format!("space:{}", space.id),
+                    &space.name,
+                    "Space".to_string(),
+                    icon,
+                    matcher,
+                )
+            },
+        )
     }
 
     fn command_block(
@@ -785,7 +887,8 @@ impl QuickAccessController {
         data: &QuickAccessData,
         armed: Option<&str>,
     ) -> Block {
-        let found = found_commands(data, armed, |title, words| matcher.score_text(title, words))
+        let score = |title: &str, words: &str| matcher.score_text(title, words);
+        let found = found_commands(&self.query, data, armed, score)
             .into_iter()
             .map(|(score, row)| Ranked {
                 score,

@@ -1,21 +1,13 @@
-//! Chat drafts and attachments: attachment picks, image saves, stashes, the draft handoff to the terminal, composer inserts and launch drafts.
-
-use std::fs;
-use std::path::Path;
-use std::path::PathBuf;
-
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+//! Chat drafts and attachments: attachment picks, stashes, the draft handoff to the terminal, composer inserts and launch drafts.
 
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
-use crate::app::helpers::board_gxserver::project_board_images::*;
+use crate::app::helpers::file_dialog::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::prelude::*;
-use crate::support_logs;
 
 /// CDXC:Drafts 2026-09-10 DECISION:
 /// User: view switches must preserve unsent text with durable identities, acknowledged transfers, and independent recovery history.
@@ -32,47 +24,6 @@ pub(crate) struct GpuiSessionChatDraftHandoff {
     pub(crate) stashed_prompt_id: Option<String>,
 }
 
-/// Next free path in Downloads for `<session>-1.png` without overwriting.
-fn session_chat_image_downloads_path(directory: &Path, file_name: &str) -> PathBuf {
-    let candidate = directory.join(file_name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let path = Path::new(file_name);
-    let stem = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("session");
-    let extension = path.extension().and_then(|ext| ext.to_str());
-    let (base, mut next) = match stem.rsplit_once('-') {
-        Some((base, suffix))
-            if !base.is_empty()
-                && !suffix.is_empty()
-                && suffix.chars().all(|ch| ch.is_ascii_digit()) =>
-        {
-            (
-                base.to_string(),
-                suffix.parse::<u32>().unwrap_or(1).saturating_add(1),
-            )
-        }
-        _ => (stem.to_string(), 2),
-    };
-    loop {
-        let numbered = match extension {
-            Some(ext) => format!("{base}-{next}.{ext}"),
-            None => format!("{base}-{next}"),
-        };
-        let path = directory.join(&numbered);
-        if !path.exists() {
-            return path;
-        }
-        if next == u32::MAX {
-            return directory.join(format!("{base}-{next}-{}", next));
-        }
-        next += 1;
-    }
-}
-
 impl GhostexGpuiApp {
     pub(crate) fn request_session_chat_attachment_picks(
         &mut self,
@@ -81,91 +32,52 @@ impl GhostexGpuiApp {
         directories_only: Option<bool>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(generation) = self.begin_session_chat_native_request(session_id) else {
+        let Some(request) = self.begin_session_chat_native_request(session_id) else {
             return;
+        };
+        let kind = if directories_only == Some(true) {
+            FileDialogKind::Folder
+        } else {
+            FileDialogKind::File
         };
         let receiver =
             cx.prompt_for_paths(Self::attachment_path_prompt_options(true, directories_only));
         cx.spawn(async move |this, cx| {
-            let picked = match receiver.await {
-                Ok(Ok(Some(paths))) => paths,
-                _ => Vec::new(),
-            };
-            let _ = this.update(cx, |this, cx| {
-                let payload = serde_json::json!({ "requestId": request_id, "paths": picked.iter().map(|path| path.to_string_lossy().to_string()).collect::<Vec<_>>() });
-                this.dispatch_session_chat_generation_response(generation, "onSessionChatAttachmentsPicked", &payload, true, cx);
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn request_session_chat_image_save(
-        &mut self,
-        session_id: TerminalSessionId,
-        request_id: String,
-        suggested_name: String,
-        base64_data: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(generation) = self.begin_session_chat_native_request(session_id) else {
-            return;
-        };
-        let bytes = match BASE64_STANDARD.decode(base64_data.as_bytes()) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                support_logs::append(
-                    support_logs::GpuiSupportLog::AppModal,
-                    "gpui.sessionChat.imageSaveFailed",
-                    serde_json::json!({ "error": error.to_string(), "stage": "decode" }),
-                );
-                self.dispatch_session_chat_generation_response(
-                    generation,
-                    "onSessionChatImageSaved",
-                    &serde_json::json!({ "requestId": request_id, "error": "The image bytes could not be read." }),
-                    true,
-                    cx,
-                );
-                return;
-            }
-        };
-        // A file name, never a path: the page supplies `<session>-1.png`.
-        let file_name = Path::new(&suggested_name)
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "session-1.png".to_string());
-        let downloads = home_dir().join("Downloads");
-        cx.spawn(async move |this, cx| {
-            let write_result = (|| -> Result<PathBuf, String> {
-                fs::create_dir_all(&downloads).map_err(|error| error.to_string())?;
-                let destination = session_chat_image_downloads_path(&downloads, &file_name);
-                fs::write(&destination, &bytes).map_err(|error| error.to_string())?;
-                Ok(destination)
-            })();
-            let _ = this.update(cx, |this, cx| match write_result {
-                Ok(destination) => {
-                    let saved_name = destination
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| file_name.clone());
-                    this.dispatch_gpui_workspace_action_toast(
-                        "success",
-                        "Saved to Downloads",
-                        &saved_name,
+            let outcome = await_file_dialog(receiver).await;
+            let _ = this.update(cx, |this, cx| match outcome {
+                FileDialogOutcome::Picked(paths) => {
+                    let payload = serde_json::json!({
+                        "requestId": request_id,
+                        "paths": paths
+                            .iter()
+                            .map(|path| path.to_string_lossy().to_string())
+                            .collect::<Vec<_>>(),
+                    });
+                    this.deliver_session_chat_native_response(
+                        request,
+                        "onSessionChatAttachmentsPicked",
+                        &payload,
                         cx,
                     );
-                    this.dispatch_session_chat_generation_response(generation, "onSessionChatImageSaved", &serde_json::json!({"requestId": request_id}), true, cx);
                 }
-                Err(error) => {
-                    support_logs::append(
-                        support_logs::GpuiSupportLog::AppModal,
-                        "gpui.sessionChat.imageSaveFailed",
-                        serde_json::json!({
-                            "error": error,
-                            "stage": "write",
-                        }),
+                FileDialogOutcome::Cancelled => {
+                    this.finish_session_chat_native_request(&request);
+                }
+                FileDialogOutcome::Unavailable(reason) => {
+                    this.finish_session_chat_native_request(&request);
+                    log_file_dialog_unavailable("sessionChat.pickAttachments", &reason);
+                    let instead = if directories_only == Some(true) {
+                        "Drag folders onto the chat box instead."
+                    } else {
+                        "Drag files or folders onto the chat box, or paste them instead."
+                    };
+                    this.dispatch_gpui_workspace_action_toast_with_details(
+                        "warning",
+                        kind.title(),
+                        instead,
+                        &reason,
+                        cx,
                     );
-                    this.dispatch_session_chat_generation_response(generation, "onSessionChatImageSaved", &serde_json::json!({"requestId": request_id, "error": "The image could not be written."}), true, cx);
                 }
             });
         })
@@ -177,7 +89,7 @@ impl GhostexGpuiApp {
         session_id: TerminalSessionId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let Some(view) = self.native_chat_views.get(&session_id).cloned() {
+        if let Some(view) = self.native_chat_view_for_shell_session(session_id) {
             view.update(cx, |view, cx| {
                 view.invoke(serde_json::json!({"type":"stash","text":view.draft}), cx)
             });
@@ -947,7 +859,10 @@ impl GhostexGpuiApp {
     ) {
         let Some(key) = self
             .workspace_terminal_key_for_shell_session(session_id)
-            .filter(|key| self.pending_session_chat_composer_insert.contains_key(key))
+            .filter(|key| {
+                self.pending_session_chat_composer_insert.contains_key(key)
+                    || self.session_chat_openings.contains_key(key)
+            })
         else {
             return;
         };
@@ -957,12 +872,21 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        if let Some(content) = self.pending_session_chat_composer_insert.remove(&key) {
-            let elsewhere = self.island_without_keyboard(session_id);
-            view.update(cx, |view, cx| match elsewhere {
-                true => view.append_prompt_without_focus(&content, cx),
-                false => view.append_prompt(&content, cx),
+        let elsewhere = self.island_without_keyboard(session_id);
+        let opening = self.session_chat_openings.remove(&key);
+        if let Some(opening) = &opening {
+            view.update(cx, |view, cx| {
+                view.open_with(&opening.starts, &opening.typed, !elsewhere, cx)
             });
+        }
+        let held = self.pending_session_chat_composer_insert.remove(&key);
+        if let Some(content) = &held {
+            view.update(cx, |view, cx| match elsewhere {
+                true => view.append_prompt_without_focus(content, cx),
+                false => view.append_prompt(content, cx),
+            });
+        }
+        if opening.is_some() || held.is_some() {
             self.help_chat_timing_tab_step(
                 session_id,
                 "draftInComposer",
@@ -992,6 +916,15 @@ impl GhostexGpuiApp {
         hold_composer_text(&mut self.pending_session_chat_composer_insert, key, content);
     }
 
+    /// Keeps the text a chat was made with until its box is ready.
+    pub(crate) fn chat_starts_with(&mut self, key: GpuiWorkspaceTerminalSessionKey, content: &str) {
+        let opening = self.session_chat_openings.entry(key).or_default();
+        opening.starts = ghostex_gx_chat_core::composer::review_comments::append_to_draft(
+            &opening.starts,
+            content,
+        );
+    }
+
     /// `session_id` when it still names the session `key` names. A tab's number restarts in every
     /// project, so after a wait (a gxserver answer, a confirmation) it may name another project's
     /// tab; with the session's own project no longer shown this is `None`.
@@ -1006,6 +939,15 @@ impl GhostexGpuiApp {
             == Some(key))
         .then_some(session_id)
     }
+}
+
+/// What the box of a chat opens with.
+#[derive(Default)]
+pub(crate) struct ChatOpening {
+    /// The text the chat was made with.
+    pub(crate) starts: String,
+    /// What was typed for it before it had a box.
+    pub(crate) typed: String,
 }
 
 /// `content` joined after the text already held under `key`.
@@ -1126,7 +1068,7 @@ impl GhostexGpuiApp {
                     }
                     // Its project was left meanwhile. gxserver has handed the draft over, so it
                     // waits for this chat's box when the project is shown again.
-                    None => this.hold_for_chat_composer_of(chat, &content),
+                    None => this.chat_starts_with(chat, &content),
                 }
             });
         })

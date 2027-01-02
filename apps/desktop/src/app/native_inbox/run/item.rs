@@ -1,5 +1,5 @@
-//! One item beside the list, as a card: where it comes from, then its Live page, or its words with
-//! the answers under the card.
+//! One item beside the list: its Live page, or its words on a card with the answers under it. Where
+//! it comes from is said in the row over it (top_row.rs).
 
 use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{InboxMark, InboxRun, InboxRunEntry, InboxRunStep, InboxStepId};
@@ -8,13 +8,12 @@ use gpui::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
-use gpui_component::{ElementExt as _, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::bar::run_item_answers;
+use super::bar::{ANSWERS_FOOT, BAR_BUTTON, NoticePlace, run_item_answers};
 use super::deck::{GONE, deck_colors, gone_note};
-use super::kind_label;
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
 use crate::app::native_chat::fonts::label_width;
@@ -22,29 +21,26 @@ use crate::app::native_chat::low_room::{
     ANSWERS_SHARE, AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use crate::app::native_chat::zoom::chat_scale;
-use crate::app::native_chat::{QUEUE_ICON, RECOMMENDED_STAR_ROOM, recommended_corner_star};
-use crate::app::native_inbox::menus::item_menu;
+use crate::app::native_chat::{RECOMMENDED_STAR_ROOM, queue_answer_icon, recommended_corner_star};
+use crate::app::native_inbox::menus::{MenuPlace, item_menu};
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{
-    COMMAND_TEXT, ROW_TEXT, age, at, icon_at, icon_button, icon_button_with_tip,
-};
-use crate::app::native_inbox::rows::text;
-use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
-use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
+use crate::app::native_inbox::parts::{COMMAND_TEXT, ROW_TEXT, at, icon_at, icon_button};
+use crate::app::native_inbox::rows::{review_press, row_rating, text};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
     MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
 };
 
-/// The narrowest room beside the list whose card has a line for all of its head.
-const WAITS_FROM: f32 = 540.0;
-/// What is over and under the card and its answers: the page's top row, and the bar.
-const AROUND_ITEM: f32 = 112.0;
+/// What is over and under the card and its answers: the page's top row with its gap, and the bar.
+const AROUND_ITEM: f32 = 98.0;
 const ANSWERS_GAP: f32 = 6.0;
 /// What of an answer's line is not its words: its key, its gaps and its edges.
 const AROUND_WORDS: f32 = 54.0;
 const ANSWER_TEXT: f32 = 14.0;
 const ANSWER_MORE: f32 = 12.5;
+/// The icon in front of a suggestion's answers, and what it takes with its gap.
+const ANSWER_ICON: f32 = 18.0;
+const ANSWER_ICON_ROOM: f32 = ANSWER_ICON + 11.0;
 
 impl InboxPage {
     pub(super) fn render_run_item(
@@ -63,22 +59,17 @@ impl InboxPage {
         let (body, answers) = match entry.row["page"].is_object() {
             true => {
                 let body = self.run_page(run, &step, note, p, window, cx);
-                // A page has its own Submit; one for review is approved here.
-                let approves = !gone && entry.row["review"]["approve"]["command"].is_object();
+                // A page has its own Send; one for review has its button in the row, or here.
+                let approves = !gone
+                    && review_press(&entry.row).is_some()
+                    && !self.approves_in_row(&entry.row, gone, p);
                 (body, approves.then(|| self.run_answers(entry, p, cx)))
             }
             false => {
                 let words = self.run_words(run, entry, p, cx);
                 let card = v_flex()
                     .w_full()
-                    .child(
-                        div()
-                            .w_full()
-                            .pt(at(10.0))
-                            .pl(at(22.0))
-                            .pr(at(12.0))
-                            .child(self.run_item_head(run, &step, gone, p, cx)),
-                    )
+                    .pt(at(8.0))
                     .when_some(note, |card, note| {
                         card.child(div().px(at(22.0)).pt(at(8.0)).child(gone_note(note, p)))
                     })
@@ -96,26 +87,24 @@ impl InboxPage {
                 (card, answers)
             }
         };
+        // A reply is written under a page that has the whole window too.
+        let alone = self.look().is_bare() && self.run_view.reply.is_none();
+        let under = (!alone).then(|| {
+            self.run_under()
+                .children(answers)
+                .child(self.render_run_bar(run, &step, gone, p, window, cx))
+                .children(self.run_notice(NoticePlace::Card, run, p, window, cx))
+        });
         v_flex()
             .size_full()
             .child(body)
-            .child(
-                self.run_under()
-                    .children(answers)
-                    .child(self.render_run_done(run, p, window, cx))
-                    .child(self.render_run_bar(run, &step, gone, p, window, cx)),
-            )
+            .children(under)
             .into_any_element()
     }
 
-    /// What stands under the card. Under a page that has the list's room too it stays where it is on
-    /// the other cards.
+    /// What stands under the card.
     pub(super) fn run_under(&self) -> gpui::Div {
-        let list = match self.has_run_list() {
-            true => self.run_list_width() * (1.0 - self.look().list_share()),
-            false => 0.0,
-        };
-        v_flex().w_full().flex_shrink_0().pl(at(list))
+        v_flex().relative().w_full().flex_shrink_0()
     }
 
     /// What is said over an item that is not to be answered any more: what was done with it here,
@@ -144,147 +133,6 @@ impl InboxPage {
         })
     }
 
-    /// The project, what the item is and how old, Skip, and ⋯ with the rest.
-    pub(super) fn run_item_head(
-        &self,
-        run: &InboxRun,
-        step: &InboxRunStep<'_>,
-        gone: bool,
-        p: &ModalPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let first = step.entry;
-        let Some(project) = run.project(&first.project) else {
-            return div().into_any_element();
-        };
-        let old = age(first.row["at"].as_i64());
-        let what = if old.is_empty() {
-            kind_label(&first.row).to_string()
-        } else {
-            format!("{} \u{b7} {old}", kind_label(&first.row))
-        };
-        let floats = self.run_floats(cx);
-        // Beside a list there is always room for it; without one the name gives way.
-        let roomy = self.has_run_list();
-        let list = if roomy { self.run_list_width() } else { 0.0 };
-        let waits = if self.page_width() - list < WAITS_FROM {
-            "Urgent"
-        } else {
-            "An agent waits for this"
-        };
-        let menu = run.session(first).map(|session| {
-            let agents_shown = self.run_shows_for_agents(&first.key, cx);
-            item_menu(&session, &first.row, &first.key, true, gone, agents_shown)
-        });
-        let more = self.run_view.more_button.clone();
-        let muted = |words: String| {
-            div()
-                .flex_shrink_0()
-                .whitespace_nowrap()
-                .text_color(hsla(p.muted))
-                .child(words)
-        };
-        h_flex()
-            .flex_1()
-            .min_w_0()
-            .min_h(at(32.0))
-            .gap(at(8.0))
-            .text_size(at(ROW_TEXT))
-            .child(self.run_tile(project, p, cx))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(p.foreground))
-                    .child(masked_string(project.name.clone())),
-            )
-            .when_some(
-                project.computer.clone().filter(|_| roomy),
-                |line, computer| {
-                    line.child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .gap(at(4.0))
-                            .text_size(at(ROW_TEXT))
-                            .text_color(hsla(p.muted))
-                            .child(
-                                crate::app::gx_chat::session_directory::machine_icon(
-                                    project
-                                        .machine
-                                        .remote_id()
-                                        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
-                                )
-                                .element(13.0, 1.0, hsla(p.muted)),
-                            )
-                            .child(masked_string(computer)),
-                    )
-                },
-            )
-            .child(muted(what))
-            .when(
-                first.urgent && !gone && first.row["nobodyWaits"] != true,
-                |line| {
-                    line.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(hsla(gpui::rgb(if first.row["kind"] == "approval" {
-                                APPROVAL_COLOR
-                            } else {
-                                QUESTION_COLOR
-                            })))
-                            .child(waits),
-                    )
-                },
-            )
-            .child(div().flex_1())
-            .when_some(run.can_skip().filter(|_| !floats), |line, project| {
-                let key = project.key.clone();
-                line.child(
-                    RunButton::new(format!("Skip {}", masked_string(project.name.clone())))
-                        .key(crate::hotkey_label::terminal_overlay_hotkey_chord_label(
-                            "shift+right",
-                        ))
-                        .look(Look::Quiet)
-                        .tip("Leave this project out. It stays in your Inbox")
-                        .draw("inbox-run-skip", p)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let key = key.clone();
-                            this.with_app(cx, move |app, cx| app.inbox_run_skip(&key, cx));
-                        })),
-                )
-            })
-            .when_some(menu, |line, items| {
-                line.child(
-                    icon_button_with_tip(
-                        "inbox-run-more",
-                        "titlebar/dots.svg",
-                        "More",
-                        gpui_component::Placement::Left,
-                        p,
-                    )
-                    .on_prepaint(record_menu_owner(&more))
-                    .on_click(cx.listener(
-                        move |this, event: &gpui::ClickEvent, window, cx| {
-                            let Some(bounds) = this.run_view.more_button.get() else {
-                                return;
-                            };
-                            this.show_menu(
-                                "inbox-run-more".to_string(),
-                                items.clone(),
-                                bounds,
-                                press_position(event),
-                                window,
-                                cx,
-                            );
-                        },
-                    )),
-                )
-            })
-            .into_any_element()
-    }
-
     /// The Live page, which comes as a card and grows to the room the item has.
     #[allow(clippy::too_many_arguments)]
     fn run_page(
@@ -302,10 +150,9 @@ impl InboxPage {
             return div().into_any_element();
         };
         let url = text(page, "url");
-        let gone = note.is_some();
         let notice = match note {
             Some(note) => Some(gone_note(note, p)),
-            None => self.run_refused(&entry.row, gone, p),
+            None => self.run_refused(&entry.row, false, p),
         };
         #[cfg(not(ghostex_web))]
         self.bring_page(&session, url, p.light, notice.is_none(), cx);
@@ -314,7 +161,7 @@ impl InboxPage {
             page_id: String::new(),
             open: Value::Null,
             title: masked_string(text(&entry.row, "title")),
-            head: self.run_item_head(run, step, gone, p, cx),
+            head: None,
             notice,
         };
         let live = |this: &mut Self, cx: &mut Context<Self>| {
@@ -325,7 +172,12 @@ impl InboxPage {
     }
 
     /// Why an answer given before did not go through.
-    fn run_refused(&self, row: &Value, gone: bool, p: &ModalPalette) -> Option<AnyElement> {
+    pub(super) fn run_refused(
+        &self,
+        row: &Value,
+        gone: bool,
+        p: &ModalPalette,
+    ) -> Option<AnyElement> {
         let words = text(row, "refused");
         (!words.is_empty() && !gone).then(|| {
             div()
@@ -338,46 +190,21 @@ impl InboxPage {
         })
     }
 
-    fn run_shows_for_agents(&self, key: &str, cx: &gpui::App) -> bool {
+    pub(super) fn run_shows_for_agents(&self, key: &str, cx: &gpui::App) -> bool {
         self.app
             .upgrade()
             .is_some_and(|app| app.read(cx).inbox_run_for_agents(key))
     }
 
     /// The item's title and words, which its card scrolls when they are long.
-    pub(super) fn run_words(
+    fn run_words(
         &self,
         run: &InboxRun,
         entry: &InboxRunEntry,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let row = &entry.row;
-        let computer = run
-            .project(&entry.project)
-            .and_then(|project| project.machine.remote_id())
-            .map(str::to_string);
-        let small = |words: String| {
-            div()
-                .text_size(at(ROW_TEXT))
-                .line_height(at(19.0))
-                .text_color(hsla(p.muted))
-                .child(words)
-        };
-        let to_check = text(&row["review"], "what");
-        let detail = text(row, "detail");
-        let body = text(row, "body");
-        let command = text(row, "command").to_string();
-        let from = text(row, "from");
-        // The whole answer stands below it, so the row's words are not said twice.
-        let title = match text(row, "kind") {
-            "savedAnswer" => ghostex_i18n::tr("Answer not sent"),
-            _ => text(row, "title"),
-        };
-        let why = &row["why"];
-        // Its links and numbers, once picked in its ⋯ menu.
-        let for_agents = Some(text(row, "forAgents"))
-            .filter(|words| !words.is_empty() && self.run_shows_for_agents(&entry.key, cx));
+        let from = text(&entry.row, "from");
         v_flex()
             .w_full()
             .px(at(22.0))
@@ -394,88 +221,134 @@ impl InboxPage {
                             .line_height(at(28.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child(masked_string(title)),
+                            .child(masked_string(run_title(&entry.row))),
                     )
                     .when(!from.is_empty(), |head| {
-                        head.child(small(masked_string(from)))
-                    }),
+                        head.child(from_line(&entry.row, &entry.key, from, p))
+                    })
+                    .children(
+                        (self.run(cx).and_then(|run| run.session(entry)))
+                            .and_then(|session| {
+                                self.sender(
+                                    SharedString::from(format!("inbox-run-sender-{}", entry.key)),
+                                    &session,
+                                    &entry.row,
+                                    &entry.key,
+                                    p,
+                                    cx,
+                                )
+                            })
+                            // Its words stand under the title's, its padding beside them.
+                            .map(|sender| h_flex().ml(at(-8.0)).child(sender)),
+                    ),
             )
-            .children(self.allows(row, &entry.key, p, cx))
-            .when(!body.is_empty(), |column| {
-                column.child(
-                    MarkdownBox::new(
-                        SharedString::from(format!("inbox-run-body-{}", entry.key)),
-                        body.to_string(),
-                        p,
-                    )
-                    .on_computer(computer.clone())
-                    .text_size(ROW_TEXT * chat_scale()),
-                )
-            })
-            .when(body.is_empty() && !detail.is_empty(), |column| {
-                column.child(
-                    div()
-                        .text_size(at(14.0))
-                        .line_height(at(22.0))
-                        .text_color(hsla(p.foreground))
-                        .child(masked_string(detail)),
-                )
-            })
-            .when(!to_check.is_empty(), |column| {
-                column.child(
-                    v_flex()
-                        .w_full()
-                        .pt(at(4.0))
-                        .gap(at(2.0))
-                        .text_size(at(14.0))
-                        .line_height(at(22.0))
-                        .text_color(hsla(p.foreground))
-                        .child(div().font_weight(FontWeight::MEDIUM).child("What to check"))
-                        .child(masked_string(to_check)),
-                )
-            })
-            .when(!command.is_empty(), |column| {
-                column.child(run_command(command, p, cx))
-            })
-            .when_some(for_agents, |column, words| {
-                column.child(
-                    v_flex()
-                        .w_full()
-                        .px(at(12.0))
-                        .py(at(9.0))
-                        .gap(at(2.0))
-                        .rounded(at(8.0))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .child(small("For agents".to_string()))
-                        .child(
-                            MarkdownBox::new(
-                                SharedString::from(format!("inbox-run-agents-{}", entry.key)),
-                                words.to_string(),
-                                p,
-                            )
-                            .on_computer(computer)
-                            .text_size(ROW_TEXT * chat_scale()),
-                        ),
-                )
-            })
-            .when(why.is_object(), |column| {
-                column.child(
-                    v_flex()
-                        .w_full()
-                        .pt(at(4.0))
-                        .child(small(text(why, "label").to_string()))
-                        .child(
-                            div()
-                                .line_clamp(4)
-                                .text_size(at(ROW_TEXT))
-                                .line_height(at(19.0))
-                                .text_color(hsla(p.muted))
-                                .child(masked_string(text(why, "text"))),
-                        ),
-                )
-            })
+            .children(self.run_text(run, entry, p, cx))
             .into_any_element()
+    }
+
+    /// Everything the item says under its title.
+    pub(super) fn run_text(
+        &self,
+        run: &InboxRun,
+        entry: &InboxRunEntry,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let row = &entry.row;
+        let computer = run
+            .project(&entry.project)
+            .and_then(|project| project.machine.remote_id())
+            .map(str::to_string);
+        let to_check = text(&row["review"], "what");
+        let detail = text(row, "detail");
+        let body = text(row, "body");
+        let command = text(row, "command").to_string();
+        let why = &row["why"];
+        // Its links and numbers, once picked in its ⋯ menu.
+        let for_agents = Some(text(row, "forAgents"))
+            .filter(|words| !words.is_empty() && self.run_shows_for_agents(&entry.key, cx));
+        let mut parts: Vec<AnyElement> = (self.allows(row, &entry.key, p, cx).into_iter())
+            .map(gpui::IntoElement::into_any_element)
+            .collect();
+        if !body.is_empty() {
+            parts.push(
+                MarkdownBox::new(
+                    SharedString::from(format!("inbox-run-body-{}", entry.key)),
+                    body.to_string(),
+                    p,
+                )
+                .on_computer(computer.clone())
+                .text_size(ROW_TEXT * chat_scale())
+                .into_any_element(),
+            );
+        } else if !detail.is_empty() {
+            parts.push(
+                div()
+                    .text_size(at(14.0))
+                    .line_height(at(22.0))
+                    .text_color(hsla(p.foreground))
+                    .child(masked_string(detail))
+                    .into_any_element(),
+            );
+        }
+        if !to_check.is_empty() {
+            parts.push(
+                v_flex()
+                    .w_full()
+                    .pt(at(4.0))
+                    .gap(at(2.0))
+                    .text_size(at(14.0))
+                    .line_height(at(22.0))
+                    .text_color(hsla(p.foreground))
+                    .child(div().font_weight(FontWeight::MEDIUM).child("What to check"))
+                    .child(masked_string(to_check))
+                    .into_any_element(),
+            );
+        }
+        if !command.is_empty() {
+            parts.push(run_command(command, p, cx));
+        }
+        if let Some(words) = for_agents {
+            parts.push(
+                v_flex()
+                    .w_full()
+                    .px(at(12.0))
+                    .py(at(9.0))
+                    .gap(at(2.0))
+                    .rounded(at(8.0))
+                    .border_1()
+                    .border_color(hsla(p.hairline))
+                    .child(small("For agents".to_string(), p))
+                    .child(
+                        MarkdownBox::new(
+                            SharedString::from(format!("inbox-run-agents-{}", entry.key)),
+                            words.to_string(),
+                            p,
+                        )
+                        .on_computer(computer)
+                        .text_size(ROW_TEXT * chat_scale()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if why.is_object() {
+            parts.push(
+                v_flex()
+                    .w_full()
+                    .pt(at(4.0))
+                    .child(small(text(why, "label").to_string(), p))
+                    .child(
+                        div()
+                            .line_clamp(4)
+                            .text_size(at(ROW_TEXT))
+                            .line_height(at(19.0))
+                            .text_color(hsla(p.muted))
+                            .child(masked_string(text(why, "text"))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        parts
     }
 
     /// The answers, one per line with its key or side by side on a low page; what an item without
@@ -495,21 +368,16 @@ impl InboxPage {
             None if row["multiple"] == true => None,
             None => Some(&own).filter(|list| !list.is_empty()),
         };
-        let words = |answer: &Value| {
-            let label = masked_string(text(answer, "label"));
-            let more = match text(answer, "description") {
-                "" => text(answer, "tooltip"),
-                words => words,
-            };
-            let more = masked_string(more);
-            let more = if more == label { String::new() } else { more };
-            (label, more)
-        };
         let per_line = match answers {
             Some(answers) => {
                 let words = answers.iter().map(|answer| {
-                    let (label, more) = words(answer);
-                    (label, more, answer["recommended"] == true)
+                    let (label, more) = answer_words(answer);
+                    let beside = match queue_answer_icon(answer) {
+                        Some(_) => ANSWER_ICON_ROOM,
+                        None if answer["recommended"] == true => RECOMMENDED_STAR_ROOM,
+                        None => 0.0,
+                    };
+                    (label, more, beside)
                 });
                 self.answers_per_line(words, several.is_some(), cx)
             }
@@ -520,12 +388,12 @@ impl InboxPage {
             .flatten()
             .enumerate()
             .map(|(place, answer)| {
-                let (label, more) = words(answer);
+                let (label, more) = answer_words(answer);
                 let key = answer_key(place);
                 let on = on.clone();
                 let row = row.clone();
-                let line = if answer["queues"] == true {
-                    self.run_queue_line(place, key, label, p)
+                let line = if let Some(icon) = queue_answer_icon(answer) {
+                    self.run_queue_line(place, key, label, icon, per_line > 1, p)
                 } else {
                     self.run_answer_line(
                         place,
@@ -538,16 +406,19 @@ impl InboxPage {
                         p,
                     )
                 };
-                line.on_click(cx.listener(move |this, _, _, cx| {
-                    this.pick_run_answer(on.clone(), &row, place, cx);
+                line.on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick_run_answer(on.clone(), &row, place, window, cx);
                 }))
                 .into_any_element()
             })
             .collect();
         let mut lines = answer_lines(lines, per_line, at(ANSWERS_GAP));
-        if several.is_some() {
+        if several.is_some() && self.run_view.reply.is_some() {
+            // The box's own Send takes the ticks along. Its room stays, so no answer moves away
+            // from under the pointer when the box opens.
+            lines.push(div().h(at(BAR_BUTTON + 2.0)).into_any_element());
+        } else if several.is_some() {
             let ready = !self.run_view.ticks.is_empty();
-            let row = row.clone();
             lines.push(
                 h_flex()
                     .w_full()
@@ -560,11 +431,7 @@ impl InboxPage {
                             .draw("inbox-run-send-ticks", p)
                             .when(!ready, |send| send.opacity(0.45))
                             .when(ready, |send| {
-                                send.on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.send_run_ticks(&row, cx)
-                                    }),
-                                )
+                                send.on_click(cx.listener(|this, _, _, cx| this.run_send_reply(cx)))
                             }),
                     )
                     .into_any_element(),
@@ -598,8 +465,7 @@ impl InboxPage {
         if lines.is_empty() && refused.is_none() {
             return div().into_any_element();
         }
-        // Nothing stands between them and the bar on a low page.
-        let foot = if self.look().low { 6.0 } else { 16.0 };
+        let foot = ANSWERS_FOOT;
         let list = div().px(at(24.0)).pb(at(foot)).child(
             v_flex()
                 .w_full()
@@ -613,10 +479,10 @@ impl InboxPage {
         self.catch_up_answers_room(list, foot, at(most), &deck_colors(p), cx)
     }
 
-    /// How many of a low page's answers share a line, by how wide their words are.
+    /// How many answers share a line, by how wide their words are and the star or icon beside them.
     fn answers_per_line(
         &self,
-        answers: impl Iterator<Item = (String, String, bool)>,
+        answers: impl Iterator<Item = (String, String, f32)>,
         ticks: bool,
         cx: &gpui::App,
     ) -> usize {
@@ -626,14 +492,11 @@ impl InboxPage {
         };
         let answers: Vec<AnswerWords> = answers
             .enumerate()
-            .map(|(place, (label, more, recommended))| {
+            .map(|(place, (label, more, beside))| {
                 let label = wide(&label, FontWeight::MEDIUM, ANSWER_TEXT);
                 let key = crate::hotkey_label::key_cap_label(&answer_key(place));
                 AnswerWords {
-                    label: match recommended {
-                        true => label + RECOMMENDED_STAR_ROOM,
-                        false => label,
-                    },
+                    label: label + beside,
                     more: wide(&more, FontWeight::NORMAL, ANSWER_MORE),
                     key: key_over(wide(&key, FontWeight::MEDIUM, 11.0)),
                 }
@@ -699,22 +562,66 @@ impl InboxPage {
             })
     }
 
-    /// A suggestion's Queue it, where its answer stands: always an icon, its name in the tooltip
-    /// (CDXC:Coordinators 2026-12-26 DECISION, native_chat/suggestion_queue.rs).
+    /// A suggestion's Comment + queue or Queue it: its icon and its words, in the middle.
     fn run_queue_line(
         &self,
         place: usize,
         key: String,
         label: String,
+        icon: &'static str,
+        // It shares its line with the other.
+        beside: bool,
         p: &ModalPalette,
     ) -> gpui::Stateful<gpui::Div> {
         answer_frame(place, &key, label.clone(), p)
             .justify_center()
-            .child(icon_at(QUEUE_ICON, 18.0, p.foreground))
-            .tooltip(move |window, cx| {
-                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
-            })
+            .when(beside, |line| line.flex_1().min_w_0())
+            .child(icon_at(icon, ANSWER_ICON, p.foreground))
+            .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
     }
+}
+
+/// The item's title: a finished answer's whole words stand under it, so they are not said twice.
+pub(super) fn run_title(row: &Value) -> &str {
+    match text(row, "kind") {
+        "savedAnswer" => ghostex_i18n::tr("Answer not sent"),
+        _ => text(row, "title"),
+    }
+}
+
+/// A quiet line of an item's words.
+pub(super) fn small(words: String, p: &ModalPalette) -> gpui::Div {
+    div()
+        .text_size(at(ROW_TEXT))
+        .line_height(at(19.0))
+        .text_color(hsla(p.muted))
+        .child(words)
+}
+
+/// What the item is and who it is from, after its rating.
+pub(super) fn from_line(row: &Value, key: &str, from: &str, p: &ModalPalette) -> gpui::Div {
+    let words = crate::app::native_chat::without_rating(row, from);
+    h_flex()
+        .w_full()
+        .gap(at(8.0))
+        .children(row_rating("inbox-run-card-rating", key, row, p))
+        .child(small(masked_string(words), p).min_w_0())
+}
+
+/// An answer's words and what they mean, when that is more.
+pub(super) fn answer_words(answer: &Value) -> (String, String) {
+    if queue_answer_icon(answer).is_some() {
+        let label = ghostex_i18n::tr(text(answer, "label")).to_string();
+        return (label, String::new());
+    }
+    let label = masked_string(text(answer, "label"));
+    let more = match text(answer, "description") {
+        "" => text(answer, "tooltip"),
+        words => words,
+    };
+    let more = masked_string(more);
+    let more = if more == label { String::new() } else { more };
+    (label, more)
 }
 
 /// The button of an answer's line, with its key: `says` is its name for a screen reader.

@@ -20,6 +20,7 @@ mod data;
 pub mod default_agent;
 pub mod download_proxy;
 pub mod file_opening;
+pub mod first_start;
 pub mod flow;
 pub mod folder_trust;
 mod general;
@@ -36,6 +37,7 @@ pub mod key_icons;
 pub mod layout;
 pub mod modules;
 pub mod never_stop;
+pub mod new_chats_open_in;
 pub mod new_rail;
 pub mod new_views;
 mod pages;
@@ -52,15 +54,19 @@ pub mod swipe_keys;
 pub mod terminal_look;
 pub mod theme_colours;
 pub mod theme_roles;
+pub mod unsend;
 pub mod update_checks;
-pub use search_keywords::{search_keywords, section_search_keywords};
+pub mod windows_app;
+pub use search_keywords::{earlier_names, search_keywords, section_search_keywords};
 
 pub use data::{
     art_background_defaults, art_id_paints, artwork_by_id, artwork_file_name, clean_theme_fill,
     theme_gallery, your_image_key, Artwork, ARTWORKS, ARTWORK_RELEASE, BACKGROUNDS,
-    BACKGROUND_KEYS, DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME,
-    MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
-    MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, NOTIFICATION_SOUND_VOLUME_KEY, YOUR_IMAGE_ART_ID,
+    BACKGROUND_KEYS, DEFAULT_CHAT_COMPOSER_MIN_LINES, DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX,
+    DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME, DEFAULT_POP_UP_SECONDS, MAX_CHAT_COMPOSER_MIN_LINES,
+    MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_POP_UP_SECONDS, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
+    MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, MIN_POP_UP_SECONDS, NOTIFICATION_SOUND_VOLUME_KEY,
+    YOUR_IMAGE_ART_ID,
 };
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,
@@ -75,7 +81,9 @@ pub use hotkeys::{
 pub use intros::page_intro;
 pub use json::{Json, ToJson, J};
 pub use layout::{general_group, general_navigation, GeneralGroup, NavItem, GENERAL_GROUPS};
-pub use pages::{devices_page_title, DEVICES_PAGES, FLOW_BACK_FORWARD, FLOW_PAGE};
+pub use pages::{
+    devices_page_title, DEVICES_PAGES, FLOW_ASK_BEFORE_WINDOW_CLOSE, FLOW_BACK_FORWARD, FLOW_PAGE,
+};
 pub use pages_list::{is_settings_page, settings_page, OLD_SETTINGS_PAGES, SETTINGS_PAGES};
 pub use rows::{Page, RuntimeOptions, Section, SettingOption, SettingRow};
 
@@ -175,16 +183,13 @@ pub fn drop_retired_faster_rendering(
 }
 
 /// Drops the retired Agent work (`chatAgentWorkStyle`) and Tool call cards (`chatToolCallCards`)
-/// settings, and turns Quiet View on for other chats (`chatQuietViewChats`) for someone who had
-/// Agent work Reduced or Quiet or Tool call cards on. Returns whether it changed anything; a
-/// settings object without the old keys is left alone.
+/// settings. Returns whether it changed anything; a settings object without the old keys is left
+/// alone.
 ///
 /// CDXC:SessionChat 2026-11-13 DECISION: The user answered the chat view modes page, Q2773, Q2774
 /// and Q2775 "retire": Agent work Reduced, Agent work Quiet and the Tool call cards preview switch
-/// are removed, anyone who had one of them picked lands on Quiet View, and their settings are
-/// dropped. Quiet View is on for every chat by default since Q2771, so this matters only for a
-/// file that saved `chatQuietViewChats` false; such a person had picked one of the retired looks
-/// after that, so the look they wanted wins. The desktop saves this once at start
+/// are removed, anyone who had one of them picked lands on the quiet lines, which every chat has,
+/// and their settings are dropped. The desktop saves this once at start
 /// (shared_settings/experimental_switches.rs) and every reader applies it, as for
 /// `migrate_experimental_features_switch`.
 pub fn migrate_retired_chat_looks(
@@ -192,20 +197,7 @@ pub fn migrate_retired_chat_looks(
 ) -> bool {
     let work = settings.remove("chatAgentWorkStyle");
     let cards = settings.remove("chatToolCallCards");
-    if work.is_none() && cards.is_none() {
-        return false;
-    }
-    let picked = matches!(
-        work.as_ref().and_then(serde_json::Value::as_str),
-        Some("reduced" | "quiet")
-    ) || cards.as_ref().and_then(serde_json::Value::as_bool) == Some(true);
-    if picked {
-        settings.insert(
-            "chatQuietViewChats".to_string(),
-            serde_json::Value::Bool(true),
-        );
-    }
-    true
+    work.is_some() || cards.is_some()
 }
 
 /// Which sessions mark their handovers (`markedHandovers`): the coordinators (the default), every
@@ -304,7 +296,7 @@ const EXPERIMENTAL_FEATURE_SWITCHES: &[(&str, bool, bool)] = &[
 /// instead", with each new switch off by default and someone who had the old switch on keeping
 /// everything it showed. The settings file stores every default, so most files carry
 /// `showBetaFeatures: false` and `connectorsHidden: false`: the old effective state is computed
-/// from both rather than left to the new defaults. Terminal shaders, GBots and Main Hub kept their
+/// from both rather than left to the new defaults. GBots and Main Hub kept their
 /// own switch under the old one and are not touched. The desktop saves this once at start
 /// (shared_settings/experimental_switches.rs); gxserver applies it to every settings read and
 /// before saving the file itself, so a gxserver that starts before the app, or runs without one,
@@ -663,22 +655,46 @@ pub fn pin_docs_on_saved_rail_pins(
 pub fn pin_flow_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
-    pin_first_and_keep(settings, "flow")
+    pin_first_and_keep(settings, "flow", None)
 }
 
-/// Pins All panes first on the rail's saved pins and keeps it in view, once, when Flow's overview
-/// got its button (gx-core `RAIL_ALL_PANES_ITEM`). Returns whether it changed anything. The desktop
+/// Pins All panes on the rail's saved pins, right under Flow where Flow is among them and first
+/// otherwise, and keeps it in view, once, when Flow's overview got its button (gx-core
+/// `RAIL_ALL_PANES_ITEM`). Returns whether it changed anything. The desktop
 /// runs this behind its own marker file (`migrate_sidebar_rail_all_panes_once`), so unpinning or
 /// moving it afterwards sticks.
 pub fn pin_all_panes_on_saved_rail_pins(
     settings: &mut serde_json::Map<String, serde_json::Value>,
 ) -> bool {
-    pin_first_and_keep(settings, "allPanes")
+    pin_first_and_keep(settings, "allPanes", Some("flow"))
 }
 
+/// For a rail that got All panes from a build of 2026-12-28, which put it above Flow: moves it under
+/// Flow where it stands right above, and never pins it again.
+pub fn move_all_panes_under_flow_on_saved_rail_pins(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let mut moved = false;
+    for key in ["sidebarRailPins", "sidebarRailKept"] {
+        let Some(serde_json::Value::Array(keys)) = settings.get_mut(key) else {
+            continue;
+        };
+        if let Some(at) = keys
+            .windows(2)
+            .position(|two| two[0] == "allPanes" && two[1] == "flow")
+        {
+            keys.swap(at, at + 1);
+            moved = true;
+        }
+    }
+    moved
+}
+
+/// Pins `item` first, or right under `below` where that is pinned.
 fn pin_first_and_keep(
     settings: &mut serde_json::Map<String, serde_json::Value>,
     item: &str,
+    below: Option<&str>,
 ) -> bool {
     let mut changed = false;
     for key in ["sidebarRailPins", "sidebarRailKept"] {
@@ -686,7 +702,8 @@ fn pin_first_and_keep(
             continue;
         };
         if !keys.iter().any(|saved| saved == item) {
-            keys.insert(0, serde_json::Value::from(item));
+            let above = below.and_then(|below| keys.iter().position(|saved| saved == below));
+            keys.insert(above.map_or(0, |at| at + 1), serde_json::Value::from(item));
             changed = true;
         }
     }
@@ -783,29 +800,6 @@ pub fn pin_autopilot_on_saved_rail_pins(
         .or_else(|| after("slot:bottom"))
         .unwrap_or(pins.len());
     pins.insert(at, serde_json::Value::String("autopilot".to_string()));
-    true
-}
-
-/// Pins GBots on the rail's saved pins (`sidebarRailPins`), once: right after Ask Ghostex AI, else
-/// at the end of the top group. Returns whether it changed anything.
-///
-/// CDXC:GBots 2026-12-10 DECISION:
-/// User (Q1210 "Own space on the rail"): GBots leave Ghostex AI for a GBots button on the rail that fills the sidebar with the bots only, so everyone gets the button once (the desktop runs this behind its own marker file, `migrate_sidebar_rail_gbots_once`); unpinning it afterwards sticks. The button shows only while GBots are on.
-pub fn pin_gbots_on_saved_rail_pins(
-    settings: &mut serde_json::Map<String, serde_json::Value>,
-) -> bool {
-    let Some(serde_json::Value::Array(pins)) = settings.get_mut("sidebarRailPins") else {
-        return false;
-    };
-    if pins.iter().any(|pin| pin.as_str() == Some("gbots")) {
-        return false;
-    }
-    let after = |key: &str| pins.iter().position(|pin| pin.as_str() == Some(key));
-    let at = after("mainHub")
-        .map(|index| index + 1)
-        .or_else(|| after("slot:bottom"))
-        .unwrap_or(pins.len());
-    pins.insert(at, serde_json::Value::String("gbots".to_string()));
     true
 }
 

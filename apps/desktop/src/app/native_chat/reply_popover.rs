@@ -10,6 +10,7 @@
 mod shortcuts;
 use super::{appearance::ChatAppearance, option_menu, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use ghostex_gx_chat_core::extras::suggestion_queue::is_own_draft;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _, FontWeight,
@@ -86,6 +87,15 @@ pub(in crate::app::native_chat) struct ReplyPopoverState {
     pub(super) handle: Option<gpui::WindowHandle<Root>>,
     /// The open card's field, for Dictate and the pictures saved into it (reply_attachments.rs).
     pub(super) input: Option<WeakEntity<TextareaState>>,
+    /// The draft that field writes to, once it closed too, until its words are sent; the session's
+    /// one when `None`.
+    row: Option<String>,
+    /// The same for the fields opened last: a picture may still be saving for one that closed when
+    /// another is open.
+    field_rows: std::collections::VecDeque<(gpui::EntityId, String)>,
+    /// gxserver keeps a suggestion's own drafts apart (`ownDrafts`). An older one would hand them to
+    /// every app and phone as the session's Reply, so it gets none.
+    keeps_own: bool,
     /// Pictures being saved into it, and why the last one could not be.
     pub(super) pending: usize,
     pub(super) attach_error: Option<String>,
@@ -252,7 +262,7 @@ pub(super) struct QuestionReply {
     send: Option<Value>,
     /// What Add to prompt puts before the words for a `send` Reply: Read message's Mention gives
     /// the message's pill (gx-chat-core extras/being_built_reading.rs).
-    pill: Option<String>,
+    pub(super) pill: Option<String>,
     /// Its words can only be sent, not put in the chat box: they go to a command that waits for
     /// them, maybe in another chat (a secret request's, gx-chat-core extras/secret_requests.rs).
     send_only: bool,
@@ -384,7 +394,7 @@ impl NativeChatView {
         // typed on this row before and not sent (`KEPT_REPLIES`).
         // Every Reply card, a quoted selection's too, keeps the session's one draft. Why a
         // suggestion is dismissed is no reply: it stays with its own card, and a reply begun
-        // elsewhere never becomes the reason.
+        // elsewhere never becomes the reason. A comment queued with a suggestion is the same.
         let why = command["question"]["sendLabel"].is_string();
         let kept = {
             let row = match command["question"]["key"].as_str() {
@@ -410,6 +420,8 @@ impl NativeChatView {
                 typed = kept_replies()
                     .get(key)
                     .map(|draft| draft.text.clone())
+                    // What it was queued with before it was taken back.
+                    .or_else(|| command["question"]["words"].as_str().map(str::to_owned))
                     .unwrap_or_default();
             } else {
                 keep_reply(key, &typed, *seen);
@@ -424,7 +436,7 @@ impl NativeChatView {
         let content = super::child_window::content_bounds(window);
         let view = self.bounds.get();
         // It stays inside the chat column (the chat box's width, which is the transcript's) of the
-        // chat's own window; opened from the floating Work card or the columns, inside that window.
+        // chat's own window; opened from the floating Work card, inside that window.
         //
         // CDXC:Coordinators 2026-11-11 WHY:
         // A Reply near the right edge opened its box past the chat column, out to the window's
@@ -598,11 +610,28 @@ impl NativeChatView {
     }
 
     /// Undo of words that still waited: they are the draft again, and the box they were written in
-    /// opens with them where it was.
-    pub(super) fn reopen_undone_reply(&mut self, row: &str, words: &str, cx: &mut Context<Self>) {
-        self.keep_session_reply(words, cx);
+    /// opens with them where it was. `draft` names a suggestion's own one (its comment), which
+    /// never becomes the session's.
+    pub(super) fn reopen_undone_reply(
+        &mut self,
+        row: &str,
+        draft: Option<&str>,
+        words: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match draft {
+            Some(draft) => {
+                keep_reply(&self.kept_reply_key(draft), words, false);
+                self.note_reply_edit(draft.to_owned(), cx);
+            }
+            None => self.keep_session_reply(words, cx),
+        }
         let Some((handle, command)) = self.reply_popover.last.clone().filter(|(_, command)| {
-            command["question"][ghostex_gx_chat_core::extras::inbox_undo::PARAM] == row
+            let question = &command["question"];
+            match draft {
+                Some(draft) => question["key"] == draft,
+                None => question[ghostex_gx_chat_core::extras::inbox_undo::PARAM] == row,
+            }
         }) else {
             return;
         };
@@ -724,6 +753,10 @@ impl NativeChatView {
                 }
                 return;
             };
+            let own = answer
+                .as_ref()
+                .and_then(|answer| answer["ownDrafts"].as_object());
+            chat.reply_popover.keeps_own = own.is_some();
             let scope = chat.kept_reply_key("");
             // A draft kept per row before one draft per session becomes the session's one when it
             // has none yet, and the old rows go.
@@ -743,6 +776,25 @@ impl NativeChatView {
                         text: text.to_owned(),
                         seen: false,
                     });
+                }
+                for (row, text) in own.into_iter().flatten() {
+                    if let Some(text) = text.as_str() {
+                        kept.entry(format!("{scope}{row}"))
+                            .or_insert_with(|| KeptReply {
+                                text: text.to_owned(),
+                                seen: false,
+                            });
+                    }
+                }
+                // Typed before gxserver answered that it keeps these: saved now.
+                if let Some(own) = own {
+                    let unsaved = kept.iter().filter_map(|(key, draft)| {
+                        let row = key.strip_prefix(&scope)?;
+                        (is_own_draft(row)
+                            && own.get(row).and_then(|text| text.as_str()) != Some(&draft.text))
+                        .then(|| row.to_owned())
+                    });
+                    chat.reply_popover.unsaved.extend(unsaved);
                 }
                 for (row, text) in drafts {
                     if row == SESSION_REPLY_ROW {
@@ -767,6 +819,8 @@ impl NativeChatView {
                 chat.reply_popover
                     .unsaved
                     .insert(SESSION_REPLY_ROW.to_owned());
+            }
+            if !chat.reply_popover.unsaved.is_empty() {
                 chat.save_kept_replies(cx);
             }
             if !legacy.is_empty() {
@@ -784,6 +838,39 @@ impl NativeChatView {
             .get(&self.kept_reply_key(SESSION_REPLY_ROW))
             .map(|draft| draft.text.clone())
             .unwrap_or_default()
+    }
+
+    /// The draft the field `input` writes to, open or closed (`ReplyPopoverState::field_rows`).
+    pub(super) fn reply_field_row(&self, input: &Entity<TextareaState>) -> Option<String> {
+        (self.reply_popover.field_rows.iter())
+            .find(|(id, _)| *id == input.entity_id())
+            .map(|(_, row)| row.clone())
+    }
+
+    /// The draft of the Reply card's field, open or just closed: the session's one, or a
+    /// suggestion's own (`ReplyPopoverState::row`).
+    pub(super) fn kept_field_reply(&self, row: Option<&str>) -> String {
+        let row = (row.or(self.reply_popover.row.as_deref())).unwrap_or(SESSION_REPLY_ROW);
+        kept_replies()
+            .get(&self.kept_reply_key(row))
+            .map(|draft| draft.text.clone())
+            .unwrap_or_default()
+    }
+
+    /// [`Self::keep_session_reply`] for the draft that field writes to.
+    pub(super) fn keep_field_reply(
+        &mut self,
+        row: Option<String>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match row.or_else(|| self.reply_popover.row.clone()) {
+            Some(row) if row != SESSION_REPLY_ROW => {
+                keep_reply(&self.kept_reply_key(&row), text, false);
+                self.note_reply_edit(row, cx);
+            }
+            _ => self.keep_session_reply(text, cx),
+        }
     }
 
     /// Whether the session currently has unsent text in its Reply draft, driving the top-right dot
@@ -805,9 +892,11 @@ impl NativeChatView {
     }
 
     /// A Reply box's words changed on `row`: saved `SAVE_AFTER` after the last edit. gxserver keeps
-    /// the session's one draft only (any other row read back becomes it).
+    /// the session's one draft and a suggestion's own ones (any other row read back becomes the
+    /// session's).
     fn note_reply_edit(&mut self, row: String, cx: &mut Context<Self>) {
-        if row != SESSION_REPLY_ROW {
+        let own = is_own_draft(&row);
+        if row != SESSION_REPLY_ROW && !(own && self.reply_popover.keeps_own) {
             return;
         }
         self.reply_popover.unsaved.insert(row);
@@ -1005,13 +1094,20 @@ impl NativeChatView {
     ) {
         if let Some(question) = question {
             let reply = reply.trim();
+            // Answers ticked in its Choices menu and not sent yet go with the words, which are the
+            // note beside them.
+            let picks = self.ticked_for(question);
             // Reply in chat box puts what it answers in the chat box as a pill inside the text,
             // by its title, with the words after it; the tags ride in the pill's link only. It
             // goes also with no words yet, to say them in the chat box (by voice, with pictures,
             // or beside other answers). (`questions::answer_pills`, CDXC:Coordinators 2026-11-16.)
             if action == ReplyAction::AddToPrompt {
                 if let Some(pill) = answer_pill(question) {
-                    self.append_prompt(&format!("{pill}{reply}"), cx);
+                    let words = match picks.is_empty() {
+                        true => reply.to_string(),
+                        false => ghostex_gx_protocol::answer_to_note(&picks.join(", "), reply),
+                    };
+                    self.append_prompt(&format!("{pill}{words}"), cx);
                     return;
                 }
                 // Read message's Mention: the message's reference, then the words; its panel
@@ -1027,7 +1123,7 @@ impl NativeChatView {
                     return;
                 }
             }
-            if reply.is_empty() && question.send_label.is_none() {
+            if reply.is_empty() && picks.is_empty() && question.send_label.is_none() {
                 return;
             }
             // Its own command (a suggestion's Reply): the words as its `text`; Reply in chat box
@@ -1077,6 +1173,18 @@ impl NativeChatView {
                     format!("{item} {}", question.tag)
                 };
                 match action {
+                    ReplyAction::Send if !picks.is_empty() => self.send_reply(
+                        question,
+                        serde_json::json!({
+                            "type": "coordinatorBoardAnswer",
+                            "key": key,
+                            "item": item,
+                            "ask": question.tag,
+                            "picks": picks,
+                            "note": reply,
+                        }),
+                        cx,
+                    ),
                     ReplyAction::Send => self.send_reply(
                         question,
                         serde_json::json!({
@@ -1202,6 +1310,23 @@ pub(super) fn answer_pill(question: &QuestionReply) -> Option<String> {
         (None, None) => (question.tag.clone(), true),
     };
     ghostex_gx_chat_core::questions::answer_pills::pill(&question.name, &tags, settles)
+}
+
+impl NativeChatView {
+    /// The answers ticked in the Choices menu of what `question` replies to, and not sent yet. One
+    /// its agent took off the question since is left out, as the menu does: gxserver would refuse it
+    /// each time, with no box to clear it.
+    pub(super) fn ticked_for(&self, question: &QuestionReply) -> Vec<String> {
+        let Some((_, key)) = &question.work else {
+            return Vec::new();
+        };
+        let rows = self.snapshot["workDock"]["rows"].as_array();
+        let row = (rows.into_iter().flatten()).find(|row| row["key"] == key.as_str());
+        match row.and_then(|row| row["buttons"].as_array()) {
+            Some(answers) => self.ask_ticks(answers),
+            None => self.board.ask_picks.get(key).cloned().unwrap_or_default(),
+        }
+    }
 }
 
 /// The card's width before the chat's zoom: `WIDTH`, or what its button row takes when that is
@@ -1438,8 +1563,17 @@ impl ReplyPopover {
         // redraws as they change.
         let mut observers = Vec::new();
         if let Some(view) = chat.upgrade() {
+            let row = kept.as_ref().map(|(_, row, _)| row.clone());
             view.update(cx, |view, _| {
                 view.reply_popover.input = Some(input.downgrade());
+                if let Some(row) = &row {
+                    let rows = &mut view.reply_popover.field_rows;
+                    rows.push_back((input.entity_id(), row.clone()));
+                    if rows.len() > 8 {
+                        rows.pop_front();
+                    }
+                }
+                view.reply_popover.row = row;
                 view.reply_popover.pending = 0;
                 view.reply_popover.attach_error = None;
             });
@@ -1531,6 +1665,17 @@ impl ReplyPopover {
                 return;
             }
             let words = self.input.read(cx).value();
+            // An empty box sends nothing while its words are still being said or its picture saved.
+            let note_comes = action == Some(ReplyAction::Send)
+                && words.trim().is_empty()
+                && self.chat.upgrade().is_some_and(|chat| {
+                    let chat = chat.read(cx);
+                    chat.reply_dictation(cx) != super::reply_attachments::ReplyDictation::Idle
+                        || chat.reply_popover.pending > 0
+                });
+            if note_comes {
+                return;
+            }
             if self.holds_key(&words, cx) {
                 self.error = self
                     .question
@@ -1550,6 +1695,7 @@ impl ReplyPopover {
             let sent = action.is_some() && !reply.trim().is_empty();
             let _ = self.chat.update(cx, |chat, cx| {
                 if sent {
+                    chat.reply_popover.row = None;
                     chat.forget_kept_replies(vec![row], cx);
                 } else {
                     // Closed without sending: saved now rather than after the pause.
@@ -2084,7 +2230,13 @@ impl ReplyPopover {
 
     /// The paperclip: pictures or files picked are saved into the field as pasted ones are.
     fn pick_files(&mut self, cx: &mut Context<Self>) {
+        use crate::app::helpers::file_dialog::*;
+
         self.picking = true;
+        let _ = self.chat.update(cx, |chat, cx| {
+            chat.reply_popover.attach_error = None;
+            cx.notify();
+        });
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -2092,29 +2244,47 @@ impl ReplyPopover {
             prompt: None,
         });
         let input = self.input.clone();
-        cx.spawn(async move |popover, cx| {
-            let picked = paths
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .flatten()
-                .unwrap_or_default();
-            let _ = popover.update(cx, |popover, cx| {
-                popover.picking = false;
-                let chat = popover.chat.clone();
-                cx.defer(move |cx| {
-                    let Some(main) = chat.upgrade().and_then(|chat| chat.read(cx).main_window)
-                    else {
-                        return;
-                    };
-                    let _ = main.update(cx, |_, window, cx| {
-                        let _ = chat.update(cx, |chat, cx| {
-                            chat.attach_reply_paths(picked, input, window, cx)
+        cx.spawn(
+            async move |popover, cx| match await_file_dialog(paths).await {
+                FileDialogOutcome::Picked(picked) => {
+                    let _ = popover.update(cx, |popover, cx| {
+                        popover.picking = false;
+                        let chat = popover.chat.clone();
+                        cx.defer(move |cx| {
+                            let Some(main) =
+                                chat.upgrade().and_then(|chat| chat.read(cx).main_window)
+                            else {
+                                return;
+                            };
+                            let _ = main.update(cx, |_, window, cx| {
+                                let _ = chat.update(cx, |chat, cx| {
+                                    chat.attach_reply_paths(picked, input, window, cx)
+                                });
+                            });
                         });
                     });
-                });
-            });
-        })
+                }
+                FileDialogOutcome::Cancelled => {
+                    let _ = popover.update(cx, |popover, _| {
+                        popover.picking = false;
+                    });
+                }
+                FileDialogOutcome::Unavailable(reason) => {
+                    log_file_dialog_unavailable("replyPopover.pickFiles", &reason);
+                    let _ = popover.update(cx, |popover, cx| {
+                        popover.picking = false;
+                        let _ = popover.chat.update(cx, |chat, cx| {
+                            chat.reply_popover.attach_error = Some(file_dialog_unavailable_line(
+                                FileDialogKind::File,
+                                Some("Paste a picture or file instead."),
+                            ));
+                            cx.notify();
+                        });
+                        cx.notify();
+                    });
+                }
+            },
+        )
         .detach();
     }
 

@@ -26,11 +26,16 @@ struct ViewGeometry {
 /// The text input state Chromium reports, for the input method's candidate window.
 #[derive(Clone, Debug, Default)]
 pub struct OffscreenImeState {
-    /// Each composed character's box, in DIPs inside the page.
+    /// Document UTF-16 range of the active composition, when Chromium reported one.
+    pub composition_range: Option<std::ops::Range<usize>>,
+    /// Each composed character's box (indexed from `composition_range.start`), in DIPs inside the
+    /// page.
     pub character_bounds: Vec<Rect>,
+    /// Document UTF-16 selection range and whether it is reversed, from `on_text_selection_changed`.
+    pub selection_range: Option<(std::ops::Range<usize>, bool)>,
     /// The caret or selection box when nothing is being composed, in DIPs inside the page.
     pub selection_bounds: Option<Rect>,
-    /// The caret as the page itself says (page_caret.rs, Linux only), in DIPs inside the page.
+    /// The caret as the page itself says (page_caret.rs), in DIPs inside the page.
     pub caret: Option<Rect>,
 }
 
@@ -52,6 +57,7 @@ pub struct OffscreenView {
     /// The text of the page's own tooltip under the pointer (`title="…"`).
     tooltip: Mutex<Option<String>>,
     ime: Mutex<OffscreenImeState>,
+    ime_bounds_changed: AtomicBool,
     caret: PageCaret,
     drag: Mutex<Option<OffscreenDrag>>,
     rate: PageFrameRate,
@@ -60,6 +66,10 @@ pub struct OffscreenView {
     unpainted: Mutex<Option<(i32, i32)>>,
     /// The page was made to hand over GPU frames (`accelerated_paint`).
     gpu_frames: AtomicBool,
+    /// The page has a transparent background (`background_color == 0`), so translucent pixels need
+    /// straight-alpha unpremultiplication on Linux/Windows CPU frames (macOS GPU `surface_bgra_fragment`
+    /// already divides by alpha).
+    transparent: AtomicBool,
 }
 
 /// The window and the monitor it is on, in screen DIPs, for `screen_info` and `root_screen_rect`.
@@ -81,6 +91,22 @@ pub struct PagePlace {
     pub screen: (i32, i32),
     /// The window and its monitor, when the caller knows them.
     pub display: Option<HostDisplay>,
+}
+
+fn rect_eq(a: &Rect, b: &Rect) -> bool {
+    a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
+}
+
+fn opt_rect_eq(a: Option<&Rect>, b: Option<&Rect>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => rect_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn rects_eq(a: &[Rect], b: &[Rect]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| rect_eq(a, b))
 }
 
 fn cef_rect((x, y, width, height): (i32, i32, i32, i32)) -> Rect {
@@ -107,13 +133,22 @@ impl OffscreenView {
             cursor: Mutex::new(gpui::CursorStyle::Arrow),
             tooltip: Mutex::new(None),
             ime: Mutex::default(),
+            ime_bounds_changed: AtomicBool::new(false),
             caret: PageCaret::default(),
             drag: Mutex::new(None),
             rate: PageFrameRate::new(driven),
             display: Mutex::new(None),
             unpainted: Mutex::new(None),
             gpu_frames: AtomicBool::new(false),
+            transparent: AtomicBool::new(false),
         })
+    }
+
+    /// Marks this windowless page as transparent (`background_color == 0`). Must be called before
+    /// `windowless_window_info`.
+    pub fn set_transparent(&self, transparent: bool) {
+        self.transparent.store(transparent, Ordering::Release);
+        self.frames.set_unpremultiply_cpu(transparent);
     }
 
     fn display(&self) -> Option<HostDisplay> {
@@ -287,11 +322,39 @@ impl OffscreenView {
         self.caret.ask(browser, self);
     }
 
-    pub(super) fn set_caret(&self, caret: Option<Rect>) {
-        self.ime
+    pub(super) fn has_composition_bounds(&self) -> bool {
+        !self
+            .ime
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .caret = caret;
+            .character_bounds
+            .is_empty()
+    }
+
+    /// True once after Chromium reports updated composition character boxes or caret bounds, so
+    /// the host can call `Window::invalidate_character_coordinates`.
+    pub fn take_ime_bounds_changed(&self) -> bool {
+        self.ime_bounds_changed.swap(false, Ordering::AcqRel)
+    }
+
+    fn mark_ime_bounds_changed(&self) {
+        self.ime_bounds_changed.store(true, Ordering::Release);
+        self.frames.wake();
+    }
+
+    pub(super) fn set_caret(&self, caret: Option<Rect>) {
+        let should_notify = {
+            let mut ime = self.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+            if opt_rect_eq(ime.caret.as_ref(), caret.as_ref()) {
+                false
+            } else {
+                ime.caret = caret;
+                ime.character_bounds.is_empty() && ime.caret.is_some()
+            }
+        };
+        if should_notify {
+            self.mark_ime_bounds_changed();
+        }
     }
 
     /// The drag the page is running, if any (the element moves and drops it).
@@ -309,13 +372,30 @@ impl OffscreenView {
 
     /// Whether the page is made with shared textures (`gpu_frames/` installed its hook).
     fn accelerated_paint(&self) -> bool {
+        // CDXC:Extensions 2026-12-30 WHY:
+        // On Linux (wgpu) and Windows (D3D11), GPU frames are painted via GPUI's straight-alpha
+        // polychrome sprite shaders, which double-multiply premultiplied translucent pixels from
+        // Chromium. Keep transparent pages on CPU dirty-rect paints there so `FrameSlot`
+        // unpremultiplies them in place without modifying the zed fork; macOS's Metal
+        // `surface_bgra_fragment` already divides by `color.a`.
+        if cfg!(not(target_os = "macos")) && self.transparent.load(Ordering::Acquire) {
+            self.gpu_frames.store(false, Ordering::Release);
+            return false;
+        }
         // Probes the GPU path the first time and installs its hook (gpu_frames/); false after a
         // GPU frame failed, so later pages take CPU frames.
         let gpu = !super::super::creating_with_cpu_frames()
             && self.rate.driven()
             && super::gpu_frames::install()
             && accelerated_paint_hook().is_some();
-        self.gpu_frames.store(gpu, Ordering::Release);
+        if gpu {
+            if !self.gpu_frames.swap(true, Ordering::AcqRel) {
+                super::gpu_loss::note_gpu_page_created();
+            }
+        } else if self.gpu_frames.swap(false, Ordering::AcqRel) {
+            super::gpu_loss::note_gpu_page_dropped();
+        }
+        self.rate.set_takes_gpu_frames(gpu);
         gpu
     }
 
@@ -329,6 +409,14 @@ impl OffscreenView {
     pub fn note_shown(&self) {
         if self.rate.driven() {
             self.frames.note_shown();
+        }
+    }
+}
+
+impl Drop for OffscreenView {
+    fn drop(&mut self) {
+        if self.gpu_frames.swap(false, Ordering::AcqRel) {
+            super::gpu_loss::note_gpu_page_dropped();
         }
     }
 }
@@ -454,6 +542,9 @@ wrap_render_handler! {
             // SAFETY: CEF hands a `width * height * 4` BGRA buffer that lives for this call.
             let source =
                 unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) };
+            if width > 1 && height > 1 {
+                super::gpu_loss::note_any_paint(self.view.takes_gpu_frames());
+            }
             self.view.rate.note_cef_paint(false);
             self.view.note_painted(&type_, width, height);
             self.view
@@ -469,10 +560,14 @@ wrap_render_handler! {
             info: Option<&AcceleratedPaintInfo>,
         ) {
             if let (Some(hook), Some(info)) = (accelerated_paint_hook(), info) {
-                self.view.rate.note_cef_paint(true);
                 let painted = &info.extra.coded_size;
                 self.view.note_painted(&type_, painted.width, painted.height);
-                hook(&self.view.frames, type_, dirty_rects, info);
+                if hook(&self.view.frames, type_, dirty_rects, info) {
+                    if painted.width > 1 && painted.height > 1 {
+                        super::gpu_loss::note_any_paint(self.view.takes_gpu_frames());
+                    }
+                    self.view.rate.note_cef_paint(true);
+                }
             }
         }
 
@@ -516,26 +611,51 @@ wrap_render_handler! {
         fn on_ime_composition_range_changed(
             &self,
             _browser: Option<&mut cef::Browser>,
-            _selected_range: Option<&cef::Range>,
+            selected_range: Option<&cef::Range>,
             character_bounds: Option<&[Rect]>,
         ) {
-            let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
-            ime.character_bounds = character_bounds.map(<[Rect]>::to_vec).unwrap_or_default();
+            let changed = {
+                let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+                let range = selected_range
+                    .filter(|range| range.from != u32::MAX && range.to != u32::MAX)
+                    .map(|range| {
+                        (range.from.min(range.to) as usize)..(range.from.max(range.to) as usize)
+                    });
+                let bounds = character_bounds.map(<[Rect]>::to_vec).unwrap_or_default();
+                let changed =
+                    ime.composition_range != range || !rects_eq(&ime.character_bounds, &bounds);
+                ime.composition_range = range;
+                ime.character_bounds = bounds;
+                changed
+            };
+            if changed {
+                self.view.mark_ime_bounds_changed();
+            }
         }
 
         fn on_text_selection_changed(
             &self,
             _browser: Option<&mut cef::Browser>,
             _selected_text: Option<&CefString>,
-            _selected_range: Option<&cef::Range>,
+            selected_range: Option<&cef::Range>,
         ) {
             // Chromium reports the caret's box only through the composition range; a new selection
             // ends a composition, so its boxes no longer apply.
             let mut ime = self.view.ime.lock().unwrap_or_else(|poison| poison.into_inner());
+            ime.selection_range = selected_range
+                .filter(|range| range.from != u32::MAX && range.to != u32::MAX)
+                .map(|range| {
+                    let reversed = range.from > range.to;
+                    (
+                        (range.from.min(range.to) as usize)..(range.from.max(range.to) as usize),
+                        reversed,
+                    )
+                });
             if let Some(last) = ime.character_bounds.last().cloned() {
                 ime.selection_bounds = Some(last);
             }
             ime.character_bounds.clear();
+            ime.composition_range = None;
         }
     }
 }

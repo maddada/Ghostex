@@ -209,7 +209,7 @@ impl GhostexGpuiApp {
         } else {
             None
         };
-        // A profile with an icon picked on Settings > Browser Profiles shows it instead of its
+        // A profile with an icon picked on Settings > Browser > Browser Profiles shows it instead of its
         // number, and the tooltip names the profile (CDXC:Browser 2026-12-06 at
         // `BrowserProfileModel`).
         let profile_icon = profile.and_then(|profile| self.browser_profiles.icon_glyph(profile));

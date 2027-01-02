@@ -220,14 +220,14 @@ impl GhostexGpuiApp {
         }
         if mode == TitlebarMode::Source {
             /*
-            macOS `stopCodeServerRuntimeIfEveryEditorSleeping` parity: when the
-            last awake Source surface sleeps, the shared code-server process
-            exits instead of idling hidden. GPUI's single workspace window has
-            exactly one Source surface, so Source-mode sleep IS "every editor
-            sleeping"; the click-to-wake path relaunches the runtime through
-            the existing ensure/start pipeline.
+            Release Classic's VS Code CEF surfaces when auto-sleep fires, and hand server lifetime
+            to `stop_code_runtimes_without_pages` so ready local servers honor the 10-minute warm
+            keep-alive (Q3941) while remote or unneeded servers stop immediately.
             */
-            self.stop_source_code_server_runtime(cx);
+            if self.remove_classic_code_editor_surfaces(cx) {
+                self.refresh_project_workarea_runtime_cef_surfaces_from_runtime_state(cx);
+            }
+            self.stop_code_runtimes_without_pages(cx);
         }
         self.persist_shell_layout_state();
         cx.notify();

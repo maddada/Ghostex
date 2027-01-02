@@ -348,6 +348,7 @@ impl GhostexGpuiApp {
             .is_some_and(|panel| panel.content.sidebar);
         if sidebar_out {
             self.close_floating_reveal(cx);
+            self.sidebar_closed_by_toggle();
             return;
         }
         self.floating_reveal.want.sidebar = true;
@@ -365,6 +366,10 @@ impl GhostexGpuiApp {
         self.sidebar_collapsed = gpui_next_sidebar_collapsed_state(self.sidebar_collapsed);
         if self.sidebar_collapsed && self.sidebar_rail_hovered() {
             self.hold_sidebar_rail_reveal();
+        }
+        match self.sidebar_collapsed {
+            true => self.sidebar_closed_by_toggle(),
+            false => self.sidebar_shown_by_toggle(),
         }
         self.gx_store_update_narrow_column(&Default::default(), cx);
         self.cancel_sidebar_divider_interaction_state();

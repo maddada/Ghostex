@@ -35,8 +35,16 @@ export const EXCLUDELIST_PATH = path.join(repoRoot, 'tooling/packaging/appimage/
 /* The ELF executables in opt/ghostex (`Ghostex` is a link to the program); gxserver, ghostex and zmx are static. */
 export const ENTRY_POINTS = ['ghostex-gpui-runtime', 'ghostex-gpui-cef-helper'];
 
-/* Installed later as the verified CEF component, never bundled (linux-appimage.sh checks). */
-export const ON_DEMAND_LIBRARIES = new Set(['libcef.so']);
+/*
+ * Never bundled: CEF, installed later as a verified component (linux-appimage.sh checks), and the
+ * libraries that are first-use parts (packages/first-use/parts.json), which the app opens by the
+ * path it downloaded them to.
+ */
+const firstUseParts = JSON.parse(readFileSync(path.join(repoRoot, 'packages/first-use/parts.json'), 'utf8')).parts;
+export const ON_DEMAND_LIBRARIES = new Set([
+  'libcef.so',
+  ...firstUseParts.map((part) => path.basename(part.holds.linux ?? '')).filter((name) => name.endsWith('.so')),
+]);
 
 /* glibc pieces the vendored excludelist does not name for every architecture. */
 export const HOST_LIBC_LIBRARIES = new Set(['ld-linux-aarch64.so.1']);

@@ -10,8 +10,6 @@ pub(crate) mod editor_style;
 pub(crate) mod files_list;
 #[path = "../../app/native_docs/fonts.rs"]
 pub(crate) mod fonts;
-#[path = "../../app/native_docs/grammars.rs"]
-pub(crate) mod grammars;
 #[path = "../../app/native_docs/gutter.rs"]
 pub(crate) mod gutter;
 #[path = "../../app/native_docs/json_view.rs"]

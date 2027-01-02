@@ -847,6 +847,39 @@ static void GhostexGpuiDetachSystemWindowsMenu(void) {
   }
 }
 
+// Each time a window is named, changed or closed, AppKit finds the menu named "Window" again and
+// refills it. It still has to keep that list: the Dock's menu for the app is made from it. So
+// AppKit does its part and only the rows go again.
+static void GhostexGpuiKeepWindowsMenuDetached(Class appClass) {
+  SEL change = @selector(changeWindowsItem:title:filename:);
+  Method method = class_getInstanceMethod(appClass, change);
+  IMP original = method_getImplementation(method);
+  class_replaceMethod(
+      appClass, change,
+      imp_implementationWithBlock(
+          ^(id app, NSWindow *window, NSString *title, BOOL filename) {
+            ((void (*)(id, SEL, NSWindow *, NSString *, BOOL))original)(
+                app, change, window, title, filename);
+            GhostexGpuiDetachSystemWindowsMenu();
+          }),
+      method_getTypeEncoding(method));
+  SEL windowOnly[] = {@selector(removeWindowsItem:),
+                      @selector(updateWindowsItem:)};
+  for (size_t index = 0; index < 2; index++) {
+    SEL selector = windowOnly[index];
+    Method windowMethod = class_getInstanceMethod(appClass, selector);
+    IMP windowOriginal = method_getImplementation(windowMethod);
+    class_replaceMethod(
+        appClass, selector,
+        imp_implementationWithBlock(^(id app, NSWindow *window) {
+          ((void (*)(id, SEL, NSWindow *))windowOriginal)(app, selector,
+                                                          window);
+          GhostexGpuiDetachSystemWindowsMenu();
+        }),
+        method_getTypeEncoding(windowMethod));
+  }
+}
+
 void GhostexGpuiCEFInstallApplicationHooks(void) {
   GhostexGpuiCEFInstallStandardEditMenu();
   GhostexGpuiDetachSystemWindowsMenu();
@@ -874,6 +907,7 @@ void GhostexGpuiCEFInstallApplicationHooks(void) {
    GPUIApplication for direct conformance checks while leaving the early
    swizzled sendEvent implementation in place.
    */
+  GhostexGpuiKeepWindowsMenuDetached(appClass);
   class_addProtocol(appClass, @protocol(CrAppProtocol));
   class_addProtocol(appClass, @protocol(CrAppControlProtocol));
   class_addProtocol(appClass, @protocol(CefAppProtocol));
@@ -1127,6 +1161,23 @@ void GhostexGpuiCEFSetNativeViewVisible(void *nativeView, bool visible) {
     return;
   }
   view.hidden = visible ? NO : YES;
+}
+
+/// Moved while hidden, both ways, so the page is never seen in its place.
+void GhostexGpuiCEFSetNativeViewAwakeOutOfSight(void *nativeView, bool awake, double distance) {
+  NSView *view = (__bridge NSView *)nativeView;
+  if (!view) {
+    return;
+  }
+  if (!awake) {
+    view.hidden = YES;
+  }
+  NSPoint origin = view.frame.origin;
+  origin.x += awake ? -distance : distance;
+  [view setFrameOrigin:origin];
+  if (awake) {
+    view.hidden = NO;
+  }
 }
 
 void GhostexGpuiCEFOrderNativeViewFront(void *nativeView) {

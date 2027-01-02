@@ -25,10 +25,11 @@ use super::state::NativeChatView;
 use crate::app::element::CefSurface;
 use crate::app::helpers::GpuiRemoteProjectReference;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
-use crate::app::pending_actions::PageSentFrom;
+use crate::app::pending_actions::{PageSentFrom, answer_hand_off, is_hand_off_in_time};
 use crate::app::visual_page_modal_lifecycle::{
     ResolvedVisualPageUrl, resolve_visual_page_url_with_target, visual_page_reader_url,
 };
+use crate::app::window::visual_page_modal::page_shown;
 
 /// The page Catch up shows now, once its browser is made. Reused across cards in a Catch up run
 /// (`load_url`) so stepping between Live pages does not tear down and recreate Chromium each time;
@@ -83,6 +84,11 @@ impl PageChangeHost for NativeChatView {
 }
 
 impl NativeChatView {
+    /// The Live page browser currently mounted in this chat's Catch up panel, if any.
+    pub(crate) fn catch_up_live_surface(&self) -> Option<Entity<CefSurface>> {
+        self.board.catch_up_page.surface.clone()
+    }
+
     /// The page at `url` for the card, `None` while its browser is being made or could not be
     /// (the card shows the page's picture meanwhile). A remote computer's page resolves through
     /// the same tunnel path as the chat's page card (`resolve_machine_visual_page_url`), never
@@ -275,14 +281,27 @@ impl NativeChatView {
         if page.failed || page.making {
             return None;
         }
-        let Some(parent) = self.drawn_page_parent else {
+        if self.drawn_page_parent.is_none() {
             return None;
-        };
+        }
         page.making = true;
         // Made on the next turn of the loop: making a browser waits for Chromium, and this runs
         // while the card is drawn. Reads the latest `load_url` when it runs so rapid stepping
-        // before creation finishes opens the current card directly.
+        // before creation finishes opens the current card directly. Also waits for CEF context
+        // initialization on cold start (for example when reopening a card after a restart).
         cx.spawn(async move |this, cx| {
+            if !crate::cef::context_initialized() && !crate::cef::init_permanently_failed() {
+                crate::cef::request_runtime();
+                while !crate::cef::context_initialized() && !crate::cef::init_permanently_failed()
+                {
+                    if this.upgrade().is_none() {
+                        return;
+                    }
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(50))
+                        .await;
+                }
+            }
             let _ = this.update(cx, |this, cx| {
                 let page = &mut this.board.catch_up_page;
                 if !page.making || page.hidden || page.load_url.is_empty() {
@@ -290,6 +309,9 @@ impl NativeChatView {
                     return;
                 }
                 page.making = false;
+                let Some(parent) = this.drawn_page_parent else {
+                    return;
+                };
                 let load = page.load_url.clone();
                 page.broadcast_loaded = crate::app::screenshot_mode::screenshot_mode_on();
                 let remote_project_cell = page.remote_project.clone();
@@ -322,27 +344,31 @@ impl NativeChatView {
                             })
                             .detach();
                     });
-                match CefSurface::try_new(
-                    "ghostex-gpui-catch-up-page".to_string(),
-                    parent,
-                    load,
-                    crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
-                    crate::app::helpers::pane_prepaint_background_color(),
-                    false,
-                    gpui::transparent_black(),
-                    None,
-                    false,
-                    Some(links),
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    cx,
-                ) {
+                // The keys stay with Catch up until the reader clicks in the page.
+                let made = crate::cef::create_without_activating_window(|| {
+                    CefSurface::try_new(
+                        "ghostex-gpui-catch-up-page".to_string(),
+                        parent,
+                        load,
+                        crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID.to_string(),
+                        crate::app::helpers::pane_prepaint_background_color(),
+                        false,
+                        gpui::transparent_black(),
+                        None,
+                        false,
+                        Some(links),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        cx,
+                    )
+                });
+                match made {
                     Ok(surface) => {
                         CefSurface::hold_until_first_paint(&surface, cx);
                         let callbacks = catch_up_find_callbacks(cx);
@@ -352,6 +378,7 @@ impl NativeChatView {
                             crate::app::window::visual_page_modal::PAGE_SUBMIT_SCRIPT,
                             cx,
                         ) {
+                            let page_surface = surface.downgrade();
                             let url_cell = this.board.catch_up_page.current_url.clone();
                             let remote_cell = this.board.catch_up_page.remote_project.clone();
                             let chat_machine_id = this.config.machine_id.clone();
@@ -373,20 +400,38 @@ impl NativeChatView {
                                         {
                                             continue;
                                         }
-                                        let current_url = url_cell.borrow().clone();
-                                        let Some(current_id) =
-                                            crate::app::window::visual_page_modal::page_id(
-                                                &current_url,
-                                            )
-                                        else {
+                                        // The page may have moved on to its newer version in
+                                        // here (`page_shown`).
+                                        let opened = url_cell.borrow().clone();
+                                        let shown = page_surface
+                                            .read_with(cx, |surface, _| surface.address())
+                                            .ok()
+                                            .flatten()
+                                            .and_then(|address| page_shown(&opened, &address));
+                                        let from_this_page = shown.as_ref().is_some_and(|(id, _)| {
+                                            message["path"]
+                                                .as_str()
+                                                .and_then(
+                                                    crate::app::window::visual_page_modal::page_id,
+                                                )
+                                                .is_some_and(|path| path == *id)
+                                        });
+                                        let took = from_this_page
+                                            && message["body"].is_string()
+                                            && is_hand_off_in_time(&message);
+                                        if !for_box {
+                                            cx.update(|cx| {
+                                                answer_hand_off(
+                                                    page_surface.upgrade().as_ref(),
+                                                    &message,
+                                                    took,
+                                                    cx,
+                                                )
+                                            });
+                                        }
+                                        let Some((current_id, current_url)) = shown else {
                                             continue;
                                         };
-                                        let from_this_page = message["path"]
-                                            .as_str()
-                                            .and_then(
-                                                crate::app::window::visual_page_modal::page_id,
-                                            )
-                                            .is_some_and(|id| id == current_id);
                                         if for_box {
                                             if from_this_page {
                                                 let _ = chat.update(cx, |chat, cx| {
@@ -401,7 +446,7 @@ impl NativeChatView {
                                             continue;
                                         }
                                         let Some(body) =
-                                            message["body"].as_str().filter(|_| from_this_page)
+                                            message["body"].as_str().filter(|_| took)
                                         else {
                                             continue;
                                         };
@@ -550,19 +595,20 @@ impl NativeChatView {
         }
     }
 
+    /// Whether Catch up shows a Live page now.
+    pub(super) fn catch_up_page_on_screen(&self, cx: &gpui::App) -> bool {
+        let page = &self.board.catch_up_page;
+        !page.hidden && (page.surface.as_ref()).is_some_and(|page| page.read(cx).is_visible())
+    }
+
     /// Cmd+F while Catch up shows a Live page: finds in the page rather than in the chat behind
     /// it (CDXC:SessionChat 2026-12-12 DECISION in app/page_find_bar.rs). Answers whether a page
     /// was there to find in.
     pub(super) fn open_catch_up_page_find(&mut self, cx: &mut Context<Self>) -> bool {
-        let page = &mut self.board.catch_up_page;
-        let shown = page
-            .surface
-            .as_ref()
-            .is_some_and(|surface| surface.read(cx).is_visible());
-        if page.hidden || !shown {
+        if !self.catch_up_page_on_screen(cx) {
             return false;
         }
-        page.find.open();
+        self.board.catch_up_page.find.open();
         cx.notify();
         true
     }
@@ -581,9 +627,17 @@ impl NativeChatView {
         if in_field {
             self.ask_catch_up_keys_back(cx);
         } else {
-            let close = self.inbox_catch_up()["close"].clone();
-            self.invoke(close, cx);
+            self.close_catch_up_past_preview(cx);
         }
+    }
+
+    /// The X or Escape: what the page shows large closes first, then Catch up.
+    pub(super) fn close_catch_up_past_preview(&mut self, cx: &mut Context<Self>) {
+        let page = self.board.catch_up_page.surface.clone();
+        crate::app::page_preview::close_preview_or(page, cx, |this, cx| {
+            let close = this.inbox_catch_up()["close"].clone();
+            this.invoke(close, cx);
+        });
     }
 
     /// Whether the find bar or the "Ask for changes" box over the page is being typed in.

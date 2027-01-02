@@ -131,7 +131,7 @@ pub(crate) fn observe(
     });
     if let Some(change) = change {
         record(
-            state, project_id, session_id, agent, change, "session", false,
+            state, project_id, session_id, agent, change, "session", false, false,
         );
     }
 }
@@ -144,6 +144,7 @@ pub(crate) fn picked(
     agent: &str,
     pin: &ModelPin,
     session_only: bool,
+    default_kept: bool,
 ) {
     let change = with_known(project_id, session_id, agent, pin, |known| {
         if same(&known.agent, &known.pin, pin) {
@@ -157,10 +158,64 @@ pub(crate) fn picked(
     });
     if let Some(change) = change {
         let scope = if session_only { "session" } else { "default" };
-        record(state, project_id, session_id, agent, change, scope, true);
+        record(
+            state,
+            project_id,
+            session_id,
+            agent,
+            change,
+            scope,
+            true,
+            default_kept,
+        );
+    } else if default_kept {
+        let notice = crate::session_chat_codex_picker::codex_default_kept_notice(
+            pin.effort.as_deref().unwrap_or_default(),
+        );
+        record_status_note(state, project_id, session_id, notice);
     }
 }
 
+fn record_status_note(state: &AppState, project_id: &str, session_id: &str, notice: String) {
+    let (state, project_id, session_id) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    runtime.spawn(async move {
+        let stored = {
+            let (state, project_id, session_id) =
+                (state.clone(), project_id.clone(), session_id.clone());
+            tokio::task::spawn_blocking(move || {
+                let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+                let session = crate::domain::DomainRepository::new(&db, &state.metadata.server_id)
+                    .get_session(&project_id, &session_id)
+                    .ok()
+                    .flatten()?;
+                let row =
+                    crate::session_chat_local_command::prepare_status_note(&session, &notice)?;
+                crate::session_chat_local_command::persist_session_chat_local_command(
+                    &project_id,
+                    &session_id,
+                    &row,
+                )
+            })
+            .await
+        };
+        if matches!(stored, Ok(Some(()))) {
+            crate::session_chat_follower::request_session_chat_resnapshot(
+                &state,
+                &project_id,
+                &session_id,
+            );
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
 fn record(
     state: &AppState,
     project_id: &str,
@@ -169,10 +224,11 @@ fn record(
     change: Change,
     scope: &'static str,
     picked: bool,
+    default_kept: bool,
 ) {
     let agent = crate::agent_model_pins::pin_family(agent).unwrap_or(agent);
     let name = |pin: &ModelPin| crate::agent_model_follow::model_label(agent, &pin.model);
-    let details = json!({
+    let mut details = json!({
         "fromName": name(&change.from),
         "toName": name(&change.to),
         "from": change.from.model,
@@ -182,6 +238,9 @@ fn record(
         "scope": scope,
         "picked": picked,
     });
+    if default_kept {
+        details["defaultKept"] = json!(true);
+    }
     let (state, project_id, session_id) = (
         state.clone(),
         project_id.to_string(),

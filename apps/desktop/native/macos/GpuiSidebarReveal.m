@@ -123,6 +123,8 @@ static void GhostexGpuiRevealPanelNeverMain(NSWindow *panel) {
 @property(nonatomic) BOOL attached;
 @property(nonatomic) BOOL companion;
 @property(nonatomic) NSTimeInterval requestedRevealDeadline;
+// The sidebar was closed: it slides away wherever the pointer is.
+@property(nonatomic) BOOL dismissed;
 @property(nonatomic) NSRect targetFrame;
 @property(nonatomic) double revealProgress;
 @property(nonatomic) double revealVelocity;
@@ -571,6 +573,10 @@ static bool GhostexGpuiNativeRevealUpdate(void *rootPtr, void *popupPtr, bool en
     [state setCornerRadii:radii lightsTab:lightsTab];
     [state layoutReveal];
   }
+  if (state.dismissed) {
+    [state animateTo:0];
+    return true;
+  }
   NSPoint pointer = NSEvent.mouseLocation;
   if (requested) state.requestedRevealDeadline = NSProcessInfo.processInfo.systemUptime + 5;
   if (state.requestedRevealDeadline > 0) {
@@ -623,6 +629,21 @@ void GhostexGpuiSetWindowControlsHidden(void *rootPtr, bool hidden) {
     objc_setAssociatedObject(window, GhostexGpuiWindowLightsHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
   GhostexGpuiApplyWindowLights(window);
+}
+
+void GhostexGpuiNativeSidebarRevealSetDismissed(void *popupPtr, bool dismissed) {
+  NSView *popup = (__bridge NSView *)popupPtr;
+  GhostexGpuiSidebarReveal *state = objc_getAssociatedObject(popup, GhostexGpuiSidebarRevealKey);
+  state.dismissed = dismissed;
+}
+
+// Where the pointer is, from the window content's left. False while it is off the content.
+bool GhostexGpuiRevealPointerX(void *rootPtr, double *x) {
+  NSView *root = (__bridge NSView *)rootPtr;
+  if (!root.window) return false;
+  NSPoint point = [root convertPoint:[root.window convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
+  *x = point.x;
+  return NSPointInRect(point, root.bounds);
 }
 
 // True while the panel slides out, so Rust can take down the chat windows that sit over it.

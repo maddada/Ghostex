@@ -315,7 +315,7 @@ fn read_claude_sections(
     )?;
     let (_, transcript) = resolution.transcript();
     let transcript = transcript.map(PathBuf::from);
-    let facts: Option<TranscriptFacts> = transcript
+    let facts: Option<std::sync::Arc<TranscriptFacts>> = transcript
         .as_deref()
         .and_then(|path| super::scan::scan_claude_transcript(path).ok());
     let transcript_len = transcript
@@ -387,7 +387,7 @@ fn read_claude_sections(
             state,
             project_id,
             session_id,
-            facts.as_ref(),
+            facts.as_deref(),
             probe.mcp_status.as_ref(),
         )
     } else {
@@ -396,7 +396,7 @@ fn read_claude_sections(
                 state,
                 project_id,
                 session_id,
-                facts.as_ref(),
+                facts.as_deref(),
                 probe.mcp_status.as_ref(),
             ),
             false,

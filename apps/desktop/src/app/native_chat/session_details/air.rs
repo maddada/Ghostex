@@ -316,6 +316,22 @@ impl NativeChatView {
                 }),
             );
         }
+        // The chat box is bare here, so the level a chat asks at is a row (mode_button.rs).
+        if super::super::mode_section::has_button(&self.snapshot) {
+            let labels = &self.snapshot["optionLabels"];
+            add(
+                "mode",
+                super::super::mode_section::mode_icon(
+                    labels["modeValue"].as_str().unwrap_or_default(),
+                ),
+                "When it asks you",
+                text(labels, "mode"),
+                Rc::default(),
+                Rc::new(|chat, bounds, window, cx| {
+                    chat.show_option_menu("mode", bounds, window, cx);
+                }),
+            );
+        }
         if self.boosts().is_some() {
             add(
                 "boost",

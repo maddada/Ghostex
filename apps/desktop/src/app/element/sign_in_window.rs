@@ -14,12 +14,32 @@ use futures::StreamExt as _;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, FocusHandle, HitboxBehavior,
     InteractiveElement as _, IntoElement, KeyUpEvent, ParentElement as _, Pixels, Render,
-    Styled as _, Subscription, Task, Window, WindowBounds, WindowOptions, div, px, size,
+    Styled as _, Subscription, Task, WeakEntity, Window, WindowBounds, WindowOptions, div, px,
+    size,
 };
 use gpui_component::Root;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+
+thread_local! {
+    static LIVE_SIGN_IN_WINDOWS: RefCell<Vec<WeakEntity<SignInWindow>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Closes every open drawn sign-in popup's CEF browser so Chromium stops respawning a crashing
+/// GPU helper after repeated losses.
+pub(crate) fn pause_all_sign_in_windows(cx: &mut App) {
+    let windows: Vec<WeakEntity<SignInWindow>> = LIVE_SIGN_IN_WINDOWS.with(|list| {
+        let mut list = list.borrow_mut();
+        list.retain(|window| window.upgrade().is_some());
+        list.clone()
+    });
+    for window in windows {
+        let _ = window.update(cx, |page, cx| page.pause_windowless(cx));
+    }
+}
 
 /// Opens a window for each drawn sign-in popup and closes it with its page. Once, at start.
 pub(crate) fn install(cx: &mut App) {
@@ -35,6 +55,10 @@ pub(crate) fn install(cx: &mut App) {
             retry_while_app_borrowed(cx.background_executor().clone(), || {
                 cx.update(|cx| match event.take() {
                     Some(DrawnSignInPopupEvent::Opened(popup)) => {
+                        if cef::gpu_pages_paused() {
+                            close_page(&popup.browser);
+                            return;
+                        }
                         let id = popup.browser.identifier();
                         let browser = popup.browser.clone();
                         match open_window(popup, cx) {
@@ -71,9 +95,15 @@ fn close_page(browser: &::cef::Browser) {
 
 fn open_window(popup: DrawnSignInPopup, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     let (width, height, _) = popup.view.size();
-    let bounds = Bounds::centered(None, size(px(width as f32), px(height as f32)), cx);
+    // The page asked from the window in use.
+    let (bounds, display_id) = crate::app::window::opener_screen::centered_over(
+        cx.active_window(),
+        size(px(width as f32), px(height as f32)),
+        cx,
+    );
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         window_min_size: Some(size(px(320.0), px(320.0))),
         app_id: crate::gpui_platform_window_app_id(),
         icon: crate::gpui_platform_window_icon(),
@@ -90,17 +120,32 @@ fn open_window(popup: DrawnSignInPopup, cx: &mut App) -> anyhow::Result<AnyWindo
 }
 
 struct SignInWindow {
-    browser: ::cef::Browser,
+    browser: Option<::cef::Browser>,
     view: Arc<cef::OffscreenView>,
     frame: SharedPageFrame,
     focus: FocusHandle,
-    _frames: Task<()>,
+    _frames: Option<Task<()>>,
     _focus_out: Subscription,
 }
 
 impl SignInWindow {
     fn new(popup: DrawnSignInPopup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let DrawnSignInPopup { browser, view } = popup;
+        crate::app::windowless_switch_back::watch_gpu_losses(cx);
+        let entity_id = cx.entity_id();
+        let weak = cx.weak_entity();
+        LIVE_SIGN_IN_WINDOWS.with(|list| {
+            let mut list = list.borrow_mut();
+            list.retain(|entry| entry.upgrade().is_some());
+            list.push(weak);
+        });
+        cx.on_release(move |_, _| {
+            LIVE_SIGN_IN_WINDOWS.with(|list| {
+                list.borrow_mut()
+                    .retain(|entry| entry.entity_id() != entity_id);
+            });
+        })
+        .detach();
         let frame = PageFrame::shared();
         frame
             .borrow_mut()
@@ -133,7 +178,9 @@ impl SignInWindow {
                             break;
                         }
                         let _ = page.read_with(cx, |page: &Self, _| {
-                            page.view.frame_rate().idle_probe(&page.browser)
+                            if let Some(browser) = page.browser.as_ref() {
+                                page.view.frame_rate().idle_probe(browser);
+                            }
                         });
                     }
                 }
@@ -145,29 +192,42 @@ impl SignInWindow {
             page.frame.borrow_mut().sync_focus(false);
         });
         Self {
-            browser,
+            browser: Some(browser),
             view,
             frame,
             focus,
-            _frames: frames,
+            _frames: Some(frames),
             _focus_out: focus_out,
         }
     }
 
+    fn pause_windowless(&mut self, cx: &mut Context<Self>) {
+        self.frame.borrow_mut().set_target(None);
+        self.view.frames().clear();
+        self._frames = None;
+        if let Some(browser) = self.browser.take() {
+            close_page(&browser);
+        }
+        cx.notify();
+    }
+
     /// Layout placed the page: it takes the window's size.
     fn place(&self, bounds: Bounds<Pixels>, window: &Window, cx: &App) {
-        let dips = |value: Pixels| (value.as_f32().round() as i32).max(1);
-        let origin = window.bounds().origin + bounds.origin;
+        let Some(browser) = self.browser.as_ref() else {
+            return;
+        };
+        let on_screen = Bounds::new(window.bounds().origin + bounds.origin, bounds.size);
+        let (page, scale) = crate::app::app_zoom::page_place(on_screen, window.scale_factor());
         // One it does not take yet is asked again on the next paint.
         self.view.place(
-            &self.browser,
+            browser,
             cef::shell::PagePlace {
-                size: (dips(bounds.size.width), dips(bounds.size.height)),
-                scale: window.scale_factor(),
-                screen: (
-                    origin.x.as_f32().round() as i32,
-                    origin.y.as_f32().round() as i32,
+                size: (
+                    (page.size.width.round() as i32).max(1),
+                    (page.size.height.round() as i32).max(1),
                 ),
+                scale,
+                screen: (page.origin.x.round() as i32, page.origin.y.round() as i32),
                 // Without the real monitor a site's human check fails (`screen_info` in
                 // render_handler.rs).
                 display: host_display(window, cx),
@@ -180,12 +240,20 @@ impl SignInWindow {
 impl Drop for SignInWindow {
     fn drop(&mut self) {
         self.frame.borrow_mut().set_target(None);
-        close_page(&self.browser);
+        if let Some(browser) = self.browser.take() {
+            close_page(&browser);
+        }
     }
 }
 
 impl Render for SignInWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.browser.is_none() || cef::gpu_pages_paused() {
+            return crate::app::windowless_switch_back::render_paused_web_page(
+                "sign-in-page-paused",
+                "sign-in-page-paused-restart",
+            );
+        }
         let page = cx.entity();
         let frame = self.frame.clone();
         let tooltip_frame = self.frame.clone();
@@ -197,27 +265,29 @@ impl Render for SignInWindow {
             .bg(gpui::white())
             .track_focus(&self.focus)
             .on_key_up(move |event: &KeyUpEvent, _, _| page_key_up(&key_frame, event));
-        page_file_drops(element, &self.frame).child(
-            gpui::canvas(
-                move |bounds, window, cx| {
-                    page.read(cx).place(bounds, window, cx);
-                    super::page_tooltip::prepaint_page_tooltip(&tooltip_frame, window, cx);
-                    window.insert_hitbox(bounds, HitboxBehavior::Normal)
-                },
-                move |bounds, hitbox, window, cx| {
-                    paint_page_frame(
-                        &frame,
-                        bounds,
-                        &hitbox,
-                        gpui::Corners::default(),
-                        &focus,
-                        PageFrameHooks::default(),
-                        window,
-                        cx,
-                    )
-                },
+        page_file_drops(element, &self.frame)
+            .child(
+                gpui::canvas(
+                    move |bounds, window, cx| {
+                        page.read(cx).place(bounds, window, cx);
+                        super::page_tooltip::prepaint_page_tooltip(&tooltip_frame, window, cx);
+                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                    },
+                    move |bounds, hitbox, window, cx| {
+                        paint_page_frame(
+                            &frame,
+                            bounds,
+                            &hitbox,
+                            gpui::Corners::default(),
+                            &focus,
+                            PageFrameHooks::default(),
+                            window,
+                            cx,
+                        )
+                    },
+                )
+                .size_full(),
             )
-            .size_full(),
-        )
+            .into_any_element()
     }
 }

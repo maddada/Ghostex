@@ -377,7 +377,11 @@ fn look(git: &Git, folders: Vec<(PathBuf, Option<PathBuf>)>, read: Read) -> Opti
                 }
             }
         }
-        if read.submodules && git_dirs.iter().any(|git_dir| may_have_submodules(git_dir)) {
+        if read.submodules
+            && git_dirs
+                .iter()
+                .any(|git_dir| may_have_submodules(git_dir, &config))
+        {
             // Git goes into a submodule with its own Git folder named, and skips one without.
             waiting.extend(
                 git.submodule_folders(&folder, git_dir.as_deref())?
@@ -489,12 +493,19 @@ impl Git {
         else {
             return None;
         };
-        listed
-            .split(|byte| *byte == 0)
-            .filter(|entry| entry.starts_with(b"160000 "))
-            .filter_map(|entry| entry.splitn(2, |byte| *byte == b'\t').nth(1))
-            .map(|path| Some(top.join(path_from_git(path)?)))
-            .collect()
+        let mut folders = Vec::new();
+        for entry in listed.split(|byte| *byte == 0) {
+            if entry.is_empty() {
+                continue;
+            }
+            let tab = entry.iter().position(|byte| *byte == b'\t')?;
+            let mode = entry[..tab].split(|byte| *byte == b' ').next()?;
+            let mode = u32::from_str_radix(std::str::from_utf8(mode).ok()?, 8).ok()?;
+            if is_submodule_mode(mode) {
+                folders.push(top.join(path_from_git(&entry[tab + 1..])?));
+            }
+        }
+        Some(folders)
     }
 }
 
@@ -612,16 +623,182 @@ fn config_text(git_dirs: &[PathBuf]) -> Option<String> {
     Some(text)
 }
 
-/// Whether the index can hold a submodule: it writes each entry's mode out (0o160000 for one), or
-/// names a second file with a `link` section. Saves listing every file of a project without any.
-fn may_have_submodules(git_dir: &Path) -> bool {
-    let Ok(index) = fs::read(git_dir.join("index")) else {
-        return false;
+/// Whether a Git file mode has the gitlink type bits (`S_IFGITLINK`).
+fn is_submodule_mode(mode: u32) -> bool {
+    mode & 0o170000 == 0o160000
+}
+
+/// Whether the index can hold a submodule: walks SHA-1 v2–v4 entries and answers `true` for modes
+/// other than plain files, executables and symlinks, for unexpected layouts, and for SHA-256
+/// repositories. Saves listing every file of a project without any.
+fn may_have_submodules(git_dir: &Path, config: &str) -> bool {
+    let index = match fs::read(git_dir.join("index")) {
+        Ok(index) => index,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return true,
     };
-    let submodule = 0o160000_u32.to_be_bytes();
-    index
+    if config.contains("objectformat") || config.contains("[include") {
+        return true;
+    }
+    index_may_have_submodules(&index)
+}
+
+fn index_may_have_submodules(index: &[u8]) -> bool {
+    const HEADER: usize = 12;
+    const CHECKSUM: usize = 20;
+    const ENTRY_FIXED: usize = 62;
+    const EXTENDED_FLAG: u16 = 0x4000;
+    const NAME_MASK: u16 = 0x0fff;
+
+    let Some(end) = index.len().checked_sub(CHECKSUM) else {
+        return true;
+    };
+    if end < HEADER || &index[..4] != b"DIRC" {
+        return true;
+    }
+    let version = u32::from_be_bytes([index[4], index[5], index[6], index[7]]);
+    if !matches!(version, 2..=4) {
+        return true;
+    }
+    let count = u32::from_be_bytes([index[8], index[9], index[10], index[11]]) as usize;
+    let body = &index[..end];
+    if end >= 32 && &body[end - 32..end - 28] == b"EOIE" {
+        return true;
+    }
+
+    let mut pos = HEADER;
+    let mut prev_name_len = 0usize;
+    for _ in 0..count {
+        let Some(entry) = body.get(pos..) else {
+            return true;
+        };
+        if entry.len() < ENTRY_FIXED {
+            return true;
+        }
+        let mode = u32::from_be_bytes([entry[24], entry[25], entry[26], entry[27]]);
+        if is_submodule_mode(mode) || !matches!(mode, 0o100644 | 0o100755 | 0o120000) {
+            return true;
+        }
+        let flags = u16::from_be_bytes([entry[60], entry[61]]);
+        let extended = flags & EXTENDED_FLAG != 0;
+        if extended && version == 2 {
+            return true;
+        }
+        let header_len = if extended {
+            ENTRY_FIXED + 2
+        } else {
+            ENTRY_FIXED
+        };
+        if entry.len() < header_len {
+            return true;
+        }
+        let stored_len = usize::from(flags & NAME_MASK);
+
+        if version == 4 {
+            let mut offset = header_len;
+            let Some(strip) = decode_varint(entry, &mut offset) else {
+                return true;
+            };
+            let Some(suffix_len) = entry[offset..].iter().position(|byte| *byte == 0) else {
+                return true;
+            };
+            let Some(full_len) = prev_name_len
+                .checked_sub(strip)
+                .and_then(|kept| kept.checked_add(suffix_len))
+            else {
+                return true;
+            };
+            if full_len == 0 || stored_len != full_len.min(usize::from(NAME_MASK)) {
+                return true;
+            }
+            prev_name_len = full_len;
+            let Some(next) = pos
+                .checked_add(offset)
+                .and_then(|after| after.checked_add(suffix_len))
+                .and_then(|after| after.checked_add(1))
+            else {
+                return true;
+            };
+            if next > end {
+                return true;
+            }
+            pos = next;
+        } else {
+            let Some(actual_len) = entry[header_len..].iter().position(|byte| *byte == 0) else {
+                return true;
+            };
+            if actual_len == 0 || stored_len != actual_len.min(usize::from(NAME_MASK)) {
+                return true;
+            }
+            let Some(entry_len) = header_len
+                .checked_add(actual_len)
+                .and_then(|len| len.checked_add(8))
+                .map(|len| len & !7)
+            else {
+                return true;
+            };
+            let Some(next) = pos.checked_add(entry_len) else {
+                return true;
+            };
+            if next > end {
+                return true;
+            }
+            if entry[header_len + actual_len..entry_len]
+                .iter()
+                .any(|byte| *byte != 0)
+            {
+                return true;
+            }
+            pos = next;
+        }
+    }
+
+    if body[pos..]
         .windows(4)
-        .any(|bytes| bytes == submodule || bytes == b"link")
+        .any(|bytes| bytes == b"EOIE" || bytes == b"IEOT")
+    {
+        return true;
+    }
+
+    while pos < end {
+        let Some(header) = pos
+            .checked_add(8)
+            .and_then(|hdr_end| body.get(pos..hdr_end))
+        else {
+            return true;
+        };
+        if !matches!(&header[..4], b"TREE" | b"REUC" | b"UNTR" | b"FSMN") {
+            return true;
+        }
+        let ext_len = u32::from_be_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        let Some(next) = pos
+            .checked_add(8)
+            .and_then(|after| after.checked_add(ext_len))
+        else {
+            return true;
+        };
+        if next > end {
+            return true;
+        }
+        pos = next;
+    }
+
+    pos != end
+}
+
+fn decode_varint(bytes: &[u8], offset: &mut usize) -> Option<usize> {
+    let mut byte = *bytes.get(*offset)?;
+    *offset += 1;
+    let mut value = usize::from(byte & 0x7f);
+    while byte & 0x80 != 0 {
+        value = value.checked_add(1)?;
+        byte = *bytes.get(*offset)?;
+        *offset += 1;
+        value = value
+            .checked_mul(128)?
+            .checked_add(usize::from(byte & 0x7f))?;
+    }
+    Some(value)
 }
 
 #[cfg(test)]

@@ -54,6 +54,7 @@ Phase 1 must be a real foreground daemon, not a mock harness. Startup creates Ty
 CDXC:ServerDaemon 2026-06-22-04:53:
 Foreground Rust startup must own the selected loopback port like TypeScript: reuse the same build, stop and replace a same-protocol build mismatch, and surface protocol mismatches before binding so selected-port failures are explicit instead of falling through to generic EADDRINUSE.
 */
+#[crate::one_copy]
 pub async fn run_gxserver_foreground(
     options: GxserverForegroundOptions,
 ) -> Result<GxserverForegroundResult> {
@@ -69,25 +70,15 @@ pub async fn run_gxserver_foreground(
     let start_port = crate::config::resolve_local_api_port_for_start();
 
     let existing_auth = read_gxserver_auth_token(&paths)?;
-    if let Some(existing) = http_client::fetch_server_health(
-        existing_auth.as_ref().map(|auth| auth.token.as_str()),
-        800,
-    )? {
+    let token = existing_auth.as_ref().map(|auth| auth.token.as_str());
+    if let Some(existing) = existing_gxserver_health(token).await? {
         match classify_existing_gxserver(Some(&existing), &build_identity) {
             ExistingGxserverState::Reusable => {
                 return Ok(GxserverForegroundResult { reused: true });
             }
             ExistingGxserverState::Running => {
-                let _ = http_client::request_server_stop(
-                    existing_auth.as_ref().map(|auth| auth.token.as_str()),
-                    2_000,
-                )?;
-                match wait_for_mismatched_gxserver_to_stop(
-                    existing_auth.as_ref().map(|auth| auth.token.as_str()),
-                    &build_identity,
-                )
-                .await?
-                {
+                let _ = http_client::ask_server_to_stop(token, 2_000)?;
+                match wait_for_mismatched_gxserver_to_stop(token, &build_identity).await? {
                     ExistingGxserverState::Reusable => {
                         return Ok(GxserverForegroundResult { reused: true });
                     }
@@ -110,6 +101,7 @@ pub async fn run_gxserver_foreground(
         eprintln!("gxserver: the security upgrade notice could not be prepared: {error:#}");
     }
     let new_database = matches!(paths.state_db_file.try_exists(), Ok(false));
+    crate::first_use::note_install(!new_database);
     let storage = initialize_gxserver_storage(&paths)?;
     crate::storage::hold_gxserver_database_open(&paths)?;
     crate::native_mode_default::seed_fresh_install_native_mode_once(&paths, new_database);
@@ -117,6 +109,13 @@ pub async fn run_gxserver_foreground(
     let identity = ensure_gxserver_identity(&paths)?;
     // A project folder move a crash interrupted is finished or forgotten before anything is served.
     crate::project_folder_move::recover_on_startup(&paths, &identity.server_id);
+    // Before anything starts an agent: a coordinator that was packed for another computer goes on.
+    if let Err(error) = open_gxserver_database(&paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| crate::coordinator_move::settle_at_start(&db).map_err(|error| error.message))
+    {
+        eprintln!("Could not settle the coordinator moves of the last run: {error}");
+    }
     let auth = ensure_gxserver_auth_token(&paths)?;
     // Windows: private files an older gxserver wrote with the folder's inherited access become
     // this account's only (platform/owner_only.rs).
@@ -346,6 +345,7 @@ pub async fn run_gxserver_foreground(
     }
     let client_presence = Arc::new(crate::client_presence::ClientPresence::new());
     let state = Arc::new(AppState {
+        coordinator_places: Default::default(),
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: auth.token,
         device_api_tokens,
@@ -387,6 +387,10 @@ pub async fn run_gxserver_foreground(
             paths.root_dir.clone(),
             local_port,
         )),
+        outside_apps: Arc::new(crate::outside_apps::Service::new(
+            &paths.auth_dir,
+            paths.root_dir.clone(),
+        )),
         shutdown_tx: shutdown_tx.clone(),
         stale_activity_timers: Arc::new(Mutex::new(HashMap::new())),
         tailcat_runtime: TailcatRuntime::with_logger(logger.clone()),
@@ -396,7 +400,11 @@ pub async fn run_gxserver_foreground(
     // Before anything reads a Live page's owner: a moved chat's pages name it by its old ref.
     if let Ok(db) = open_gxserver_database(&paths) {
         crate::no_project::moved_refs::load_at_start(&db, &metadata.server_id);
+        let repository = DomainRepository::new(&db, &metadata.server_id);
+        super::left_workers_refresh::remember_places(&state, &repository);
     }
+    // Before any request: a chat deleted just before the server stopped shows in no list.
+    super::session_delete_http::resume(&state);
     crate::audit::install_notifier(state.clone());
     // Canvas boards become drawings before the Community Canvas extension is removed
     // (extensions/canvas_migration.rs). Off the startup path: it may read many boards.
@@ -625,6 +633,8 @@ pub async fn run_gxserver_foreground(
     // What the first snapshots show of Issues Workflow, so the first pass sends only real changes.
     super::work_mode_sync::record_work_mode_baseline_at_startup(&state);
     startup_gate.step("starting its background runtimes");
+    // Before anything below can tell the user something.
+    super::inbox_http::publish_mutes(&state);
     state.automation_runtime.attach_app_state(&state);
     state.automation_runtime.start(shutdown_tx.subscribe());
     state.delayed_send_runtime.start(
@@ -639,10 +649,18 @@ pub async fn run_gxserver_foreground(
     explicit reason and waits for the user. Never silently re-sent.
     */
     let _ = crate::session_chat_queue::recover_session_chat_queue_after_restart(&paths);
+    let _ = crate::session_needs_you::split_shared_rows(&paths);
     // New coordinators whose first message waits for Start (session_chat_first_message.rs).
     crate::session_chat_first_message::resume_all(&state);
     crate::collab_shim::migrate_at_start(&paths);
     crate::accounts::long_token::start(state.clone());
+    {
+        let home = paths.home_dir.clone();
+        let _ = std::thread::Builder::new()
+            .name("gx-replaced-logins".to_string())
+            .spawn(move || crate::accounts::replaced_login::clear_left(&home));
+    }
+    crate::accounts::grok_homes::Homes::of(&paths).clear_removed();
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());
@@ -671,6 +689,8 @@ pub async fn run_gxserver_foreground(
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
     // Whether this computer is in use and how much room it has (free_computers/).
     crate::free_computers::start(state.clone());
+    // What agents make, in one folder of the user's and on one page (library/).
+    crate::library::start(state.clone());
     // The Storage page's cleanups and low-space notice (storage_extension/).
     crate::storage_extension::start(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());
@@ -690,6 +710,8 @@ pub async fn run_gxserver_foreground(
     crate::acp::leave_terminal::start_leave_terminal_runtime(state.clone());
     // Account switches waiting for a busy chat's task to finish (accounts/queued_switch.rs).
     crate::accounts::queued_switch::resume_waiting(&state);
+    // Chats whose saved account was removed from Ghostex (accounts/removed_account.rs).
+    crate::accounts::removed_account::restore(&state);
     // The Mode menu's "Restart in Bypass when idle" switches that were on when gxserver stopped.
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
     coordinator_runtime::start_coordinator_runtime(state.clone());
@@ -708,6 +730,7 @@ pub async fn run_gxserver_foreground(
     crate::collab_shim::sidecar::start_supervisor(state.clone());
     crate::tray::start_supervisor(state.clone());
     crate::sharing::ShareManager::start_runtime(state.clone(), shutdown_tx.subscribe());
+    crate::outside_apps::Service::start(state.clone());
     coordinator_remote_runtime::start_coordinator_remote_runtime(state.clone());
     tokio::spawn(peer_http::start_peer_listener(state.clone()));
     crate::extensions::ext_api::watch_extension_stops(state.clone());
@@ -723,6 +746,7 @@ pub async fn run_gxserver_foreground(
     crate::visual_pages::resume_pending_withdrawals(state.clone());
     crate::session_needs_you::resume_suggestion_answers(state.clone());
     crate::session_needs_you::resume_approvals(state.clone());
+    crate::session_needs_you::start_connect_watch(state.clone());
     // The branch chip of every open chat follows its folder's branch (session_branch_change.rs).
     crate::session_branch_change::start_branch_watch(state.clone());
     // Chats on their way to a project when gxserver stopped (no_project/after_turn.rs).
@@ -769,7 +793,7 @@ pub async fn run_gxserver_foreground(
     startup_gate.step("checking the session daemons");
     // Read the live zmx session names once and share them across the unowned-daemon cleanup and
     // restart-resume scan instead of spawning `zmx list --short` twice before the gate opens.
-    let live_zmx_sessions: Option<std::collections::HashSet<String>> = {
+    let mut live_zmx_sessions: Option<std::collections::HashSet<String>> = {
         #[cfg(unix)]
         let empty_socket_dir =
             crate::zmx::zmx_present_session_sockets().is_some_and(|sockets| sockets.is_empty());
@@ -781,9 +805,17 @@ pub async fn run_gxserver_foreground(
             crate::zmx::read_zmx_existing_session_names().ok()
         }
     };
+    let mut cycled_wire_sessions = std::collections::HashSet::new();
     if let Ok(db) = open_gxserver_database(&paths) {
         let repository = DomainRepository::new(&db, metadata.server_id.as_str());
-        cycle_wire_incompatible_zmx_session_daemons(&repository, &logger, &metadata.server_id);
+        let (cycled_keys, cycled_zmx_names) =
+            cycle_wire_incompatible_zmx_session_daemons(&repository, &logger, &metadata.server_id);
+        cycled_wire_sessions = cycled_keys;
+        if let Some(ref mut live) = live_zmx_sessions {
+            for name in &cycled_zmx_names {
+                live.remove(name);
+            }
+        }
         crate::zmx::end_unowned_zmx_session_daemons_with_live(
             &repository,
             &logger,
@@ -799,6 +831,16 @@ pub async fn run_gxserver_foreground(
             &metadata.server_id,
             live_zmx_sessions.as_ref(),
         );
+    // Settle any sessions left `"working"` whose daemon died before this server started (or was
+    // just cycled for a wire-generation change) so they show "Agent was interrupted" instead of
+    // staying stuck on "Thinking...". Runs after `find_sessions_to_resume_after_restart_with_live`
+    // so computer-startup still sees their pre-settlement `providerState` and `was_working` flags.
+    super::session_state_sync::settle_interrupted_dead_sessions_at_startup(
+        &paths,
+        &metadata.server_id,
+        live_zmx_sessions.as_ref(),
+        &cycled_wire_sessions,
+    );
     // Daemons of isolated gxservers whose state folder was deleted; their own server can never end
     // them (zmx/stranded_daemons.rs). Foreign daemons cannot be attached here, so run off-thread
     // instead of blocking `startup_gate.open()` on a full `ps` + env scan.
@@ -836,6 +878,7 @@ pub async fn run_gxserver_foreground(
     crate::program_status::init_program_status_logger(state.logger.clone(), &metadata.server_id);
     sync_zmx_title_observers_for_all_sessions(&state, "server-start");
     sync_session_chat_followers_for_all_sessions(&state, "server-start");
+    tokio::spawn(crate::coordinator_move::hold_again(state.clone()));
     // After the wire cycle and the restart scan above: daemons those ended are never "seen alive".
     session_self_heal_runtime::start_session_self_heal_runtime(state.clone());
     memory_guard_runtime::start_memory_guard_runtime(state.clone());
@@ -844,6 +887,7 @@ pub async fn run_gxserver_foreground(
     // Projects whose folder went missing, came back or changed cause: republished with their mark's
     // words (project_folder_problem.rs).
     crate::project_folder_problem::start_project_folder_watch(state.clone());
+    crate::feedback::start_feedback_outbox(state.clone());
     crate::voice_agent::recover_voice_agent_memory(&state);
     let agent_metadata_title_sync_task = spawn_agent_metadata_title_sync_task(&state);
     let session_lifecycle_sweep_task = spawn_session_lifecycle_sweep_task(&state);
@@ -938,6 +982,7 @@ pub async fn run_gxserver_foreground(
                 crate::zmx::remove_unused_session_hosts();
             });
             crate::chat_search::start_with_gxserver(&deferred_state);
+            crate::page_search::start_with_gxserver(&deferred_state);
             let lanes_state = deferred_state.clone();
             tokio::task::spawn_blocking(move || {
                 crate::flow_lanes::drop_gone_chats(&lanes_state);
@@ -1126,6 +1171,20 @@ async fn bind_loopback_ipv6_twin(address: SocketAddr) -> Option<std::io::Result<
     Some(TcpListener::bind(twin).await)
 }
 
+/// The health of the gxserver that has the port, asked again while it cuts the connection. One that
+/// does nothing else for 5 seconds is an error: nothing starts beside a server that may still run.
+async fn existing_gxserver_health(token: Option<&str>) -> Result<Option<ServerHealthResponse>> {
+    let deadline = Instant::now() + Duration::from_millis(5_000);
+    loop {
+        match http_client::fetch_server_health(token, 800) {
+            Err(error) if http_client::connection_was_cut(&error) && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            health => return health,
+        }
+    }
+}
+
 async fn wait_for_mismatched_gxserver_to_stop(
     token: Option<&str>,
     expected_build_identity: &str,
@@ -1145,7 +1204,13 @@ fn probe_existing_gxserver_state(
     token: Option<&str>,
     expected_build_identity: &str,
 ) -> Result<ExistingGxserverState> {
-    let health = http_client::fetch_server_health(token, 500)?;
+    let health = match http_client::fetch_server_health(token, 500) {
+        // It still has the port, so it isn't gone.
+        Err(error) if http_client::connection_was_cut(&error) => {
+            return Ok(ExistingGxserverState::Running)
+        }
+        health => health?,
+    };
     Ok(classify_existing_gxserver(
         health.as_ref(),
         expected_build_identity,

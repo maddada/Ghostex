@@ -189,7 +189,17 @@ impl GhostexGpuiApp {
                         );
                     }
                 }
-                Err(error) => this.gx_store_add_project_failed(request_id.as_deref(), &error, cx),
+                // The project is there. What did not start says so in its own place.
+                Err(error) => {
+                    if let Some(request_id) = request_id.as_deref() {
+                        this.dispatch_gpui_first_launch_create_project_session_result(
+                            request_id,
+                            false,
+                            Some(&error),
+                            cx,
+                        );
+                    }
+                }
             });
         })
         .detach();
@@ -213,7 +223,7 @@ impl GhostexGpuiApp {
         if let Some(client) = self.gx_store.client.as_ref() {
             client.request_resubscribe();
         }
-        if self.gx_store_creates_the_windows_way()
+        if self.gx_store_creates_the_windows_way(None)
             && let Some(request_id) = request_id
         {
             let payload = if agent_id == "terminal" {

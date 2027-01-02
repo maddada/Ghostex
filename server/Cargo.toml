@@ -1,7 +1,7 @@
 [workspace]
-members = ["core"]
-default-members = [".", "core"]
-exclude = ["collab", "push-relay", "share-relay", "storage-scan"]
+members = ["agent-tools", "core"]
+default-members = [".", "agent-tools", "core"]
+exclude = ["collab", "answer-box", "push-relay", "share-relay", "storage-scan"]
 resolver = "2"
 
 [package]
@@ -15,6 +15,7 @@ path = "src/commands.rs"
 
 [dependencies]
 gxserver-core = { path = "core" }
+ghostex-agent-tools = { workspace = true }
 base64 = { workspace = true }
 chrono = { workspace = true }
 crossterm = { workspace = true }
@@ -44,7 +45,7 @@ tokio = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 mimalloc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
@@ -52,7 +53,9 @@ ghostex-editor-client = { workspace = true }
 windows-sys = { workspace = true }
 
 [workspace.dependencies]
+ghostex-agent-tools = { path = "agent-tools" }
 anyhow = "1"
+async-recursion = "1"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.23"
@@ -71,6 +74,8 @@ ghostex-hey-ghostex = { path = "../packages/hey-ghostex" }
 ghostex-gx-protocol = { path = "../packages/gx-protocol" }
 # The languages Ghostex offers and the short ids its language files use (server/src/languages.rs).
 ghostex-i18n = { path = "../packages/i18n" }
+# The parts of Ghostex that download the first time they are needed (server/src/first_use.rs).
+ghostex-first-use = { path = "../packages/first-use" }
 ghostex-gx-cloud = { path = "../packages/gx-cloud" }
 ghostex-docs = { path = "../packages/project-docs" }
 ghostex-find = { path = "../packages/find" }
@@ -104,6 +109,8 @@ libc = "0.2"
 markdown = "1"
 md-5 = "0.11"
 percent-encoding = "2"
+# Opens the answers a visitor's browser locked for this computer (sharing/answer_box.rs): ring keeps no private key for later.
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "std"] }
 portable-pty = "0.9"
 rand = "0.10"
 # Reads what a Live page's questions are about (session_chat_finished_pages.rs); already in the tree through ghostex-docs.
@@ -118,7 +125,7 @@ ureq = { version = "3.5", features = ["json"] }
 # User chose OpenTunnel as the default built-in tunnel provider, embedded as the Rust library crate
 # behind a pluggable provider trait (server/src/sharing/). Pure Rust (tokio + rustls + ring).
 opentunnel = "0.6.2"
-hyper = { version = "1", features = ["client", "http1"] }
+hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # Native Muse Code speaks MSP through Meta's own Rust SDK; pin the exact Muse Code release it pairs with (acp/driver_muse/).
 muse-code-sdk = "=1.4.25"
@@ -134,6 +141,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha1 = "0.11"
 sha2 = "0.11"
+# Holds a bound, non-listening loopback TCP port for refusing-port unit tests on Linux (`test_home::RefusingPort`); already in Cargo.lock.
+socket2 = "0.6"
 subtle = "2"
 # Unpacks signed component archives in process (server/src/components/mod.rs); already in Cargo.lock.
 tar = "0.4"
@@ -158,7 +167,7 @@ jiff = "1.0.3"
 # Script extensions (server/src/extensions/script/) run their JavaScript in QuickJS inside gxserver, never in the desktop app (CDXC:Extensions 2026-12-09 DECISION in packages/gx-protocol/src/chat_extension.rs). rquickjs compiles QuickJS's C sources with the cc crate, so every gxserver build (macOS, Windows, the remote Linux builds) needs a working C compiler for its target. Default features only: no std/os modules, so scripts get no files, network or processes.
 rquickjs = "0.15.0"
 
-# CDXC:Memory 2026-12-16 WHY: Rust global allocator for gxserver on Linux (glibc) only
+# CDXC:Memory 2026-12-16 WHY: Rust global allocator for gxserver on Linux only
 # (server/src/main.rs). glibc's ptmalloc2 retains fragmented 64 MiB sub-heaps and never returns
 # interior freed pages to the OS even with M_ARENA_MAX capped; mimalloc returns freed pages to
 # the OS automatically. Without `override`, C libraries (bundled libsqlite3, rquickjs) keep glibc
@@ -169,8 +178,8 @@ rquickjs = "0.15.0"
 # from 320 MB to 805-817 MB (+485 MB) and RSS from 739 MB to 1,145-1,158 MB (+406 MB) because its
 # coarse 64 KiB / 512 KiB per-thread `mi_theap_t` pages pin 685-701 MB dirty across 47 active
 # `block_in_place` Tokio threads without Apple Silicon 16 KiB sub-page reclamation (vs. 220 MB dirty
-# on `libmalloc`). macOS, Linux musl (static remote builds via Zig cc), and Windows MSVC
-# (+crt-static) stay on System.
+# on `libmalloc`). macOS and Windows MSVC (+crt-static) stay on System.
+# CDXC:Memory 2026-12-30: the static musl builds use it too; the reason is in server/src/main.rs.
 mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 
 # Whether somebody is using this computer (src/free_computers/input_linux.rs): the compositor's
@@ -183,8 +192,6 @@ zbus = { version = "5", default-features = false, features = ["blocking-api", "a
 
 rustix = { version = "1", features = ["fs"] }
 
-# Converts a Live page's MP4s to WebM on a Mac without ffmpeg: AVFoundation decodes, libvpx and libopus (built from source with cmake and make) encode (server/src/visual_pages/videos/native.rs).
-ghostex-video-convert = { path = "../packages/video-convert" }
 # Reads the one Skydive shortcut key the phone's Voice buttons press (server/src/remote_screen/mic/voice_shortcuts.rs); both are already linked through security-framework.
 core-foundation = "0.10"
 core-foundation-sys = "0.8"

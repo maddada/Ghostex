@@ -1,19 +1,23 @@
-//! "Providers": Instabox, Boat, Agent 37 and AgentBox (and the debug-only Local provider), each with its connection
-//! and plan, Connect in the browser, Paste Key, and Disconnect (Q998 "browser then key").
+//! "Services": Instabox, Boat, Agent 37 and AgentBox (and the debug-only Local provider), each with
+//! its plan and account, or what it offers, and what a normal box costs there. One Connect button
+//! starts what the service has: the browser, or a pasted key (Q998 "browser then key").
 //! Instabox's browser sign-in finishes on its own; Boat's asks for the account's email first and
 //! then shows a 6-digit code to type on Boat's page.
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_section, settings_text_input,
+    ButtonVariant, ListItemStatus, MenuRow, MoreMenu, settings_button, settings_more_menu,
+    settings_section_unread, settings_text_input, skeleton, unread_line,
 };
 use super::super::super::palette::SettingsPalette;
 use super::cloud_state::ConnectForm;
-use super::model::status_summary;
-use super::{CloudBoxesTab, homepage_link, info_row, service_row};
+use super::model::{StatusSummary, status_summary};
+use super::rows::{Line, Row, RowIcon, plain_title, price_block, row_info};
+use super::{CloudBoxesTab, homepage_link};
 use ghostex_gx_protocol::cloud_box::{
-    CloudConnectMethod, CloudProvider, CloudProviderConnectionState, ConnectResult, ProvidersResult,
+    CloudConnectMethod, CloudProvider, CloudProviderConnectionState, CloudProviderId,
+    ConnectResult, ProvidersResult,
 };
 use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, SharedString,
+    AnyElement, App, AppContext as _, Context, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
@@ -25,17 +29,21 @@ const ICON_CLOUD: &str = "modals/settings/cloud.svg";
 const ICON_BOX: &str = "modals/settings/box.svg";
 const ICON_KEY: &str = "modals/settings/key.svg";
 const ICON_EXTERNAL: &str = "modals/settings/external-link.svg";
-const ICON_PLUG: &str = "modals/settings/plug-connected.svg";
 
 /// Validating a key or starting a sign-in reaches the provider.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// The providers this page always lists, in order; Local joins when gxserver lists it.
-const LISTED: [(&str, &str); 3] = [
+pub(super) const LISTED: [(&str, &str); 3] = [
     ("instabox", "Instabox"),
     ("boat", "Boat"),
     ("agent37", "Agent 37"),
 ];
+
+/// Whether a pasted key is the only way to connect the service.
+pub(super) fn connects_by_key(provider: &CloudProvider) -> bool {
+    !(provider.connect_methods).contains(&CloudConnectMethod::Browser)
+}
 
 /// Each service's own page. Local has none.
 fn homepage(id: &str) -> Option<&'static str> {
@@ -64,18 +72,21 @@ pub(super) fn plan_text(provider: &CloudProvider) -> Option<String> {
         if let Some(first) = plan.get_mut(..1) {
             first.make_ascii_uppercase();
         }
-        parts.push(format!("{plan} plan"));
+        parts.push(ghostex_i18n::tr_args("{plan} plan", &[("plan", &plan)]));
     }
     // The one limit that matters day to day. The provider's own note names the plan again, and one
     // saved by an older Ghostex can be out of date.
     if let Some(limits) = &provider.limits {
         if limits.max_boxes == Some(1) {
-            parts.push("One box at a time".to_string());
+            parts.push(ghostex_i18n::tr("One box at a time").to_string());
         } else if let Some(hours) = (limits.max_box_run_seconds)
             .map(|seconds| seconds / 3600)
             .filter(|hours| *hours > 0)
         {
-            parts.push(format!("Boxes stop after {hours} hours"));
+            parts.push(ghostex_i18n::tr_args(
+                "Boxes stop after {hours} hours",
+                &[("hours", &hours.to_string())],
+            ));
         }
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -89,27 +100,25 @@ impl CloudBoxesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mut services = LISTED.to_vec();
-        if self.cloud.provider("local").is_some() {
-            services.push(("local", "Local (Docker)"));
-        }
-        services.push(("agentbox", "AgentBox"));
+        let services = self.listed_services();
         let ids: Vec<&'static str> = services.iter().map(|(id, _)| *id).collect();
         let groups = self.service_groups(&ids, cx);
         let searching = self.store.read(cx).is_searching();
+        // Someone new picks from all of them, with no heading between.
+        let pick = !searching && self.first_visit(cx);
+        // A search for prices shows what each service asks for.
+        let prices = show("cloudBoxesPrices");
         let mut rows = Vec::new();
-        if let Some(error) = &self.cloud.providers_error {
-            rows.push(info_row(
-                p,
-                "cloud-providers-error",
-                Some(ListItemStatus::Warning),
-                ICON_CLOUD,
-                "Providers",
-                format!("Ghostex could not read the providers: {error}"),
-                Some(format!("Ghostex could not read the providers: {error}")),
-                Vec::new(),
-            ));
-        }
+        // Without a service to show, the line under the page's title says it.
+        let known = self.cloud.providers.is_some();
+        let mut failed = (self.cloud.providers_error.as_ref())
+            .filter(|_| known)
+            .map(|error| {
+                ghostex_i18n::tr_args(
+                    "Ghostex could not read the services: {error}",
+                    &[("error", error)],
+                )
+            });
         let mut rest = Vec::new();
         let mut rest_count = 0;
         for (id, label) in services {
@@ -119,10 +128,10 @@ impl CloudBoxesTab {
                 "agentbox" => "agentboxStatus",
                 _ => "cloudBoxesInstabox",
             };
-            if !show(key) {
+            if !show(key) && !prices {
                 continue;
             }
-            let on = groups.on.contains(&id);
+            let on = pick || groups.on.contains(&id);
             if !on {
                 rest_count += 1;
                 if !groups.rest_open && !searching {
@@ -131,6 +140,12 @@ impl CloudBoxesTab {
             }
             let row = if id == "agentbox" {
                 let summary = status_summary(self.status.as_ref());
+                // Its row says only that the check failed. Not a word for the translators: a name
+                // and what the server said.
+                failed = failed.or_else(|| {
+                    let error = self.agentbox_error(&summary)?;
+                    Some(["AgentBox", error].join(": "))
+                });
                 self.status_row(p, &summary, window, cx)
             } else {
                 self.cloud_provider_row(p, id, label, window, cx)
@@ -148,14 +163,216 @@ impl CloudBoxesTab {
             rows.push(self.rest_heading(p, rest_count, groups.rest_open, searching, cx));
             rows.extend(rest);
         }
-        settings_section(
-            p,
-            "Providers",
-            Some("On your own accounts.".into()),
-            None,
-            rows,
-        )
-        .map(IntoElement::into_any_element)
+        // Rows from before wait for a read that works. The reason takes the room of the line over
+        // them, so nothing under it moves, however long it is.
+        let unread = failed.map(|failed| {
+            unread_line(
+                p,
+                "cloud-providers-unread",
+                &failed,
+                self.cloud.loading.contains("providers") || self.status_loading,
+                |page: &mut Self, _window, cx| {
+                    page.cloud.regroup = true;
+                    page.refresh_all(cx);
+                },
+                cx,
+            )
+        });
+        let (title, description) = if pick {
+            ("Pick a service", "You can connect more than one.")
+        } else {
+            (
+                "Services",
+                "On your own accounts. They bill you, not Ghostex.",
+            )
+        };
+        let all_prices = self.prices_button(p, cx);
+        settings_section_unread(p, title, Some(description.into()), unread, all_prices, rows)
+            .map(IntoElement::into_any_element)
+    }
+
+    /// Why AgentBox's last check failed: gxserver didn't answer, or AgentBox reported it.
+    pub(super) fn agentbox_error<'a>(&'a self, summary: &'a StatusSummary) -> Option<&'a str> {
+        let reported = summary.error.as_ref();
+        (self.status_error.as_ref())
+            .or(reported.filter(|_| summary.installed == Some(true)))
+            .map(String::as_str)
+    }
+
+    /// The services of the page, in order.
+    pub(super) fn listed_services(&self) -> Vec<(&'static str, &'static str)> {
+        let mut services = LISTED.to_vec();
+        if self.cloud.provider("local").is_some() {
+            services.push(("local", "Local (Docker)"));
+        }
+        services.push(("agentbox", "AgentBox"));
+        services
+    }
+
+    /// The plan and the account of a connected service. [`plan_text`] is Gx Air's.
+    fn account_facts(provider: &CloudProvider) -> Vec<String> {
+        let mut facts = Vec::new();
+        match provider.plan.as_ref().filter(|plan| !plan.is_empty()) {
+            Some(plan) => {
+                let mut plan = plan.clone();
+                if let Some(first) = plan.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                facts.push(ghostex_i18n::tr_args("{plan} plan", &[("plan", &plan)]));
+            }
+            None if provider.id == CloudProviderId::Agent37 => {
+                facts.push(ghostex_i18n::tr("No plan needed").to_string())
+            }
+            None => {}
+        }
+        if let Some(account) = (provider.account_email.as_ref())
+            .or(provider.account_label.as_ref())
+            .filter(|account| !account.is_empty())
+        {
+            // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
+            facts.push(crate::app::screenshot_mode::masked_string(account.clone()));
+        }
+        // The one limit that matters day to day.
+        if let Some(limits) = &provider.limits {
+            if limits.max_boxes == Some(1) {
+                facts.push(ghostex_i18n::tr("One box at a time").to_string());
+            } else if let Some(hours) = (limits.max_box_run_seconds)
+                .map(|seconds| seconds / 3600)
+                .filter(|hours| *hours > 0)
+            {
+                facts.push(ghostex_i18n::tr_args(
+                    "Boxes stop after {hours} hours",
+                    &[("hours", &hours.to_string())],
+                ));
+            }
+        }
+        if facts.is_empty() {
+            facts.push(ghostex_i18n::tr("Connected").to_string());
+        }
+        facts
+    }
+
+    fn provider_line(&self, id: &str, cx: &Context<Self>) -> Line {
+        let tr = |words: &'static str| ghostex_i18n::tr(words).to_string();
+        let waiting = matches!(
+            &self.cloud.connect,
+            Some((open, ConnectForm::Waiting { .. })) if open == id
+        );
+        if !self.rpc_available(cx) {
+            return Line::new(ListItemStatus::Warning, tr("Server not reachable"));
+        }
+        let Some(provider) = self.cloud.provider(id) else {
+            return if self.to_come("providers", cx) {
+                Line::to_come(self.likely_line(id, cx))
+            } else {
+                Line::new(ListItemStatus::Neutral, tr("Not connected"))
+            };
+        };
+        if waiting {
+            return Line::new(
+                ListItemStatus::Neutral,
+                tr("Waiting for you to finish in the browser…"),
+            );
+        }
+        match &provider.state {
+            CloudProviderConnectionState::Connected => {
+                // Local has no account or plan.
+                let mut facts = if id == "local" {
+                    vec![tr("Free")]
+                } else {
+                    Self::account_facts(provider)
+                };
+                if provider.available {
+                    if id == "local" {
+                        facts.push(tr("Docker running"));
+                    }
+                } else if let Some(reason) = &provider.unavailable_reason {
+                    let reason = if id == "local" {
+                        reason.split(". ").next().unwrap_or_default()
+                    } else {
+                        reason
+                    };
+                    facts.push(ghostex_i18n::tr_sent(reason.trim_end_matches('.')));
+                }
+                Line {
+                    dot: if provider.available {
+                        ListItemStatus::Success
+                    } else {
+                        ListItemStatus::Warning
+                    },
+                    facts,
+                    strong: None,
+                    to_come: None,
+                }
+            }
+            // The notice at the top of the page says what that means (notices.rs).
+            CloudProviderConnectionState::Expired => {
+                Line::new(ListItemStatus::Warning, tr("Refused your key"))
+            }
+            CloudProviderConnectionState::Error => Line::new(
+                ListItemStatus::Warning,
+                (provider.error.as_deref())
+                    .map_or_else(|| tr("Connection failed"), ghostex_i18n::tr_sent),
+            ),
+            _ if self.to_come("sizes", cx) => Line::to_come(self.likely_offer(id)),
+            _ => {
+                let offer = (self.cloud.about(id)).map(|about| about.offer.as_str());
+                Line::new(
+                    ListItemStatus::Neutral,
+                    ghostex_i18n::tr_sent(
+                        offer
+                            .filter(|offer| !offer.is_empty())
+                            .unwrap_or("Not connected"),
+                    ),
+                )
+            }
+        }
+    }
+
+    /// What will most likely stand under the name of service `id`: its account when the last visit
+    /// saw it connected, else what gxserver says it offers (packages/gx-cloud `services`).
+    pub(super) fn likely_line(&self, id: &str, cx: &Context<Self>) -> String {
+        if id != "agentbox" && self.was_on(id, cx) {
+            let plan = if id == "agent37" {
+                ghostex_i18n::tr("No plan needed").to_string()
+            } else {
+                ghostex_i18n::tr_args("{plan} plan", &[("plan", "starter")])
+            };
+            let limit = ghostex_i18n::tr("One box at a time");
+            return format!("{plan} · name@example.com · {limit}");
+        }
+        self.likely_offer(id)
+    }
+
+    pub(super) fn likely_offer(&self, id: &str) -> String {
+        if let Some(about) = (self.cloud.about(id)).filter(|about| !about.offer.is_empty()) {
+            return ghostex_i18n::tr_sent(&about.offer);
+        }
+        ghostex_i18n::tr_sent(match id {
+            "instabox" => {
+                "Free plan with one box and a card, which isn't charged. Then from $20 a month."
+            }
+            "boat" => "Free for 7 days with a card. Then from $20 a month.",
+            "agent37" => "$5 free with a card, which isn't charged. No plan needed.",
+            _ => "Free tool for your own server or five more clouds.",
+        })
+    }
+
+    /// What service `id` asks for an hour, at the right of its row.
+    pub(super) fn service_price(
+        &self,
+        p: &SettingsPalette,
+        id: &str,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        if let Some(about) = self.cloud.about(id) {
+            return price_block(p, &about.price, &about.price_of);
+        }
+        if id == "local" || !self.to_come("sizes", cx) {
+            return None;
+        }
+        let likely = price_block(p, "$0.034 an hour", "for 4 CPU and 8 GB");
+        likely.map(|price| skeleton(p, price).into_any_element())
     }
 
     fn cloud_provider_row(
@@ -166,161 +383,136 @@ impl CloudBoxesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let connected_server = self.rpc_available(cx);
+        let line = (self.failed_line(id)).unwrap_or_else(|| self.provider_line(id, cx));
         let provider = self.cloud.provider(id).cloned();
-        let busy = self.cloud.busy.contains(id);
-        let waiting = matches!(
-            &self.cloud.connect,
-            Some((open, ConnectForm::Waiting { .. })) if open == id
-        );
+        let held = self.cloud.held("providers");
+        let off = self
+            .cloud
+            .off("providers", cx)
+            .or(self.cloud.busy.contains(id));
         let form_open = matches!(&self.cloud.connect, Some((open, _)) if open == id);
-        let (dot, state) = match provider.as_ref().map(|provider| &provider.state) {
-            _ if !connected_server => (ListItemStatus::Warning, "Server not reachable".to_string()),
-            None => (ListItemStatus::Neutral, "Checking…".to_string()),
-            _ if waiting => (
-                ListItemStatus::Neutral,
-                "Waiting for you to finish in the browser…".to_string(),
-            ),
-            // Local has no account or plan; its row says what AgentBox's says.
-            Some(CloudProviderConnectionState::Connected) if id == "local" => {
-                let provider = provider.as_ref().expect("matched Some");
-                let problem = (!provider.available)
-                    .then(|| provider.unavailable_reason.as_deref().unwrap_or_default())
-                    .map(|reason| reason.split(". ").next().unwrap_or_default());
-                match problem {
-                    None => (ListItemStatus::Success, "Free · Docker running".to_string()),
-                    Some(problem) => (
-                        ListItemStatus::Warning,
-                        format!("Free · {}", problem.trim_end_matches('.')),
-                    ),
-                }
-            }
-            Some(CloudProviderConnectionState::Connected) => {
-                let provider = provider.as_ref().expect("matched Some");
-                let mut state = plan_text(provider).unwrap_or_else(|| "Connected".to_string());
-                if !provider.available {
-                    if let Some(reason) = &provider.unavailable_reason {
-                        state = format!("{state} · {reason}");
-                    }
-                }
-                (
-                    if provider.available {
-                        ListItemStatus::Success
-                    } else {
-                        ListItemStatus::Warning
-                    },
-                    state,
+        let state = provider.as_ref().map(|provider| provider.state.clone());
+        let mut controls: Vec<AnyElement> = self.service_price(p, id, cx).into_iter().collect();
+        if provider.is_none() && self.to_come("providers", cx) {
+            let likely = if self.was_on(id, cx) {
+                div().size(px(32.0)).into_any_element()
+            } else {
+                settings_button(
+                    p,
+                    SharedString::from(format!("cloud-boxes-connect-{id}")),
+                    "Connect…",
+                    None,
+                    ButtonVariant::Outline,
+                    false,
+                    None,
+                    |_: &mut Self, _, _| {},
+                    cx,
                 )
-            }
-            Some(CloudProviderConnectionState::Expired) => (
-                ListItemStatus::Warning,
-                "Sign-in expired: connect again".to_string(),
-            ),
-            Some(CloudProviderConnectionState::Error) => (
-                ListItemStatus::Warning,
-                provider
-                    .as_ref()
-                    .and_then(|provider| provider.error.clone())
-                    .unwrap_or_else(|| "Connection failed".to_string()),
-            ),
-            // The heading above these rows says they aren't connected, so each says what is free
-            // to try. The rest of the offer is under Prices.
-            // CDXC:CloudBoxes 2026-12-25 DECISION in packages/gx-cloud/src/prices.rs.
-            Some(_) => {
-                let offer = (self.cloud.prices.iter())
-                    .find(|prices| prices.provider.as_str() == id)
-                    .and_then(|prices| prices.free.split([',', ':', '.']).next())
-                    .filter(|offer| !offer.is_empty())
-                    .unwrap_or("Not connected");
-                (ListItemStatus::Neutral, offer.to_string())
-            }
-        };
-        let connected = provider
-            .as_ref()
-            .is_some_and(|provider| provider.state == CloudProviderConnectionState::Connected);
-        let methods: Vec<CloudConnectMethod> = provider
-            .as_ref()
-            .map(|provider| provider.connect_methods.clone())
-            .unwrap_or_default();
-        let mut controls: Vec<AnyElement> = Vec::new();
-        if connected_server && provider.is_some() && id != "local" && !form_open {
-            if connected {
+            };
+            controls.push(skeleton(p, likely).into_any_element());
+        }
+        if self.rpc_available(cx)
+            && id != "local"
+            && let Some(provider) = &provider
+        {
+            let connected = state == Some(CloudProviderConnectionState::Connected);
+            let known = connected || state == Some(CloudProviderConnectionState::Expired);
+            if !known && !form_open {
                 controls.push(settings_button(
                     p,
-                    SharedString::from(format!("cloud-boxes-disconnect-{id}")),
-                    "Disconnect",
+                    SharedString::from(format!("cloud-boxes-connect-{id}")),
+                    "Connect…",
                     None,
-                    ButtonVariant::Ghost,
-                    busy,
-                    Some("Disconnecting…".into()),
-                    move |page: &mut Self, _window, cx| page.disconnect_provider(id, cx),
+                    ButtonVariant::Outline,
+                    off,
+                    Some(held.unwrap_or("Starting the sign-in…").into()),
+                    move |page: &mut Self, _window, cx| page.start_connect(id, cx),
                     cx,
                 ));
-            } else {
-                if methods.contains(&CloudConnectMethod::Key) {
-                    controls.push(settings_button(
-                        p,
-                        SharedString::from(format!("cloud-boxes-paste-key-{id}")),
-                        "Paste Key",
-                        Some(ICON_KEY),
-                        ButtonVariant::Ghost,
-                        busy,
-                        None,
-                        move |page: &mut Self, _window, cx| {
-                            page.open_connect_form(id, ConnectForm::Key, cx)
-                        },
-                        cx,
-                    ));
+            }
+            if known {
+                let mut menu = Vec::new();
+                if !connected {
+                    let words = if connects_by_key(provider) {
+                        "Paste a New Key"
+                    } else {
+                        "Connect Again"
+                    };
+                    menu.push(
+                        MenuRow::action(words, move |page: &mut Self, cx| {
+                            page.start_connect(id, cx)
+                        })
+                        .off(off),
+                    );
                 }
-                if methods.contains(&CloudConnectMethod::Browser) {
-                    controls.push(settings_button(
-                        p,
-                        SharedString::from(format!("cloud-boxes-connect-{id}")),
-                        "Connect…",
-                        Some(ICON_PLUG),
-                        ButtonVariant::Outline,
-                        busy,
-                        Some("Starting the sign-in…".into()),
-                        move |page: &mut Self, _window, cx| {
-                            if id == "boat" {
-                                page.open_connect_form(id, ConnectForm::Email, cx);
-                            } else {
-                                page.connect_provider(id, json!({ "method": "browser" }), cx);
-                            }
-                        },
-                        cx,
-                    ));
-                }
+                menu.push(
+                    MenuRow::action("Disconnect", move |page: &mut Self, cx| {
+                        page.disconnect_provider(id, cx)
+                    })
+                    .off(off)
+                    .group(),
+                );
+                controls.push(settings_more_menu(
+                    self,
+                    p,
+                    MoreMenu {
+                        page: "cloud-boxes",
+                        key: id,
+                        tooltip: "More".into(),
+                        size: 32.0,
+                    },
+                    menu,
+                    cx,
+                ));
             }
         }
         let row = format!("cloud-provider-{id}");
-        let Some(url) = homepage(id) else {
-            let reason = (provider.as_ref())
-                .and_then(|provider| provider.unavailable_reason.as_deref())
-                .unwrap_or_default();
-            return info_row(
-                p,
-                &row,
-                Some(dot),
-                ICON_BOX,
-                label,
-                format!("{LOCAL_TOOLTIP} {reason}").trim_end().to_string(),
-                Some(state),
-                controls,
-            );
+        let (icon, title, info) = match homepage(id) {
+            Some(url) => {
+                let lines = self.about_lines(id);
+                (
+                    ICON_CLOUD,
+                    homepage_link(p, id, label, url, cx),
+                    self.service_info(p, id, label, lines, window, cx),
+                )
+            }
+            None => {
+                let reason = (provider.as_ref())
+                    .and_then(|provider| provider.unavailable_reason.as_deref())
+                    .unwrap_or_default();
+                let tooltip = format!("{LOCAL_TOOLTIP} {reason}").trim_end().to_string();
+                (
+                    ICON_BOX,
+                    plain_title(label),
+                    Some(row_info(p, &row, tooltip)),
+                )
+            }
         };
-        let lines = self.about_lines(id);
-        let info = self.service_info(p, id, label, lines, window, cx);
-        service_row(
-            p,
-            &row,
-            Some(dot),
-            ICON_CLOUD,
-            homepage_link(p, id, label, url, cx),
+        Row {
+            id: &row,
+            icon: RowIcon::Plain(icon),
+            title,
             info,
-            Some(state),
+            line,
             controls,
-        )
+        }
+        .render(p)
+    }
+
+    /// The first step of connecting: the key form for a service that has nothing else, the email
+    /// Boat asks for, or the service's sign-in page in the browser.
+    pub(super) fn start_connect(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        // A notice's button: the services it goes to say what is missing.
+        if self.cloud.held("providers").is_some() {
+            return;
+        }
+        if self.cloud.provider(id).is_some_and(connects_by_key) {
+            self.open_connect_form(id, ConnectForm::Key, cx);
+        } else if id == "boat" {
+            self.open_connect_form(id, ConnectForm::Email, cx);
+        } else {
+            self.connect_provider(id, json!({ "method": "browser" }), cx);
+        }
     }
 
     pub(super) fn open_connect_form(
@@ -376,15 +568,25 @@ impl CloudBoxesTab {
         cx: &mut Context<Self>,
     ) {
         let answer = result.and_then(|value| {
-            serde_json::from_value::<ConnectResult>(value)
-                .map_err(|error| format!("Unexpected answer: {error}"))
+            serde_json::from_value::<ConnectResult>(value).map_err(|error| {
+                ghostex_i18n::tr_args(
+                    "Unexpected answer: {error}",
+                    &[("error", &error.to_string())],
+                )
+            })
         });
         match answer {
             Ok(answer) if answer.state == CloudProviderConnectionState::Connected => {
                 self.close_connect_form(cx);
                 self.air_picking = false;
-                self.toast("success", &format!("{} connected", label_of(id)), "", cx);
-                self.load_cloud_providers(cx);
+                self.cloud.regroup = true;
+                self.toast(
+                    "success",
+                    &ghostex_i18n::tr_args("{service} connected", &[("service", &label_of(id))]),
+                    "",
+                    cx,
+                );
+                self.read_after_change("providers", cx);
                 self.load_cloud_spend(true, cx);
             }
             Ok(answer) if answer.state == CloudProviderConnectionState::Connecting => {
@@ -414,12 +616,11 @@ impl CloudBoxesTab {
             }
             Err(error) => {
                 if self.cloud.connect.is_none() {
-                    self.toast(
-                        "error",
-                        &format!("Couldn't connect {}", label_of(id)),
-                        &error,
-                        cx,
+                    let title = ghostex_i18n::tr_args(
+                        "Couldn't connect {service}",
+                        &[("service", label_of(id))],
                     );
+                    self.fail(id, &title, &error, cx);
                 } else {
                     self.cloud.connect_error = Some(error);
                 }
@@ -460,6 +661,7 @@ impl CloudBoxesTab {
 
     fn disconnect_provider(&mut self, id: &'static str, cx: &mut Context<Self>) {
         self.cloud.busy.insert(id.to_string());
+        self.cloud.failed = None;
         cx.notify();
         self.cloud_rpc(
             "disconnect",
@@ -468,16 +670,25 @@ impl CloudBoxesTab {
             move |page, result, cx| {
                 page.cloud.busy.remove(id);
                 match result.and_then(|value| {
-                    serde_json::from_value::<ProvidersResult>(value)
-                        .map_err(|error| format!("Unexpected answer: {error}"))
+                    serde_json::from_value::<ProvidersResult>(value).map_err(|error| {
+                        ghostex_i18n::tr_args(
+                            "Unexpected answer: {error}",
+                            &[("error", &error.to_string())],
+                        )
+                    })
                 }) {
-                    Ok(answer) => page.cloud.providers = Some(answer.providers),
-                    Err(error) => page.toast(
-                        "error",
-                        &format!("Couldn't disconnect {}", label_of(id)),
-                        &error,
-                        cx,
-                    ),
+                    Ok(answer) => {
+                        page.cloud.providers = Some(answer.providers);
+                        page.cloud.overtake("providers");
+                        page.cloud.regroup = true;
+                    }
+                    Err(error) => {
+                        let title = ghostex_i18n::tr_args(
+                            "Couldn't disconnect {service}",
+                            &[("service", label_of(id))],
+                        );
+                        page.fail(id, &title, &error, cx);
+                    }
                 }
             },
             cx,
@@ -517,7 +728,7 @@ impl CloudBoxesTab {
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(gpui::Hsla::from(p.muted))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         match form {
             ConnectForm::Key => {
@@ -527,21 +738,21 @@ impl CloudBoxesTab {
                     .get_or_insert_with(|| {
                         cx.new(|cx| {
                             InputState::new(window, cx).masked(true).placeholder(
-                                if id == "agent37" {
+                                crate::app::window::native_modal_kit::tr_text(if id == "agent37" {
                                     "sk_live_…"
                                 } else if id == "boat" {
                                     "boat_…"
                                 } else {
                                     "ibk_…"
-                                },
+                                }),
                             )
                         })
                     })
                     .clone();
                 body = body
-                    .child(muted(format!(
-                        "Paste an API key from your {} account settings.",
-                        label_of(id)
+                    .child(muted(ghostex_i18n::tr_args(
+                        "Paste an API key from your {service} account settings.",
+                        &[("service", &label_of(id))],
                     )))
                     .child(settings_text_input(p, &input, None, true, window, cx));
                 buttons.push(settings_button(
@@ -632,10 +843,7 @@ impl CloudBoxesTab {
                 ..
             } => {
                 body = body.child(muted(match &user_code {
-                    Some(_) => format!(
-                        "Type this code on {}'s page in your browser. This page updates by itself.",
-                        label_of(id)
-                    ),
+                    Some(_) => ghostex_i18n::tr_args("Type this code on {service}'s page in your browser. This page updates by itself.", &[("service", &label_of(id))]),
                     None => "Finish signing in in your browser. This page updates by itself."
                         .to_string(),
                 }));
@@ -653,6 +861,23 @@ impl CloudBoxesTab {
                                 code
                             }),
                     );
+                }
+                if self.cloud.provider(id).is_some_and(|provider| {
+                    provider.connect_methods.contains(&CloudConnectMethod::Key)
+                }) {
+                    buttons.push(settings_button(
+                        p,
+                        SharedString::from(format!("cloud-boxes-key-instead-{id}")),
+                        "Paste a Key Instead",
+                        None,
+                        ButtonVariant::Ghost,
+                        false,
+                        None,
+                        move |page: &mut Self, _window, cx| {
+                            page.open_connect_form(id, ConnectForm::Key, cx)
+                        },
+                        cx,
+                    ));
                 }
                 if let Some(url) = auth_url {
                     buttons.push(settings_button(

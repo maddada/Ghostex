@@ -20,6 +20,8 @@ struct Host {
     turn: u128,
     /// The delivery calls still waiting for gxserver's answer: (request id, method, params).
     out: Vec<(u64, ChatRpcMethod, Value)>,
+    /// The calls gxserver keeps a copy of while a message waits out its Unsend.
+    held: Vec<Value>,
     /// Every delivery call ever made, in order.
     delivered: Vec<(ChatRpcMethod, Value)>,
     /// The host actions the core raised, by name, with their params.
@@ -45,6 +47,7 @@ impl Host {
             now_ms: 1_794_358_800_000.0,
             turn: 0,
             out: Vec::new(),
+            held: Vec::new(),
             delivered: Vec::new(),
             host_actions: Vec::new(),
             storage_fails: false,
@@ -70,6 +73,16 @@ impl Host {
             }
             let mut next = Vec::new();
             for effect in std::mem::take(&mut effects) {
+                if let Effect::SendRpc {
+                    method: ChatRpcMethod::HoldSessionChatAnswer,
+                    params,
+                    ..
+                } = &effect
+                {
+                    if params["op"] == "hold" {
+                        self.held.push(params["body"].clone());
+                    }
+                }
                 let answer = match effect {
                     Effect::WriteStorage { key, .. } => Event::StorageWritten {
                         key,
@@ -191,6 +204,22 @@ impl Host {
     fn error_line(&self) -> Option<String> {
         self.core.state().core.operation_error.clone()
     }
+}
+
+#[test]
+fn a_rejected_remote_folder_returns_the_message_without_sending_the_words_alone() {
+    let mut host = Host::new();
+    host.act(json!({ "type": "attachmentsStarted", "id": "folder" }));
+    host.send("Keep this draft", "id-1");
+    let reason = "The folder contains more than 200 files and subfolders.";
+    host.act(json!({
+        "type": "attachmentsFinished", "id": "folder", "paths": [], "error": reason
+    }));
+    assert_eq!(host.error_line().as_deref(), Some(reason));
+    host.wait(60_000.0);
+    assert!(host.delivered.is_empty());
+    assert!(host.held.is_empty());
+    assert_eq!(host.handed_back(), ["Keep this draft"]);
 }
 
 #[test]
@@ -574,4 +603,301 @@ fn a_held_message_says_why_on_its_row_and_goes_when_the_hold_ends() {
     host.ok();
     assert!(host.rows()[0].1.is_null());
     assert_eq!(host.delivered.len(), 1, "once");
+}
+
+/// Answers collected in the chat box (Settings > Chat, Tapping an answer: Put in chat).
+#[test]
+fn collected_answers_wait_out_their_unsend_and_go_as_their_copy_would() {
+    use ghostex_gx_chat_core::questions::answer_pills::card_pill;
+    let card = "<ghostex-page-answers page=\"0123456789abcdef0123456789abcdef\" title=\"Look\">\n\
+                {\"Q1\":\"Left\"}\n</ghostex-page-answers>";
+    let text = format!(
+        "[Merge it?](answering:Q9) Yes, but later\n{}",
+        card_pill("Look", card)
+    );
+    let mut host = Host::new();
+    host.core.state_mut().core.answer_tap_in_chat = true;
+    let enter = |id: &str| {
+        json!({ "type": "send", "text": text, "sendRequestId": id, "unsendMs": 5_000,
+            "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } })
+    };
+
+    host.act(enter("id-1"));
+    let document = serde_json::to_value(host.core.document()).unwrap();
+    assert_eq!(document["unsending"].as_array().map(Vec::len), Some(1));
+    assert!(host.delivered.is_empty(), "it waits");
+    host.act(json!({ "type": "unsend" }));
+    host.wait(10_000.0);
+    assert!(host.delivered.is_empty(), "taken back, it never goes");
+
+    host.act(enter("id-2"));
+    host.wait(5_000.0);
+    assert_eq!(host.ids(), ["id-2"]);
+    // What gxserver sends if the app closes meanwhile is this very message: the card's answers,
+    // not its pill, under the same draft revision.
+    let (sent, copy) = (&host.delivered[0].1, host.held.last().expect("a copy"));
+    assert_eq!(sent["text"], copy["text"]);
+    assert_eq!(sent["draftVersion"], copy["draftVersion"]);
+    let words = sent["text"].as_str().unwrap();
+    assert!(words.starts_with(card), "{words}");
+    assert!(words.ends_with("Yes, but later"), "{words}");
+}
+
+/// Queue beside Unsend (Q4063): a message that still waits goes to the agent's queue instead.
+mod queue_waiting {
+    use super::*;
+
+    const QUEUE: ChatRpcMethod = ChatRpcMethod::QueueSessionChatPrompt;
+    const SEND: ChatRpcMethod = ChatRpcMethod::SendSessionChatMessage;
+
+    fn working(on: bool) -> Host {
+        let mut host = Host::new();
+        host.core.state_mut().session.server_working = on;
+        *host.core.state_mut().session.queue_prompts = Some(Vec::new());
+        host
+    }
+
+    impl Host {
+        fn enter(&mut self, id: &str) {
+            self.enter_with(id, json!({}));
+        }
+
+        fn enter_with(&mut self, id: &str, more: Value) {
+            let mut action = json!({ "type": "send", "text": format!("words {id}"),
+                "sendRequestId": id, "unsendMs": 5_000,
+                "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } });
+            for (key, value) in more.as_object().into_iter().flatten() {
+                action[key] = value.clone();
+            }
+            self.act(action);
+        }
+
+        fn unsending(&mut self) -> Vec<Value> {
+            let document = serde_json::to_value(self.core.document()).unwrap();
+            document["unsending"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        }
+
+        /// Whether Queue stands beside each waiting message.
+        fn offered(&mut self) -> Vec<bool> {
+            let waiting = self.unsending();
+            waiting.iter().map(|one| one["canQueue"] == true).collect()
+        }
+
+        fn queue_at(&mut self, at: usize) {
+            let id = self.unsending()[at]["id"].clone();
+            self.act(json!({ "type": "queueWaiting", "messageId": id }));
+        }
+
+        /// What went to gxserver, answered as it goes: its method and its id.
+        fn went(&mut self) -> Vec<(ChatRpcMethod, String)> {
+            while !self.out.is_empty() {
+                self.ok();
+            }
+            let methods = self.delivered.iter().map(|(method, _)| method.clone());
+            methods.zip(self.ids()).collect()
+        }
+
+        fn back_in_the_box(&self) -> usize {
+            self.handed_back().len()
+        }
+    }
+
+    fn list(went: &[(ChatRpcMethod, &str)]) -> Vec<(ChatRpcMethod, String)> {
+        (went.iter())
+            .map(|(method, id)| (method.clone(), id.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn it_is_offered_only_while_the_agent_works_and_then_stays() {
+        let mut host = working(false);
+        host.enter("a");
+        assert_eq!(
+            host.offered(),
+            [false],
+            "a free agent gets the message at once"
+        );
+        // A thread's report wakes the coordinator inside the wait.
+        host.core.state_mut().session.server_working = true;
+        host.wait(1_000.0);
+        assert_eq!(host.offered(), [true]);
+        // The reply ends: a button that goes now would move the others under the pointer.
+        host.core.state_mut().session.server_working = false;
+        host.wait(1_000.0);
+        assert_eq!(host.offered(), [true]);
+    }
+
+    #[test]
+    fn a_queued_message_goes_to_the_queue_once_and_takes_its_copys_place() {
+        let mut host = working(true);
+        host.enter_with("a", json!({ "interrupt": true }));
+        assert_eq!(host.rows().len(), 1);
+        host.queue_at(0);
+        assert!(
+            host.rows().is_empty(),
+            "no bubble: it is a row of the queue"
+        );
+        assert!(host.unsending().is_empty());
+        let call = &host.delivered[0].1;
+        assert_eq!(
+            call["heldAs"], "unsend-a",
+            "gxserver drops its copy in the same step"
+        );
+        assert!(call.get("interrupt").is_none(), "the agent's turn goes on");
+        // Nothing of it is left to go when its time would have been up.
+        host.wait(60_000.0);
+        assert_eq!(host.went(), list(&[(QUEUE, "a")]));
+        assert_eq!(host.back_in_the_box(), 0);
+    }
+
+    #[test]
+    fn a_press_at_the_last_moment_sends_it_one_way_only() {
+        for late in [false, true] {
+            let mut host = working(true);
+            host.enter("a");
+            let id = host.unsending()[0]["id"].clone();
+            host.wait(if late { 5_000.0 } else { 4_999.0 });
+            host.act(json!({ "type": "queueWaiting", "messageId": id }));
+            host.act(json!({ "type": "queueWaiting", "messageId": id }));
+            host.wait(60_000.0);
+            let way = if late { SEND } else { QUEUE };
+            assert_eq!(host.went(), list(&[(way, "a")]));
+        }
+    }
+
+    #[test]
+    fn the_ones_typed_after_it_follow_it_and_the_ones_before_go_first() {
+        let mut host = working(true);
+        for id in ["a", "b", "c"] {
+            host.enter(id);
+            host.wait(500.0);
+        }
+        host.queue_at(1);
+        assert!(host.delivered.is_empty(), "they wait behind the first one");
+        assert_eq!(host.rows().len(), 1);
+        host.wait(5_000.0);
+        assert_eq!(
+            host.went(),
+            list(&[(SEND, "a"), (QUEUE, "b"), (QUEUE, "c")])
+        );
+    }
+
+    /// The phone's app goes to the background while the queued one still waits behind another.
+    #[test]
+    fn leaving_the_app_does_not_send_a_queued_one_into_the_running_turn() {
+        let mut host = working(true);
+        host.enter("a");
+        host.enter_with("b", json!({ "interrupt": true }));
+        assert_eq!(
+            host.held[1]["interrupt"], true,
+            "its copy would stop the agent"
+        );
+        host.act(json!({ "type": "sendWaitingNow", "appLeft": true }));
+        assert!(host.delivered.is_empty(), "gxserver has both copies");
+        host.queue_at(1);
+        host.act(json!({ "type": "sendWaitingNow", "appLeft": true }));
+        assert_eq!(host.went(), list(&[(SEND, "a"), (QUEUE, "b")]));
+        let (_, queued) = &host.delivered[1];
+        assert_eq!(queued["heldAs"], "unsend-b");
+        assert!(queued.get("interrupt").is_none());
+    }
+
+    #[test]
+    fn unsend_on_the_one_before_lets_them_go() {
+        let mut host = working(true);
+        host.enter("a");
+        host.enter("b");
+        host.queue_at(1);
+        let first = host.unsending()[0]["id"].clone();
+        host.act(json!({ "type": "unsend", "messageId": first }));
+        host.wait(5_000.0);
+        assert_eq!(host.went(), list(&[(QUEUE, "b")]));
+    }
+
+    #[test]
+    fn the_key_queues_all_of_them_in_order() {
+        let mut host = working(true);
+        host.enter("a");
+        host.enter("b");
+        host.act(json!({ "type": "queueWaiting" }));
+        assert_eq!(host.went(), list(&[(QUEUE, "a"), (QUEUE, "b")]));
+    }
+
+    #[test]
+    fn a_picture_still_on_its_way_goes_along() {
+        let mut host = working(true);
+        host.act(json!({ "type": "attachmentsStarted", "id": "p1" }));
+        host.enter("a");
+        host.queue_at(0);
+        host.wait(20_000.0);
+        assert!(host.delivered.is_empty(), "it waits for its picture");
+        host.act(json!({ "type": "attachmentsFinished", "id": "p1", "paths": ["/tmp/p.png"] }));
+        let text = host.delivered[0].1["text"].as_str().unwrap().to_string();
+        assert!(text.contains("/tmp/p.png"), "{text}");
+        assert_eq!(host.went(), list(&[(QUEUE, "a")]));
+    }
+
+    #[test]
+    fn a_lost_connection_repeats_the_queue_call_under_the_same_id() {
+        let mut host = working(true);
+        host.enter("a");
+        host.queue_at(0);
+        host.refuse(None, RESET);
+        host.wait(120_000.0);
+        assert!(host.delivered.len() > 1, "it goes again");
+        for (method, id) in host.went() {
+            assert_eq!((method, id.as_str()), (QUEUE, "a"));
+        }
+        assert_eq!(host.back_in_the_box(), 0);
+    }
+
+    #[test]
+    fn a_computer_without_a_queue_never_offers_it() {
+        let mut host = working(true);
+        *host.core.state_mut().session.queue_prompts = None;
+        host.enter("a");
+        assert_eq!(host.offered(), [false]);
+        host.act(json!({ "type": "queueWaiting" }));
+        host.wait(5_000.0);
+        assert_eq!(host.went(), list(&[(SEND, "a")]));
+    }
+}
+
+/// Settings > Chat > Send right away with Cmd+Enter: such a message carries no wait. It takes the
+/// ones still waiting out their Unsend along, ahead of it, and each goes once.
+#[test]
+fn a_message_that_skips_unsend_goes_at_once_after_the_ones_that_wait_and_each_goes_once() {
+    let mut host = Host::new();
+    let enter = |id: &str, unsend_ms: u64| {
+        json!({ "type": "send", "text": id, "sendRequestId": id, "unsendMs": unsend_ms,
+            "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } })
+    };
+
+    host.act(enter("alone", 0));
+    assert_eq!(
+        host.ids(),
+        ["alone"],
+        "nothing waits: it leaves with the key"
+    );
+    host.ok();
+
+    host.act(enter("waits", 5_000));
+    assert_eq!(host.ids(), ["alone"], "Enter still waits");
+    host.act(enter("skips", 0));
+    // The same press reaching the core twice is still one message.
+    host.act(enter("skips", 0));
+    for _ in 0..4 {
+        host.wait(0.0);
+        if !host.out.is_empty() {
+            host.ok();
+        }
+    }
+    assert_eq!(host.ids(), ["alone", "waits", "skips"], "in order, no wait");
+
+    host.wait(60_000.0);
+    assert_eq!(host.ids(), ["alone", "waits", "skips"], "and never again");
+    assert!(host.handed_back().is_empty(), "none came back as unsent");
 }

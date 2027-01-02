@@ -14,12 +14,13 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, img, px, svg,
+    StatefulInteractiveElement, Styled, div, px, svg,
 };
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::appearance::SidebarAppearance;
+pub(crate) use super::gbots_main_card::forget_main_computer;
 use super::gbots_rows::{GbotLook, gbots_command};
 use super::model::{NativeSidebarGroup, NativeSidebarSession, NativeSidebarSnapshot};
 use crate::GhostexGpuiApp;
@@ -27,11 +28,9 @@ use crate::app::{consts::*, helpers::*};
 
 /// A row's face, in points.
 const FACE: f32 = 36.0;
-/// The ink of a ghost's eyes, on every colour.
-const FACE_INK: u32 = 0x161616;
 
 /// The space header's menu: New GBot, and the team file.
-fn space_menu() -> Value {
+pub(crate) fn space_menu() -> Value {
     json!([
         { "label": "New GBot…", "icon": "plus", "command": gbots_command("newGbot", json!({})) },
         { "separator": true },
@@ -40,81 +39,38 @@ fn space_menu() -> Value {
     ])
 }
 
-/// A bot's face at `size` points: its ghost in its colour with its expression (asleep while it is
-/// paused), its emoji on a soft circle of its colour, or its picture.
+/// A bot's face at `size` points.
 pub(crate) fn gbot_face(look: &GbotLook, size: f32) -> AnyElement {
-    if look.face == "picture" {
-        if let Some(image) = look
-            .picture
-            .as_deref()
-            .and_then(super::images::sidebar_image)
-        {
-            return div()
-                .size(px(size))
-                .flex_shrink_0()
-                .rounded_full()
-                .overflow_hidden()
-                .when(look.paused, |face| face.opacity(0.55))
-                .child(img(image).size(px(size)))
-                .into_any_element();
-        }
-    }
-    if let Some(emoji) = look.face.strip_prefix("emoji:") {
-        return div()
-            .size(px(size))
-            .flex_shrink_0()
-            .rounded_full()
-            .bg(look.color.opacity(0.22))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(size * 0.55))
-            .line_height(px(size))
-            .when(look.paused, |face| face.opacity(0.55))
-            .child(emoji.to_string())
-            .into_any_element();
-    }
-    let expression = if look.paused {
-        "sleepy"
-    } else {
-        look.face
-            .strip_prefix("ghost:")
-            .filter(|expression| !expression.is_empty())
-            .unwrap_or("eyes")
-    };
-    div()
-        .relative()
-        .size(px(size))
-        .flex_shrink_0()
-        .when(look.paused, |face| face.opacity(0.55))
-        .child(
-            svg()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size(px(size))
-                .path("gbots/ghost.svg")
-                .text_color(look.color),
-        )
-        .child(
-            svg()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size(px(size))
-                .path(format!("gbots/face-{expression}.svg"))
-                .text_color(gpui::rgb(FACE_INK)),
-        )
-        .into_any_element()
+    super::gbot_face::face_element(
+        &look.face,
+        look.picture.as_deref(),
+        look.color,
+        look.paused,
+        size,
+    )
 }
 
-/// The bot's main chat: the one gxserver marks main, else (an older computer) its first row.
+/// The bot's main chat: the one gxserver marks main, else the oldest the user opened, as gxserver
+/// picks it (server/src/gbots/look.rs `main_chat`). Never one Ghostex AI, a routine or another bot
+/// opened: with only those the bot has none, and its row opens one (`openMain`).
 pub(crate) fn main_session(group: &NativeSidebarGroup) -> Option<&Arc<NativeSidebarSession>> {
     group
         .sessions
         .iter()
         .find(|session| session.details.get("gbotsMain") == Some(&Value::Bool(true)))
-        .or_else(|| group.sessions.first())
+        .or_else(|| {
+            let opened = |session: &NativeSidebarSession| {
+                session
+                    .details
+                    .get("gbotsUserOpenedMs")
+                    .and_then(Value::as_i64)
+            };
+            group
+                .sessions
+                .iter()
+                .filter(|session| opened(session).is_some())
+                .min_by_key(|session| opened(session))
+        })
 }
 
 /// What the row shows under the name: the main chat's last reply, else the newest of any chat's,
@@ -157,7 +113,7 @@ fn time_label(at: i64) -> String {
     let now = chrono::Local::now();
     let days = (now.date_naive() - when.date_naive()).num_days();
     if days <= 0 {
-        when.format("%-H:%M").to_string()
+        crate::app::helpers::clock::moment(&when, "{time}")
     } else if days < 7 {
         when.format("%a").to_string()
     } else {
@@ -181,8 +137,20 @@ fn next_run_words(at: &str) -> Option<String> {
     })
 }
 
+/// The tooltip of a bot's heading among the projects, which has no second line: what it said last
+/// first, then the row's.
+pub(super) fn header_tooltip(look: &GbotLook, group: &NativeSidebarGroup) -> String {
+    let more = row_tooltip(look);
+    let Some((said, at)) = last_message(group) else {
+        return more;
+    };
+    let said = crate::app::screenshot_mode::masked_string(&said);
+    let when = at.map(|at| format!(" ({})", time_label(at)));
+    format!("{said}{}\n{more}", when.unwrap_or_default())
+}
+
 /// The row's tooltip: name and role, then what else there is to know.
-fn row_tooltip(look: &GbotLook) -> String {
+pub(crate) fn row_tooltip(look: &GbotLook) -> String {
     let mut lines = vec![if look.title.is_empty() {
         look.name.clone()
     } else {
@@ -316,16 +284,42 @@ impl GhostexGpuiApp {
             .on_prepaint(super::menus::record_menu_owner(&owner))
             .h(px(36.0 * scale))
             .mb(px(4.0 * scale))
-            .pl(px(6.0 * scale))
+            .pl(px(2.0 * scale))
             .gap(px(8.0 * scale))
             .items_center()
+            // The way back: the Spaces' tiles are not here.
+            .child(
+                div()
+                    .id("native-sidebar-gbots-space-back")
+                    .role(gpui::Role::Button)
+                    .aria_label(ghostex_i18n::tr("Back to projects"))
+                    .size(px(26.0 * scale))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
+                    .hover(|button| button.bg(chrome_ink().opacity(0.08)))
+                    .child(titlebar_svg_icon(
+                        "titlebar/arrow-left.svg",
+                        15.0 * scale,
+                        appearance.muted,
+                    ))
+                    .tooltip(|window, cx| {
+                        let says = ghostex_i18n::tr("Back to projects").to_string();
+                        super::tooltips::sidebar_style_tooltip(says, window, cx)
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.show_native_sidebar_gbots(false, cx);
+                    })),
+            )
             .child(
                 div()
                     .flex_1()
                     .text_size(px(15.0 * scale))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(appearance.foreground)
-                    .child(ghostex_i18n::tr("GBots")),
+                    .child(ghostex_i18n::tr("All GBots")),
             )
             .children(self.render_native_gbots_main_pill(main, appearance, cx))
             .child(
@@ -440,12 +434,15 @@ impl GhostexGpuiApp {
         let working = count("workingCount") > 0;
         let (preview, at) = match last_message(group) {
             Some((text, at)) => (text, at),
-            None if look.paused => (ghostex_i18n::tr("Paused").to_string(), None),
-            None if !look.title.is_empty() => (look.title.clone(), None),
-            None => (ghostex_i18n::tr("Say hi").to_string(), None),
+            None => (look.quiet_line(), None),
         };
         let time = at.map(time_label).unwrap_or_default();
-        let tooltip = row_tooltip(&look);
+        let unread_line = (unread > 0)
+            .then(|| ghostex_gx_protocol::plural(unread as usize, "unread chat", "unread chats"));
+        let mut tooltip = row_tooltip(&look);
+        if let Some(line) = &unread_line {
+            tooltip.push_str(&format!("\n{line}"));
+        }
         let stop_key = format!("gbot:{}", group.group_id);
         let fold_id = group.group_id.clone();
         let bot_id = look.bot_id.clone();
@@ -516,18 +513,12 @@ impl GhostexGpuiApp {
                     })
                     .when(unread > 0, |row| {
                         row.child(
+                            // The blue dot of every other row (CDXC:Sessions 2026-12-28 in
+                            // decorations.rs); the tooltip has the count.
                             div()
-                                .min_w(px(17.0 * scale))
-                                .h(px(17.0 * scale))
-                                .px(px(5.0 * scale))
+                                .size(px(7.0 * scale))
                                 .rounded_full()
-                                .bg(gpui::rgb(0x3b82f6))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(11.0 * scale))
-                                .text_color(gpui::white())
-                                .child(unread.to_string()),
+                                .bg(gpui::rgb(super::status::ATTENTION_COLOR)),
                         )
                     })
                     // Its other chats: a small count that folds them under the row.
@@ -578,6 +569,7 @@ impl GhostexGpuiApp {
             .on_prepaint(super::menus::record_menu_owner(&owner))
             .role(gpui::Role::Button)
             .aria_label(look.name.clone())
+            .when_some(unread_line, |row, line| row.aria_description(line))
             .w_full()
             .min_h(px(52.0 * scale))
             .px(px(8.0 * scale))

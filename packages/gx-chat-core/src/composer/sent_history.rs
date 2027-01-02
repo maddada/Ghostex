@@ -426,6 +426,9 @@ fn fit_newest(kept: &[SentCard], page: &[SentCard], page_has_more: bool) -> Opti
 pub struct SentJump {
     pub item: usize,
     pub revision: u64,
+    /// The row is marked for a moment: a jump from the Inbox to where an item was sent.
+    #[serde(default)]
+    pub mark: bool,
 }
 
 /// A jump whose message is older than the loaded rows.
@@ -434,6 +437,7 @@ pub struct PendingSentJump {
     pub message_id: String,
     pub timestamp: Option<i64>,
     pub pages: u32,
+    pub mark: bool,
 }
 
 /// A filter beside the search field.
@@ -750,11 +754,13 @@ pub fn jump(
     context: &ChatContext,
     message_id: &str,
     timestamp: Option<i64>,
+    mark: bool,
 ) -> Vec<Effect> {
     state.composer.sent_history.pending_jump = Some(PendingSentJump {
         message_id: message_id.to_string(),
         timestamp,
         pages: 0,
+        mark,
     });
     advance_jump(state, context)
 }
@@ -801,6 +807,7 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     state.composer.sent_history.jump = Some(SentJump {
         item: found.unwrap_or(0),
         revision,
+        mark: pending.mark,
     });
     state.core.request_publish();
     // A moment before the chat's first message is its start, where the jump goes.

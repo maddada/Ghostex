@@ -206,7 +206,7 @@ impl GhostexGpuiApp {
             Plan::NewSession { title, .. } => title.clone(),
             Plan::Session { .. } => String::new(),
         };
-        let wait_ms = crate::app::gx_chat::undo_wait_ms();
+        let wait_ms = crate::app::gx_chat::unsend_wait_ms();
         let hold_id = uuid::Uuid::new_v4().to_string();
         self.ghostex_capture.prompt.sending = true;
         cx.notify();

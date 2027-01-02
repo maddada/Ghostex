@@ -6,15 +6,20 @@
 //! each answer, not on the bar) and "Allow inside" (a thread's approval is answered here, its
 //! command shown, without opening the thread).
 use super::super::ask_card::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
+use super::super::suggestion_queue::queue_answer_icon;
 use super::low_room::{
     AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use super::*;
+use ghostex_gx_chat_core::extras::suggestion_queue::in_card_order;
 
 /// The answers' gap, and what of an answer is not its words: its number, its gaps and its edges.
 const GAP: f32 = 6.0;
 const AROUND_WORDS: f32 = 52.0;
 const MORE_SIZE: f32 = 12.5;
+/// The icon in front of a suggestion's answers, and what it takes with its gap.
+const ICON_SIZE: f32 = 18.0;
+const ICON_ROOM: f32 = ICON_SIZE + 10.0;
 
 /// Which of the four number keys (Settings > Hotkeys) an answer's place has.
 const HOTKEYS: [&str; 4] = [
@@ -26,32 +31,62 @@ const HOTKEYS: [&str; 4] = [
 
 /// The numbered answers of what is on screen: an ask's, Approve on what is for review, and on the
 /// last card the Catch up that is left.
-pub(super) fn of(value: &Value) -> &Value {
-    match value["phase"].as_str() {
-        Some("status") => &value["card"]["answers"],
-        Some("ask") => &value["ask"]["answers"],
-        Some("end") => &value["end"]["answers"],
-        _ => &Value::Null,
+///
+/// A suggestion's Comment + queue is among them: `comment` is its box
+/// (gx-chat-core `extras::suggestion_queue::comment`), where the others have a `command`.
+pub(super) fn of(value: &Value) -> Value {
+    let mut answers = match value["phase"].as_str() {
+        Some("status") => value["card"]["answers"].clone(),
+        Some("ask") => value["ask"]["answers"].clone(),
+        Some("end") => value["end"]["answers"].clone(),
+        _ => Value::Null,
+    };
+    let comment = &value["ask"]["comment"];
+    if value["phase"] == "ask"
+        && comment.is_object()
+        && let Some(list) = answers.as_array_mut()
+    {
+        let comment = json!({
+            "label": comment["label"],
+            "comment": comment,
+            "busy": value["ask"]["row"]["busy"],
+        });
+        *list = in_card_order(std::mem::take(list), Some(comment));
     }
+    answers
 }
 
 /// The answer the pressed number key stands for.
-pub(super) fn by_hotkey(answers: &Value, hotkey: &str) -> Option<Value> {
+pub(in crate::app::native_chat) fn by_hotkey(answers: &Value, hotkey: &str) -> Option<Value> {
     let place = HOTKEYS.iter().position(|id| *id == hotkey)?;
     answers
         .get(place)
-        .filter(|answer| answer["busy"] != true && answer["command"].is_object())
+        .filter(|answer| answer["busy"] != true)
+        .filter(|answer| answer["command"].is_object() || answer["comment"].is_object())
         .cloned()
 }
 
+/// The key that gives the answer at `index`, as Settings > Hotkeys binds it.
+pub(in crate::app::native_chat) fn key_of(index: usize) -> String {
+    HOTKEYS
+        .get(index)
+        .map(|id| bound_key(id))
+        .unwrap_or_default()
+}
+
 /// An approval's title in the card, its hidden characters marked as its card in the chat marks them.
-pub(super) fn approval_head(card: &Value, p: &ChatAppearance) -> Option<gpui::Div> {
+pub(in crate::app::native_chat) fn approval_head(
+    card: &Value,
+    size: f32,
+    line: f32,
+    p: &ChatAppearance,
+) -> Option<gpui::Div> {
     let s = p.scale;
     card.is_object().then(|| {
         div()
             .pb(px(6.0 * s))
-            .text_size(px(super::super::dock_row_card::CATCH_UP_TITLE_SIZE * s))
-            .line_height(px(super::super::dock_row_card::CATCH_UP_TITLE_LINE * s))
+            .text_size(px(size * s))
+            .line_height(px(line * s))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.foreground)
             .child(super::super::approval_text::render_inline(
@@ -65,7 +100,7 @@ pub(super) fn approval_head(card: &Value, p: &ChatAppearance) -> Option<gpui::Di
 impl NativeChatView {
     /// What a thread asks to be allowed, as its card in the chat draws it: the path, the command
     /// with Show all, the reason and a refusal's words. Its answers are the numbered list.
-    pub(super) fn catch_up_approval(
+    pub(in crate::app::native_chat) fn catch_up_approval(
         &self,
         card: &Value,
         p: &ChatAppearance,
@@ -115,6 +150,10 @@ impl NativeChatView {
         let s = p.scale;
         let fills = p.neutral_button_fills();
         let words = |answer: &Value| {
+            if queue_answer_icon(answer).is_some() {
+                let label = ghostex_i18n::tr(&text(answer, "label")).to_string();
+                return (label, String::new());
+            }
             let label = crate::app::screenshot_mode::masked_string(text(answer, "label"));
             let long = text(answer, "tooltip");
             let mut description = text(answer, "description");
@@ -137,6 +176,8 @@ impl NativeChatView {
                     AnswerWords {
                         label: if answer["recommended"] == true {
                             label + RECOMMENDED_STAR_ROOM * s
+                        } else if queue_answer_icon(answer).is_some() {
+                            label + ICON_ROOM * s
                         } else {
                             label
                         },
@@ -164,7 +205,9 @@ impl NativeChatView {
                     .unwrap_or_default();
                 let recommended = answer["recommended"] == true;
                 let busy = answer["busy"] == true;
-                let queues = answer["queues"] == true;
+                let comment = answer["comment"].clone();
+                let icon = queue_answer_icon(answer);
+                let queues = icon.is_some();
                 let command = answer["command"].clone();
                 div()
                     .id(("inbox-catch-up-answer", index))
@@ -191,20 +234,21 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .when(busy, |row| row.opacity(0.5))
                     .when(!key.is_empty(), |row| row.child(key_cap(&key, p)))
-                    // Queue it is always an icon (CDXC:Coordinators 2026-12-26 DECISION,
-                    // suggestion_queue.rs).
-                    .when(queues, |row| {
-                        let tip = label.clone();
+                    .when_some(icon, |row, icon| {
                         row.justify_center()
-                            .tooltip(move |window, cx| {
-                                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
-                            })
                             .child(
                                 gpui::svg()
-                                    .path(super::super::suggestion_queue::QUEUE_ICON)
-                                    .size(px(18.0 * s))
+                                    .path(icon)
+                                    .flex_shrink_0()
+                                    .size(px(ICON_SIZE * s))
                                     .my(px(1.5 * s))
                                     .text_color(p.foreground),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(label.clone()),
                             )
                     })
                     .when(!queues, |row| {
@@ -232,9 +276,14 @@ impl NativeChatView {
                                     .build(window, cx)
                             })
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, event, window, cx| {
                         cx.stop_propagation();
-                        if !busy && this.look().settled() {
+                        if busy || !this.look().settled() {
+                            return;
+                        }
+                        if comment.is_object() {
+                            Self::opens_comment(&comment)(this, event, window, cx);
+                        } else {
                             this.invoke(command.clone(), cx);
                         }
                     }))

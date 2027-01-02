@@ -18,7 +18,7 @@ impl GpuiAgentsHubModalWindow {
         let hp = self.hp;
         let back = self.render_back(cx);
         let Some(library) = self.library.clone() else {
-            return page_column().child(back).into_any_element();
+            return page_column().children(back).into_any_element();
         };
         let detail = self
             .skill_detail
@@ -30,7 +30,7 @@ impl GpuiAgentsHubModalWindow {
             .or_else(|| library.skill(&name).cloned())
         else {
             return page_column()
-                .child(back)
+                .children(back)
                 .child(note(
                     &hp,
                     format!("{name} isn't on this computer any more."),
@@ -88,7 +88,7 @@ impl GpuiAgentsHubModalWindow {
         } else {
             skill.description.clone()
         };
-        let mut column = page_column().child(back).child(detail_head(
+        let mut column = page_column().children(back).child(detail_head(
             &hp,
             Some(lead_icon(&hp, ICON_BOOK)),
             &skill.name,

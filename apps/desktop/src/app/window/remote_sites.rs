@@ -678,13 +678,14 @@ impl RemoteSitesPanel {
                             })
                             .build(window, cx)
                         })
-                        .on_click(cx.listener(move |_, _, _, cx| {
+                        .on_click(cx.listener(move |_, _, window, cx| {
                             crate::app::window::share_link_popover::open_share_link_popover(
                                 crate::app::window::share_link_popover::ShareLinkTarget::Port {
                                     port,
                                     title: share_title.clone(),
                                 },
                                 None,
+                                Some(gpui::Window::window_handle(window)),
                                 cx,
                             );
                         })),

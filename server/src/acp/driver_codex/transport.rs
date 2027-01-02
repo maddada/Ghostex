@@ -5,7 +5,11 @@ use super::*;
 pub(super) const CODEX_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) struct CodexTransport {
-    pub(super) stdin: Mutex<Option<ChildStdin>>,
+    pub(super) stdin: Mutex<Option<Box<dyn Write + Send>>>,
+    /// The Codex on the other side is one several chats share.
+    shared: bool,
+    /// This chat's connection to a shared Codex ended without being asked to.
+    ended: AtomicBool,
     next_id: AtomicU64,
     pub(super) pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
     /// Requests whose answers stay out of the spool file (`spool_reply`).
@@ -14,9 +18,11 @@ pub(super) struct CodexTransport {
 }
 
 impl CodexTransport {
-    pub(super) fn new(stdin: ChildStdin, session_id: &str) -> Self {
+    pub(super) fn new(stdin: Box<dyn Write + Send>, session_id: &str, shared: bool) -> Self {
         Self {
+            shared,
             stdin: Mutex::new(Some(stdin)),
+            ended: AtomicBool::new(false),
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
             unspooled: Mutex::new(std::collections::HashSet::new()),
@@ -25,6 +31,10 @@ impl CodexTransport {
     }
 
     fn write_json(&self, message: &Value) -> Result<(), String> {
+        // A call made after the reader let all waiting ones go would wait out its full time.
+        if self.has_ended() {
+            return Err("Codex app-server has ended.".to_string());
+        }
         let mut guard = self.stdin.lock().unwrap_or_else(|p| p.into_inner());
         let Some(stdin) = guard.as_mut() else {
             return Err("Codex app-server stdin is closed.".to_string());
@@ -34,7 +44,19 @@ impl CodexTransport {
             .write_all(encoded.as_bytes())
             .and_then(|_| stdin.write_all(b"\n"))
             .and_then(|_| stdin.flush())
-            .map_err(|e| format!("Failed writing to Codex app-server: {e}"))
+            .map_err(|e| {
+                self.set_ended();
+                format!("Failed writing to Codex app-server: {e}")
+            })
+    }
+
+    /// From here on nothing answers any more. Only a shared Codex is followed this way.
+    pub(super) fn set_ended(&self) {
+        self.ended.store(self.shared, Ordering::Release);
+    }
+
+    pub(super) fn has_ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
     }
 
     pub(super) fn close_stdin(&self) {

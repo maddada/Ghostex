@@ -17,6 +17,66 @@ pub(crate) fn last_assistant_message_text(session: &Value) -> Option<String> {
     last_assistant_message(session).map(|(text, _)| text)
 }
 
+/// The newest reply as a notification row shows it: plain words on one line. Its Markdown and the
+/// blocks only Ghostex reads (`visual`, `questions`) are taken out by the cleaner the desktop
+/// notifications use, so the row and the notification say the same.
+pub(crate) fn last_assistant_message_words(session: &Value) -> Option<String> {
+    if let Some(text) = crate::claude_cloud::notification_text(session) {
+        return Some(text);
+    }
+    if let Some(answer) = answer_before_ack(session) {
+        return plain_words(&answer);
+    }
+    // Text blocks stay paragraphs, so a code fence that opens one still starts its line.
+    let (text, _) = last_assistant_message_joined(session, "\n\n")?;
+    plain_words(&text)
+}
+
+/// The answer to the user that a turn's closing `ok` stands after, when that `ok` is for a thread's
+/// report or a note that reached the agent in the turn (`session_chat_joined_report.rs`): what the
+/// finished turn has to say, as the agent wrote it. `None` for every other newest reply.
+pub(crate) fn answer_before_ack(session: &Value) -> Option<String> {
+    use crate::coordinators::{is_internal_coordinator_wake_text, is_quiet_ack_text};
+    let messages = tail_messages(session)?;
+    let newest_reply = |messages: &[crate::session_chat::SessionChatMessage]| {
+        messages.iter().rposition(|message| {
+            message.role == SessionChatRole::Assistant
+                && !message.queued
+                && !reply_text(message, " ").is_empty()
+        })
+    };
+    if !is_quiet_ack_text(&reply_text(&messages[newest_reply(&messages)?], " ")) {
+        return None;
+    }
+    let (messages, more_before) = tail_messages_and_more(session, EARLIER_TURNS_SCAN_LIMIT)?;
+    let at = newest_reply(&messages)?;
+    // A newer prompt's turn has not said anything yet.
+    if messages[at + 1..].iter().any(|message| {
+        message.role == SessionChatRole::User
+            && !message.queued
+            && !reply_text(message, " ").is_empty()
+    }) {
+        return None;
+    }
+    let turn = crate::session_chat_joined_report::turn_before_ack(
+        &messages,
+        at,
+        crate::session_status::working_started_ms(
+            session.pointer("/runtimeSettings/agentActivity"),
+        ),
+        more_before,
+        is_internal_coordinator_wake_text,
+    );
+    let answer = turn.answer.filter(|_| turn.users && turn.internal)?;
+    Some(reply_text(&messages[answer], "\n\n"))
+}
+
+fn plain_words(markdown: &str) -> Option<String> {
+    let words = ghostex_gx_chat_core::transcript::reference_words::reference_words(markdown);
+    crate::presentation::reply_preview::format_reply_preview(&words)
+        .map(|preview| preview.lines().collect::<Vec<_>>().join(" "))
+}
+
 /// [`last_assistant_message_text`] with the message's transcript timestamp in milliseconds.
 pub(crate) fn last_assistant_message(session: &Value) -> Option<(String, Option<i64>)> {
     last_assistant_message_joined(session, " ")
@@ -29,10 +89,28 @@ pub(crate) fn recent_assistant_messages_text(
     session: &Value,
     max_messages: usize,
 ) -> Option<String> {
+    recent_assistant_messages_text_with(session, max_messages, true)
+}
+
+/// [`recent_assistant_messages_text`] reading only mirror files already on disk (never asks
+/// OpenCode over HTTP under coordinator locks).
+pub(crate) fn recent_assistant_messages_text_local(
+    session: &Value,
+    max_messages: usize,
+) -> Option<String> {
+    recent_assistant_messages_text_with(session, max_messages, false)
+}
+
+fn recent_assistant_messages_text_with(
+    session: &Value,
+    max_messages: usize,
+    refresh_opencode: bool,
+) -> Option<String> {
     if max_messages == 0 {
         return None;
     }
-    let messages = tail_messages(session)?;
+    let messages =
+        tail_messages_within_with(session, NOTIFICATION_BODY_SCAN_LIMIT, refresh_opencode)?;
     let texts: Vec<String> = messages
         .iter()
         .rev()
@@ -109,6 +187,7 @@ pub(crate) fn last_report_markdown(session: &Value) -> Option<String> {
 
 /// What a coordinator thread's "finished its turn" report can say, from one read of its
 /// transcript tail.
+#[derive(Debug)]
 pub(crate) enum FinishedTurnReply {
     /// The newest reply, written after the thread's last report (or with no time to compare).
     New(String),
@@ -137,7 +216,26 @@ pub(crate) enum FinishedTurnReply {
 /// Claude records the command and its "Compacted" output as user rows, so each idle compaction told
 /// the coordinator "finished its turn, but its final message could not be read".
 pub(crate) fn finished_turn_reply(session: &Value, reported_ms: Option<i64>) -> FinishedTurnReply {
-    let Some(messages) = tail_messages(session) else {
+    finished_turn_reply_with(session, reported_ms, true)
+}
+
+/// [`finished_turn_reply`] reading only mirror files already on disk (never asks OpenCode over
+/// HTTP).
+pub(crate) fn finished_turn_reply_local(
+    session: &Value,
+    reported_ms: Option<i64>,
+) -> FinishedTurnReply {
+    finished_turn_reply_with(session, reported_ms, false)
+}
+
+fn finished_turn_reply_with(
+    session: &Value,
+    reported_ms: Option<i64>,
+    refresh_opencode: bool,
+) -> FinishedTurnReply {
+    let Some(messages) =
+        tail_messages_within_with(session, NOTIFICATION_BODY_SCAN_LIMIT, refresh_opencode)
+    else {
         return FinishedTurnReply::Unreadable;
     };
     let messages: Vec<_> = messages.iter().filter(|message| !message.queued).collect();
@@ -174,12 +272,28 @@ fn is_compaction_row(message: &crate::session_chat::SessionChatMessage) -> bool 
 
 /// Transcript rows read back for turns that ended since the last report: a turn's tool rows count,
 /// so this reaches further than the newest reply needs.
-const EARLIER_TURNS_SCAN_LIMIT: usize = 400;
+pub(crate) const EARLIER_TURNS_SCAN_LIMIT: usize = 400;
 
 /// The final replies of turns that ended after `since_ms` other than the newest turn, oldest first
 /// (`coordinators::earlier_turn_replies`, GitHub #1525).
 pub(crate) fn unreported_earlier_turns(session: &Value, since_ms: i64) -> Vec<String> {
-    let Some(messages) = tail_messages_within(session, EARLIER_TURNS_SCAN_LIMIT) else {
+    unreported_earlier_turns_with(session, since_ms, true)
+}
+
+/// [`unreported_earlier_turns`] reading only mirror files already on disk (never asks OpenCode
+/// over HTTP).
+pub(crate) fn unreported_earlier_turns_local(session: &Value, since_ms: i64) -> Vec<String> {
+    unreported_earlier_turns_with(session, since_ms, false)
+}
+
+fn unreported_earlier_turns_with(
+    session: &Value,
+    since_ms: i64,
+    refresh_opencode: bool,
+) -> Vec<String> {
+    let Some(messages) =
+        tail_messages_within_with(session, EARLIER_TURNS_SCAN_LIMIT, refresh_opencode)
+    else {
         return Vec::new();
     };
     let rows: Vec<_> = messages
@@ -212,21 +326,76 @@ pub(crate) fn tail_messages_within(
     session: &Value,
     limit: usize,
 ) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
+    tail_messages_and_more(session, limit).map(|(messages, _)| messages)
+}
+
+/// [`tail_messages_within`] reading only mirror files already on disk (never asks OpenCode over
+/// HTTP under coordinator locks or hook ingest).
+pub(crate) fn tail_messages_within_local(
+    session: &Value,
+    limit: usize,
+) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
+    tail_messages_within_with(session, limit, false)
+}
+
+/// [`tail_messages_within`], and whether the transcript holds more before them.
+pub(crate) fn tail_messages_and_more(
+    session: &Value,
+    limit: usize,
+) -> Option<(Vec<crate::session_chat::SessionChatMessage>, bool)> {
+    tail_messages_and_more_with(session, limit, true)
+}
+
+/// [`tail_messages_and_more`] reading only mirror files already on disk.
+pub(crate) fn tail_messages_and_more_local(
+    session: &Value,
+    limit: usize,
+) -> Option<(Vec<crate::session_chat::SessionChatMessage>, bool)> {
+    tail_messages_and_more_with(session, limit, false)
+}
+
+fn tail_messages_within_with(
+    session: &Value,
+    limit: usize,
+    refresh_opencode: bool,
+) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
+    tail_messages_and_more_with(session, limit, refresh_opencode).map(|(messages, _)| messages)
+}
+
+fn tail_messages_and_more_with(
+    session: &Value,
+    limit: usize,
+    refresh_opencode: bool,
+) -> Option<(Vec<crate::session_chat::SessionChatMessage>, bool)> {
     let transcript_agent = crate::session_chat::resolve_session_chat_transcript_agent(
         session_chat_agent_for_session(session).as_deref(),
     )?;
-    let path = crate::session_chat::resolve_session_chat_transcript_path(
-        transcript_agent,
-        read_runtime_text(session, "agentSessionId").as_deref(),
-        read_runtime_text(session, "agentSessionPath").as_deref(),
-    )?;
-    let page =
+    let path = if refresh_opencode {
+        crate::session_chat::resolve_session_chat_transcript_path(
+            transcript_agent,
+            read_runtime_text(session, "agentSessionId").as_deref(),
+            read_runtime_text(session, "agentSessionPath").as_deref(),
+        )?
+    } else {
+        crate::session_chat::resolve_session_chat_transcript_path_local(
+            transcript_agent,
+            read_runtime_text(session, "agentSessionId").as_deref(),
+            read_runtime_text(session, "agentSessionPath").as_deref(),
+        )?
+    };
+    let page = if refresh_opencode {
         crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
-            .ok()?;
-    let SessionChatTailPage::Page { messages, .. } = &*page else {
+    } else {
+        crate::session_chat::read_session_chat_tail_page_local(transcript_agent, &path, limit, None)
+    }
+    .ok()?;
+    let SessionChatTailPage::Page {
+        messages, has_more, ..
+    } = &*page
+    else {
         return None;
     };
-    Some(messages.clone())
+    Some((messages.clone(), *has_more))
 }
 
 fn last_assistant_message_joined(
