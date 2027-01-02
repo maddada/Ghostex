@@ -50,11 +50,11 @@ Show "newer Notepad up after $i tries"; Get-Process notepad -ErrorAction Silentl
 Copy-Item C:\harness\release\harness.exe C:\harness\release\ghostex.exe
 $H='C:\harness\release\host.exe'; $broker=Start-Process $H -ArgumentList broker -WindowStyle Hidden -PassThru; $hostp=Start-Process $H -PassThru; Start-Sleep 2
 function Front { $f=[string][W]::GetForegroundWindow(); $l=[W]::All() | Where-Object { $_.Split('|')[0] -eq $f } | Select-Object -First 1; if($l){ $l + '|' + (Get-Process -Id ([int]$l.Split('|')[1]) -ErrorAction SilentlyContinue).Path } else { "none $f" } }
-function HostFront { Get-Process StartMenuExperienceHost,SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force; $h=[IntPtr][long](([W]::All() | Where-Object { $_ -like '*|RyeHost|*' } | Select-Object -First 1).Split('|')[0])
+function HostFront { Get-Process StartMenuExperienceHost,SearchHost,wsl,WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force; $h=[IntPtr][long](([W]::All() | Where-Object { $_ -like '*|RyeHost|*' } | Select-Object -First 1).Split('|')[0])
   for($i=0;$i -lt 5 -and [W]::GetForegroundWindow() -ne $h;$i++){ [W]::keybd_event(0x12,0,0,[IntPtr]::Zero); [W]::keybd_event(0x12,0,2,[IntPtr]::Zero); [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 600 } 
   if([W]::GetForegroundWindow() -ne $h){ return $false }; [void][W]::SetCursorPos(500,400); [W]::mouse_event(2,0,0,0,[IntPtr]::Zero); [W]::mouse_event(4,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 400; [W]::GetForegroundWindow() -eq $h }
 # <file word> <key> <expected: notepad | host> [twice]
-function Case($n,$key,$want,$twice,$text){ $f="$D\rye-$n.md"; Set-Content $f "text $n"; Set-Content -NoNewline "$D\next.txt" $f; $before=@(Get-Content "$D\front.log" -ErrorAction SilentlyContinue).Count
+function Case($n,$key,$want,$twice,$text){ $f="$D\rye-$n.md"; Set-Content -LiteralPath $f -Value "text $n"; Set-Content -LiteralPath "$D\next.txt" -Value $f; if((Get-Content "$D\next.txt") -ne $f){ Say "NOT TRIED $n, the file name is not there"; return } $before=@(Get-Content "$D\front.log" -ErrorAction SilentlyContinue).Count
   if(-not (HostFront)){ Say "NOT TRIED $n, in front: $(Front)"; return }
   "      open before: " + ((Wins | Where-Object { $_.Split('|')[2] -eq 'Notepad' }) -join ' ; ')
   [Windows.Forms.SendKeys]::SendWait($key); if($twice){ Start-Sleep -Milliseconds 500; [Windows.Forms.SendKeys]::SendWait($key) }; Start-Sleep 8; $now=Front
@@ -66,7 +66,7 @@ function NoNotepad { Get-Process notepad -ErrorAction SilentlyContinue | Stop-Pr
 Case 'none' '^g' 'notepad' $false 'no Notepad open: it comes in front'
 Case 'open' '^g' 'notepad' $false 'Notepad already open behind the app: the new file comes in front'
 Case 'again' '^g' 'notepad' $false 'the same once more, with two files open'
-[void][W]::ShowWindow((Main),6); Start-Sleep 1; Case 'small' '^g' 'notepad' $false 'Notepad already open but minimized: it comes in front'
+if(Wins){ [void][W]::ShowWindow((Main),6) }; Start-Sleep 1; Case 'small' '^g' 'notepad' $false 'Notepad already open but minimized: it comes in front'
 Case 'control-open' '^n' 'host' $false 'CONTROL, without the code, Notepad already open: it stays behind'
 NoNotepad; Case 'twice' '^g' 'notepad' $true 'Ctrl+G twice, no Notepad open: it comes in front'
 NoNotepad; Case 'control-none' '^n' 'host' $false 'CONTROL, without the code, no Notepad open: it stays behind'
