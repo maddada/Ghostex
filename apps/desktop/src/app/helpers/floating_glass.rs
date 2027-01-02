@@ -304,6 +304,50 @@ pub(crate) fn live_page_tint(tint: Rgba, light: bool, picture: Option<PictureRan
     }
 }
 
+/// The tint where the app's own words stand on that picture, beside a Live page (Catch up's list and
+/// buttons, a helper's card): `page`'s, as long as the theme's grey text reads well on it, else
+/// darker or paler up to `chat`'s, which the same words have in the chat.
+///
+/// CDXC:LivePages 2027-01-02 WHY:
+/// A Live page brings its own strong text. The app's words take the theme's colours, and in light mode over Hillside Farm its grey text fell to 1.7 to 1 under the page's thinner tint.
+pub(crate) fn words_tint(
+    page: Rgba,
+    chat: Rgba,
+    light: bool,
+    picture: Option<PictureRange>,
+) -> Rgba {
+    const READS_WELL: f32 = 4.5;
+    const STEPS: u8 = 16;
+    let Some(picture) = picture else {
+        return chat;
+    };
+    let words =
+        crate::app::native_chat::appearance::ChatAppearance::current(&serde_json::Value::Null)
+            .muted;
+    let words = Rgba::from(words);
+    let worst = if light {
+        picture.darkest
+    } else {
+        picture.brightest
+    };
+    (0..STEPS)
+        .map(|step| Rgba {
+            a: page.a + (chat.a - page.a) * f32::from(step) / f32::from(STEPS),
+            ..chat
+        })
+        .find(|tint| {
+            let behind = |part: f32| part * tint.a + worst * (1.0 - tint.a);
+            let behind = Rgba {
+                r: behind(tint.r),
+                g: behind(tint.g),
+                b: behind(tint.b),
+                a: 1.0,
+            };
+            crate::app::window::native_modal_kit::contrast_between(words, behind) >= READS_WELL
+        })
+        .unwrap_or(chat)
+}
+
 /// CDXC:SessionChat 2026-11-30 DECISION:
 /// User, of the window that shows an Antigravity helper's work (a flat grey panel over the artwork): "I don't like the background here looking like this. Please fix it. It should be like a blurred background, like we have for the live pages exactly. Also, the settings have a better background than this. This one is a very bad-contrast background." A panel inside the main window that should read like a Live page window takes this: the blurred artwork, lined up with the artwork around it, under the tint a Live page window lays over it ([`live_page_art_tint`]: the artwork's dimming and the work area's own tint). `None` without an artwork or before it loads; the panel then keeps its own fill.
 /// WHY: the Live page window softens the artwork itself for its own window (a CPU blur of a JPEG, desktop only); a piece inside the window uses the frosted copy every floating piece already draws ([`floating_glass_backdrop`]), which the web build has too, so the two differ only in how soft the picture is.
@@ -311,7 +355,8 @@ pub(crate) fn live_page_glass_backdrop(radii: Corners<Pixels>, light: bool) -> O
     let (frost, _) = super::window_art_floating_frost()?;
     let column = super::workspace_column_background();
     let tint = live_page_art_tint(Rgba::from(column.opacity(1.0)), column.a, frost.dim, light);
-    let tint = live_page_tint(tint, light, PictureRange::of_image(&frost.image));
+    let picture = PictureRange::of_image(&frost.image);
+    let tint = words_tint(live_page_tint(tint, light, picture), tint, light, picture);
     Some(frost_under(
         radii,
         frost.image,
@@ -330,12 +375,30 @@ pub(crate) struct LivePageGlass {
     /// The same picture, as the page takes it.
     pub(crate) jpeg: Arc<Vec<u8>>,
     pub(crate) rect: Bounds<Pixels>,
+    /// Over the picture behind the page.
     pub(crate) tint: Rgba,
+    /// Over the picture behind the app's own words ([`words_tint`]).
+    pub(crate) words: Rgba,
 }
 
 impl LivePageGlass {
     pub(crate) fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.image, &other.image) && self.rect == other.rect && self.tint == other.tint
+        Arc::ptr_eq(&self.image, &other.image)
+            && self.rect == other.rect
+            && self.tint == other.tint
+            && self.words == other.words
+    }
+
+    /// For the card a page fills, `shown` as far as the page is in it: it ends as the page's own
+    /// background, so the two have no seam.
+    pub(crate) fn behind_page(&self, shown: f32) -> Self {
+        Self {
+            words: Rgba {
+                a: self.words.a + (self.tint.a - self.words.a) * shown.clamp(0.0, 1.0),
+                ..self.words
+            },
+            ..self.clone()
+        }
     }
 
     /// The backdrop as the first child of a `relative` piece, lined up with the window wherever the
@@ -343,7 +406,7 @@ impl LivePageGlass {
     /// an opacity on the piece would thin the tint by itself and let the bare artwork shine through.
     pub(crate) fn under(&self, radii: Corners<Pixels>, wash: Hsla, shown: f32) -> AnyElement {
         let glass = self.clone();
-        let mut layer = layer_over(wash, self.tint);
+        let mut layer = layer_over(wash, self.words);
         // Only a div hands its opacity on to what is painted in it.
         let shine = if shown >= 1.0 {
             1.0

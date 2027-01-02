@@ -402,8 +402,11 @@ pub(crate) fn in_window_glass(
     window: &Window,
     cx: &mut App,
 ) -> InWindowGlass {
-    match page_glass(window.bounds(), window, cx) {
+    match chat_glass(window.bounds(), window, cx) {
         PageGlassLookup::Ready(glass) => {
+            let light = crate::app::helpers::chrome_uses_light_appearance();
+            let range = picture_range(&glass);
+            let page = crate::app::helpers::live_page_tint(glass.tint, light, range);
             let image = match last {
                 Some(last)
                     if Arc::ptr_eq(&last.jpeg, &glass.jpeg)
@@ -423,7 +426,8 @@ pub(crate) fn in_window_glass(
                     image,
                     jpeg: glass.jpeg,
                     rect: glass.rect,
-                    tint: glass.tint,
+                    tint: page,
+                    words: crate::app::helpers::words_tint(page, glass.tint, light, range),
                 }),
                 None => InWindowGlass::Later { soon: false },
             }
@@ -505,13 +509,14 @@ fn page_glass(bounds: Bounds<Pixels>, window: &Window, cx: &mut App) -> PageGlas
     let PageGlassLookup::Ready(mut glass) = found else {
         return found;
     };
-    let range = glass
-        .bgra
-        .as_ref()
-        .and_then(|picture| crate::app::helpers::PictureRange::of(picture.as_raw()));
     let light = crate::app::helpers::chrome_uses_light_appearance();
-    glass.tint = crate::app::helpers::live_page_tint(glass.tint, light, range);
+    glass.tint = crate::app::helpers::live_page_tint(glass.tint, light, picture_range(&glass));
     PageGlassLookup::Ready(glass)
+}
+
+fn picture_range(glass: &Glass) -> Option<crate::app::helpers::PictureRange> {
+    let picture = glass.bgra.as_ref()?;
+    crate::app::helpers::PictureRange::of(picture.as_raw())
 }
 
 /// [`page_glass`] under the tint the chat has over the same picture.
