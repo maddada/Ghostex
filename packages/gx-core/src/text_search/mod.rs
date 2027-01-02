@@ -7,5 +7,6 @@ mod matching;
 
 pub use fold::{fold_into, is_unspaced, Folded};
 pub use matching::{
-    folded_terms, highlights, terms, word_start_highlights, Scorer, INSIDE_A_WORD, STARTS_A_WORD,
+    folded_terms, highlights, raw_terms, terms, word_start_highlights, Scorer, INSIDE_A_WORD,
+    STARTS_A_WORD,
 };

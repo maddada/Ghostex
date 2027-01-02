@@ -3,7 +3,9 @@
 //! up) are built from this one list.
 //!
 //! CDXC:LivePages 2026-12-26 DECISION:
-//! User, of a done page in Recent whose menu had only Show in chat: "show all the options i get if i open that page and look on the top right of it or click the 3 dots there. and allow me to also unanswer a page which just takes it out of answered state (doesn't take agent anything) then i do my edits and send it againt othat agent". So a row has what the open page has, and Take back answer stands first on an answered one. Only the open page has Find in page, Export as PDF, Reload, the switch of its theme, Keep open, Hide and Close: they act on what is on screen.
+//! User, of a done page in Recent whose menu had only Show in chat: "show all the options i get if i open that page and look on the top right of it or click the 3 dots there. and allow me to also unanswer a page which just takes it out of answered state (doesn't take agent anything) then i do my edits and send it againt othat agent". So a row has what the open page has, and Take back answer stands first on an answered one. Only the open page has Find in page, Reload, the switch of its theme, Keep open, Hide and Close: they act on what is on screen.
+//! CDXC:LivePages 2027-01-01 DECISION:
+//! User: "i like the idea to just have "share" and have all the share methods there in 1 modal". So Share link, Export page, Export as PDF, Send to Claude and Import answers are one row, Share…, which opens the Share window (apps/desktop/src/app/window/share_link_popover/view.rs). Only the browser, which has no such window, keeps Export page.
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/more_menu_panel.rs (the open page's
 //! menu), inbox_menu.rs (the rows of the lists), server/src/visual_pages/take_back.rs (what taking
 //! an answer back does), apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx (the phone's page).
@@ -31,9 +33,6 @@ pub enum PageAction {
     Star,
     Unstar,
     Export,
-    ExportPdf,
-    SendToClaude,
-    Import,
     Light,
     Dark,
     Reload,
@@ -56,9 +55,6 @@ impl PageAction {
             Self::Find => "findInPage",
             Self::Star | Self::Unstar => "star",
             Self::Export => "exportPage",
-            Self::ExportPdf => "exportPdf",
-            Self::SendToClaude => "sendToClaude",
-            Self::Import => "importAnswers",
             Self::Light | Self::Dark => "pageTheme",
             Self::Reload => "reload",
         }
@@ -76,8 +72,6 @@ impl PageAction {
             "star" if page["starred"] == true => Self::Unstar,
             "star" => Self::Star,
             "exportPage" => Self::Export,
-            "sendToClaude" => Self::SendToClaude,
-            "importAnswers" => Self::Import,
             _ => return None,
         })
     }
@@ -92,16 +86,13 @@ impl PageAction {
             Self::Dismiss => "Discard",
             Self::AskForChanges => "Ask for changes\u{2026}",
             Self::CopyReference => "Copy reference",
-            Self::ShareLink => "Share link\u{2026}",
+            Self::ShareLink => "Share\u{2026}",
             Self::OpenInBrowser => "Open in browser",
             Self::More => "More",
             Self::Find => "Find in page",
             Self::Star => "Star page",
             Self::Unstar => "Unstar page",
             Self::Export => "Export page",
-            Self::ExportPdf => "Export as PDF",
-            Self::SendToClaude => "Send to Claude",
-            Self::Import => "Import answers",
             Self::Light => "Light theme",
             Self::Dark => "Dark theme",
             Self::Reload => "Reload",
@@ -118,16 +109,13 @@ impl PageAction {
             Self::Dismiss => "titlebar/x.svg",
             Self::AskForChanges => "titlebar/edit.svg",
             Self::CopyReference => "titlebar/hash.svg",
-            Self::ShareLink => "titlebar/link.svg",
+            Self::ShareLink => "titlebar/share.svg",
             Self::OpenInBrowser => "titlebar/external-link.svg",
             Self::More => "titlebar/dots.svg",
             Self::Find => "modals/settings/search.svg",
             Self::Star => "titlebar/star.svg",
             Self::Unstar => "titlebar/star-filled.svg",
             Self::Export => "titlebar/file-down.svg",
-            Self::ExportPdf => "titlebar/file-text.svg",
-            Self::SendToClaude => "titlebar/send.svg",
-            Self::Import => "titlebar/file-up.svg",
             Self::Light => "modals/settings/sun.svg",
             Self::Reload => "titlebar/reload.svg",
         }
@@ -141,7 +129,7 @@ impl PageAction {
             Self::CopyReference => {
                 "Copy a link to this page, named by its title, to paste into any chat, including another agent's."
             }
-            Self::ShareLink => "Make a link for someone without Ghostex.",
+            Self::ShareLink => "Give this page to someone: a link, a file, or a reference for an agent.",
             Self::OpenInBrowser => "Open this page in your web browser.",
             Self::Find => "Look for words in this page.",
             Self::Star => "Keep this page in Resources, under Starred.",
@@ -149,11 +137,6 @@ impl PageAction {
             Self::Export => {
                 "Save this page as one file that anyone can open and answer in a browser."
             }
-            Self::ExportPdf => "Save this page as a PDF, with your answers and notes.",
-            Self::SendToClaude => {
-                "Start a chat in which Claude puts a copy of this page on claude.ai. Only you can open it until you press Share there."
-            }
-            Self::Import => "Send the agent the answers someone gave in an exported page.",
             Self::Reload => "Load this page again. What you picked and wrote stays.",
             _ => "",
         }
@@ -188,7 +171,7 @@ pub struct PageOffers {
     pub light: Option<bool>,
     /// The page can be searched: it is there to see.
     pub find: bool,
-    /// The page is on screen, so it can be loaded again and printed as a PDF.
+    /// The page is on screen, so it can be loaded again.
     pub reload: bool,
 }
 
@@ -281,9 +264,8 @@ pub fn more(offers: &PageOffers) -> Vec<PageAction> {
     let theme = offers.light.map(theme_action);
     (offers.find.then_some(PageAction::Find).into_iter())
         .chain(star)
+        // Drawn only where there is no Share window.
         .chain([PageAction::Export])
-        .chain(offers.reload.then_some(PageAction::ExportPdf))
-        .chain([PageAction::SendToClaude, PageAction::Import])
         .chain(theme)
         // Here and not in the page's right-click menu (CDXC:ContextMenus 2026-12-26 DECISION in
         // apps/desktop/src/cef/shell/browser_handlers.rs).

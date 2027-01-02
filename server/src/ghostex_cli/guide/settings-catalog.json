@@ -1258,7 +1258,7 @@
     {
       "key": "sidebarView",
       "title": "Sidebar",
-      "subtitle": "Project sidebar lists each project with its sessions under it. Unified sidebar shows every session in one list, with the ones that need you on top. Both show every connected computer together unless Computers is set to A tab each.",
+      "subtitle": "Project sidebar lists each project with its sessions under it. Unified sidebar shows every session in one list, with the ones that need you on top. Both show every connected computer together.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -1387,21 +1387,9 @@
       "agentWritable": true
     },
     {
-      "key": "sidebarSeparateByMachine",
-      "title": "Computers",
-      "subtitle": "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",
-      "tab": "sidebarLook",
-      "tabTitle": "Sidebar",
-      "section": "sidebarLook",
-      "sectionTitle": "Sidebar look",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
       "key": "sidebarMergeRepositoryCopies",
       "title": "Merge copies of the same repository",
-      "subtitle": "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this. Shown while Computers is set to One list.",
+      "subtitle": "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -1469,7 +1457,7 @@
     {
       "key": "sidebarHideDisconnectedMachines",
       "title": "Hide sessions and projects from computers that aren't connected",
-      "subtitle": "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this. Shown while Computers is set to One list.",
+      "subtitle": "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -1647,6 +1635,19 @@
       "agentWritable": true
     },
     {
+      "key": "showShortSessionIds",
+      "title": "Show short session IDs",
+      "subtitle": "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "sessionsBoldCoordinatorTitle",
       "title": "Bold coordinator title",
       "subtitle": "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.",
@@ -1727,7 +1728,7 @@
     {
       "key": "markComputerYouAreOn",
       "title": "Mark the computer you're on",
-      "subtitle": "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
+      "subtitle": "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's session rows and project headers, the chat's where pill, Session details and Settings > Devices), while another computer is connected. Turn off to show none.",
       "tab": "sidebarLook",
       "tabTitle": "Sidebar",
       "section": "sidebarLook",
@@ -16702,7 +16703,7 @@
     {
       "key": "addMachine",
       "title": "Add a computer",
-      "subtitle": "Connect both ways is on for new computer codes. Turn it off for one-way access or add the return later from a saved computer. Connect a Computer also accepts SSH details. A saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each (Computers: A tab each gives each computer its own tab instead).",
+      "subtitle": "Connect both ways is on for new computer codes. Turn it off for one-way access or add the return later from a saved computer. Connect a Computer also accepts SSH details. A saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
@@ -17165,7 +17166,7 @@
     {
       "key": "syncSpaces",
       "title": "Sidebar organization",
-      "subtitle": "Keep the sidebar organized the same way on your computers while they are connected to each other: your Spaces (names, icons, colours, order and which projects are in each, in which order), project groups, Project or Unified sidebar, Computers (One list or A tab each) and the other sidebar settings that arrange it, and your Session Tags and their order. The sidebar's width, animations and card details stay on each computer. On for new installs.",
+      "subtitle": "Keep the sidebar organized the same way on your computers while they are connected to each other: your Spaces (names, icons, colours, order and which projects are in each, in which order), project groups, Project or Unified sidebar and the other sidebar settings that arrange it, and your Session Tags and their order. The sidebar's width, animations and card details stay on each computer. On for new installs.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "whatSyncs",

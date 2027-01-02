@@ -16,6 +16,7 @@ use crate::storage::open_gxserver_database_with_busy_timeout;
 
 /// A coordinator often pushes the worker in the very turn that ends: that has this long to help.
 const TIME_TO_HELP: Duration = Duration::from_secs(60);
+const FAILED_SUFFIX: &str = "/failed";
 
 fn event_of(worker: &RemoteThreadKey) -> String {
     format!(
@@ -29,9 +30,6 @@ fn event_of(worker: &RemoteThreadKey) -> String {
 pub(super) fn look_after_turn_end(state: &AppState, session: &Value) {
     let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let coordinator: SessionKey = (text("projectId").to_string(), text("sessionId").to_string());
-    if !crate::coordinators::anything_is_stuck() {
-        return;
-    }
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
@@ -93,12 +91,20 @@ pub(crate) fn tell_of_stuck_workers(state: &AppState, coordinator: &SessionKey) 
                 kind: NOTIFICATION_FEED_KIND_NEEDS_INPUT,
                 title: title.clone(),
                 subtitle: subtitle.clone(),
-                body: bounded_notification_body(&format!(
-                    "Worker not moving: {}. The coordinator could not get it going again.",
-                    worker.title
-                )),
+                body: bounded_notification_body(&if worker.failed {
+                    format!("Worker stopped: {}. Its work is still open.", worker.title)
+                } else {
+                    format!(
+                        "Worker not moving: {}. The coordinator could not get it going again.",
+                        worker.title
+                    )
+                }),
                 agent_name: notification_agent_icon(&session),
-                attention_event_id: Some(event_of(&worker.key)),
+                attention_event_id: Some(if worker.failed {
+                    format!("{}{FAILED_SUFFIX}", event_of(&worker.key))
+                } else {
+                    event_of(&worker.key)
+                }),
             },
         ) else {
             continue;
@@ -123,6 +129,53 @@ pub(crate) fn tell_of_stuck_workers(state: &AppState, coordinator: &SessionKey) 
 /// The worker moves again, or ended: its row goes read.
 pub(crate) fn stuck_worker_moves(state: &AppState, db: &Connection, worker: &RemoteThreadKey) {
     if mark_event_notifications_read(db, &event_of(worker)).unwrap_or(0) > 0 {
+        super::broadcast_notification_feed_changed(state);
+    }
+}
+
+/// Called by the coordinator watch even when neither chat has another turn.
+pub(crate) fn read_settled_worker_failures(state: &AppState, repository: &DomainRepository<'_>) {
+    let db = repository.connection();
+    let Ok(mut statement) = db.prepare_cached(
+        "SELECT projectId, sessionId, attentionEventId, id FROM notification_feed
+         WHERE readAt IS NULL AND kind = ?1 AND attentionEventId LIKE ?2",
+    ) else {
+        return;
+    };
+    let Ok(rows) = statement.query_map(
+        rusqlite::params![
+            NOTIFICATION_FEED_KIND_NEEDS_INPUT,
+            format!("{STUCK_WORKER_NOTIFICATION_PREFIX}%{FAILED_SUFFIX}")
+        ],
+        |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?, row.get(3)?)),
+    ) else {
+        return;
+    };
+    let rows: Vec<(SessionKey, String, String)> = rows.flatten().collect();
+    drop(statement);
+    let mut changed = false;
+    for (coordinator, event, id) in rows {
+        let Some(address) = event
+            .strip_prefix(STUCK_WORKER_NOTIFICATION_PREFIX)
+            .and_then(|event| event.strip_suffix(FAILED_SUFFIX))
+        else {
+            continue;
+        };
+        let mut address = address.split('/');
+        let (Some(server), Some(project), Some(session), None) = (
+            address.next(),
+            address.next(),
+            address.next(),
+            address.next(),
+        ) else {
+            continue;
+        };
+        let worker = (server.to_string(), project.to_string(), session.to_string());
+        if !crate::coordinators::worker_failure_still_open(repository, &coordinator, &worker) {
+            changed |= mark_notification_read(db, &id).unwrap_or(0) > 0;
+        }
+    }
+    if changed {
         super::broadcast_notification_feed_changed(state);
     }
 }

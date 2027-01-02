@@ -1,5 +1,5 @@
 //! What the Spaces row (selectors.rs) shows when its icons, at their usual width, need more room
-//! than the sidebar has: large text, a narrow sidebar, or the workspace and computer tiles beside
+//! than the sidebar has: large text, a narrow sidebar, or the workspace tile beside
 //! them.
 //!
 //! CDXC:Spaces 2026-12-26 DECISION:

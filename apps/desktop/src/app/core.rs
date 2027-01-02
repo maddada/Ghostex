@@ -260,7 +260,7 @@ pub struct GhostexGpuiApp {
     /// The downgrade window's report and progress (app/downgrade_lifecycle.rs).
     pub(crate) downgrade: crate::app::downgrade_lifecycle::DowngradeUnderWay,
     /// A What's New picture made big (app/whats_new_picture.rs).
-    pub(crate) whats_new_picture: Option<gpui::WindowHandle<gpui_component::Root>>,
+    pub(crate) whats_new_picture: Option<crate::app::whats_new_picture::ShownBig>,
     pub(crate) update_available: bool,
     pub(crate) update_downloading: bool,
     pub(crate) update_download_progress: Option<f64>,
@@ -757,6 +757,11 @@ pub struct GhostexGpuiApp {
     pub(crate) hex_setup: crate::app::hex_setup::HexSetup,
     /// The open native GPUI app modal, if any; see app/native_app_modal_lifecycle.rs.
     pub(crate) native_app_modal: Option<NativeAppModal>,
+    /// The open app modal drawn inside this window instead, if any; see
+    /// app/in_window_modal_lifecycle.rs. Never open together with `native_app_modal`.
+    pub(crate) in_window_modal: Option<crate::app::in_window_modal_lifecycle::OpenInWindowModal>,
+    /// One that opens as soon as this window is at hand; it counts as open.
+    pub(crate) in_window_modal_opening: Option<GpuiAppModalKind>,
     /// The Settings window, in a slot of its own: opening another modal never closes it
     /// (CDXC:Settings 2026-12-05 in app/window/settings_modal/shell.rs).
     pub(crate) settings_window: Option<NativeAppModal>,

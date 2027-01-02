@@ -441,24 +441,14 @@ impl GhostexGpuiApp {
     }
 
     fn check_from(&mut self, run: bool, only: Option<usize>, cx: &mut Context<Self>) {
+        #[cfg_attr(ghostex_web, allow(unused_mut))]
         let mut sources = vec![("This computer".to_owned(), None)];
+        #[cfg_attr(ghostex_web, allow(unused_mut))]
         let mut ids = vec![None];
-        if let Some(snapshot) = &self.native_sidebar.snapshot {
-            for machine in &snapshot.machines {
-                if machine.id != ghostex_gx_core::LOCAL_MACHINE_ID
-                    && let Some(target) = self.gpui_remote_gxserver_request_target(&machine.id)
-                {
-                    sources.push((machine.label.clone(), Some(target)));
-                    ids.push(Some(machine.id.clone()));
-                }
-            }
-        }
-        // A filtered sidebar can omit an open computer. Ask the already
-        // connected, locally saved targets too. Never follow another report.
+        // The connected, locally saved targets. Never follow another report.
         #[cfg(not(ghostex_web))]
         for id in self.remote_gxserver_connections.keys() {
-            if !ids.iter().any(|v| v.as_ref() == Some(id))
-                && connected_for_pairing(self, id)
+            if connected_for_pairing(self, id)
                 && let Some(name) = gpui_remote_machine_name_from_settings(id)
                 && let Some(target) = self.gpui_remote_gxserver_request_target(id)
             {

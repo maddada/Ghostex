@@ -460,6 +460,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // diff stats.
     ("hideLastActiveTimeOnSessionCards", J::Bool(false)),
     ("highlightPendingQuestions", J::Bool(false)),
+    ("showShortSessionIds", J::Bool(false)),
     ("hideAccountEmails", J::Bool(false)),
     // CDXC:ScreenshotMode 2026-12-16 DECISION in apps/desktop/src/app/screenshot_mode.rs: Broadcast
     // mode (the key keeps its first name), off by default and synced everywhere; the marker is ""
@@ -678,7 +679,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         super::session_card_hover_actions::DEFAULT_UNIFIED_SESSION_CARD_HOVER_BUTTONS,
     ),
     ("sidebarHideProjectsWithoutSessions", J::Bool(false)),
-    ("sidebarSeparateByMachine", J::Bool(false)),
     // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs: on by default.
     ("sidebarMergeRepositoryCopies", J::Bool(true)),
     // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs: off by default.

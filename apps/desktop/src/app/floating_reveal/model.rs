@@ -286,7 +286,10 @@ impl GhostexGpuiApp {
     ///
     /// The column has the pointer itself, and is there to be pressed (native_sidebar/narrow_column.rs).
     pub(crate) fn floating_reveal_edge_strip_visible(&self) -> bool {
-        self.sidebar_layout_collapsed() && !self.sidebar_closes_to_column()
+        self.sidebar_layout_collapsed()
+            && !self.sidebar_closes_to_column()
+            // A dialog drawn in the window covers its edge too.
+            && self.in_window_modal.is_none()
     }
 
     /// Where the strip starts: the window's left edge, or right of the rail when it shows.
