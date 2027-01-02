@@ -166,11 +166,15 @@ pub(crate) fn keep(
         &plain.why
     };
     plain.why = format!("{why} {went_on} Allow it now lets this one step run, once.");
-    plain.command = step.text.trim().to_string();
+    plain.command.clone_from(&step.text);
     // An app from before the plain card shows this alone, so it holds the command too.
-    let shown: String = plain.command.chars().take(LONGEST_TEXT).collect();
-    let more = if shown.len() < plain.command.len() {
-        "\n\nThis is only its start. Open the chat to read all of it."
+    let (shown, cut) = crate::session_chat_approval_cut::head_and_tail_chars_cut(
+        &plain.command,
+        LONGEST_TEXT,
+        "\n",
+    );
+    let more = if cut.is_some() {
+        "\n\nOpen the chat to read the whole command."
     } else {
         ""
     };
@@ -308,7 +312,12 @@ pub(crate) fn allowed_words(request: &ApprovalRequest) -> String {
     let step = match plain.filter(|plain| !plain.does.is_empty()) {
         Some(plain) => {
             // Its own first line, so the agent knows which of its steps this was.
-            let line = plain.command.lines().next().unwrap_or_default();
+            let line = plain
+                .command
+                .trim_start()
+                .lines()
+                .next()
+                .unwrap_or_default();
             let line = crate::cloud_boxes::one_line(line, LONGEST_NAME).unwrap_or_default();
             let targets = plain.targets.join(", ");
             match (targets.is_empty(), line.is_empty()) {
