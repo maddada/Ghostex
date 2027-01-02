@@ -42,13 +42,19 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
             print!("{printed}");
             return Ok(());
         }
-        let mut merged = mobile_summary_value(flags, true)?;
-        if let (true, Value::Object(map)) = (icon_refs, &mut merged) {
-            swap_icons_for_refs(map);
-        }
-        if let (true, Value::Object(map)) = (chosen_icon_refs, &mut merged) {
-            swap_chosen_icons_for_refs(map);
-        }
+        let merged = match finished_mobile_summary(flags)? {
+            Some(summary) => summary,
+            None => {
+                let mut merged = mobile_summary_value(flags, true)?;
+                if let (true, Value::Object(map)) = (icon_refs, &mut merged) {
+                    swap_icons_for_refs(map);
+                }
+                if let (true, Value::Object(map)) = (chosen_icon_refs, &mut merged) {
+                    swap_chosen_icons_for_refs(map);
+                }
+                merged
+            }
+        };
         let printed = format!("{}\n", render_json(&merged));
         if let Some(run) = &run {
             write_summary_memo(run, &printed);
@@ -79,6 +85,54 @@ pub fn sessions_command(args: &[String]) -> CliResult<()> {
     let grouped = !strict_true(flags, "ungrouped") && !strict_true(flags, "u");
     print_session_list(sessions, grouped);
     Ok(())
+}
+
+/// The flags [`finished_mobile_summary`] answers for; with any other one the list is made here.
+const FINISHED_SUMMARY_FLAGS: [&str; 6] = [
+    "json",
+    "mobileSummary",
+    "iconRefs",
+    "chosenIconRefs",
+    "recentPreview",
+    "flowLanes",
+];
+
+/// The list as this computer's gxserver makes it for the phones it pushes to, in one call
+/// (server/src/server/sessions_list_stream.rs `read_mobile_summary`). `None` for a gxserver without
+/// it, one that can't answer, and any flag it does not know: the caller makes the list itself. Not
+/// after a time limit, where the caller's own five calls would only wait as long again.
+fn finished_mobile_summary(flags: &Flags) -> CliResult<Option<Value>> {
+    if !should_use_local_gxserver_state_fallback(flags)
+        || flags
+            .0
+            .keys()
+            .any(|flag| !FINISHED_SUMMARY_FLAGS.contains(&flag.as_str()))
+    {
+        return Ok(None);
+    }
+    let asked = call_gxserver_rpc(
+        crate::server::sessions_list_stream::READ_MOBILE_SUMMARY_ENDPOINT,
+        &json!({
+            "iconRefs": flags.truthy("iconRefs"),
+            "chosenIconRefs": flags.truthy("chosenIconRefs"),
+            "recentPreview": flags.truthy("recentPreview"),
+            "flowLanes": flags.truthy("flowLanes"),
+        }),
+        flags,
+    );
+    let mut answer = match asked {
+        Ok(answer) => answer,
+        Err(error @ CliError::Timeout { .. }) => return Err(error),
+        Err(_) => return Ok(None),
+    };
+    let summary = answer.get_mut("summary").map(Value::take);
+    let Some(summary) = summary.filter(|summary| summary["sessions"].is_array()) else {
+        return Ok(None);
+    };
+    if let Some(sessions) = summary["sessions"].as_array() {
+        super::mobile_summary::note_session_aliases(sessions, summary.get("revision"));
+    }
+    Ok(Some(summary))
 }
 
 /// The phone's sessions list (`ghostex sessions --json --mobile-summary`) as a value: what the CLI
@@ -217,11 +271,16 @@ pub(crate) fn compact_mobile_sidebar_hud(hud: &Value, actions_on: bool) -> Value
         .filter(|command| is_configured_mobile_quick_action(command))
         .map(mobile_quick_action)
         .collect();
-    json!({
+    let mut compact = json!({
         "agents": agents,
         "globalQuickActions": global_quick_actions,
         "quickActionsByProject": quick_actions_by_project,
-    })
+    });
+    // The chats with a pane in Ghostex Flow (client_presence.rs); left out when there are none.
+    if let Some(open_panes) = hud.get("openPanes") {
+        compact["openPanes"] = open_panes.clone();
+    }
+    compact
 }
 
 /// One Action as the phone reads it: no command text, and a URL only for a Browser Action.

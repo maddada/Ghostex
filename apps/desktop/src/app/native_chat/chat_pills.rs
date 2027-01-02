@@ -152,8 +152,15 @@ pub(super) fn opens_row_menu(pill: &Value) -> bool {
         || pill["menu"].as_array().is_some_and(|rows| !rows.is_empty())
 }
 
-/// The dot of a switch pill that is on (Autopilot): green, apart from the status dots' tones.
-pub(super) const AUTOPILOT_ON_COLOR: u32 = 0x22c55e;
+/// CDXC:Autopilot 2027-01-02 DECISION:
+/// The active airplane dot uses the same foreground as the Inbox heading in every theme.
+pub(super) fn autopilot_dot(p: &ChatAppearance) -> gpui::Div {
+    div()
+        .size(px(7.0 * p.scale))
+        .rounded_full()
+        .flex_shrink_0()
+        .bg(p.foreground)
+}
 
 /// The Autopilot pill's menu-toggle key, and its menu's width (unscaled): a small row menu in the
 /// sidebar menu's style (`autopilot_menu`).
@@ -190,6 +197,7 @@ fn trigger_id(id: &str) -> &'static str {
         }
         super::boosts::BOOST_MENU => super::boosts::BOOST_TRIGGER,
         super::sent_history::SENT_MENU => super::sent_history::SENT_TRIGGER,
+        super::queue::QUEUE_MENU => super::queue::QUEUE_TRIGGER,
         _ => "chat-pill-subagents",
     }
 }
@@ -604,15 +612,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .text_color(tone),
             )
-            .when(switch == Some(true), |pill| {
-                pill.child(
-                    div()
-                        .size(px(7.0 * s))
-                        .rounded_full()
-                        .flex_shrink_0()
-                        .bg(rgb(AUTOPILOT_ON_COLOR)),
-                )
-            })
+            .when(switch == Some(true), |pill| pill.child(autopilot_dot(p)))
             .children(dots)
             .when(!count.is_empty(), |pill| {
                 pill.child(
@@ -882,6 +882,9 @@ impl NativeChatView {
         if id == super::sent_history::SENT_MENU {
             return self.sent_history_menu_height();
         }
+        if id == super::queue::QUEUE_MENU {
+            return self.queue_menu_height();
+        }
         if id == "filesLinks" {
             let scale = ChatAppearance::current(&self.snapshot).scale;
             let pane = f32::from(self.bounds.get().size.height) / scale;
@@ -917,6 +920,7 @@ impl NativeChatView {
             super::boosts::BOOST_MENU => self.boost_menu_body(p, window, cx),
             super::boosts::BOOST_PREVIEW => self.boost_preview_body(p),
             super::sent_history::SENT_MENU => self.sent_history_menu_body(p, window, cx),
+            super::queue::QUEUE_MENU => self.queue_menu_body(p, window, cx),
             super::coordinator_board::BOARD_MENU => self.coordinator_board_menu_body(p, cx),
             super::session_details::SESSION_DETAILS_MENU => {
                 self.session_details_menu_body(p, window, cx)
@@ -930,6 +934,36 @@ impl NativeChatView {
         if let Some(menu) = self.option_menu.clone() {
             menu.update(cx, |menu, cx| menu.close(None, cx));
         }
+    }
+
+    /// A row of Chat Resources opened something: its list stays (`ChatOptionMenu::stay_open`).
+    pub(super) fn keep_question_list_open(&mut self, cx: &mut Context<Self>) {
+        self.question_list.stays = true;
+        if let Some(menu) = &self.option_menu {
+            menu.update(cx, |menu, _| menu.stay_open());
+        }
+    }
+
+    /// Where that list stands while it stays open, in the space all windows share.
+    pub(super) fn staying_list_bounds(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let menu = self
+            .option_menu
+            .as_ref()
+            .filter(|menu| menu.read(cx).stays())?;
+        let list = menu.read(cx).first_window()?;
+        list.update(cx, |_, window, _| window.bounds()).ok()
+    }
+
+    /// Escape in the chat closes that list, which has no keyboard while what it opened is read.
+    pub(super) fn close_staying_list(&mut self, cx: &mut Context<Self>) -> bool {
+        let stays = (self.option_menu.as_ref()).is_some_and(|menu| menu.read(cx).stays());
+        if stays {
+            self.close_pill_menu(cx);
+        }
+        stays
     }
 
     /// A pill's menu went away. The Threads list goes back to its first step, as folding the panel
@@ -959,6 +993,9 @@ impl NativeChatView {
         }
         if trigger == super::sent_history::SENT_TRIGGER {
             self.sent_history_menu_closed(cx);
+        }
+        if trigger == super::queue::QUEUE_TRIGGER {
+            self.queue_drag.let_go();
         }
     }
 }

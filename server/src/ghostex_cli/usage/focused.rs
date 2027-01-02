@@ -836,9 +836,9 @@ Exported pages:
   without Ghostex, to send to someone who answers it there. Its Send button
   reads Export answers and gives the answers as JSON (copy or download). The
   user drops or pastes that JSON into the chat, and it reaches you as the
-  page's usual <ghostex-page-answers> message, keyed the same way. The page
-  card has Export page in its ⋯ menu (the page window has it under More); `gx visual export` writes the
-  same file (default name: the page's title, in this folder). An exported
+  page's usual <ghostex-page-answers> message, keyed the same way. The
+  reader gets the file with Share > Web page on the page or in its ⋯ menu;
+  `gx visual export` writes the same file (default name: the page's title, in this folder). An exported
   page makes no requests; only what the page itself loads from https (a CDN
   library, a web font) needs the internet, so a self-contained page also
   works offline.
@@ -1124,11 +1124,14 @@ For a local file in a to-do or status, write [Report](</absolute/path with space
 Bare paths such as /absolute/path/report.html also link, as in chat. A to-do
 whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is
 refused until --detail holds a ``` block, a link or `code`, or --command is set.
-A decision gets buttons: --answer (repeated) puts each choice on its own button instead of a single
+Keep the question, pictures, explained choices and extra text on one Live page.
+Never ask separately with needs-you add or item ask. If the pictures are already on a page,
+add the question there with `ghostex show --replaces <page-id> <page.json>`.
+For a short standalone decision, --answer (repeated) puts each choice on its own button instead of a single
 Done ("Keep jump", "No jump"; "Works", "Something's off"), and --recommended "<label>" stars the
-one you recommend. Keep each label a short choice; when one needs explaining, --answer-detail
-"<label>=<one or two sentences>" (repeated, up to 200 characters each) puts it behind a small "i" on
-that button, which the user hovers (or taps on the phone) to read. Never type the choices into
+one you recommend. Use --answer-detail "<label>=<short hint>" (repeatable, up to 200 characters)
+only for optional hints behind the small "i" on a button. When the user needs the explanations to
+compare choices, put them and the question on one Live page. Never type the choices into
 --detail, not even as ``` blocks to copy back: --detail says what each choice does and why you
 recommend one. A to-do whose title asks a question
 or a decision (ends with "?", or starts with Decide, Choose, Pick, Should, Which, Do you want,

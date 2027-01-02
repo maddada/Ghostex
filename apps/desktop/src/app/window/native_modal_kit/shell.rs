@@ -579,6 +579,15 @@ impl ModalCornerCloseFade {
 
 const MODAL_CORNER_CLOSE_ICON: &str = "modals/kit/x.svg";
 
+/// A dialog that draws inside the main window (window/in_window_modal.rs): it never resizes or
+/// removes the window it is in.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) trait InWindowModal: ModalCornerClose {
+    /// Called each time the dialog draws, with the most it may take. Returns its width, and its
+    /// height unless it is as high as its content.
+    fn take_room(&mut self, room: gpui::Size<Pixels>) -> (Pixels, Option<Pixels>);
+}
+
 /// The hover-only close button a native app modal's window frame draws in its top-right corner
 /// (window/modal_window_frame.rs).
 pub(crate) trait ModalCornerClose: Render {

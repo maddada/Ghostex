@@ -101,7 +101,7 @@ pub(super) fn run(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             "own" => true,
             "shared" => false,
             _ => return Err(CliError::Other(
-                "--browser takes own or shared. A browser profile is picked in the app: right-click the Space, Accounts and connectors.".to_string(),
+                "--browser takes own or shared. A browser profile is picked in the app: right-click the Space, then Edit Space > Browser (Home: Accounts and connectors).".to_string(),
             )),
         };
         edits.push(FlowEdit::SpaceBrowser {

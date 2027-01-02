@@ -1,7 +1,7 @@
 //! One line in the remote log for every end of a computer's link and for its return.
 //!
 //! CDXC:RemoteMachines 2026-11-10 WHY:
-//! A user reported "a lot of reconnects" between app and remote, and of 34 reconnects of one Mac to one PC in two days, 7 had no explanation anywhere: the watchdog, the liveness stream and the Easy Connect forwarder all dropped and reconnected a computer without writing a word, so the only record was the other computer's sshd log. Each drop now writes `gpui.remoteGxserver.linkEnded` with a reason (`tunnelExited`, `healthRefused`, `healthUnanswered`, `wakeUnconfirmed`, `liveStreamFailed`), and the connection that follows writes `gpui.remoteGxserver.linkRestored` with how long the computer was gone and the reason it had gone. They are warnings, so they are written whatever the Diagnostic logs switches say, into the file the connect lines already use (`gpui-remote-gxserver-install-debug.log`; `ghostex logs --file` reads it). Only the machine's id and bounded words go in, never a host, a user, a port or a token.
+//! A user reported "a lot of reconnects" between app and remote, and of 34 reconnects of one Mac to one PC in two days, 7 had no explanation anywhere: the watchdog, the liveness stream and the Easy Connect forwarder all dropped and reconnected a computer without writing a word, so the only record was the other computer's sshd log. Each drop now writes `gpui.remoteGxserver.linkEnded` with a reason (`tunnelExited`, `healthRefused`, `healthUnanswered`, `wakeUnconfirmed`, `liveStreamFailed`, `replaced`), and the connection that follows writes `gpui.remoteGxserver.linkRestored` with how long the computer was gone and the reason it had gone. They are warnings, so they are written whatever the Diagnostic logs switches say, into the file the connect lines already use (`gpui-remote-gxserver-install-debug.log`; `ghostex logs --file` reads it). Only the machine's id and bounded words go in, never a host, a user, a port or a token.
 //! SEE-ALSO: easy_connect_forward.rs (`easyConnectHelperEnded`), server/src/tailcat/link_log.rs (the other computer's side of an Easy Connect link).
 
 use std::collections::HashMap;
@@ -30,6 +30,8 @@ pub(crate) enum GpuiRemoteLinkEnd {
     WakeUnconfirmed,
     /// The liveness stream kept ending and the tunnel no longer answered.
     LiveStreamFailed,
+    /// Nothing came through the tunnel any more, and another one opened beside it answered.
+    Replaced,
 }
 
 impl GpuiRemoteLinkEnd {
@@ -40,6 +42,7 @@ impl GpuiRemoteLinkEnd {
             Self::HealthUnanswered => "healthUnanswered",
             Self::WakeUnconfirmed => "wakeUnconfirmed",
             Self::LiveStreamFailed => "liveStreamFailed",
+            Self::Replaced => "replaced",
         }
     }
 }

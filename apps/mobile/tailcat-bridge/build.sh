@@ -62,6 +62,11 @@ export PATH="$HOME/go/bin:$PATH"
 
 APP_MODULE="../app/modules/ghostex-native"
 
+# CDXC:Release 2026-12-26 WHY: trim unused Tailscale server/CLI/desktop/MDM/SSH/Taildrive/Serve/Kube
+# packages out of the phone's control-plane-free tailcat client while keeping WireGuard, DERP/relay,
+# magicsock/disco, netstack, DNS, portmapper, and system HTTP proxy support (`useproxy`).
+TAILCAT_OMIT_TAGS="ts_omit_acme,ts_omit_appconnectors,ts_omit_aws,ts_omit_bird,ts_omit_c2n,ts_omit_capture,ts_omit_completion,ts_omit_dbus,ts_omit_debug,ts_omit_debugportmapper,ts_omit_desktop_sessions,ts_omit_drive,ts_omit_identityfederation,ts_omit_kube,ts_omit_linkspeed,ts_omit_oauthkey,ts_omit_osrouter,ts_omit_posture,ts_omit_qrcodes,ts_omit_relayserver,ts_omit_sdnotify,ts_omit_serve,ts_omit_ssh,ts_omit_syspolicy,ts_omit_taildrop,ts_omit_tailnetlock,ts_omit_tap,ts_omit_tpm,ts_omit_wakeonlan,ts_omit_webclient"
+
 mkdir -p build
 
 if [ "$build_android" = yes ]; then
@@ -73,6 +78,7 @@ if [ "$build_android" = yes ]; then
   export ANDROID_NDK_HOME
   echo "== android aar (NDK: $ANDROID_NDK_HOME)"
   gomobile bind -target=android -androidapi 24 -javapkg dev.ghostex \
+    -trimpath -tags "$TAILCAT_OMIT_TAGS" \
     -o build/tailcatbridge.aar .
 
   echo "== staging android into $APP_MODULE"
@@ -93,7 +99,9 @@ fi
 
 if [ "$build_ios" = yes ]; then
   echo "== ios xcframework"
-  gomobile bind -target=ios,iossimulator -o build/Tailcatbridge.xcframework .
+  gomobile bind -target=ios,iossimulator \
+    -trimpath -tags "$TAILCAT_OMIT_TAGS" \
+    -o build/Tailcatbridge.xcframework .
 
   echo "== staging ios into $APP_MODULE"
   if [ -d "$APP_MODULE/ios/Vendor/Tailcatbridge.xcframework" ]; then

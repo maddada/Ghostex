@@ -80,7 +80,7 @@ impl ClaudeSlot {
         &self.email
     }
 
-    /// Whether the default login's `~/.claude.json` names this slot's account, which is when `cswap run` starts plain `claude` on it.
+    /// Whether the default login's `~/.claude.json` names this slot. Claude Swap 1.9 also checks the live credential.
     pub(crate) fn names_default_login(&self, home: &Path) -> bool {
         default_login_matches(home, &self.email, &self.organization)
     }

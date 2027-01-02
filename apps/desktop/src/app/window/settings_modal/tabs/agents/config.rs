@@ -339,7 +339,7 @@ impl AgentsTab {
                 COMPACT_CHATS_ABOVE,
                 RowSpec::new("Compact chats above")
                     .description(
-                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one. A coordinator this big is compacted at its next quiet moment, without a long idle wait.",
+                        "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.",
                     )
                     .keyed(&values, COMPACT_CHATS_ABOVE),
                 Some(reset_key::<Self>(COMPACT_CHATS_ABOVE)),

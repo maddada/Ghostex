@@ -429,6 +429,7 @@ impl GhostexGpuiApp {
             Some("slot") => {
                 self.run_island_slot(command, window, cx);
             }
+            Some(super::terminal_computer::PICKED) => self.run_terminal_computer(command, cx),
             Some("newPane") => self.run_new_pane_menu(command, window, cx),
             Some("views") => self.open_gpui_settings_views(Some(window), cx),
             Some("pinView") => _ = self.run_new_pane_menu_part(command, cx),

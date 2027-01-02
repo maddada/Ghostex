@@ -113,6 +113,8 @@ struct ProxyState {
     passcode: Option<Mutex<PasscodeState>>,
     answer_key: Option<Arc<OnceLock<AnswerKey>>>,
     answer_timestamps: Mutex<VecDeque<Instant>>,
+    /// Lazily cached gzip-encoded HTML for `ShareProxyTarget::Page`.
+    page_gzip: OnceLock<Option<bytes::Bytes>>,
 }
 
 pub(crate) struct RunningShareProxy {
@@ -172,6 +174,7 @@ pub(crate) async fn spawn_share_proxy(
         passcode: passcode_state,
         answer_key,
         answer_timestamps: Mutex::new(VecDeque::new()),
+        page_gzip: OnceLock::new(),
     });
 
     let state_for_stop = state.clone();
@@ -362,7 +365,35 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
             if method == Method::GET && (path == "/" || path == "/index.html") {
                 let policy =
                     format!("{SHARED_PAGE_SANDBOX}; {SHARED_PAGE_CONTENT_SECURITY_POLICY}");
-                let mut res = Response::new(Body::from(html.as_str().to_owned()));
+                let wants_gzip = crate::server::link_compression::request_allows_compression(
+                    &method,
+                    req.headers(),
+                );
+                let gzipped = if wants_gzip {
+                    if let Some(cached) = state.page_gzip.get() {
+                        cached.clone()
+                    } else {
+                        let html_for_gz = Arc::clone(html);
+                        let encoded = tokio::task::spawn_blocking(move || {
+                            crate::server::link_compression::encode_gzip(html_for_gz.as_bytes())
+                                .map(bytes::Bytes::from)
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        state.page_gzip.get_or_init(|| encoded).clone()
+                    }
+                } else {
+                    None
+                };
+                let (body, encoded_len) = match gzipped {
+                    Some(gz) => {
+                        let len = gz.len();
+                        (Body::from(gz), Some(len))
+                    }
+                    None => (Body::from(html.as_str().to_owned()), None),
+                };
+                let mut res = Response::new(body);
                 *res.status_mut() = StatusCode::OK;
                 for (name, value) in [
                     (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -374,6 +405,13 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
                     if let Ok(val) = HeaderValue::from_str(value) {
                         res.headers_mut().insert(name, val);
                     }
+                }
+                if let Some(len) = encoded_len {
+                    crate::server::link_compression::apply_gzip_headers(res.headers_mut(), len);
+                } else {
+                    res.headers_mut()
+                        .insert(header::CONTENT_LENGTH, HeaderValue::from(html.len()));
+                    crate::server::link_compression::append_vary_accept_encoding(res.headers_mut());
                 }
                 return res;
             }
@@ -1035,6 +1073,7 @@ mod tests {
                 passcode: None,
                 answer_key: None,
                 answer_timestamps: Mutex::new(VecDeque::new()),
+                page_gzip: OnceLock::new(),
             })
         };
         let ask = |state: Arc<ProxyState>, method: Method, path: String, body: Value| async move {
@@ -1082,5 +1121,135 @@ mod tests {
             }
         }
         assert_eq!(answer_notices(&app.paths.root_dir).len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn share_proxy_live_page_compresses_html_and_preserves_passcode_gate() {
+        use flate2::read::GzDecoder;
+        use std::io::Read;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let app = crate::server::tests::helpers::test_app_state(paths);
+        let mut html = String::from(
+            "<!doctype html><html><head><meta name=\"ghostex-page\" content=\"v2\">\
+             <title>Shared Live Page</title></head><body>",
+        );
+        for i in 0..300 {
+            html.push_str(&format!(
+                "<section><h2>Section {i}</h2><p>Shared Live page gzip compression check \
+                 payload repeated across sections to exceed the threshold.</p></section>"
+            ));
+        }
+        html.push_str("</body></html>");
+        let id = publish_page(&app, "Shared Live Page", &html, None, None, false).unwrap();
+        let shared = shared_page(&app.paths.root_dir, &id).unwrap();
+        let expected_raw = shared.html.as_bytes().to_vec();
+
+        let gunzip = |bytes: &[u8]| {
+            let mut decoder = GzDecoder::new(bytes);
+            let mut out = Vec::new();
+            decoder.read_to_end(&mut out).expect("valid gzip");
+            out
+        };
+
+        let proxy = spawn_share_proxy(
+            app.clone(),
+            ShareProxyTarget::Page {
+                page_id: id.clone(),
+                title: shared.title.clone(),
+                html: Arc::new(shared.html.clone()),
+                videos: shared.videos.clone(),
+                answerable: shared.answerable,
+            },
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("spawn share proxy");
+        let port = proxy.listen_addr.port();
+
+        let (raw_st, raw_hdrs, raw_body) =
+            crate::server::tests::live_page_compression::raw_http_get(port, "/", &[]).await;
+        assert_eq!(raw_st, 200);
+        assert!(!raw_hdrs.contains_key("content-encoding"));
+        assert!(raw_hdrs
+            .get("vary")
+            .is_some_and(|v| v.to_ascii_lowercase().contains("accept-encoding")));
+        assert_eq!(raw_body, expected_raw);
+
+        let (gz_st, gz_hdrs, gz_body) = crate::server::tests::live_page_compression::raw_http_get(
+            port,
+            "/index.html",
+            &[("Accept-Encoding", "gzip, deflate")],
+        )
+        .await;
+        assert_eq!(gz_st, 200);
+        assert_eq!(
+            gz_hdrs.get("content-encoding").map(String::as_str),
+            Some("gzip")
+        );
+        assert!(gz_body.len() * 3 < raw_body.len());
+        assert_eq!(gunzip(&gz_body), expected_raw);
+
+        // Warm OnceLock cache hit + q=0 exclusion + Range fallback.
+        let (gz2_st, gz2_hdrs, gz2_body) =
+            crate::server::tests::live_page_compression::raw_http_get(
+                port,
+                "/",
+                &[("Accept-Encoding", "gzip")],
+            )
+            .await;
+        assert_eq!(gz2_st, 200);
+        assert_eq!(
+            gz2_hdrs.get("content-encoding").map(String::as_str),
+            Some("gzip")
+        );
+        assert_eq!(gz2_body, gz_body);
+
+        for (label, hdrs) in [
+            ("q=0", vec![("Accept-Encoding", "gzip;q=0")]),
+            ("unsupported", vec![("Accept-Encoding", "br, deflate")]),
+            (
+                "range",
+                vec![("Accept-Encoding", "gzip"), ("Range", "bytes=0-127")],
+            ),
+        ] {
+            let (st, resp_hdrs, body) =
+                crate::server::tests::live_page_compression::raw_http_get(port, "/", &hdrs).await;
+            assert_eq!(st, 200, "{label}");
+            assert!(!resp_hdrs.contains_key("content-encoding"), "{label}");
+            assert_eq!(body, expected_raw, "{label}");
+        }
+        proxy.stop();
+
+        // Passcode-protected share still blocks before serving the page even with Accept-Encoding: gzip.
+        let locked = spawn_share_proxy(
+            app.clone(),
+            ShareProxyTarget::Page {
+                page_id: id,
+                title: shared.title,
+                html: Arc::new(shared.html),
+                videos: shared.videos,
+                answerable: shared.answerable,
+            },
+            None,
+            Some("123456".to_string()),
+            None,
+        )
+        .await
+        .expect("spawn locked share proxy");
+        let (locked_st, locked_hdrs, locked_body) =
+            crate::server::tests::live_page_compression::raw_http_get(
+                locked.listen_addr.port(),
+                "/",
+                &[("Accept-Encoding", "gzip, deflate, br")],
+            )
+            .await;
+        assert_eq!(locked_st, 401);
+        assert!(!locked_hdrs.contains_key("content-encoding"));
+        assert!(String::from_utf8_lossy(&locked_body).contains("Enter the 6-digit passcode"));
+        locked.stop();
     }
 }

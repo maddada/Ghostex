@@ -1,6 +1,6 @@
 //! Open and create for the native New bot dialog, opened from the Bots list's New bot row
-//! (native_sidebar/bots.rs). The bot is made on the computer the list shows: the selected
-//! computer with Separate by machine on, this one with the computers combined.
+//! (native_sidebar/bots.rs). The bot is made on this computer, whose list shows every
+//! computer's.
 //! SEE-ALSO: apps/desktop/src/app/window/new_bot_modal.rs (the window), apps/desktop/src/app/gx_store/create/bot.rs (`gx_store_create_bot`, the gxserver call and the new row selected).
 use crate::app::window::*;
 use crate::*;
@@ -60,10 +60,11 @@ impl GhostexGpuiApp {
             }
         };
         let computer = (!local).then(|| {
-            snapshot
-                .machines
-                .iter()
-                .find(|machine| machine.id == machine_id)
+            self.gx_store
+                .sidebar_list
+                .last_inputs
+                .host
+                .machine(&machine_id)
                 .map(|machine| machine.label.clone())
                 .unwrap_or_else(|| "that computer".to_string())
         });
