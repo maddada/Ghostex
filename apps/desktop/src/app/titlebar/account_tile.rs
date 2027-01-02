@@ -1,26 +1,88 @@
 //! What an account's sidebar tile shows where its numbers go, and when it shows the reset arrow.
 //!
 //! CDXC:AgentProviders 2026-12-27 DECISION:
-//! User, of the tiles' yellow dots and reset arrows: "They make them look very busy" and "It's not an issue if I'm not signed on all of the accounts"; then look A, "Same tiles, tidied" (Q2389), and the arrow "Only when it's useful" (Q2390). A tile wears no dot. An account signed out on some computers looks like any other, with the numbers of a computer that is signed in; one signed out everywhere says "Sign in" where its numbers go. A number at its limit looks like every other number: "if an account ran out no need to show the text for it in red, it's enough to just show 100%" (supersedes its red of 2026-12-23). The arrow shows only while a saved reset helps with a limit that ran out (gx-protocol `limit_resets.rs`, 2026-12-31). An account without numbers says why: two grey bars while it is first read, "Offline" or "No usage". Supersedes the dot of 2026-11-21 on the tiles, and the arrow for every saved reset of 2026-12-12 (Q21).
+//! User, of the tiles' yellow dots and reset arrows: "They make them look very busy" and "It's not an issue if I'm not signed on all of the accounts"; then look A, "Same tiles, tidied" (Q2389), and the arrow "Only when it's useful" (Q2390). A tile wears no dot. An account signed out on some computers looks like any other, with the numbers of a computer that is signed in; one signed out everywhere says "Sign in" where its numbers go. A number at its limit keeps the same colour (supersedes its red of 2026-12-23). The arrow shows only while a saved reset helps with a limit that ran out (gx-protocol `limit_resets.rs`, 2026-12-31). An account without numbers says why: two grey bars while it is first read, "Offline" or "No usage". Supersedes the dot of 2026-11-21 on the tiles, and the arrow for every saved reset of 2026-12-12 (Q21).
 
+use ghostex_gx_chat_core::menus::accounts_data::{
+    UsageWindow, account_usage_label, format_reset_countdown,
+};
 use serde_json::Value;
 
-/// One percentage on a tile.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TileNumber {
-    pub(crate) text: String,
-    /// The limit is reached.
-    pub(crate) full: bool,
-}
-
-impl TileNumber {
-    pub(super) fn new(used_percent: f64) -> Self {
-        let shown = used_percent.round();
-        Self {
-            text: format!("{shown:.0}%"),
-            full: shown >= 100.0,
+/// CDXC:AgentProviders 2027-01-02 DECISION:
+/// User: "for the ones that are full" show the blocking limit (7d or 5h) above the time until available, like "5h 20m or 2d 5h", at most two units.
+/// This supersedes showing 100% on blocked tiles (2026-12-27). Keep percentages while the account is usable.
+pub(super) fn blocked_lines(account: &Value, now: i64) -> Option<[String; 2]> {
+    let windows = account["usage"].as_array()?;
+    // A model-only cap such as Fable doesn't block the account. Antigravity has
+    // two independent groups, so either group with room keeps the tile usable.
+    let blocking = |scoped: bool| {
+        windows
+            .iter()
+            .filter(|w| {
+                w["id"] != "spend"
+                    && w["model"].as_str().is_some_and(|m| !m.is_empty()) == scoped
+                    && w["usedPercent"].as_f64().is_some_and(|used| used >= 100.0)
+            })
+            .filter_map(|w| {
+                let reset = w["resetsAt"]
+                    .as_str()
+                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .map(|at| at.timestamp_millis());
+                reset.is_none_or(|at| at > now).then_some((w, reset))
+            })
+            .max_by_key(|(_, reset)| reset.unwrap_or(i64::MAX))
+    };
+    let mut limit = blocking(false)?;
+    if account["provider"] == "antigravity" && windows.iter().any(|w| !w["model"].is_null()) {
+        let other = blocking(true)?;
+        if other.1.unwrap_or(i64::MAX) < limit.1.unwrap_or(i64::MAX) {
+            limit = other;
         }
     }
+    let (window, reset) = limit;
+    let label = account_usage_label(&UsageWindow {
+        id: window["id"].as_str().map(str::to_owned),
+        label: window["label"].as_str().map(str::to_owned),
+        limit_window_seconds: window["limitWindowSeconds"].as_f64(),
+        ..Default::default()
+    });
+    let label = match label.trim() {
+        _ if window["id"] == "month" => "Mo",
+        name if name.is_empty()
+            || name.len() > 5
+            || !name.bytes().all(|b| b.is_ascii_graphic()) =>
+        {
+            "Full"
+        }
+        name => name,
+    };
+    let countdown = match reset.map(|at| at - now) {
+        None => "—".to_owned(),
+        Some(ms) if ms < 60_000 => "<1m".to_owned(),
+        Some(ms) => format_reset_countdown(ms as f64),
+    };
+    Some([label.to_owned(), countdown])
+}
+
+/// Keep the right edge fixed. Lose the space before giving up the smaller
+/// unit, and keep both units in the accessible label even in a narrow cell.
+pub(super) fn fit_tile_line(line: &str, fits: impl Fn(&str) -> bool) -> String {
+    if line.len() <= 4 || fits(line) {
+        return line.to_owned();
+    }
+    let Some((first, second)) = line.split_once(' ') else {
+        return "Full".to_owned();
+    };
+    let joined = format!("{first}{second}");
+    if fits(&joined) {
+        joined
+    } else {
+        first.to_owned()
+    }
+}
+
+pub(super) fn tile_percent(used: f64) -> String {
+    format!("{:.0}%", used.round())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,9 +114,9 @@ impl TileWord {
 /// The right side of a tile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TileFill {
-    /// One or two limits, faded when they are an old reading.
+    /// One or two percentages or a limit and countdown, faded when they are an old reading.
     Numbers {
-        lines: Vec<TileNumber>,
+        lines: Vec<String>,
         faded: bool,
     },
     Loading,
@@ -63,7 +125,7 @@ pub(crate) enum TileFill {
 
 pub(super) fn tile_fill(
     signed_out_everywhere: bool,
-    lines: Vec<TileNumber>,
+    lines: Vec<String>,
     unreachable: bool,
     outdated: bool,
     loading: bool,
@@ -107,7 +169,7 @@ mod tests {
     fn numbers(used: &[f64]) -> TileFill {
         tile_fill(
             false,
-            used.iter().copied().map(TileNumber::new).collect(),
+            used.iter().copied().map(tile_percent).collect(),
             false,
             false,
             false,
@@ -116,7 +178,7 @@ mod tests {
 
     #[test]
     fn a_tile_without_numbers_says_why() {
-        let old = vec![TileNumber::new(40.0)];
+        let old = vec![tile_percent(40.0)];
         assert_eq!(
             tile_fill(true, old.clone(), false, false, false),
             TileFill::Word(TileWord::SignIn)
