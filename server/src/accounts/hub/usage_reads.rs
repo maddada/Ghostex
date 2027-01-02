@@ -3,7 +3,7 @@
 //! CDXC:AgentProviders 2026-11-19 WHY:
 //! A hub's usage reads go to Anthropic's and ChatGPT's usage endpoints with the account's own token, the same endpoints Claude Code, Codex and cswap poll and that answer 429 when read too often. Like Claude reset status (claude_resets.rs), each account is read at most every 15 minutes (30 after a 429), one account after another rather than all at once, and not at all while the user hid it from the sidebar or while it is a saved Claude Swap or Codex Swap login here, whose own reading it shows instead. The hub's account list itself (`auth-files`, the hub's own state) is still read every two minutes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -46,8 +46,9 @@ fn key(hub: &store::Hub, account: &AccountReading) -> String {
 pub(super) fn forget(hub_id: &str) {
     let state = refresh_state(hub_id);
     let mut queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
-    queue.generation += 1;
+    queue.in_flight = None;
     queue.pending = None;
+    state.changed.notify_all();
     super::forget_reading(hub_id);
     let prefix = format!("{hub_id}:");
     reads()
@@ -90,19 +91,20 @@ fn swap_twin(paths: &GxserverPaths, account: &AccountReading) -> Option<Vec<Usag
         .map(|found| found.usage.clone())
 }
 
-/// Account lists for one hub are read one at a time. A separate queue lets a new
-/// list replace the remaining work while a slow usage request is in flight.
+/// Serialize roster reads separately from the usage worker. A roster can update
+/// credentials and eligibility without sending older requests to the back.
 #[derive(Default)]
 struct Refresh {
     polling: AtomicBool,
     listing: Mutex<()>,
     queue: Mutex<Queue>,
-    idle: Condvar,
+    changed: Condvar,
 }
 
 #[derive(Default)]
 struct Queue {
-    generation: u64,
+    round: u64,
+    in_flight: Option<u64>,
     running: bool,
     pending: Option<Batch>,
 }
@@ -110,7 +112,46 @@ struct Queue {
 struct Batch {
     key: String,
     files: Vec<Value>,
-    due: Vec<String>,
+    due: Vec<Due>,
+}
+
+struct Due {
+    id: String,
+    // First roster that queued this read. Later rosters keep its place.
+    round: u64,
+}
+
+impl Queue {
+    fn update(&mut self, key: String, files: Vec<Value>, due: Vec<String>) {
+        self.round += 1;
+        let mut waiting = self.pending.take().map(|b| b.due).unwrap_or_default();
+        let mut new: HashSet<_> = due.iter().collect();
+        waiting.retain(|read| new.remove(&read.id));
+        for id in &due {
+            if new.remove(id) {
+                waiting.push(Due {
+                    id: id.clone(),
+                    round: self.round,
+                });
+            }
+        }
+        if !waiting.is_empty() || self.running {
+            self.pending = Some(Batch {
+                key,
+                files,
+                due: waiting,
+            });
+        }
+    }
+
+    fn outstanding(&self, through: u64) -> bool {
+        self.in_flight.is_some_and(|round| round <= through)
+            || self
+                .pending
+                .as_ref()
+                .and_then(|batch| batch.due.first())
+                .is_some_and(|read| read.round <= through)
+    }
 }
 
 fn refresh_state(id: &str) -> Arc<Refresh> {
@@ -124,15 +165,24 @@ fn refresh_state(id: &str) -> Arc<Refresh> {
         .clone()
 }
 
+impl Refresh {
+    fn current_round(&self) -> u64 {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner()).round
+    }
+
+    fn wait_through(&self, round: u64) {
+        let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        drop(
+            self.changed
+                .wait_while(queue, |q| q.outstanding(round))
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+    }
+}
+
 pub(super) fn wait_for_usage(id: &str) {
     let state = refresh_state(id);
-    let queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
-    drop(
-        state
-            .idle
-            .wait_while(queue, |q| q.running)
-            .unwrap_or_else(|e| e.into_inner()),
-    );
+    state.wait_through(state.current_round());
 }
 
 /// Slow hub replies can span several sidebar polls. Only one background
@@ -189,9 +239,12 @@ pub(super) fn refresh_list(paths: &GxserverPaths, hub: &store::Hub, wait: Wait) 
             read_list(paths, &saved, &state);
         }
     }
-    drop(listing);
+    // Take the cutoff before another caller can publish its roster. A slow
+    // pool can otherwise keep Refresh waiting across many usage intervals.
     if wait == Wait::Always {
-        wait_for_usage(&hub.id);
+        let round = state.current_round();
+        drop(listing);
+        state.wait_through(round);
     }
 }
 
@@ -249,9 +302,8 @@ fn read_list(paths: &GxserverPaths, hub: &store::Hub, state: &Arc<Refresh>) {
             google_logins: google_logins(&files),
         },
     );
-    if !due.is_empty() || queue.running {
-        queue.pending = Some(Batch { key, files, due });
-    }
+    queue.update(key, files, due);
+    state.changed.notify_all();
     if !queue.running && queue.pending.is_some() {
         queue.running = true;
         let (worker, hub) = (state.clone(), hub.clone());
@@ -264,7 +316,7 @@ fn read_list(paths: &GxserverPaths, hub: &store::Hub, state: &Arc<Refresh>) {
         {
             queue.pending = None;
             queue.running = false;
-            state.idle.notify_all();
+            state.changed.notify_all();
         }
     }
 }
@@ -318,8 +370,9 @@ impl Drop for WorkerGuard<'_> {
         if std::thread::panicking() {
             let mut queue = self.0.queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.pending = None;
+            queue.in_flight = None;
             queue.running = false;
-            self.0.idle.notify_all();
+            self.0.changed.notify_all();
         }
     }
 }
@@ -329,9 +382,11 @@ impl Drop for WorkerGuard<'_> {
 fn fetch_due(state: &Refresh, hub: &store::Hub) {
     let mut queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
     while let Some(batch) = queue.pending.as_mut() {
-        let Some(id) = batch.due.first().cloned() else {
+        let Some(next) = batch.due.first() else {
             break;
         };
+        let id = next.id.clone();
+        let round = next.round;
         let Some(file) = batch
             .files
             .iter()
@@ -339,14 +394,17 @@ fn fetch_due(state: &Refresh, hub: &store::Hub) {
             .cloned()
         else {
             batch.due.remove(0);
+            state.changed.notify_all();
             continue;
         };
         let key_text = batch.key.clone();
-        let generation = queue.generation;
+        queue.in_flight = Some(round);
         drop(queue);
         let result = client::usage(&hub.url, &key_text, &file);
         queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
-        if generation == queue.generation {
+        // Only this worker can start a request. Forgetting the hub clears
+        // in_flight, so an old reply cannot populate a replacement hub.
+        if queue.in_flight.take().is_some() {
             let mut map = readings().lock().unwrap_or_else(|e| e.into_inner());
             let Some(reading) = map.get_mut(&hub.id) else {
                 break;
@@ -356,9 +414,11 @@ fn fetch_due(state: &Refresh, hub: &store::Hub) {
             let Some(batch) = queue.pending.as_mut() else {
                 break;
             };
-            let still_due = batch.due.contains(&id);
-            batch.due.retain(|other| other != &id);
+            let still_due = batch.due.iter().any(|read| read.id == id);
+            batch.due.retain(|read| read.id != id);
             if let Some(account) = reading.accounts.iter_mut().find(|a| a.auth_index == id) {
+                let mut cache = reads().lock().unwrap_or_else(|e| e.into_inner());
+                let cache_key = key(hub, account);
                 let read = match result {
                     Ok(usage) => Read {
                         usage: usage.unwrap_or_default(),
@@ -367,7 +427,11 @@ fn fetch_due(state: &Refresh, hub: &store::Hub) {
                         rate_limited: false,
                     },
                     Err(error) => Read {
-                        usage: account.usage.clone(),
+                        // A newer roster can hide the displayed meters during the request.
+                        usage: cache
+                            .get(&cache_key)
+                            .map(|last| last.usage.clone())
+                            .unwrap_or_default(),
                         error: Some(error.message),
                         at: Instant::now(),
                         rate_limited: error.rate_limited,
@@ -377,10 +441,7 @@ fn fetch_due(state: &Refresh, hub: &store::Hub) {
                     account.usage = read.usage.clone();
                     account.usage_error = read.error.clone();
                 }
-                reads()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(key(hub, account), read);
+                cache.insert(cache_key, read);
             }
             if batch.due.is_empty() {
                 break;
@@ -389,13 +450,14 @@ fn fetch_due(state: &Refresh, hub: &store::Hub) {
         if queue.pending.is_none() {
             break;
         }
+        state.changed.notify_all();
         drop(queue);
         std::thread::sleep(GAP);
         queue = state.queue.lock().unwrap_or_else(|e| e.into_inner());
     }
     queue.pending = None;
     queue.running = false;
-    state.idle.notify_all();
+    state.changed.notify_all();
 }
 
 #[cfg(test)]

@@ -20,30 +20,36 @@ use std::{
 
 #[derive(Default)]
 struct ScanActivity {
-    scanned: HashSet<PathBuf>,
-    active: HashSet<PathBuf>,
-    pending_refresh: HashSet<PathBuf>,
+    started: u64,
+    completed: u64,
+    invalidated_through: u64,
+    active: bool,
 }
 
 static SCAN_FINISHED: Condvar = Condvar::new();
-static SCAN_ACTIVITY: OnceLock<Mutex<ScanActivity>> = OnceLock::new();
+static SCAN_ACTIVITY: OnceLock<Mutex<HashMap<PathBuf, ScanActivity>>> = OnceLock::new();
 
-struct ScanningGuard(Option<PathBuf>);
+struct ScanningGuard<'a> {
+    path: &'a Path,
+    succeeded: bool,
+}
 
-impl Drop for ScanningGuard {
+impl Drop for ScanningGuard<'_> {
     fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            if let Some(activity) = SCAN_ACTIVITY.get() {
-                let mut activity = activity
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                activity.active.remove(&path);
-                // A failed pass must be retried, even if it was refreshing an older scan.
-                activity.pending_refresh.remove(&path);
-                activity.scanned.remove(&path);
-                SCAN_FINISHED.notify_all();
+        let mut scans = SCAN_ACTIVITY
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(scan) = scans.get_mut(self.path) {
+            scan.active = false;
+            if self.succeeded {
+                scan.completed = scan.started;
+            } else {
+                // Retry even if the failed pass was refreshing an older scan.
+                scan.invalidated_through = scan.started;
             }
         }
+        SCAN_FINISHED.notify_all();
     }
 }
 
@@ -84,10 +90,8 @@ pub(crate) fn rescan_on_next_discovery(paths: &GxserverPaths) {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    activity.scanned.remove(&paths.state_db_file);
-    if activity.active.contains(&paths.state_db_file) {
-        activity.pending_refresh.insert(paths.state_db_file.clone());
-    }
+    let scan = activity.entry(paths.state_db_file.clone()).or_default();
+    scan.invalidated_through = scan.started;
 }
 
 /// CDXC:Sessions 2026-10-29 WHY:
@@ -124,47 +128,40 @@ pub(crate) fn discover(
         .isolated_agent_home_dir
         .as_ref()
         .unwrap_or(&paths.home_dir);
-    // A normal listing can use an earlier complete scan, but never an empty first
-    // result. A refresh during a pass needs one follow-up, shared by all such callers.
-    // Waiting releases the mutex, so unrelated databases can still scan in parallel.
-    {
-        let mut activity = SCAN_ACTIVITY
-            .get_or_init(Default::default)
-            .lock()
-            .map_err(error)?;
-        let path = &paths.state_db_file;
-        if !refresh && activity.scanned.contains(path) {
+    // Each caller waits for its own pass. A normal list can reuse a complete
+    // scan, but Refresh needs one started after it arrived. One waiter claims
+    // that next pass, even if several refreshes arrived during the same scan.
+    let path = &paths.state_db_file;
+    let mut scans = SCAN_ACTIVITY
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(error)?;
+    let mut scan = scans.entry(path.clone()).or_default();
+    let after = if refresh {
+        scan.started
+    } else {
+        scan.invalidated_through
+    };
+    loop {
+        if scan.completed > after {
             return Ok(());
         }
-        if activity.active.contains(path) {
-            if refresh {
-                activity.pending_refresh.insert(path.clone());
-            }
-            activity = SCAN_FINISHED
-                .wait_while(activity, |state| state.active.contains(path))
-                .map_err(error)?;
-            if activity.scanned.contains(path) {
-                return Ok(());
-            }
+        if !scan.active {
+            scan.started += 1;
+            scan.active = true;
+            break;
         }
-        activity.active.insert(path.clone());
+        scans = SCAN_FINISHED.wait(scans).map_err(error)?;
+        scan = scans.entry(path.clone()).or_default();
     }
-    let mut guard = ScanningGuard(Some(paths.state_db_file.clone()));
-    loop {
-        discover_once(db, server_id, paths, home)?;
-        let mut activity = SCAN_ACTIVITY
-            .get_or_init(Default::default)
-            .lock()
-            .map_err(error)?;
-        if activity.pending_refresh.remove(&paths.state_db_file) {
-            continue;
-        }
-        activity.scanned.insert(paths.state_db_file.clone());
-        activity.active.remove(&paths.state_db_file);
-        guard.0 = None;
-        SCAN_FINISHED.notify_all();
-        return Ok(());
-    }
+    drop(scans);
+    let mut guard = ScanningGuard {
+        path,
+        succeeded: false,
+    };
+    discover_once(db, server_id, paths, home)?;
+    guard.succeeded = true;
+    Ok(())
 }
 
 fn discover_once(
