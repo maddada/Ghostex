@@ -45,6 +45,10 @@ pub(crate) struct SyncStore {
     /// Each value category's keys and values as the last sync left this computer (missing while
     /// the category is off, so turning it on seeds again).
     pub(crate) value_baselines: BTreeMap<String, BTreeMap<String, Value>>,
+    /// Outside the coordinator baseline on disk. An older version would see the missing
+    /// key after a downgrade as a deletion and send it to all the other computers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) work_kinds_baseline: Option<Value>,
     /// Ghostex Flow's lanes as the last sync left them here (flow_bridge.rs); none before the first.
     pub(crate) flow_baseline: Option<BTreeMap<String, Value>>,
     pub(crate) peers: BTreeMap<String, PeerRecord>,
