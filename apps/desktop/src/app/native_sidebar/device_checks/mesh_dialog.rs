@@ -8,6 +8,7 @@ use super::mesh_easy::off_there;
 use super::*;
 use crate::app::gx_chat::session_directory::computer_icon;
 use crate::app::window::easy_fallback_row;
+use crate::app::window::native_modal_kit::UI_TEXT_BODY;
 use crate::app::window::settings_modal::fields::{
     ComputerDropdownLook, ComputerOption, computer_dropdown,
 };
@@ -406,7 +407,7 @@ impl GhostexGpuiApp {
             div()
                 .text_size(px(UI_TEXT_BODY))
                 .line_height(px(20.))
-                .text_color(hsla(p.muted))
+                .text_color(p.muted)
                 .child(crate::app::screenshot_mode::masked_string(
                     ghostex_i18n::tr(&words.line),
                 ))
