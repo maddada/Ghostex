@@ -2,8 +2,8 @@
 //! (CDXC:SessionChat 2027-01-02 in `session/older_rows.rs`).
 
 use ghostex_gx_chat_core::{
-    ActionKind, ChatContext, ChatCore, ChatFrame, Effect, Event, RpcOutcome, StartConfig,
-    UserAction,
+    ActionKind, ChatContext, ChatCore, ChatFrame, ChatSnapshotFrame, Effect, Event, RpcOutcome,
+    StartConfig, UserAction,
 };
 use serde_json::{json, Value};
 
@@ -235,13 +235,12 @@ impl Phone {
 
     fn snapshot(&mut self, computer: &Computer, limit: usize) {
         let mut frame = computer.tail(limit);
-        frame["type"] = json!("sessionChatSnapshot");
         frame["projectId"] = json!("project-1");
         frame["sessionId"] = json!("session-1");
         frame["serverId"] = json!("server-1");
         frame["protocolVersion"] = json!(1);
-        let frame: ChatFrame = serde_json::from_value(frame).unwrap();
-        self.event(Event::Frame(Box::new(frame)));
+        let frame: ChatSnapshotFrame = serde_json::from_value(frame).unwrap();
+        self.event(Event::Frame(Box::new(ChatFrame::Snapshot(Box::new(frame)))));
     }
 
     fn wait(&mut self, ms: f64) {
