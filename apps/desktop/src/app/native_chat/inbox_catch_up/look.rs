@@ -709,16 +709,23 @@ pub(crate) trait CardDeck: Sized + 'static {
         let glass = look.softened.as_ref().map(|(_, image, jpeg)| {
             let whole = Bounds::new(point(px(0.0), px(0.0)), window.viewport_size());
             let column = crate::app::helpers::workspace_column_background();
+            let light = crate::app::helpers::chrome_uses_light_appearance();
+            let tint = crate::app::helpers::live_page_art_tint(
+                gpui::Rgba::from(column.opacity(1.0)),
+                column.a,
+                frost.dim,
+                light,
+            );
+            let range = image
+                .as_bytes(0)
+                .and_then(crate::app::helpers::PictureRange::of);
+            let page = crate::app::helpers::live_page_tint(tint, light, range);
             LivePageGlass {
                 image: image.clone(),
                 jpeg: jpeg.clone(),
                 rect: gpui::ObjectFit::Cover.get_bounds(whole, image.size(0)),
-                tint: crate::app::helpers::live_page_art_tint(
-                    gpui::Rgba::from(column.opacity(1.0)),
-                    column.a,
-                    frost.dim,
-                    crate::app::helpers::chrome_uses_light_appearance(),
-                ),
+                tint: page,
+                words: crate::app::helpers::words_tint(page, tint, light, range),
             }
         });
         self.set_catch_up_glass(glass, cx);
@@ -1315,6 +1322,15 @@ pub(crate) trait CardDeck: Sized + 'static {
         );
         let whole_button =
             (has_list && t > 0.0 && page.head.is_some()).then(|| self.catch_up_whole_button(p, cx));
+        // A card whose title stays above the page keeps the words' background.
+        let behind = self
+            .look()
+            .glass
+            .as_ref()
+            .map(|glass| match page.head.is_some() {
+                true => glass.clone(),
+                false => glass.behind_page(if at_once { 1.0 } else { page_in }),
+            });
         let card = backed(
             div()
                 .absolute()
@@ -1327,7 +1343,7 @@ pub(crate) trait CardDeck: Sized + 'static {
                 .border_color(p.composer_border)
                 // Between the rows it is no card any more.
                 .when(t < 1.0 || page.head.is_some(), |card| card.shadow_lg()),
-            self.look().glass.as_ref(),
+            behind.as_ref(),
             mix(CARD_RADIUS, edges.radius, t) * s,
             wash,
             p.light,

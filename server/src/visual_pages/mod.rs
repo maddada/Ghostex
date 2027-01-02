@@ -18,6 +18,7 @@ mod change_send;
 mod claude_copy;
 mod claude_folder;
 pub(crate) mod computer;
+mod cover;
 mod delivery;
 mod dismissed;
 mod doubled;
