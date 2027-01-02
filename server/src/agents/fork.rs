@@ -981,22 +981,26 @@ pub(crate) fn create_agent_fork_session_params(
             }
         }
     }
-    // A copy of a Terminal chat that names Ask starts in it (agents/resume_plan.rs) and stays there.
-    if plan.get("acpFork").and_then(Value::as_bool) != Some(true)
-        && crate::acp::approval::chat_names_ask(source_session)
+    // A copy of a Terminal chat that names its level starts in it (agents/resume_plan.rs) and stays
+    // there.
+    if let Some(level) = crate::acp::approval::chat_names_level(source_session)
+        .filter(|_| plan.get("acpFork").and_then(Value::as_bool) != Some(true))
     {
         if let Some(runtime) = params
             .get_mut("runtimeSettings")
             .and_then(Value::as_object_mut)
         {
+            // Another level than Ask counts in Terminal only with the user's mark.
+            let mark = if level == crate::acp::AcpApprovalLevel::Ask {
+                crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY
+            } else {
+                crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY
+            };
             runtime.insert(
                 crate::acp::SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
-                json!(crate::acp::AcpApprovalLevel::Ask.as_str()),
+                json!(level.as_str()),
             );
-            runtime.insert(
-                crate::acp::approval::SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(),
-                json!(true),
-            );
+            runtime.insert(mark.to_string(), json!(true));
         }
     }
     if plan.get("acpFork").and_then(Value::as_bool) == Some(true) {

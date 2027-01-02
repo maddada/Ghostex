@@ -31,6 +31,17 @@ pub(crate) fn own_mode(
         .or_else(|| super::read_text_from_map(launch_settings, "acceptAllMode"))
 }
 
+/// The `acceptAllMode` word a start gets for a level the chat itself names. Auto-edits has none:
+/// it starts as Ask, with its own switch behind (`with_chats_level`).
+pub(crate) fn mode_of(level: crate::acp::AcpApprovalLevel) -> &'static str {
+    use crate::acp::AcpApprovalLevel::{Ask, Auto, AutoEdits, FullAccess};
+    match level {
+        FullAccess => "enabled",
+        Auto => "auto",
+        Ask | AutoEdits => "disabled",
+    }
+}
+
 /// Whether a Native chat's own mode is Ask for everything. Native reads the launch's mode before
 /// the agent's (`resolve_explicit_starting_level_in`).
 pub(crate) fn native_mode_asks(

@@ -49,13 +49,45 @@ pub(crate) fn chat_names_ask(session: &Value) -> bool {
         && stored_session_approval_level(session) == Some(AcpApprovalLevel::Ask)
 }
 
-/// Whether a mode picked in a Terminal chat (its Mode menu, Codex's permissions) is Ask. `None`
+/// Whether a chat's level is not its own to keep: a GBot's chat goes by its GBot, a side chat by
+/// the chat it was opened from. Only an Ask picked in one of them counts.
+fn level_comes_from_elsewhere(runtime_settings: &Map<String, Value>) -> bool {
+    runtime_settings.contains_key(crate::gbots::CHAT_KEY)
+        || runtime_settings.contains_key(crate::side_chats::PARENT_KEY)
+}
+
+/// The level a chat itself names for its starts in Terminal. `None` for a chat that follows its
+/// agent, project and computer: without a pick of the user's own only an Ask counts
+/// ([`chat_names_ask`]), so a level Ghostex carried over from a terminal is not one.
+pub(crate) fn chat_names_level(session: &Value) -> Option<AcpApprovalLevel> {
+    if chat_names_ask(session) {
+        return Some(AcpApprovalLevel::Ask);
+    }
+    let runtime_settings = session.get("runtimeSettings").and_then(Value::as_object)?;
+    let picked = runtime_settings
+        .get(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY)
+        .and_then(Value::as_bool)
+        == Some(true);
+    stored_session_approval_level(session)
+        .filter(|_| picked && !level_comes_from_elsewhere(runtime_settings))
+}
+
+/// Whether a level the user picks in this Terminal chat is saved as the chat's own. An Ask always is.
+pub(crate) fn keeps_picked_level(session: &Value, level: AcpApprovalLevel) -> bool {
+    level == AcpApprovalLevel::Ask
+        || !session
+            .get("runtimeSettings")
+            .and_then(Value::as_object)
+            .is_some_and(level_comes_from_elsewhere)
+}
+
+/// The level of a mode picked in a Terminal chat (its Mode menu, Codex's permissions). `None`
 /// for a pick that is no level: Plan, and OpenCode's modes, which are its agents' names.
-pub(crate) fn terminal_pick_asks(
+pub(crate) fn terminal_pick_level(
     provider: &str,
     mode: Option<&str>,
     permissions: Option<&str>,
-) -> Option<bool> {
+) -> Option<AcpApprovalLevel> {
     let picked = match provider {
         // Codex's `mode` is Plan on or off.
         "codex" => permissions,
@@ -63,15 +95,18 @@ pub(crate) fn terminal_pick_asks(
         _ => None,
     };
     match picked?.trim() {
-        "manual" | "default" | "ask-for-approval" | "read-only" => Some(true),
-        "accept-edits" | "auto" | "bypass" | "approve-for-me" | "full-access" => Some(false),
+        "manual" | "default" | "ask-for-approval" | "read-only" => Some(AcpApprovalLevel::Ask),
+        "accept-edits" => Some(AcpApprovalLevel::AutoEdits),
+        "auto" | "approve-for-me" => Some(AcpApprovalLevel::Auto),
+        "bypass" | "full-access" => Some(AcpApprovalLevel::FullAccess),
         _ => None,
     }
 }
 
-/// Takes a chat's own Ask away, because the user picked another level in its Terminal since: it
-/// follows its agent, project and computer again. A GBot's chat below Full keeps the Ask, as its
-/// GBot names it, and loses only the marks. Returns whether `runtime_settings` changed.
+/// Takes a chat's own level away, because the user restarted it in Bypass since, or picked another
+/// level than Ask in a chat whose level comes from elsewhere ([`level_comes_from_elsewhere`]; there
+/// only an Ask goes). A GBot's chat below Full keeps the Ask, as its GBot names it, and loses only
+/// the marks. Returns whether `runtime_settings` changed.
 pub(crate) fn follow_again(
     runtime_settings: &mut Map<String, Value>,
     launch_settings: Option<&Map<String, Value>>,
@@ -79,7 +114,12 @@ pub(crate) fn follow_again(
     let asks = read_trimmed_str(runtime_settings, SESSION_ACP_APPROVAL_LEVEL_KEY)
         .and_then(AcpApprovalLevel::parse)
         == Some(AcpApprovalLevel::Ask);
-    if !asks || !saved_level_counts(runtime_settings) {
+    let picked = runtime_settings
+        .get(SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY)
+        .and_then(Value::as_bool)
+        == Some(true)
+        && !level_comes_from_elsewhere(runtime_settings);
+    if !(asks || picked) || !saved_level_counts(runtime_settings) {
         return false;
     }
     let marks = [

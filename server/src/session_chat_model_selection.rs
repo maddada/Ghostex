@@ -666,10 +666,11 @@ fn enqueue_selection(
     )
 }
 
-/// Saves Ask just picked in a Terminal chat as that chat's own level, so it wakes and switches with
-/// it. Another level is not saved: picked by the user it takes a saved Ask away, so the chat follows
-/// its agent, project and computer again; anyone else's leaves the Ask alone. A mode changed with a
-/// key inside the terminal is the agent's own and isn't seen here.
+/// Saves the level just picked in a Terminal chat as that chat's own, so it wakes and switches with
+/// it, as a pick in Native does. Only the user's own pick saves another level than Ask; anyone else's
+/// leaves what is saved alone. In a GBot's chat and a side chat such a pick only takes a saved Ask
+/// away (`keeps_picked_level`). A mode changed with a key inside the terminal is the agent's own and
+/// isn't seen here.
 pub(crate) async fn keep_picked_level(
     state: &AppState,
     params: &Map<String, Value>,
@@ -684,7 +685,7 @@ pub(crate) async fn keep_picked_level(
             .to_string()
     };
     let (project_id, session_id) = (id("projectId"), id("sessionId"));
-    let asks = (|| {
+    let pick = (|| {
         let db = open_gxserver_database(&state.paths).ok()?;
         let session = crate::domain::DomainRepository::new(&db, &state.metadata.server_id)
             .get_session(&project_id, &session_id)
@@ -695,19 +696,26 @@ pub(crate) async fn keep_picked_level(
         }
         let provider = crate::session_chat_follower::session_chat_agent_for_session(&session)?;
         let options = read_options(&provider, false, params).ok()?;
-        crate::acp::approval::terminal_pick_asks(
+        let level = crate::acp::approval::terminal_pick_level(
             &provider,
             options.mode.as_deref(),
             options.permissions.as_deref(),
-        )
+        )?;
+        let kept = crate::acp::approval::keeps_picked_level(&session, level);
+        Some((level, kept))
     })();
-    let saved = match asks {
-        Some(true) => {
-            let ask = crate::acp::AcpApprovalLevel::Ask;
-            crate::acp::channel::persist_approval_level(state, &project_id, &session_id, ask, true)
-                .await
+    let saved = match pick {
+        Some((level, true)) if is_user_device || level == crate::acp::AcpApprovalLevel::Ask => {
+            crate::acp::channel::persist_approval_level(
+                state,
+                &project_id,
+                &session_id,
+                level,
+                true,
+            )
+            .await
         }
-        Some(false) if is_user_device => {
+        Some((_, false)) if is_user_device => {
             crate::acp::channel::let_terminal_follow_again(state, &project_id, &session_id).await
         }
         _ => return,

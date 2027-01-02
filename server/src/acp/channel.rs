@@ -1100,7 +1100,7 @@ pub(crate) async fn persist_approval_level(
                 json!(true),
             );
             // The later pick counts, also over an earlier "Restart in Full permissions".
-            if level == super::AcpApprovalLevel::Ask {
+            if level != super::AcpApprovalLevel::FullAccess {
                 runtime_settings.remove(crate::session_chat_mode_restart::START_IN_BYPASS_KEY);
             }
         } else {

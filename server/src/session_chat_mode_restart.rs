@@ -101,12 +101,12 @@ pub(crate) async fn start_in_bypass(state: &AppState, project_id: &str, session_
         START_IN_BYPASS_KEY,
         Some(START_IN_BYPASS_ON),
     );
-    take_saved_ask_away(state, project_id, session_id).await;
+    take_saved_level_away(state, project_id, session_id).await;
 }
 
-/// The user's restart in Bypass is a later pick than an Ask saved for this Terminal chat, as another
-/// mode in its Mode menu is. An Ask picked since took the switch away again, and stays.
-async fn take_saved_ask_away(state: &AppState, project_id: &str, session_id: &str) {
+/// The user's restart in Bypass is a later pick than a level saved for this Terminal chat, as another
+/// mode in its Mode menu is. A lower level picked since took the switch away again, and stays.
+async fn take_saved_level_away(state: &AppState, project_id: &str, session_id: &str) {
     if read_session(state, project_id, session_id)
         .as_ref()
         .and_then(|session| session["runtimeSettings"].as_object())
@@ -447,7 +447,7 @@ async fn restart(state: &AppState, project_id: &str, session_id: &str) -> Result
         write(state, project_id, session_id, START_IN_BYPASS_KEY, None);
         return Err(format!("Ghostex couldn't restart Claude: {failure}"));
     }
-    take_saved_ask_away(state, project_id, session_id).await;
+    take_saved_level_away(state, project_id, session_id).await;
     crate::session_chat_agent_restart::note_agent_restarted(state, project_id, session_id);
     crate::session_chat_send_diagnostics::record_send_recovery(
         state,

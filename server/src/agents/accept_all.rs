@@ -181,10 +181,15 @@ fn permission_family(agent_id: &str, icon: Option<&str>) -> Option<&'static str>
 }
 
 /// `command`, already started without the switches its agent's row gives it, for a chat that
-/// itself names Ask: the switch that says so stands behind everything the command says itself.
-pub(crate) fn with_chats_ask(command: String, agent_id: &str, icon: Option<&str>) -> String {
+/// itself names `level`: the switch that says so stands behind everything the command says itself.
+pub(crate) fn with_chats_level(
+    command: String,
+    agent_id: &str,
+    icon: Option<&str>,
+    level: crate::acp::AcpApprovalLevel,
+) -> String {
     let args = permission_family(agent_id, icon)
-        .map(crate::acp::spec::chats_ask_args)
+        .map(|family| crate::acp::spec::chats_level_args(family, level))
         .unwrap_or_default();
     let Some(switch) = args.first().filter(|_| !command.is_empty()) else {
         return command;

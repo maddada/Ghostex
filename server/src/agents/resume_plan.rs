@@ -628,8 +628,9 @@ fn resume_input_for(
             launch_level,
         );
     // CDXC:Permissions 2026-12-30 WHY:
-    // Ask picked for one chat holds when it wakes in Terminal too, as it does in Native, so it lasts through sleep, a restart and a switch. Any other saved level doesn't count here: the chat follows its agent, project and computer, which may have become stricter since.
-    let chat_asks = crate::acp::approval::chat_names_ask(session);
+    // The level the user picked for one chat holds when it wakes in Terminal too, as it does in Native, so it lasts through sleep, a restart and a switch of account. Without that, a chat set to Auto on a computer on Skip permissions came back on Skip permissions. A chat without a pick of its own follows its agent, project and computer, which may have become stricter since.
+    let chat_level = crate::acp::approval::chat_names_level(session);
+    let chat_asks = chat_level == Some(crate::acp::AcpApprovalLevel::Ask);
     let runtime_command = agent_id
         .as_ref()
         .and_then(|agent_id| {
@@ -646,20 +647,24 @@ fn resume_input_for(
                     super::launch_plan::gbot_asks_first(&runtime_settings, &launch_settings)
                         .then(|| super::launch_plan::GBOT_ASKS_MODE.to_string())
                 });
-                let asks = chat_asks && forced_mode.is_none();
-                let own_mode = if asks {
-                    Some("disabled".to_string())
-                } else {
-                    forced_mode
+                let own_level = chat_level.filter(|_| forced_mode.is_none());
+                let own_mode = match own_level {
+                    Some(level) => Some(super::permission_level::mode_of(level).to_string()),
+                    None => forced_mode
                         .is_none()
                         .then(|| super::permission_level::own_mode(&agent_config, &launch_settings))
-                        .flatten()
+                        .flatten(),
+                };
+                // Below Full, the chat's own level also counts over what the command says itself.
+                let steps_back = match own_level {
+                    Some(crate::acp::AcpApprovalLevel::FullAccess) | None => own_mode.as_deref(),
+                    Some(_) => Some("disabled"),
                 };
                 let icon = read_text_from_map(&agent_config, "icon")
                     .or_else(|| read_text_from_map(&launch_settings, "icon"));
                 let command = resolve_session_launch_command_for_workspace(
                     agent_id,
-                    &super::with_own_mode(command, agent_id, icon.as_deref(), own_mode.as_deref()),
+                    &super::with_own_mode(command, agent_id, icon.as_deref(), steps_back),
                     forced_mode
                         .or_else(|| {
                             super::permission_level::mode_or_level(own_mode.clone(), launch_level)
@@ -673,10 +678,11 @@ fn resume_input_for(
                     &extra_folders,
                     crate::autopilot::never_asks(session),
                 );
-                if asks {
-                    super::with_chats_ask(command, agent_id, icon.as_deref())
-                } else {
-                    command
+                match own_level {
+                    Some(level) => {
+                        super::with_chats_level(command, agent_id, icon.as_deref(), level)
+                    }
+                    None => command,
                 }
             })
         })

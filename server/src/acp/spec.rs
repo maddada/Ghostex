@@ -1685,6 +1685,25 @@ pub(crate) fn chats_ask_args(family: &str) -> &'static [&'static str] {
     }
 }
 
+/// The switches that start `family`'s CLI in a level a Terminal chat itself names, standing behind
+/// the agent's own command. Full access is the agent's skip flag and Codex's Auto its own switch,
+/// both put on by the launch. Empty for a level the CLI can't start in: it then asks as by default.
+/// Codex's Auto-edits is one of those, as a command may name its sandbox already and Codex takes
+/// that switch only once.
+pub(crate) fn chats_level_args(
+    family: &str,
+    level: super::AcpApprovalLevel,
+) -> &'static [&'static str] {
+    use super::AcpApprovalLevel::{Ask, Auto, AutoEdits, FullAccess};
+    match (family, level) {
+        (_, Ask) => chats_ask_args(family),
+        ("codex", _) | (_, FullAccess) => &[],
+        ("antigravity", Auto) => &["--mode", "auto"],
+        ("antigravity", AutoEdits) => &["--mode", "accept-edits"],
+        _ => cli_switch_permission_args(family, level),
+    }
+}
+
 /// Whether the Claude folder this chat runs on holds conversation `id`: a hub's profile of a
 /// separate Ghostex profile lies outside the folders `find_claude_transcript` reads.
 fn claude_folder_holds(config_dir: &Path, id: &str) -> bool {

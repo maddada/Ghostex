@@ -1,9 +1,9 @@
-//! Ask picked for one chat holds when it wakes in Terminal; every other chat follows.
+//! A level picked for one chat holds when it wakes in Terminal; every other chat follows.
 
 use serde_json::{json, Map, Value};
 
 use super::*;
-use crate::acp::approval::{follow_again, terminal_pick_asks};
+use crate::acp::approval::{follow_again, terminal_pick_level, AcpApprovalLevel};
 use crate::domain::DomainRepository;
 use crate::server::AppState;
 use crate::session_chat_mode_restart::{start_in_bypass, START_IN_BYPASS_KEY};
@@ -129,6 +129,171 @@ fn a_picked_ask_stands_behind_the_agents_own_command() {
     }
 }
 
+const PICKS: [(&str, AcpApprovalLevel); 3] = [
+    ("auto-edits", AcpApprovalLevel::AutoEdits),
+    ("auto", AcpApprovalLevel::Auto),
+    ("full-access", AcpApprovalLevel::FullAccess),
+];
+
+/// The switch a pick starts `icon`'s CLI with, `None` where the CLI has none for it.
+fn switch_of(icon: &str, level: AcpApprovalLevel) -> Option<&'static str> {
+    use AcpApprovalLevel::{Ask, Auto, AutoEdits, FullAccess};
+    match (icon, level) {
+        ("claude", AutoEdits) => Some("--permission-mode acceptEdits"),
+        ("claude", Auto) => Some("--permission-mode auto"),
+        ("codex", Auto) => Some("--approve-for-me"),
+        ("codex", FullAccess) => Some("--yolo"),
+        ("antigravity", AutoEdits) => Some("--mode accept-edits"),
+        ("antigravity", Auto) => Some("--mode auto"),
+        ("claude" | "antigravity", FullAccess) => Some("--dangerously-skip-permissions"),
+        (_, Ask | AutoEdits | Auto | FullAccess) => None,
+    }
+}
+
+#[test]
+fn a_picked_level_holds_when_its_chat_wakes() {
+    for (icon, command) in [
+        ("claude", "claude"),
+        ("claude", "claude --permission-mode auto --verbose"),
+        ("claude", "claude --permission-mode acceptEdits --verbose"),
+        ("claude", "claude --permission-mode plan --verbose"),
+        ("claude", "claude --dangerously-skip-permissions --verbose"),
+        ("codex", "codex"),
+        ("codex", "codex --yolo"),
+        ("codex", "codex --approve-for-me"),
+        ("antigravity", "agy"),
+        ("antigravity", "agy --mode auto"),
+        ("command-code", "command-code"),
+    ] {
+        for mode in ["inherit", "enabled", "auto", "disabled"] {
+            for skips in [true, false] {
+                let agent = Agent {
+                    icon,
+                    command,
+                    mode,
+                };
+                for (saved, picked) in PICKS {
+                    let (wake, copy, row) =
+                        wakes(&agent, &json!({ LEVEL: saved, PICKED: true }), skips);
+                    for run in [&wake, &copy] {
+                        let told = format!("{command}, {mode}, {skips}, {saved}: {run}");
+                        assert_eq!(
+                            own_terminal::launch_skips_asking(icon, run),
+                            picked == AcpApprovalLevel::FullAccess,
+                            "{told}"
+                        );
+                        let own = switch_of(icon, picked);
+                        if let Some(own) = own {
+                            assert!(run.contains(own), "{told}");
+                        }
+                        if picked == AcpApprovalLevel::FullAccess {
+                            continue;
+                        }
+                        // The chat's own switch is the last word, and nothing looser is left.
+                        for other in PICKS
+                            .iter()
+                            .filter(|(_, other)| *other != picked)
+                            .filter_map(|(_, other)| switch_of(icon, *other))
+                        {
+                            assert!(!run.contains(other), "{told}");
+                        }
+                        if let (Some(own), Some(plan)) = (own, run.rfind("--permission-mode plan"))
+                        {
+                            assert!(run.rfind(own).is_some_and(|own| plan < own), "{told}");
+                        }
+                    }
+                    assert_eq!((&row[LEVEL], &row[PICKED]), (&json!(saved), &json!(true)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_picked_level_goes_along_to_another_account() {
+    let switched = |saved: Value| {
+        let (_temp, db) = open_test_database();
+        let repository = DomainRepository::new(&db, "S7k");
+        let account = |id: &str| {
+            json!({
+                "agentId": id, "name": id, "icon": "claude", "command": "claude",
+                "acceptAllMode": "enabled",
+            })
+        };
+        let project = repository
+            .create_project(&map(json!({
+                "customAgents": [account("custom-one"), account("custom-two")],
+                "name": "Work", "path": std::env::temp_dir(),
+            })))
+            .expect("project");
+        let mut runtime = map(json!({
+            "agentSessionId": "12345678-1234-1234-1234-123456789abc",
+            "firstUserMessage": "Hello",
+            crate::acp::SESSION_NON_CLI_ACTIVE_KEY: false,
+        }));
+        runtime.extend(map(saved));
+        let session = repository
+            .create_session(
+                &map(json!({
+                    "projectId": project["projectId"], "kind": "agent", "agentId": "custom-one",
+                    "title": "Work", "lifecycleState": "sleeping", "runtimeSettings": runtime,
+                })),
+                false,
+            )
+            .expect("session");
+        let params = map(json!({
+            "projectId": project["projectId"], "sessionId": session["sessionId"],
+            "agentId": "custom-two",
+        }));
+        let output = match switch_session_agent(&repository, &db, &params, None) {
+            Ok(output) => output.result,
+            Err(_) => panic!("the chat switches"),
+        };
+        assert_eq!(output["session"]["agentId"], "custom-two");
+        output["plan"]["runtimeCommand"]
+            .as_str()
+            .expect("command")
+            .to_string()
+    };
+    assert!(own_terminal::launch_skips_asking(
+        "claude",
+        &switched(json!({}))
+    ));
+    for (saved, picked) in PICKS {
+        let run = switched(json!({ LEVEL: saved, PICKED: true }));
+        let own = switch_of("claude", picked).expect("switch");
+        assert!(run.contains(own), "{saved}: {run}");
+        assert_eq!(
+            own_terminal::launch_skips_asking("claude", &run),
+            picked == AcpApprovalLevel::FullAccess,
+            "{saved}: {run}"
+        );
+    }
+}
+
+#[test]
+fn a_gbots_chat_and_a_side_chat_keep_no_other_pick_than_ask() {
+    for home in [
+        json!({ "gbot": { "botId": "b_1" } }),
+        json!({ crate::side_chats::PARENT_KEY: "p1" }),
+    ] {
+        let run = |saved: Value, skips: bool| {
+            let mut runtime = map(home.clone());
+            runtime.extend(map(saved));
+            wakes(&CLAUDE, &Value::Object(runtime), skips).0
+        };
+        for skips in [true, false] {
+            for (saved, _) in PICKS {
+                assert_eq!(
+                    run(json!({ LEVEL: saved, PICKED: true }), skips),
+                    run(json!({}), skips),
+                    "{home}, {skips}, {saved}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn every_other_chat_follows() {
     for (icon, command) in [("claude", "claude --verbose"), ("codex", "codex")] {
@@ -148,12 +313,13 @@ fn every_other_chat_follows() {
                         "{told}"
                     );
                 }
-                // An Ask nobody picked is only what the chat last followed.
+                // A level nobody picked is only what the chat last followed, or ran in.
                 for saved in [
                     json!({ LEVEL: "ask" }),
-                    json!({ LEVEL: "auto-edits", PICKED: true }),
-                    json!({ LEVEL: "auto", PICKED: true }),
-                    json!({ LEVEL: "full-access", PICKED: true }),
+                    json!({ LEVEL: "auto" }),
+                    json!({ LEVEL: "full-access" }),
+                    json!({ LEVEL: "auto-edits", KEPT: true }),
+                    json!({ LEVEL: "auto", KEPT: true }),
                     json!({ LEVEL: "full-access", KEPT: true }),
                 ] {
                     let (wake, copy, row) = wakes(&agent, &saved, skips);
@@ -276,16 +442,16 @@ fn level(name: &str, picked: bool) -> (Option<String>, bool) {
 }
 
 #[tokio::test]
-async fn ask_picked_in_a_terminal_is_saved_and_the_users_next_pick_takes_it_away() {
+async fn a_level_picked_in_a_terminal_is_saved_until_the_users_next_pick() {
     for (agent, plan, ask, others) in [
         (
             "claude",
             json!({ "mode": "plan" }),
             json!({ "mode": "manual" }),
             [
-                json!({ "mode": "accept-edits" }),
-                json!({ "mode": "auto" }),
-                json!({ "mode": "bypass" }),
+                (json!({ "mode": "accept-edits" }), "auto-edits"),
+                (json!({ "mode": "auto" }), "auto"),
+                (json!({ "mode": "bypass" }), "full-access"),
             ],
         ),
         (
@@ -293,41 +459,80 @@ async fn ask_picked_in_a_terminal_is_saved_and_the_users_next_pick_takes_it_away
             json!({ "mode": "plan" }),
             json!({ "permissions": "ask-for-approval" }),
             [
-                json!({ "permissions": "approve-for-me" }),
-                json!({ "permissions": "full-access" }),
-                json!({ "mode": "default", "permissions": "full-access" }),
+                (json!({ "permissions": "approve-for-me" }), "auto"),
+                (json!({ "permissions": "full-access" }), "full-access"),
+                (
+                    json!({ "mode": "default", "permissions": "full-access" }),
+                    "full-access",
+                ),
             ],
         ),
     ] {
         let chat = Chat::new(agent, json!({}));
-        for other in &others {
-            // No level but Ask is ever saved.
+        // Nobody else's pick but Ask is saved, and Plan is no level.
+        chat.pick(plan.clone(), true).await;
+        for (other, _) in &others {
+            chat.pick(other.clone(), false).await;
+        }
+        assert_eq!(chat.saved(), (None, false), "{agent}");
+        for (other, saved) in &others {
             chat.pick(other.clone(), true).await;
             chat.pick(plan.clone(), true).await;
-            assert_eq!(chat.saved(), (None, false), "{agent}, {other}");
+            assert_eq!(chat.saved(), level(saved, true), "{agent}, {other}");
+            // Another caller's looser or stricter pick is not the chat's own, except Ask.
+            for (another, _) in &others {
+                chat.pick(another.clone(), false).await;
+            }
+            assert_eq!(chat.saved(), level(saved, true), "{agent}, {other}");
             for by_user in [true, false] {
                 chat.pick(ask.clone(), by_user).await;
                 assert_eq!(chat.saved(), level("ask", true), "{agent}");
             }
-            // Neither Plan nor another caller's pick takes it away.
-            chat.pick(plan.clone(), true).await;
             chat.pick(other.clone(), false).await;
             assert_eq!(chat.saved(), level("ask", true), "{agent}, {other}");
-            chat.pick(other.clone(), true).await;
-            assert_eq!(chat.saved(), (None, false), "{agent}, {other}");
         }
     }
 }
 
 #[tokio::test]
-async fn a_restart_in_full_permissions_and_a_picked_ask_replace_each_other() {
+async fn a_gbots_chat_and_a_side_chat_save_only_ask() {
+    for home in [
+        json!({ "gbot": { "botId": "b_1" } }),
+        json!({ crate::side_chats::PARENT_KEY: "p1" }),
+    ] {
+        let chat = Chat::new("claude", home);
+        for mode in ["accept-edits", "auto", "bypass"] {
+            chat.pick(json!({ "mode": mode }), true).await;
+            assert_eq!(chat.saved(), (None, false), "{mode}");
+            chat.pick(json!({ "mode": "manual" }), true).await;
+            assert_eq!(chat.saved(), level("ask", true), "{mode}");
+            chat.pick(json!({ "mode": mode }), true).await;
+            assert!(!chat.saved().1, "{mode}");
+            chat.pick(json!({ "mode": "manual" }), false).await;
+            assert_eq!(chat.saved(), level("ask", true), "{mode}");
+            start_in_bypass(&chat.state, &chat.project_id, &chat.session_id).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_restart_in_full_permissions_and_a_picked_level_replace_each_other() {
     let chat = Chat::new("claude", json!({}));
-    for _ in 0..2 {
-        chat.pick(json!({ "mode": "manual" }), true).await;
-        assert_eq!(chat.saved(), level("ask", true));
+    for (mode, saved) in [
+        ("manual", "ask"),
+        ("accept-edits", "auto-edits"),
+        ("auto", "auto"),
+        ("manual", "ask"),
+    ] {
+        chat.pick(json!({ "mode": mode }), true).await;
+        assert_eq!(chat.saved(), level(saved, true));
         assert_eq!(chat.runtime().get(START_IN_BYPASS_KEY), None);
         start_in_bypass(&chat.state, &chat.project_id, &chat.session_id).await;
         assert_eq!(chat.saved(), (None, false));
+        assert_eq!(chat.runtime()[START_IN_BYPASS_KEY], "on");
+        // Bypass picked in it changes nothing, nor does another caller's lower pick.
+        chat.pick(json!({ "mode": "bypass" }), true).await;
+        chat.pick(json!({ "mode": "auto" }), false).await;
         assert_eq!(chat.runtime()[START_IN_BYPASS_KEY], "on");
     }
 }
@@ -400,10 +605,11 @@ fn a_gbots_own_ask_is_not_taken_away() {
         assert_eq!(runtime.get(LEVEL), left, "{mode}");
         assert_eq!((runtime.get(PICKED), runtime.get(KEPT)), (None, None));
     }
-    // A chat without marks only shows what it followed, and another level isn't Ask.
+    // A chat without marks only shows what it followed, and a GBot's other level is its GBot's.
     for saved in [
         json!({ LEVEL: "ask" }),
-        json!({ LEVEL: "auto", PICKED: true }),
+        json!({ LEVEL: "auto", KEPT: true }),
+        json!({ "gbot": { "botId": "b_1" }, LEVEL: "auto", PICKED: true }),
     ] {
         let mut runtime = map(saved.clone());
         assert!(!follow_again(&mut runtime, None));
@@ -412,26 +618,27 @@ fn a_gbots_own_ask_is_not_taken_away() {
 }
 
 #[test]
-fn a_terminal_mode_is_ask_another_level_or_none() {
-    for (mode, asks) in [
-        ("manual", Some(true)),
-        ("accept-edits", Some(false)),
-        ("auto", Some(false)),
-        ("bypass", Some(false)),
+fn a_terminal_mode_is_a_level_or_none() {
+    use AcpApprovalLevel::{Ask, Auto, AutoEdits, FullAccess};
+    for (mode, level) in [
+        ("manual", Some(Ask)),
+        ("accept-edits", Some(AutoEdits)),
+        ("auto", Some(Auto)),
+        ("bypass", Some(FullAccess)),
         ("plan", None),
     ] {
-        assert_eq!(terminal_pick_asks("claude", Some(mode), None), asks);
+        assert_eq!(terminal_pick_level("claude", Some(mode), None), level);
         // OpenCode's modes are its agents' names, Codex's is Plan on or off.
-        assert_eq!(terminal_pick_asks("opencode", Some(mode), None), None);
-        assert_eq!(terminal_pick_asks("codex", Some(mode), None), None);
+        assert_eq!(terminal_pick_level("opencode", Some(mode), None), None);
+        assert_eq!(terminal_pick_level("codex", Some(mode), None), None);
     }
-    for (permissions, asks) in [
-        ("read-only", true),
-        ("ask-for-approval", true),
-        ("approve-for-me", false),
-        ("full-access", false),
+    for (permissions, level) in [
+        ("read-only", Ask),
+        ("ask-for-approval", Ask),
+        ("approve-for-me", Auto),
+        ("full-access", FullAccess),
     ] {
-        let picked = terminal_pick_asks("codex", Some("plan"), Some(permissions));
-        assert_eq!(picked, Some(asks), "{permissions}");
+        let picked = terminal_pick_level("codex", Some("plan"), Some(permissions));
+        assert_eq!(picked, Some(level), "{permissions}");
     }
 }
