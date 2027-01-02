@@ -542,15 +542,24 @@ impl ChatOptionMenu {
             }
             return;
         }
-        // A press in the page that was opened, or the one that put it aside, leaves the list.
-        let put_page_aside = || {
-            let chat = self.chat.upgrade()?;
-            let app = chat.read(cx).config.app.as_ref()?.upgrade()?;
-            Some(app.read(cx).press_put_resources_page_aside(press.at, cx))
-        };
-        if press.window == self.source.window_id() && !put_page_aside().unwrap_or(false) {
-            self.dismiss(cx);
+        if press.window != self.source.window_id() {
+            return;
         }
+        // Only the desktop puts a floating page aside on this press. The web build opens
+        // Live pages in a separate browser tab.
+        #[cfg(not(ghostex_web))]
+        if let Some(chat) = self.chat.upgrade()
+            && let Some(app) = chat
+                .read(cx)
+                .config
+                .app
+                .as_ref()
+                .and_then(|app| app.upgrade())
+            && app.read(cx).press_put_resources_page_aside(press.at, cx)
+        {
+            return;
+        }
+        self.dismiss(cx);
     }
 
     /// Makes the deepest panel key again when nothing the user did took key status away.
