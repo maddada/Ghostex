@@ -102,17 +102,6 @@ pub(crate) fn old_copy_places(view: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// [`old_copies_note`] for an editor without the Use Ghostex's Playbook button: it says where the
-/// button is.
-pub(crate) fn old_copies_note_elsewhere(places: &[String]) -> Option<String> {
-    old_copies_note(places).map(|note| {
-        note.replace(
-            "Use Ghostex's Playbook saves it",
-            "Use Ghostex's Playbook in Settings > Coordinators > Customize coordinator saves it",
-        )
-    })
-}
-
 /// The note about full copies saved before overrides, or `None` when there are none.
 pub(crate) fn old_copies_note(places: &[String]) -> Option<String> {
     if places.is_empty() {

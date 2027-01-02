@@ -587,6 +587,7 @@ fn asking_action(target: &Target) -> SensitiveAction {
     match target {
         Target::ThreadModel { .. }
         | Target::CaseModels { .. }
+        | Target::WorkKind { .. }
         | Target::CarryOn {}
         | Target::LowUsage {} => SensitiveAction::ChangeThreadModels,
         _ => SensitiveAction::TurnOnFeature,

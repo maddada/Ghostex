@@ -554,7 +554,7 @@ pub(crate) async fn relay(
             fallback_pair = false;
         }
     }
-    if let Some(message) = crate::free_computers::relay_refusal(
+    let bytes = match crate::free_computers::prepare_relay(
         &state,
         caller,
         server_id,
@@ -564,12 +564,16 @@ pub(crate) async fn relay(
     )
     .await
     {
-        return call.refuse(
-            StatusCode::CONFLICT,
-            crate::free_computers::NOT_FREE_CODE,
-            message,
-        );
-    }
+        Ok(Some(clean)) => clean.into(),
+        Ok(None) => bytes,
+        Err(message) => {
+            return call.refuse(
+                StatusCode::CONFLICT,
+                crate::free_computers::NOT_FREE_CODE,
+                message,
+            )
+        }
+    };
     call.long_poll = is_long_poll(forwarded, &bytes);
     // An agent's message to another computer says who sent it before it leaves; the other
     // computer passes it on as it came (session_chat_send/sender_mark.rs). One of the user's own
@@ -1047,6 +1051,7 @@ fn is_safe_idempotent_read(method: &Method, forwarded: &str) -> bool {
         || forwarded == "/api/health/server"
         || forwarded == "/api/checkAgentSessionWrite"
         || forwarded == "/api/listCoordinators"
+        || forwarded == crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT
         || super::reachability::is_background_read_route(forwarded)
 }
 
@@ -1065,6 +1070,7 @@ fn direct_timeout_override(
     }
     match forwarded {
         crate::free_computers::READ_ENDPOINT
+        | crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT
         | crate::accounts::reset_asks::READ_ENDPOINT
         | "/api/readPresentationSnapshot"
         | "/api/health/server" => Some(Duration::from_secs(2)),

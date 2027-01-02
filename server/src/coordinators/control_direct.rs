@@ -3,10 +3,11 @@
 //!
 //! CDXC:CoordinatorControl 2026-12-24 DECISION:
 //! User, asked to approve the Fresh-chat rollover switch by hand: "You enable it for yourself. Add commands so you can control this kind of stuff my friend". So a coordinator turns the panel's harmless switches on and off itself. Anything it could use to get around a limit the user set stays the user's: turning off a check on the coordinator itself (`Switch::guard`), a switch the user turned back, thread rules, playbook text, standing rules, the hard guards, the rules for each computer, approvals, limit resets, security and pairing. Those keep going through a proposal or the app. Supersedes Q23 (2026-12-12, every agent edit is a proposal) for these switches only.
-//! SEE-ALSO: server/src/coordinators/control.rs (the panel and proposals), server/src/ghostex_cli/coordinator/control.rs (the commands), apps/desktop/src/app/window/coordinator_control.rs and the phone's CoordinatorControl.tsx (Recent changes).
+//! SEE-ALSO: server/src/coordinators/control.rs (the panel and proposals), server/src/coordinators/control_history.rs (every other change, and the list of both), server/src/ghostex_cli/coordinator/control.rs (the commands), apps/desktop/src/app/window/coordinator_control.rs and the phone's CoordinatorControl.tsx (Latest changes).
 
 use super::{
     control::{storage, Config, Draft},
+    control_history as history,
     playbook::{digest, read_metadata, write_metadata},
     records::{now_iso, SessionKey},
 };
@@ -113,7 +114,7 @@ impl Switch {
     }
 }
 
-/// One direct change, as the panel's Recent changes lists it.
+/// One change of a switch, as the panel's Latest changes lists it.
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct Change {
@@ -126,6 +127,9 @@ struct Change {
     to: Option<bool>,
     was_on: bool,
     is_on: bool,
+    /// The coordinator's suggestion, which the user applied.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    suggested: bool,
     undone_at: String,
     undone_by: String,
 }
@@ -142,7 +146,8 @@ fn on_off(on: bool) -> &'static str {
     }
 }
 
-fn changes_key(k: &SessionKey) -> String {
+/// The row with the changes of the switches, and every other one (`edits`, control_history.rs).
+pub(super) fn changes_key(k: &SessionKey) -> String {
     format!("{}/changes", storage(k))
 }
 
@@ -168,19 +173,39 @@ fn write_changes(db: &Connection, k: &SessionKey, mut changes: Vec<Change>) -> R
         };
         changes.remove(oldest);
     }
-    write_metadata(db, &changes_key(k), &json!({ "changes": changes }))
+    let key = changes_key(k);
+    let mut row = read_metadata(db, &key)?;
+    row["changes"] = json!(changes);
+    write_metadata(db, &key, &row)
 }
 
-/// Copies direct switch-change history to a handoff successor while keeping `from` intact.
+/// The next number of a change, of a switch or of anything else. The newest of both is always
+/// kept, so none is used twice.
+pub(super) fn next_number(db: &Connection, k: &SessionKey) -> Result<u64> {
+    let row = read_metadata(db, &changes_key(k))?;
+    let newest = ["changes", "edits"]
+        .iter()
+        .filter_map(|list| row[list].as_array()?.last()?["number"].as_u64())
+        .max();
+    Ok(newest.unwrap_or(0) + 1)
+}
+
+/// Copies the record of changes to a handoff successor while keeping `from` intact.
 pub(super) fn copy_for_handoff(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
     if from == to {
         return Ok(());
     }
-    let changes = read_changes(db, from)?;
-    if !changes.is_empty() {
-        write_changes(db, to, changes)?;
+    let row = history::for_project(read_metadata(db, &changes_key(from))?, from, to);
+    if has_changes(&row) {
+        write_metadata(db, &changes_key(to), &row)?;
     }
     Ok(())
+}
+
+pub(super) fn has_changes(row: &Value) -> bool {
+    ["changes", "edits"]
+        .iter()
+        .any(|list| row[list].as_array().is_some_and(|rows| !rows.is_empty()))
 }
 
 /// The record moves with the settings to the coordinator's next chat, so what the user turned
@@ -189,13 +214,13 @@ pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Resu
     if from == to {
         return Ok(());
     }
-    let changes = read_changes(db, from)?;
+    let row = history::for_project(read_metadata(db, &changes_key(from))?, from, to);
     db.execute("DELETE FROM metadata WHERE key = ?1", [changes_key(to)])
         .map_err(super::records::sql_error)?;
     db.execute("DELETE FROM metadata WHERE key = ?1", [changes_key(from)])
         .map_err(super::records::sql_error)?;
-    if !changes.is_empty() {
-        write_changes(db, to, changes)?;
+    if has_changes(&row) {
+        write_metadata(db, &changes_key(to), &row)?;
     }
     Ok(())
 }
@@ -254,7 +279,7 @@ pub(super) fn settings_view(config: &Config, defaults: &Value) -> Value {
             "Worker prompt",
             config.worker_rules.is_some(),
         ),
-        ("thread-rules", "Thread rules", !config.rules.is_empty()),
+        ("thread-models", "Thread models", config.has_own_models()),
     ] {
         rows.push(json!({
             "name": name,
@@ -305,6 +330,7 @@ pub(super) fn stamp(
             pending["id"],
             pending["revision"],
             settings_view(&current.config, defaults),
+            super::setup_default(db)?,
             changes
         ])
         .to_string(),
@@ -336,13 +362,17 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
     };
     match wanted.as_str() {
         "rules" | "threadrules" | "cases" | "case" | "fallback" | "everythingelse" | "agent"
-        | "model" | "effort" | "computer" => where_to("thread rules", "Control panel > Thread rules"),
+        | "model" | "effort" | "computer" | "threadmodels" | "models" | "kinds" | "kind"
+        | "work" => where_to(
+            "the thread models",
+            "Control panel > Models (`ghostex coordinator setup kind` asks them for a tap)",
+        ),
         "mode" | "coordinatormode" | "sections" | "playbook" | "playbooksections" | "extrarules"
         | "additionalrules" | "customprompt" => {
             where_to("the playbook", "Control panel > Playbook")
         }
         "workerrules" | "workerprompt" => {
-            where_to("the worker prompt", "Control panel > Worker prompt")
+            where_to("what every thread is told", "Control panel > Playbook")
         }
         "profile" | "profiles" => where_to("the profile", "Control panel"),
         "goal" | "instructions" | "standinginstructions" | "memory" => Err(bad(
@@ -356,7 +386,7 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
             "Not changed. This safety guard is always on and can't be turned off.",
         )),
         "computerrules" | "wherethreadsrun" | "never" | "onlywhenimaway" => Err(bad(
-            "Not changed. Only the user can set where threads may run, in Settings > Coordinators > Where threads run.",
+            "Not changed. Only the user can set where threads may run, in Settings > Coordinators > Where threads run or Control panel > Models.",
         )),
         "limitresets" | "limitreset" => Err(bad(
             "Not changed. Only the user can spend a limit reset, in Settings > Accounts.",
@@ -377,7 +407,7 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
 
 /// Why the coordinator may not make this change itself, or `None`. `is_on` is what it would become.
 fn refusal(switch: &Switch, to: Option<bool>, is_on: bool, changes: &[Change]) -> Option<String> {
-    let page = "Control panel > Tools & checks";
+    let page = "Control panel > Playbook";
     if switch.guard && to != Some(true) {
         return Some(format!(
             "Not changed. \"{}\" keeps the coordinator in check, so only the user can turn it off, in {page}. {PROPOSE}",
@@ -400,7 +430,7 @@ fn refusal(switch: &Switch, to: Option<bool>, is_on: bool, changes: &[Change]) -
 }
 
 /// Who is changing the panel: the user (their app or own terminal), or the coordinator itself.
-fn author(own: bool) -> &'static str {
+pub(super) fn author(own: bool) -> &'static str {
     if own {
         BY_USER
     } else {
@@ -554,7 +584,7 @@ fn apply(
                 change.undone_at = now_iso();
                 change.undone_by = BY_USER.into();
             }
-            let number = changes.last().map_or(0, |change| change.number) + 1;
+            let number = next_number(db, k)?;
             changes.push(Change {
                 number,
                 at: now_iso(),
@@ -579,34 +609,61 @@ fn apply(
     })
 }
 
-/// The user saved the panel: a coordinator's change they turned back counts as undone by them, so
-/// the coordinator can't simply make it again.
+/// The user saved the panel: every switch they changed is written down, and a coordinator's change
+/// they turned back counts as undone by them, so the coordinator can't simply make it again.
+/// `each` is false where the save changed everything together, which is one change of its own
+/// (control_history.rs).
 pub(super) fn note_user_save(
     db: &Connection,
     k: &SessionKey,
     before: &Config,
     after: &Config,
     defaults: &Value,
+    suggested: bool,
+    each: bool,
 ) -> Result<()> {
     let mut changes = read_changes(db, k)?;
-    let turned_back: Vec<u64> = SWITCHES
-        .iter()
-        .filter(|switch| switch.is_on(before, defaults) != switch.is_on(after, defaults))
-        .filter_map(|switch| standing(&changes, switch, before))
-        .filter(|change| change.by == BY_COORDINATOR)
-        .map(|change| change.number)
-        .collect();
-    if turned_back.is_empty() {
-        return Ok(());
+    let mut number = next_number(db, k)?;
+    let mut noted = false;
+    for switch in &SWITCHES {
+        let (from, to) = (switch.own(before), switch.own(after));
+        let (was_on, is_on) = (
+            switch.is_on(before, defaults),
+            switch.is_on(after, defaults),
+        );
+        let turned_back = standing(&changes, switch, before)
+            .filter(|change| change.by == BY_COORDINATOR && was_on != is_on)
+            .map(|change| change.number);
+        for change in changes
+            .iter_mut()
+            .filter(|change| Some(change.number) == turned_back)
+        {
+            change.undone_at = now_iso();
+            change.undone_by = BY_USER.into();
+            noted = true;
+        }
+        // Setting what it already is changes nothing, except going back to following the default.
+        if each && from != to && (was_on != is_on || to.is_none()) {
+            changes.push(Change {
+                number,
+                at: now_iso(),
+                by: BY_USER.into(),
+                setting: switch.key.into(),
+                from,
+                to,
+                was_on,
+                is_on,
+                suggested,
+                ..Change::default()
+            });
+            number += 1;
+            noted = true;
+        }
     }
-    for change in changes
-        .iter_mut()
-        .filter(|change| turned_back.contains(&change.number))
-    {
-        change.undone_at = now_iso();
-        change.undone_by = BY_USER.into();
+    if noted {
+        write_changes(db, k, changes)?;
     }
-    write_changes(db, k, changes)
+    Ok(())
 }
 
 /// What happens to the proposal waiting for review after a direct change.
@@ -659,12 +716,13 @@ pub(super) fn settle_pending(
     if !applied.changed || !fresh {
         return Pending::Keep;
     }
-    let mut rebased = pending.clone();
-    let mut config = proposed.config.clone();
+    let mut next = proposed.clone();
     // A switch the proposal leaves alone follows the direct change.
     if switch.own(&proposed.config) == switch.own(&before.config) {
-        *switch.slot(&mut config) = switch.own(&applied.config);
+        *switch.slot(&mut next.config) = switch.own(&applied.config);
     }
-    rebased["draft"]["config"] = json!(config);
+    let mut rebased = pending.clone();
+    // As whole as its `base`: a part left out here would count as one it takes away.
+    rebased["draft"] = history::whole(&next);
     Pending::Rebase(rebased)
 }

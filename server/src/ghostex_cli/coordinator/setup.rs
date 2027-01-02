@@ -38,13 +38,23 @@ pub(super) fn setup(args: &[String]) -> CliResult<()> {
             let (row, flags) = super::command::target_coordinator(&parsed)?;
             crate::ghostex_cli::agent_controls::case_setup(&row, &parsed, &flags)
         }
+        "kind" => {
+            // Only `--here` is about one coordinator.
+            let (row, mut flags) = if parsed.flags.truthy("here") {
+                super::command::target_coordinator(&parsed)?
+            } else {
+                (Value::Null, server_flags(&parsed.flags))
+            };
+            flags.insert_bool("json", parsed.flags.truthy("json"));
+            crate::ghostex_cli::agent_controls::kind_setup(&row, &parsed, &flags)
+        }
         // Removed on 2026-12-24 (thread_account.rs); an agent's older notes may still name it.
         "weekly-cap" => Err(CliError::Other(
             "Ghostex has no weekly cap any more. start-thread picks the account with the most room left.".into(),
         )),
         "page" | "save" | "copy" | "suggest" => Err(CliError::Other(MOVED.into())),
         other => Err(CliError::Other(format!(
-            "Unknown setup command: {other}. Use show, threads, carry-on, case, low-usage, welcome or explain (ghostex coordinator setup --help)."
+            "Unknown setup command: {other}. Use show, threads, kind, carry-on, case, low-usage, welcome or explain (ghostex coordinator setup --help)."
         ))),
     }
 }
@@ -56,6 +66,15 @@ pub(super) fn read_settings(flags: &Flags) -> CliResult<Value> {
             "{error} This needs the Ghostex that has Settings > Coordinators on the computer that runs this coordinator."
         ))
     })
+}
+
+/// [`read_settings`] as they count for one coordinator, with what its Control panel has instead.
+pub(super) fn read_settings_for(flags: &Flags, coordinator: &Value) -> CliResult<Value> {
+    let params = json!({ "coordinator": {
+        "projectId": coordinator["projectId"],
+        "sessionId": coordinator["sessionId"],
+    } });
+    call_gxserver_rpc("/api/readCoordinatorSettings", &params, flags)
 }
 
 /// "Claude · Opus 5.5 · High".
@@ -83,6 +102,53 @@ pub(super) fn models_of(setup: &Value, key: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The kinds of work a setup has; a gxserver from before own kinds only knows the three fixed ones.
+fn kinds_of(setup: &Value) -> Vec<Value> {
+    if let Some(kinds) = setup["allKinds"].as_array() {
+        return kinds.clone();
+    }
+    ["large", "hard", "simple"]
+        .iter()
+        .zip(crate::coordinators::kinds::FIXED_NAMES)
+        .map(|(key, name)| json!({ "id": key, "name": name, "models": models_of(setup, key) }))
+        .collect()
+}
+
+/// "Simple work: Claude · Opus 5.6 · Low (start-thread --work simple)", with what else a kind says.
+fn kind_line(kind: &Value) -> String {
+    let models: Vec<String> = kind["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(pick_words)
+        .collect();
+    let most_left = kind["mostLeft"] == true;
+    let name = agents::text(kind, "name");
+    let word = match agents::text(kind, "id") {
+        "hard" => "focused".to_string(),
+        id @ ("large" | "simple") => id.to_string(),
+        _ => crate::ghostex_cli::rpc::shell_quote(name),
+    };
+    let mut line = format!(
+        "{name}: {} (start-thread --work {word})",
+        models.join(if most_left { ", " } else { ", then " })
+    );
+    let when = agents::text(kind, "when");
+    if !when.is_empty() {
+        line.push_str(&format!("\n    For: {when}"));
+    }
+    if kind["otherProvider"] == true {
+        line.push_str("\n    Another provider than the one that did the work.");
+    }
+    if most_left {
+        line.push_str("\n    The one with most left to use before its reset starts.");
+    }
+    if kind["only"] == true {
+        line.push_str("\n    Only in this coordinator.");
+    }
+    line
+}
+
 /// The words for a When usage runs low choice.
 fn low_words(setup: &Value) -> String {
     let other = agents::text(&setup["lowUsage"], "otherAgentLabel");
@@ -102,34 +168,35 @@ fn low_words(setup: &Value) -> String {
 
 /// `show [--json]`: the setup every coordinator's threads use.
 fn show(parsed: &ParsedArgs) -> CliResult<()> {
-    let flags = server_flags(&parsed.flags);
-    let settings = read_settings(&flags)?;
+    // As it counts for the coordinator that asks, with what its Control panel has instead.
+    let (settings, own) = match super::command::target_coordinator(parsed) {
+        Ok((row, flags)) => (read_settings_for(&flags, &row)?, true),
+        Err(_) => (read_settings(&server_flags(&parsed.flags))?, false),
+    };
     let setup = &settings["setup"];
     if parsed.flags.truthy("json") {
         print_json(&json!({ "setup": setup, "computers": settings["computers"] }));
         return Ok(());
     }
-    println!("The shared setup (Settings > Coordinators; `setup threads` and `setup low-usage` ask the user first):");
-    for (key, flag, words) in [
-        ("large", "large", "Large work"),
-        ("hard", "focused", "Focused work"),
-        ("simple", "simple", "Simple work"),
-    ] {
-        println!(
-            "  {words}: {} (start-thread --work {flag})",
-            models_of(setup, key)
-                .iter()
-                .map(pick_words)
-                .collect::<Vec<_>>()
-                .join(", then ")
-        );
+    println!(
+        "{} (`setup threads`, `setup kind` and `setup low-usage` ask the user first):",
+        if own {
+            "What new threads use here (Settings > Coordinators, with what this coordinator's Control panel changes)"
+        } else {
+            "The shared setup (Settings > Coordinators)"
+        }
+    );
+    let kinds = kinds_of(setup);
+    for kind in &kinds {
+        println!("  {}", kind_line(kind));
     }
-    if ["large", "hard", "simple"]
-        .iter()
-        .any(|key| models_of(setup, key).len() > 1)
-    {
+    if kinds.iter().any(|kind| {
+        kind["models"]
+            .as_array()
+            .is_some_and(|models| models.len() > 1)
+    }) {
         println!(
-            "  The first model of a list with room gets the thread. A thread whose model runs out while it works {}.",
+            "  Each list uses the first model with room unless it starts with the one with most left to use. A thread whose model runs out while it works {}.",
             if setup["carryOn"] == false {
                 "waits, and its card offers the next one"
             } else {

@@ -39,7 +39,7 @@ pub(super) trait Lookup {
     /// Whether the questions a tag names (`Q12`, `Q12.Q13`) were all asked by this chat.
     fn own_questions(&self, tags: &str) -> bool;
     /// The computer a thread starts on; `Some(None)` for this one, `None` when it isn't settled.
-    fn computer(&self, case: &str, wanted: &str) -> Option<Option<Named>>;
+    fn computer(&self, case: &str, work: &str, wanted: &str) -> Option<Option<Named>>;
     /// A project of this computer; `Some(None)` for the chat's own.
     fn project(&self, id: &str) -> Option<Option<Named>>;
     /// The one saved account of this computer that `wanted` names; its name reads after "with".
@@ -97,7 +97,12 @@ pub(super) fn of_thread(flags: &[(&str, Option<&str>)], look: &dyn Lookup) -> Op
     if user_named && account.is_empty() {
         return None;
     }
-    let computer = look.computer(once("rule").ok()?, once("computer").ok()?)?;
+    let rule = once("rule").ok()?;
+    let computer = look.computer(
+        rule,
+        crate::coordinators::control::launch_work(rule, once("work").ok()?, agent),
+        once("computer").ok()?,
+    )?;
     let project = match (project, &computer) {
         ("", _) => None,
         (id, None) => look.project(id)?,
@@ -179,11 +184,12 @@ impl Lookup for Here<'_> {
         })
     }
 
-    fn computer(&self, case: &str, wanted: &str) -> Option<Option<Named>> {
+    fn computer(&self, case: &str, work: &str, wanted: &str) -> Option<Option<Named>> {
         let db = open_gxserver_database(&self.state.paths).ok()?;
         let repository = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
         let mut params = Map::new();
         params.insert("rule".into(), json!(case));
+        params.insert("work".into(), json!(work));
         params.insert("computer".into(), json!(wanted));
         let (computer, here) = crate::coordinators::control::start_thread_computer(
             self.state,

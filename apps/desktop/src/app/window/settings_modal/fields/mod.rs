@@ -151,6 +151,7 @@ impl FieldStates {
 /// The icon paths the fields draw (Tabler outline icons, copied into assets/modals/settings/).
 pub(crate) mod icon {
     pub(crate) const ALERT_TRIANGLE: &str = "modals/settings/alert-triangle.svg";
+    pub(crate) const ARROW_BACK_UP: &str = "modals/settings/arrow-back-up.svg";
     pub(crate) const ASTERISK: &str = "modals/settings/asterisk.svg";
     pub(crate) const CHEVRON_DOWN: &str = "modals/settings/chevron-down.svg";
     pub(crate) const CHEVRON_RIGHT: &str = "modals/settings/chevron-right.svg";
@@ -162,6 +163,7 @@ pub(crate) mod icon {
     pub(crate) const INFO_CIRCLE: &str = "modals/settings/info-circle.svg";
     pub(crate) const MINUS: &str = "modals/settings/minus.svg";
     pub(crate) const PALETTE: &str = "modals/settings/palette.svg";
+    pub(crate) const PENCIL: &str = "modals/settings/pencil.svg";
     pub(crate) const PHOTO: &str = "modals/settings/photo.svg";
     pub(crate) const PLAYER_PLAY: &str = "modals/settings/player-play.svg";
     pub(crate) const PLUS: &str = "modals/settings/plus.svg";

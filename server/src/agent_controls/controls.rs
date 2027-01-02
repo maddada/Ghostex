@@ -7,11 +7,12 @@ use ghostex_gx_chat_core::menus::catalog::{canonical_model_family, is_placeholde
 use ghostex_settings_catalog::built_in_extensions as features;
 use serde_json::{json, Map, Value};
 
-use super::target::Target;
+use super::target::{kind_in, Target};
 use super::Result;
 use crate::agent_model_pins::{
     AGENT_DEFAULT_EFFORTS_SETTING_KEY, AGENT_DEFAULT_MODELS_SETTING_KEY,
 };
+use crate::coordinators::kinds::Kind;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::{internal_rpc, AppState};
 use crate::storage::open_gxserver_database;
@@ -99,6 +100,7 @@ pub(super) fn asks_first(target: &Target, value: &Value) -> bool {
     match target {
         Target::ThreadModel { .. }
         | Target::CaseModels { .. }
+        | Target::WorkKind { .. }
         | Target::CarryOn {}
         | Target::LowUsage {} => true,
         Target::Extension { .. } => value != &json!(false),
@@ -350,6 +352,273 @@ async fn case_models(state: &Arc<AppState>, params: &Map<String, Value>) -> Resu
     })
 }
 
+/// `/api/readCoordinatorSettings`, as it counts for `coordinator` or for everybody.
+async fn settings_view(
+    state: &Arc<AppState>,
+    coordinator: Option<&(String, String)>,
+) -> Result<Value> {
+    let params = match coordinator {
+        Some((project, session)) => {
+            json!({ "coordinator": { "projectId": project, "sessionId": session } })
+        }
+        None => json!({}),
+    };
+    internal_rpc(state, "/api/readCoordinatorSettings", params)
+        .await
+        .map_err(bad)
+}
+
+/// The same approval retry must target the same row. A previous addition with the same
+/// request may still exist under another name, so reserve its id even after a rename.
+fn new_kind_id(request: Value, shared: &Value, local: &[Kind]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(request.to_string().as_bytes());
+    let base = format!("kind-{}", hex::encode(&digest[..12]));
+    let mut id = base.clone();
+    let mut suffix = 1;
+    while kind_in(shared, &id).is_ok() || local.iter().any(|row| row.id == id) {
+        suffix += 1;
+        id = format!("{base}-{suffix}");
+    }
+    id
+}
+
+#[test]
+fn adding_a_renamed_kind_again_keeps_both_rows() {
+    let mut setup = crate::coordinators::setup_lineup::playbook_setup(&[], &None);
+    let request = json!(["studio", null, {"name": "Writing", "models": "Claude"}]);
+    let first = new_kind_id(request.clone(), &json!({}), &[]);
+    let mut row = Kind {
+        id: first.clone(),
+        name: "Writing".into(),
+        ..Kind::default()
+    };
+    setup.set_kind(row.clone());
+    row.name = "Articles".into();
+    setup.set_kind(row.clone());
+    let shared = json!({"setup": {"allKinds": setup.all_kinds()}});
+    let next = new_kind_id(request.clone(), &shared, &[]);
+    assert_ne!(first, next);
+    assert_eq!(next, new_kind_id(request.clone(), &shared, &[]));
+    assert_eq!(next, new_kind_id(request, &json!({}), &[row]));
+    setup.set_kind(Kind {
+        id: next.clone(),
+        name: "Writing".into(),
+        ..Kind::default()
+    });
+    assert_eq!(setup.kind_called("Articles").unwrap().id, first);
+    assert_eq!(setup.kind_called("Writing").unwrap().id, next);
+}
+
+/// A kind of work added, changed or taken out, in Settings or (`here`) only in one coordinator.
+async fn work_kind(state: &Arc<AppState>, params: &Map<String, Value>) -> Result<Plan> {
+    let coordinator = (params.get("here") == Some(&json!(true))).then(|| {
+        (
+            text(params, "projectId").to_string(),
+            text(params, "sessionId").to_string(),
+        )
+    });
+    let place = if coordinator.is_some() {
+        "in this coordinator only"
+    } else {
+        "in Settings"
+    };
+    let wanted = text(params, "name");
+    if wanted.is_empty() {
+        return Err(bad("Say which kind of work, by its name."));
+    }
+    let view = settings_view(state, coordinator.as_ref()).await?;
+    let shared = settings_view(state, None).await?;
+    let found = kind_in(&view, wanted).or_else(|error| match coordinator {
+        // One this coordinator doesn't use.
+        Some(_) => kind_in(&shared, wanted),
+        None => Err(error),
+    });
+    let parse = |row: Value| serde_json::from_value::<Kind>(row).map_err(|e| bad(e.to_string()));
+    let target = |id: &str| Target::WorkKind {
+        id: id.to_string(),
+        coordinator: coordinator.clone(),
+    };
+    let planned = |target: Target, value: Value, ask: String, done: String| Plan {
+        target,
+        value,
+        ask,
+        done,
+        asks_first: true,
+    };
+    let what = text(params, "what");
+    if what == "remove" || what == "useSettings" {
+        let kind = parse(found?)?;
+        let name = &kind.name;
+        let from_settings = kind_in(&shared, &kind.id).is_ok();
+        if what == "useSettings" {
+            if coordinator.is_none() || !from_settings {
+                return Err(bad(
+                    "Only a kind of work from Settings that was changed in a coordinator goes back. Add --here.",
+                ));
+            }
+            return Ok(planned(
+                target(&kind.id),
+                Value::Null,
+                format!("Use \"{name}\" in this coordinator as Settings has it"),
+                format!("This coordinator uses \"{name}\" as Settings has it"),
+            ));
+        }
+        if coordinator.is_none() && kind.fixed() {
+            return Err(bad(
+                "The three fixed kinds stay. --here stops using one in this coordinator only.",
+            ));
+        }
+        let value = if coordinator.is_some() && from_settings {
+            json!(Kind {
+                unused: true,
+                ..kind.clone()
+            })
+        } else {
+            Value::Null
+        };
+        return Ok(planned(
+            target(&kind.id),
+            value,
+            format!("Stop using the kind of work \"{name}\" {place}"),
+            format!("The kind of work \"{name}\" is no longer used {place}"),
+        ));
+    }
+    let given = |key: &str| Some(text(params, key).to_string()).filter(|text| !text.is_empty());
+    let (mut kind, adds) = match found {
+        Ok(row) => (parse(row)?, false),
+        Err(_) => (
+            Kind {
+                id: {
+                    let local = match &coordinator {
+                        Some(key) => {
+                            let db = crate::joined_chat::switch::open(state)?;
+                            crate::coordinators::control::config(&db, key)?.work
+                        }
+                        None => Vec::new(),
+                    };
+                    new_kind_id(
+                        json!([state.metadata.server_id, coordinator, params]),
+                        &shared,
+                        &local,
+                    )
+                },
+                name: wanted.to_string(),
+                only: coordinator.is_some(),
+                ..Kind::default()
+            },
+            true,
+        ),
+    };
+    let mut words: Vec<String> = Vec::new();
+    if let Some(list) = given("models") {
+        let (models, said) = model_list(&agents(state).await?, &list)?;
+        kind.models = serde_json::from_value(json!(models)).map_err(|e| bad(e.to_string()))?;
+        words.push(said);
+    } else if adds {
+        return Err(bad(format!(
+            "No kind of work is called \"{wanted}\". To add it, name its models too: --models \"<agent> <model> <effort>, <agent> <model> <effort>\"."
+        )));
+    } else if let Some(key) = &coordinator {
+        // The view expands inherited models. A change to a different field must not pin them.
+        let db = crate::joined_chat::switch::open(state)?;
+        if crate::coordinators::control::kind_row(&db, key, &kind.id)?
+            .is_none_or(|row| row.models.is_empty())
+        {
+            kind.models.clear();
+        }
+    }
+    if ["rename", "when"]
+        .iter()
+        .any(|key| params.contains_key(*key))
+        || params.contains_key("otherProvider")
+    {
+        if kind.fixed() {
+            return Err(bad(
+                "The three fixed kinds keep their name and words, and can't skip a provider. Add a kind of your own for that.",
+            ));
+        }
+        if given("rename").is_some() && coordinator.is_some() && !kind.only {
+            return Err(bad("A kind of work from Settings gets its name there."));
+        }
+    }
+    if let Some(name) = given("rename") {
+        words.push(format!("called \"{name}\""));
+        kind.name = name;
+    }
+    if params.contains_key("when") {
+        kind.when = text(params, "when").to_string();
+        words.push(if kind.when.is_empty() {
+            "clear the condition".to_string()
+        } else {
+            format!("for: {}", kind.when)
+        });
+    }
+    if let Some(on) = params.get("otherProvider").and_then(Value::as_bool) {
+        words.push(if on {
+            "another provider than the work".to_string()
+        } else {
+            "any provider".to_string()
+        });
+        kind.other_provider = on;
+    }
+    match text(params, "start") {
+        "" => {}
+        "first" => {
+            words.push("the first with room starts".to_string());
+            kind.most_left = false;
+        }
+        "most-left" => {
+            words.push("most left to use starts".to_string());
+            kind.most_left = true;
+        }
+        _ => return Err(bad("--start is first or most-left.")),
+    }
+    if let Some(wanted) = given("computer") {
+        let (id, name) = match key_of(&wanted).as_str() {
+            "default" => (String::new(), "the default computer".to_string()),
+            "any" | "anyfree" => (
+                crate::coordinators::AUTO_COMPUTER.to_string(),
+                "any free computer".to_string(),
+            ),
+            name => view["computers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| {
+                    row["serverId"] == wanted.as_str()
+                        || key_of(row["name"].as_str().unwrap_or_default()) == name
+                })
+                .map(|row| {
+                    let word = |key: &str| row[key].as_str().unwrap_or_default().to_string();
+                    (word("serverId"), word("name"))
+                })
+                .ok_or_else(|| bad(format!("No computer is called \"{wanted}\".")))?,
+        };
+        words.push(format!("on {name}"));
+        kind.computer = id;
+    }
+    if words.is_empty() {
+        return Err(bad(
+            "Say what to change: --models, --when, --rename, --other-provider, --start or --computer.",
+        ));
+    }
+    kind.unused = false;
+    kind.validate()?;
+    let (name, words) = (kind.name.clone(), words.join("; "));
+    let verbs = if adds {
+        ("Add", "Added")
+    } else {
+        ("Change", "Changed")
+    };
+    Ok(planned(
+        target(&kind.id),
+        json!(kind),
+        format!("{} the kind of work \"{name}\" {place}: {words}", verbs.0),
+        format!("{} the kind of work \"{name}\" {place}: {words}", verbs.1),
+    ))
+}
+
 fn carry_on(params: &Map<String, Value>) -> Result<Plan> {
     let on = wanted_on(params)?;
     let what = if on {
@@ -367,14 +636,18 @@ fn carry_on(params: &Map<String, Value>) -> Result<Plan> {
 }
 
 async fn thread_model(state: &Arc<AppState>, params: &Map<String, Value>) -> Result<Plan> {
-    let work = match text(params, "work") {
-        "large" => "large",
-        "focused" | "hard" => "focused",
-        "simple" => "simple",
-        _ => return Err(bad("Say which work: large, focused or simple.")),
+    let view = settings_view(state, None).await?;
+    let kind = kind_in(&view, text(params, "work"))?;
+    let (id, work) = match kind["id"].as_str().unwrap_or_default() {
+        "hard" => ("focused", "focused work".to_string()),
+        id @ ("large" | "simple") => (id, format!("{id} work")),
+        id => (
+            id,
+            format!("\"{}\"", kind["name"].as_str().unwrap_or_default()),
+        ),
     };
     let agents = agents(state).await?;
-    let target = Target::ThreadModel { work: work.into() };
+    let target = Target::ThreadModel { work: id.into() };
     let now = target.read(state).await?;
     let current = |key: &str| now[key].as_str().unwrap_or_default().to_string();
     let given = |key: &str| Some(text(params, key).to_string()).filter(|text| !text.is_empty());
@@ -387,8 +660,8 @@ async fn thread_model(state: &Arc<AppState>, params: &Map<String, Value>) -> Res
         return Ok(Plan {
             target,
             value,
-            ask: format!("Use {words} for new threads doing {work} work"),
-            done: format!("New threads doing {work} work now use {words}"),
+            ask: format!("Use {words} for new threads doing {work}"),
+            done: format!("New threads doing {work} now use {words}"),
             asks_first: true,
         });
     }
@@ -428,8 +701,8 @@ async fn thread_model(state: &Arc<AppState>, params: &Map<String, Value>) -> Res
     Ok(Plan {
         target,
         value,
-        ask: format!("Use {name} {label}{at} for new threads doing {work} work"),
-        done: format!("New threads doing {work} work now use {name} {label}{at}"),
+        ask: format!("Use {name} {label}{at} for new threads doing {work}"),
+        done: format!("New threads doing {work} now use {name} {label}{at}"),
         asks_first: true,
     })
 }
@@ -789,6 +1062,7 @@ pub(super) async fn plan(state: &Arc<AppState>, params: &Map<String, Value>) -> 
         "feature" => feature(state, params),
         "threadModel" => thread_model(state, params).await,
         "caseModels" => case_models(state, params).await,
+        "workKind" => work_kind(state, params).await,
         "carryOn" => carry_on(params),
         "lowUsage" => low_usage(state, params).await,
         "agentDefault" => agent_default(state, params).await,

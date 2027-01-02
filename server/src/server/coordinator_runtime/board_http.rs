@@ -67,8 +67,15 @@ pub(crate) fn handle_coordinator_http_with_caller(
             text("sessionId"),
         );
     }
+    let before = coordinators::control::texts_before(db, endpoint_path, params)?;
     let mut output =
         coordinators::handle_coordinator_endpoint(endpoint_path, db, repository, params)?;
+    if let Some(before) = before {
+        // It is saved by now, so a list that can't be written is no reason to say it isn't.
+        if let Err(error) = before.note(db, owner_caller) {
+            eprintln!("coordinator: latest changes not written: {}", error.message);
+        }
+    }
     // CDXC:Notifications 2026-12-23 (GitHub #2069, Q1126/Q1127): a worker filing an ask directly
     // via `coordinator item ask` alerts once from its coordinator, matching `needs-you add` and
     // 60s built-in question Pings.

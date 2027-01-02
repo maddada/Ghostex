@@ -70,7 +70,7 @@ pub(crate) mod project_views {
 mod add_session_link_modal_lifecycle;
 mod agent_update_password_modal_lifecycle;
 pub(crate) mod broadcast_known_values;
-mod coordinator_details_modal_lifecycle;
+mod coordinator_control_lifecycle;
 mod create_linear_ticket_modal_lifecycle;
 /// Whether Session notes is on for the computer serving the page (the desktop's `app/session_notes.rs` twin).
 /// Whether the Delayed Send and Close After Done Staff picks are on (CDXC:DelayedSend 2026-11-28).

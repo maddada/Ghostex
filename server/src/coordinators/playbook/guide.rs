@@ -53,7 +53,7 @@ pub(in crate::coordinators) fn panel_defaults(
         String::new()
     };
     Ok(
-        json!({"mode":c.mode.as_str(),"workerRules":c.worker_rules,"extraRules":c.extra_rules,"customPrompt":if c.custom_coordinator_prompt.is_empty(){super::customize::MINIMAL_CUSTOM_COORDINATOR_STARTER}else{&c.custom_coordinator_prompt},"workItems":c.work_items,"inboxAndPages":c.inbox_and_pages,"autoHeal":c.auto_heal,"replyLengthCheck":checks.reply_length_check,"reminders":checks.reminders,"blockSubagents":c.block_subagents,"stepLines":true,"sections":sections,"preamble":preamble,"overrides":legacy_overrides,"firstLine":super::role::coordinator_skill_line("")}),
+        json!({"mode":c.mode.as_str(),"workerRules":c.worker_rules,"extraRules":c.extra_rules,"customPrompt":if c.custom_coordinator_prompt.is_empty(){super::customize::MINIMAL_CUSTOM_COORDINATOR_STARTER}else{&c.custom_coordinator_prompt},"workItems":c.work_items,"inboxAndPages":c.inbox_and_pages,"autoHeal":c.auto_heal,"replyLengthCheck":checks.reply_length_check,"reminders":checks.reminders,"blockSubagents":c.block_subagents,"stepLines":true,"continueWorkers":crate::coordinators::continue_workers_after_restart(paths),"closeFinished":crate::coordinators::closes_finished_workers(paths),"sections":sections,"preamble":preamble,"overrides":legacy_overrides,"firstLine":super::role::coordinator_skill_line("")}),
     )
 }
 

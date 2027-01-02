@@ -1326,6 +1326,78 @@ const SENT: &[&str] = &[
     "The app isn't signed by Hex's maker.",
     "{folder} couldn't be created: {error}",
     "Ghostex isn't allowed to add apps to {folder}. Ask this Mac's administrator to install Hex.",
+    // The changes of a coordinator's Control panel, and why one was refused
+    // (server/src/coordinators/control_history.rs and control.rs).
+    "Goal added",
+    "Goal changed",
+    "Goal removed",
+    "Instructions added",
+    "Instructions changed",
+    "Instructions removed",
+    "Extra rules changed",
+    "Extra rules removed",
+    "Extra rules as in Settings again",
+    "What every thread is told changed",
+    "What every thread is told removed",
+    "What every thread is told as in Settings again",
+    "Your own playbook changed",
+    "Your own playbook removed",
+    "Your own playbook as in Settings again",
+    "Your own playbook is used",
+    "Ghostex's playbook is used",
+    "Playbook as in Settings again",
+    "Playbook: {sentence} changed",
+    "Playbook: {sentence} removed",
+    "Playbook: {sentence} as in Settings again",
+    "Start & context",
+    "Starting threads",
+    "Automatic handling",
+    "When you wake up",
+    "Asking, memory & safety",
+    "Rule added: {text}",
+    "Rule changed: {text}",
+    "Rule removed: {text}",
+    "Note added: {text}",
+    "Note changed: {text}",
+    "Note removed: {text}",
+    "Kind of work added: {name}",
+    "Kind of work changed: {sentence}",
+    "Kind of work removed: {name}",
+    "{sentence} now starts with {model}",
+    "{sentence} is not used here",
+    "{sentence} as in Settings again",
+    "Large and complex work",
+    "Hard, focused work",
+    "Simple work",
+    "When usage runs low changed",
+    "When usage runs low as in Settings again",
+    "Threads on {computer} changed",
+    "Threads on {computer} as in Settings again",
+    "{sentence} turned on",
+    "{sentence} turned off",
+    "Work items",
+    "Inbox and Live pages",
+    "Automatic recovery",
+    "Claude cloud subworkers",
+    "Follow-up reminders",
+    "Check reply length",
+    "Keep work in Ghostex threads",
+    "Updates in the chat",
+    "Continue worker threads after Ghostex closes",
+    "Close finished workers",
+    "Profile {name} loaded",
+    "Everything as in Settings again",
+    "Control panel changed",
+    "The suggestion changed. Look at it again.",
+    "This changed meanwhile. Look at it again.",
+    "Keep or discard what you typed in Memory first.",
+    "Use or dismiss your coordinator's suggestion first.",
+    "This suggestion is out of date. Dismiss it first.",
+    "The coordinator, rules or computers changed. Reload and review the latest settings.",
+    "This was already undone, or something changed it since. Look at what it says now.",
+    "Check the goal, instructions and opening message lengths. Each memory must be 1–600 characters.",
+    "Check empty sections or shorten the profile.",
+    "Choose an unused profile name.",
 ];
 
 /// What gxserver writes behind another sentence of [`SENT`]: whether the login of an account that
@@ -1335,6 +1407,16 @@ const ADDED: [&str; 4] = [
     "Ghostex found only the saved copy of this login, and it is signed out too.",
     "Ghostex restored the newer copy of this login it found, and that one is signed out too.",
     "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.",
+];
+
+/// What a row of a coordinator's Control panel became. A rule or a note may end in the same words
+/// ("Rule added: Tests turned off"), so any other sentence that fits goes first.
+const ROW_BECAME: [&str; 5] = [
+    "{sentence} now starts with {model}",
+    "{sentence} is not used here",
+    "{sentence} as in Settings again",
+    "{sentence} turned on",
+    "{sentence} turned off",
 ];
 
 /// `message` in the current language when it is one of [`SENT`], else as it came. What stands at a
@@ -1369,7 +1451,7 @@ fn one_sent(message: &str, place: &impl Fn(&str, &str) -> String) -> String {
     // The longest: "A safety check stopped {model}" also fits what a longer sentence says.
     SENT.iter()
         .filter_map(|sentence| Some((sentence, filled_in(sentence, message)?)))
-        .max_by_key(|(sentence, _)| sentence.len())
+        .max_by_key(|(sentence, _)| (!ROW_BECAME.contains(sentence), sentence.len()))
         .map(|(sentence, filled)| {
             let filled: Vec<(&str, String)> = filled
                 .into_iter()

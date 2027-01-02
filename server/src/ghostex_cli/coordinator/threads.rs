@@ -170,7 +170,7 @@ pub(super) fn resolve_launch(
     parsed: &ParsedArgs,
 ) -> CliResult<(super::control::Launch, Option<String>)> {
     use super::control::Launch;
-    let states = free_computers::states(flags);
+    let states = free_computers::states_for(flags, coordinator_row);
     let fits = |row: &Value, agent_id: Option<&str>| -> CliResult<()> {
         let there = free_computers::flags_for(row, flags);
         match flag_text(&parsed.flags, "projectId") {
@@ -194,11 +194,12 @@ pub(super) fn resolve_launch(
     if !launch.auto() {
         return Ok((launch, None));
     }
-    let (pick, _) = thread_pick(&launch, view, flags)?;
-    let agent_id = agents::text(&pick, "agentId").to_string();
     let light = parsed.flags.truthy("light");
-    let (row, ()) =
-        free_computers::pick(states.as_deref(), light, |row| fits(row, Some(&agent_id)))?;
+    let (row, ()) = free_computers::pick(states.as_deref(), light, |row| {
+        let there = free_computers::flags_for(row, flags);
+        let (pick, _) = thread_pick(&launch, view, flags, &there)?;
+        fits(row, Some(agents::text(&pick, "agentId")))
+    })?;
     let mut named = parsed.clone();
     named
         .flags
@@ -324,7 +325,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         (None, Some(_)) => remote_project_like(&coordinator_row, &flags)?,
     };
     // `--work`: the shared setup's pick for that kind of work (work_pick.rs).
-    let (pick, why) = thread_pick(&launch, &view, &local_flags)?;
+    let (pick, why) = thread_pick(&launch, &view, &local_flags, &flags)?;
     let agent_id = agents::text(&pick, "agentId").to_string();
     let agent_row =
         agents::require_launchable_agent(&agent_id, parsed.flags.truthy("allowHidden"), &flags)?;
@@ -366,7 +367,12 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             models.remove("kind");
         } else {
             models.remove("carryOn");
-            if models.contains_key("kind") {
+            // An own kind keeps its list for when it is removed while the thread works.
+            if models
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| crate::coordinators::kinds::fixed_index(kind).is_some())
+            {
                 models.remove("models");
             }
         }
@@ -970,6 +976,13 @@ fn thread_account_choice(
     };
     if agent_row["usesOwnLogin"] == true {
         return Ok(Choice::Nothing);
+    }
+    // The other computer applies its own new-session rule. Account details stay there.
+    if flag_text(flags, "computer").is_some() {
+        return Ok(Choice::Left {
+            why: "The destination computer chooses the account for new sessions.".into(),
+            rule: None,
+        });
     }
     let label = match provider {
         "claude" => "Claude",
@@ -1629,23 +1642,13 @@ pub(super) fn thread_pick(
     launch: &super::control::Launch,
     view: &Value,
     local_flags: &crate::ghostex_cli::args::Flags,
+    target_flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<(Value, String)> {
     let parsed = &launch.parsed;
     let coordinator = &view["coordinator"];
-    // A Control panel case with several models: the first with room, unless the caller named one.
-    let case = Some(&launch.pick).filter(|pick| {
-        !launch.named
-            && pick["then"]
-                .as_array()
-                .is_some_and(|models| !models.is_empty())
-    });
-    let work_pick = if case.is_some() || agents::text(&launch.pick, "agent").is_empty() {
-        super::work_pick::resolve(parsed, view, local_flags, case)?
-    } else {
-        None
-    };
-    // The case put its first model into the flags (control.rs `Launch::resolve`).
-    let given = |name: &str| flag_text(&parsed.flags, name).filter(|_| case.is_none());
+    let work_pick =
+        super::work_pick::resolve(parsed, view, local_flags, target_flags, &launch.pick)?;
+    let given = |name: &str| flag_text(&parsed.flags, name);
     let agent_id = given("agent")
         .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))
         .unwrap_or_else(|| agents::text(coordinator, "agentId").to_string());

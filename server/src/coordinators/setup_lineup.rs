@@ -8,8 +8,10 @@
 //! The user, for the interview: each kind of work "a choice of agent + model + effort, only from agents and models signed in and working", "Offer only current models: keep the newest generation of each family", never Flash, Lite or Mini tiers or Cursor Composer. When usage runs low they picked "Switch when low" with the other agent's models "matched by kind", so the fallback takes the other agent's main model at High for large work, Medium for hard and Low for simple. Computers default to all.
 //! SEE-ALSO: server/src/coordinators/settings.rs (the shared setup and its endpoints), server/src/ghostex_cli/coordinator/threads.rs (`start-thread --work`).
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::kinds::Kind;
 use super::{SETUP_NOTE_PREFIX, SETUP_VERSION};
 
 /// When usage runs low, before the user picks: one of `LOW_USAGE_CHOICES` (settings.rs).
@@ -320,7 +322,8 @@ pub(crate) fn find_agent<'a>(agents: &'a [Agent], wanted: &str) -> Option<&'a Ag
 // ---------------------------------------------------------------------------------------------
 // One pick of agent, model and effort, and the setup as saved.
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub(crate) struct Pick {
     pub(crate) agent: String,
     pub(crate) agent_label: String,
@@ -434,6 +437,14 @@ pub(crate) struct Setup {
     /// CDXC:Coordinators 2027-01-01 DECISION:
     /// User (GitHub discussion #3600, Q4056 to Q4060): a kind of work can name several models, below each other in its row, used in order: the first with room gets the thread, and it is the first again once that has room. "keep in mind we should prefer switching to another account within the same provider before switching to the next provider": a model has room while any account of its agent has. Kept beside `work`, so an older Ghostex or phone goes on with the first model.
     pub(crate) then: [Vec<Pick>; 3],
+    /// Start with the model that would waste most at its reset (kinds.rs), by kind of work.
+    pub(crate) most_left: [bool; 3],
+    /// A fixed kind left out of this coordinator. Never part of the shared setup on disk.
+    pub(crate) unused: [bool; 3],
+    /// Where each fixed kind's threads start, as [`Kind::computer`].
+    pub(crate) computer: [String; 3],
+    /// The user's own kinds of work (kinds.rs).
+    pub(crate) kinds: Vec<Kind>,
     /// A thread whose model runs out while it works goes on with the next one of its list by
     /// itself (accounts/next_model.rs); on unless the user turned it off.
     pub(crate) carry_on: bool,
@@ -470,6 +481,25 @@ impl Setup {
         }
     }
 
+    /// Another choice for low usage, and another agent to switch to, where given.
+    pub(crate) fn low_usage_instead(&mut self, choice: Option<&str>, other: Option<&Agent>) {
+        if let Some(choice) = choice {
+            self.low = choice.to_string();
+        }
+        if let Some(other) = other {
+            self.other = Some(other.clone());
+            self.other_work = matched_work(other);
+        }
+        if choice.is_some() || other.is_some() {
+            self.rule = rule_for(
+                &self.low,
+                &self.main_label(),
+                self.other.as_ref(),
+                &self.other_work,
+            );
+        }
+    }
+
     pub(crate) fn main_label(&self) -> String {
         short_name(&self.work[0].agent_label)
     }
@@ -502,6 +532,7 @@ impl Setup {
             },
             "updatedAt": chrono::Utc::now().to_rfc3339(),
         });
+        self.write_kinds(&mut value);
         self.rules.write(&mut value);
         value
     }
@@ -616,6 +647,10 @@ pub(crate) fn playbook_setup(agents: &[Agent], own: &Own) -> Setup {
     let mut setup = Setup {
         work,
         then: Default::default(),
+        most_left: Default::default(),
+        unused: Default::default(),
+        computer: Default::default(),
+        kinds: Vec::new(),
         carry_on: true,
         low: LOW_USAGE_AT_FIRST.to_string(),
         other,
@@ -665,7 +700,7 @@ pub(crate) fn setup_from_json_as_saved(value: &Value, agents: &[Agent], base: &S
 
 /// A saved pick on this computer's lineup; one whose agent, model or effort isn't offered here
 /// stays as it was saved.
-fn on_lineup(agents: &[Agent], pick: Pick, follow: bool) -> Pick {
+pub(super) fn on_lineup(agents: &[Agent], pick: Pick, follow: bool) -> Pick {
     let Some(agent) = find_agent(agents, &pick.agent) else {
         return pick;
     };
@@ -712,6 +747,7 @@ fn setup_from_json_with(value: &Value, agents: &[Agent], base: &Setup, follow: b
                 .collect();
         }
     }
+    setup.read_kinds(value, agents, follow);
     setup.carry_on = value["carryOn"].as_bool().unwrap_or(base.carry_on);
     let low = &value["lowUsage"];
     if let Some(choice) = low["choice"].as_str() {

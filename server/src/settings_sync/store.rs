@@ -45,6 +45,10 @@ pub(crate) struct SyncStore {
     /// Each value category's keys and values as the last sync left this computer (missing while
     /// the category is off, so turning it on seeds again).
     pub(crate) value_baselines: BTreeMap<String, BTreeMap<String, Value>>,
+    /// Outside the coordinator baseline on disk. An older version would see the missing
+    /// key after a downgrade as a deletion and send it to all the other computers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) work_kinds_baseline: Option<Value>,
     /// Ghostex Flow's lanes as the last sync left them here (flow_bridge.rs); none before the first.
     pub(crate) flow_baseline: Option<BTreeMap<String, Value>>,
     pub(crate) peers: BTreeMap<String, PeerRecord>,
@@ -281,7 +285,22 @@ impl SyncStore {
     }
 
     pub(crate) fn save(&self, db: &Connection) -> Result<(), DomainStateError> {
-        let (entries, follow) = self.saved_text()?;
+        // Follow-main can save a backup in the middle of a sync, before the engine
+        // puts the work kinds back outside the legacy baseline. Keep that save safe too.
+        let (entries, follow) = if self
+            .value_baselines
+            .get("coordinator")
+            .is_some_and(|row| row.contains_key(super::categories::WORK_KINDS))
+        {
+            let mut saved = self.clone();
+            saved.work_kinds_baseline = saved
+                .value_baselines
+                .get_mut("coordinator")
+                .and_then(|row| row.remove(super::categories::WORK_KINDS));
+            saved.saved_text()?
+        } else {
+            self.saved_text()?
+        };
         let now = chrono::Utc::now().to_rfc3339();
         // Both or neither: a Go back with only one of them saved would look like edits made here.
         db.execute_batch("SAVEPOINT settings_sync_save")

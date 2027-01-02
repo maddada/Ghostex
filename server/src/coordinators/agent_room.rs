@@ -95,6 +95,54 @@ pub struct AccountRoom {
     /// When the last window that keeps new threads off it (full, or low as in [`Self::low`])
     /// resets; `None` without one, or when one doesn't say.
     room_at: Option<DateTime<Utc>>,
+    /// The share of its longest window that is still unused at its reset when it goes on at the
+    /// pace of that window so far; `None` when it says no percent or no reset.
+    unused: Option<f64>,
+    /// The same of the windows single models have of their own.
+    unused_models: BTreeMap<String, f64>,
+}
+
+/// How long a usage window runs, from its label ("5h", "7d", "Mo").
+fn window_hours(window: &Value) -> Option<f64> {
+    if let Some(seconds) = window["limitWindowSeconds"].as_u64().filter(|s| *s > 0) {
+        return Some(seconds as f64 / 3600.0);
+    }
+    // Model-scoped windows include the model name, e.g. "Claude/GPT 5h" or "Fable 7d".
+    let label = window["label"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let label = label
+        .rsplit_once(' ')
+        .filter(|(_, tail)| {
+            tail.starts_with(|c: char| c.is_ascii_digit()) || tail.starts_with("mo")
+        })
+        .map_or(label.as_str(), |(_, tail)| tail);
+    if label.starts_with("mo") || window["id"] == "month" {
+        return Some(30.0 * 24.0);
+    }
+    let digits = label.trim_end_matches(|c: char| !c.is_ascii_digit());
+    let count: f64 = digits.parse().ok()?;
+    match label[digits.len()..].trim() {
+        "h" => Some(count),
+        "d" => Some(count * 24.0),
+        "w" => Some(count * 7.0 * 24.0),
+        _ => None,
+    }
+}
+
+/// What of a window is left at its reset when it goes on as it did so far, in percent.
+///
+/// CDXC:Coordinators 2027-01-02 DECISION:
+/// User (Q4254, GitHub #3686): a kind of work can start with the model that has most left before its reset. What counts is what would be wasted, not what looks emptiest now: a week 40% used that resets tomorrow leaves half, one 20% used after a day runs out before its reset.
+fn unused_at_reset(window: &Value, now: DateTime<Utc>) -> Option<f64> {
+    let used = window["usedPercent"].as_f64()?;
+    let length = window_hours(window)?;
+    let to_go = (resets_at(window, now)? - now).num_seconds() as f64 / 3600.0;
+    // A tenth of the window at least, so its first message isn't taken for its pace.
+    let gone = (length - to_go).max(length / 10.0);
+    Some((100.0 - used - used / gone * to_go).clamp(0.0, 100.0))
 }
 
 impl AccountRoom {
@@ -173,6 +221,22 @@ impl AccountRoom {
                 .filter(|(model, _)| !model.is_empty())
                 .collect(),
             room_at,
+            unused: windows
+                .iter()
+                .filter_map(|window| Some((window_hours(window)?, unused_at_reset(window, now)?)))
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, left)| left),
+            unused_models: row["usage"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|window| window["id"] != "spend")
+                .filter_map(|window| {
+                    let model = window["model"].as_str()?.trim();
+                    Some((model.to_string(), unused_at_reset(window, now)?))
+                })
+                .filter(|(model, _)| !model.is_empty())
+                .collect(),
         }
     }
 
@@ -190,7 +254,8 @@ impl AccountRoom {
 
 /// What the accounts of one agent come to: `flag` (`out`, `low`, `lastAccount` or null), the same
 /// for models with a limit of their own (`modelFlags`), when there is room again (`roomAt`,
-/// `modelRoomAt`) and whether only signing in helps (`signedOut`).
+/// `modelRoomAt`), whether only signing in helps (`signedOut`), and what its usable accounts would
+/// waste together at their resets (`unused`, `unusedModels`).
 pub fn agent_room(accounts: &[&AccountRoom], now: DateTime<Utc>) -> Value {
     let usable: Vec<&AccountRoom> = accounts.iter().copied().filter(|a| a.usable).collect();
     // The accounts a thread could ever run on without asking: one usable account left of
@@ -237,7 +302,17 @@ pub fn agent_room(accounts: &[&AccountRoom], now: DateTime<Utc>) -> Value {
         .filter(|account| !account.signed_out)
         .filter_map(|account| account.room_at)
         .min();
+    let unused = usable
+        .iter()
+        .filter_map(|account| account.unused)
+        .reduce(|a, b| a + b);
+    let mut unused_models: BTreeMap<&str, f64> = BTreeMap::new();
+    for (model, left) in usable.iter().flat_map(|account| &account.unused_models) {
+        *unused_models.entry(model).or_default() += left;
+    }
     json!({
+        "unused": unused,
+        "unusedModels": unused_models,
         "flag": flag,
         "modelFlags": model_flags,
         "roomAt": room_at.map(|at| at.to_rfc3339()),
@@ -246,15 +321,106 @@ pub fn agent_room(accounts: &[&AccountRoom], now: DateTime<Utc>) -> Value {
     })
 }
 
+/// Whether the limit called `name` ("Fable", "Claude/GPT") is one of `model`'s, in lower case.
+fn names_model(name: &str, model: &str) -> bool {
+    let name = name.to_lowercase();
+    let mut parts = name.split('/').map(str::trim);
+    parts.any(|part| !part.is_empty() && model.contains(part))
+}
+
+/// Antigravity's own numbers are Gemini's; its Claude and GPT models share the "Claude/GPT" limit
+/// (accounts/usage_only `window_counts`).
+fn shares_a_limit(provider: &str, model: &str) -> bool {
+    provider == "antigravity" && ["claude", "gpt"].iter().any(|name| model.contains(name))
+}
+
+/// The roster's accounts of `provider` as one [`agent_room`].
+fn room_of(rows: &[&Value], provider: &str, now: DateTime<Utc>) -> Value {
+    let accounts: Vec<AccountRoom> = rows
+        .iter()
+        .filter(|row| row["provider"] == provider)
+        .map(|row| AccountRoom::of(row, now))
+        .collect();
+    agent_room(&accounts.iter().collect::<Vec<_>>(), now)
+}
+
+/// What `pick`'s agent would waste, all accounts a thread may use together; a model with a limit of
+/// its own wastes no more than that leaves. `agents` are [`agent_room`]s with their `agent`.
+fn unused_of(agents: &[Value], pick: &Value) -> Option<f64> {
+    let provider = provider_of(pick["agent"].as_str()?)?;
+    let row = agents.iter().find(|row| row["agent"] == provider)?;
+    let model = pick["model"].as_str().unwrap_or_default().to_lowercase();
+    let own = row["unusedModels"].as_object().and_then(|models| {
+        models
+            .iter()
+            .find(|(name, _)| names_model(name, &model))
+            .and_then(|(_, left)| left.as_f64())
+    });
+    let all = row["unused"].as_f64();
+    match (own, all) {
+        (Some(own), Some(_)) if shares_a_limit(provider, &model) => Some(own),
+        (Some(own), Some(all)) => Some(own.min(all)),
+        (own, all) => own.or(all),
+    }
+}
+
+/// `models` of a kind of work that starts with what would be wasted most, that one first. Agents
+/// that don't say how much is used, or when it resets, come last; within one agent the order of the
+/// list stays.
+pub fn most_left_first(models: &[Value], agents: &[Value]) -> Vec<Value> {
+    let mut ordered: Vec<_> = model_ranks(models, agents)
+        .into_iter()
+        .zip(models)
+        .collect();
+    ordered.sort_by_key(|(rank, _)| rank.unwrap_or(usize::MAX));
+    ordered.into_iter().map(|(_, pick)| pick.clone()).collect()
+}
+
+fn model_ranks(models: &[Value], agents: &[Value]) -> Vec<Option<usize>> {
+    let mut readings: Vec<_> = models
+        .iter()
+        .enumerate()
+        .filter_map(|(i, model)| Some((i, unused_of(agents, model)?)))
+        .collect();
+    readings.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut ranks = vec![None; models.len()];
+    for (rank, (index, _)) in readings.into_iter().enumerate() {
+        ranks[index] = Some(rank);
+    }
+    ranks
+}
+
+/// [`most_left_first`] from the accounts as Ghostex keeps them (`roster`).
+pub(crate) fn most_left_of_roster(
+    models: &[Value],
+    roster: &Value,
+    now: DateTime<Utc>,
+) -> Vec<Value> {
+    most_left_first(models, &rooms_for_models(models, roster, now))
+}
+
+fn rooms_for_models(models: &[Value], roster: &Value, now: DateTime<Utc>) -> Vec<Value> {
+    let rows = counted_rows(roster);
+    let mut agents: Vec<Value> = Vec::new();
+    let providers = models
+        .iter()
+        .filter_map(|pick| pick["agent"].as_str().and_then(provider_of));
+    for provider in providers {
+        if !agents.iter().any(|row| row["agent"] == provider) {
+            let mut room = room_of(&rows, provider, now);
+            room["agent"] = json!(provider);
+            agents.push(room);
+        }
+    }
+    agents
+}
+
 /// Why nothing new should start on `model` now (`low` or `out`) by its agent's [`agent_room`],
 /// with `{ until, signedOut }`. `own` counts the model's own limit as well (Fable's), which the
 /// next model of a list gets around.
 pub fn model_room(room: &Value, provider: &str, model: &str, own: bool) -> Option<(String, Value)> {
     let model = model.to_lowercase();
-    // Antigravity's own flag is Gemini's; its Claude and GPT models share the "Claude/GPT" limit
-    // (accounts/usage_only `window_counts`).
-    let shared =
-        provider == "antigravity" && ["claude", "gpt"].iter().any(|name| model.contains(name));
+    let shared = shares_a_limit(provider, &model);
     room["flag"]
         .as_str()
         .filter(|flag| !shared && matches!(*flag, "low" | "out"))
@@ -267,11 +433,7 @@ pub fn model_room(room: &Value, provider: &str, model: &str, own: bool) -> Optio
                 .as_object()
                 .filter(|_| own || shared)?
                 .iter()
-                .find(|(name, _)| {
-                    let name = name.to_lowercase();
-                    let mut parts = name.split('/').map(str::trim);
-                    parts.any(|part| !part.is_empty() && model.contains(part))
-                })
+                .find(|(name, _)| names_model(name, &model))
                 .and_then(|(name, flag)| {
                     let why = json!({ "until": room["modelRoomAt"][name], "signedOut": false });
                     Some((flag.as_str()?.to_string(), why))
@@ -279,16 +441,93 @@ pub fn model_room(room: &Value, provider: &str, model: &str, own: bool) -> Optio
         })
 }
 
-/// The models of the shared setup that new threads skip now, for Settings > Coordinators' Thread
+/// Only the relative order and availability of the requested models cross a computer link.
+/// No account, quota, timestamp, model name or session from the roster is returned.
+pub const THREAD_ROOM_ENDPOINT: &str = "/api/readThreadModelRoom";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadModelRoom {
+    /// None when there is no reset reading for this model.
+    pub rank: Option<usize>,
+    pub flag: Option<String>,
+    pub single: Option<String>,
+}
+
+pub fn thread_model_room(models: &[Value], agents: &[Value]) -> Vec<ThreadModelRoom> {
+    let ranks = model_ranks(models, agents);
+    models
+        .iter()
+        .enumerate()
+        .map(|(index, pick)| {
+            let flag = |own| {
+                let provider = provider_of(pick["agent"].as_str()?)?;
+                let agent = agents.iter().find(|row| row["agent"] == provider)?;
+                Some(
+                    model_room(
+                        agent,
+                        provider,
+                        pick["model"].as_str().unwrap_or_default(),
+                        own,
+                    )?
+                    .0,
+                )
+            };
+            ThreadModelRoom {
+                rank: ranks[index],
+                flag: flag(true),
+                single: flag(false),
+            }
+        })
+        .collect()
+}
+
+fn thread_roster(state: &crate::server::AppState) -> Option<Value> {
+    #[cfg(test)]
+    if let Some(roster) = state.accounts.thread_roster.get() {
+        return Some(roster.clone());
+    }
+    let mut request = Map::new();
+    request.insert("operation".into(), json!("roster"));
+    request.insert("cachedOnly".into(), json!(true));
+    crate::accounts::endpoint::dispatch(state, &request).ok()
+}
+
+pub(crate) fn read_thread_model_room(
+    state: &crate::server::AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, crate::domain::DomainStateError> {
+    use crate::domain::DomainStateError;
+    // A kind's models and the three possible low-usage alternatives. The request never
+    // controls the operation or parameters passed to the local accounts service.
+    let models = params
+        .get("models")
+        .and_then(Value::as_array)
+        .filter(|models| !models.is_empty() && models.len() <= super::setup_lineup::MODELS_MAX + 3)
+        .filter(|models| {
+            models.iter().all(|pick| {
+                ["agent", "model"]
+                    .iter()
+                    .all(|key| pick[*key].as_str().is_some_and(|v| v.len() <= 1024))
+            })
+        })
+        .ok_or_else(|| DomainStateError::bad_request("Send a list of thread models."))?;
+    let roster = thread_roster(state).ok_or_else(|| DomainStateError {
+        code: "internalError",
+        message: "Usage readings are unavailable on this computer.".into(),
+    })?;
+    let agents = rooms_for_models(models, &roster, Utc::now());
+    Ok(json!({"models": thread_model_room(models, &agents)}))
+}
+
+/// The models of a setup (`allKinds`, kinds.rs) that new threads skip now, for Settings > Coordinators' Thread
 /// models: `[{ agent, model, until, signedOut }]`. The same rule as `start-thread --work`, so a
 /// row never says "No room" for a model that would get the thread.
 pub(crate) fn models_without_room(setup: &Value, roster: &Value, now: DateTime<Utc>) -> Vec<Value> {
     let rows = counted_rows(roster);
     let mut found: Vec<Value> = Vec::new();
-    for key in ["large", "hard", "simple"] {
-        let picks = std::iter::once(&setup["work"][key])
-            .chain(setup["then"][key].as_array().into_iter().flatten());
-        for pick in picks {
+    for kind in setup["allKinds"].as_array().into_iter().flatten() {
+        for pick in kind["models"].as_array().into_iter().flatten() {
             let same = |row: &Value| row["agent"] == pick["agent"] && row["model"] == pick["model"];
             let Some(provider) = pick["agent"].as_str().and_then(provider_of) else {
                 continue;
@@ -296,12 +535,7 @@ pub(crate) fn models_without_room(setup: &Value, roster: &Value, now: DateTime<U
             if found.iter().any(same) {
                 continue;
             }
-            let accounts: Vec<AccountRoom> = rows
-                .iter()
-                .filter(|row| row["provider"] == provider)
-                .map(|row| AccountRoom::of(row, now))
-                .collect();
-            let room = agent_room(&accounts.iter().collect::<Vec<_>>(), now);
+            let room = room_of(&rows, provider, now);
             let model = pick["model"].as_str().unwrap_or_default();
             if let Some((_, mut row)) = model_room(&room, provider, model, true) {
                 row["agent"] = pick["agent"].clone();
@@ -338,14 +572,11 @@ mod tests {
             "2027-01-05T08:00:00+00:00",
         );
         let pick = |agent: &str, model: &str| json!({ "agent": agent, "model": model });
-        let setup = json!({
-            "work": {
-                "large": pick("claude", "opus"),
-                "hard": pick("codex", "gpt-6.2-sol"),
-                "simple": pick("claude", "opus"),
-            },
-            "then": { "large": [pick("claude", "claude-fable-5-2")], "simple": [pick("grok", "grok-5")] },
-        });
+        let setup = json!({ "allKinds": [
+            { "models": [pick("claude", "opus"), pick("claude", "claude-fable-5-2")] },
+            { "models": [pick("codex", "gpt-6.2-sol")] },
+            { "models": [pick("claude", "opus"), pick("grok", "grok-5")] },
+        ] });
         let none =
             |accounts: Value| models_without_room(&setup, &json!({ "accounts": accounts }), now);
 
@@ -397,5 +628,52 @@ mod tests {
             ),
         ]))
         .is_empty());
+    }
+
+    /// Q4254: what would be wasted counts, not what looks emptiest now.
+    #[test]
+    fn the_model_that_would_waste_most_at_its_reset_goes_first() {
+        let now = parse_time("2027-01-04T12:00:00Z").unwrap();
+        assert_eq!(window_hours(&json!({"label":"Fable 7d"})), Some(168.0));
+        assert_eq!(window_hours(&json!({"label":"Claude/GPT 5h"})), Some(5.0));
+        assert_eq!(
+            window_hours(&json!({"limitWindowSeconds": 7200})),
+            Some(2.0)
+        );
+        let week = |used: f64, resets: &str| json!([{ "label": "7d", "usedPercent": used, "resetsAt": resets }]);
+        let pick = |agent: &str| json!({ "agent": agent, "model": "" });
+        let models = [
+            pick("opencode"),
+            pick("codex"),
+            pick("claude"),
+            pick("grok"),
+        ];
+        let first = |accounts: Value| -> Vec<String> {
+            most_left_of_roster(&models, &json!({ "accounts": accounts }), now)
+                .iter()
+                .map(|pick| pick["agent"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let (tomorrow, in_six_days) = ("2027-01-05T12:00:00Z", "2027-01-10T12:00:00Z");
+        // Codex looks emptier, but runs out at its pace; Claude's week is nearly over, half unused.
+        let claude = account("claude", week(40.0, tomorrow), json!({}));
+        let codex = account("codex", week(20.0, in_six_days), json!({}));
+        let grok = account(
+            "grok",
+            json!([{ "label": "7d", "usedPercent": 10.0 }]),
+            json!({}),
+        );
+        assert_eq!(
+            first(json!([codex, claude, grok])),
+            ["claude", "codex", "opencode", "grok"]
+        );
+        // An account only the user may pick doesn't count.
+        let manual = account(
+            "claude",
+            week(40.0, tomorrow),
+            json!({ "autoSwitchable": false }),
+        );
+        let codex = account("codex", week(20.0, tomorrow), json!({}));
+        assert_eq!(first(json!([codex, manual]))[0], "codex");
     }
 }

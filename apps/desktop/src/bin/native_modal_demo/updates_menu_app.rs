@@ -953,16 +953,36 @@ pub(crate) mod gx_store {
         pub(crate) message: String,
     }
 
+    /// The Control panel's picker can use the same test server as the Settings preview.
+    pub(crate) async fn gx_rpc_with_timeout(
+        remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
+        path: &str,
+        params: serde_json::Value,
+        _timeout: std::time::Duration,
+    ) -> Result<serde_json::Value, GxRpcError> {
+        use crate::settings_demo::settings_coordinators;
+        if path == "/api/coordinatorWorkMenu" && settings_coordinators::forwards(path) {
+            let (send, receive) = futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = send.send(settings_coordinators::forward(
+                    "/api/coordinatorWorkMenu",
+                    &params,
+                ));
+            });
+            return receive
+                .await
+                .unwrap_or_else(|_| Err("Preview request stopped".into()))
+                .map_err(|message| GxRpcError { message });
+        }
+        gx_rpc(remote, path, params).await
+    }
+
     pub(crate) async fn gx_rpc(
         _remote: Option<crate::app::model::GpuiRemoteGxserverRequestTarget>,
         path: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, GxRpcError> {
         if path == "/api/coordinatorControlPanel" {
-            let op = params["op"].as_str().unwrap_or_default();
-            if op == "save" {
-                return Ok(serde_json::json!({ "saved": true }));
-            }
             if let Ok(file_path) = std::env::var("GHOSTEX_DEMO_CONTROL_PANEL_JSON") {
                 if let Ok(raw) = std::fs::read_to_string(file_path.trim()) {
                     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
@@ -970,7 +990,7 @@ pub(crate) mod gx_store {
                     }
                 }
             }
-            return Ok(crate::coordinator_control_demo::demo_read_payload());
+            return Ok(crate::coordinator_control_demo::answer(&params));
         }
         if path != "/api/scanImportableChats" {
             return Err(GxRpcError {

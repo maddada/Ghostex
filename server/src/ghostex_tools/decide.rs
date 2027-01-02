@@ -290,7 +290,7 @@ mod tests {
         fn own_questions(&self, tags: &str) -> bool {
             tags == "Q4"
         }
-        fn computer(&self, case: &str, wanted: &str) -> Option<Option<Named>> {
+        fn computer(&self, case: &str, _work: &str, wanted: &str) -> Option<Option<Named>> {
             let dell = || Named {
                 id: "S2".into(),
                 name: "dell".into(),

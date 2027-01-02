@@ -304,6 +304,7 @@ pub fn own_title(key: &str, value: Option<&Value>) -> String {
     }
     match key {
         "autopilot/config" => "How Autopilot answers".to_string(),
+        "coordinator/setup/workKinds/v1" => "Coordinator kinds of work".to_string(),
         "coordinator/setup/defaults" => "Coordinator setup".to_string(),
         "coordinator/setup/flowSeen" => "Coordinator flow page seen".to_string(),
         key if key.starts_with("coordinator/playbook/") => "Coordinator playbook".to_string(),

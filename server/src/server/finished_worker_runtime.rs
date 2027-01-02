@@ -108,14 +108,34 @@ fn tick(state: &AppState, retry_at: &mut RetryAt, remote: bool) -> Option<()> {
     if !remote {
         take_back_old_cards(state, &db);
     }
-    if !coordinators::closes_finished_workers(&state.paths) {
-        return coordinators::forget_finished_since(&db).ok();
-    }
-    let since = coordinators::finished_since(&db).ok()?;
-    if !remote {
-        super::finished_worker_backlog::mark_old_workers(state, &db, &since)?;
-    }
-    let workers = coordinators::list_finished_workers(&db, &since).ok()?;
+    let closes = coordinators::closes_finished_workers(&state.paths);
+    // What a coordinator's Control panel says instead.
+    let own = coordinators::control::close_finished_rules(&db).ok()?;
+    // Turning shared closing back on must not sweep up workers finished while it was
+    // off, even when another coordinator kept its own rule on the entire time.
+    let shared = if closes {
+        let since = coordinators::finished_since(&db).ok()?;
+        if !remote {
+            super::finished_worker_backlog::mark_old_workers(state, &db, &since)?;
+        }
+        Some(since)
+    } else {
+        coordinators::forget_finished_since(&db).ok()?;
+        None
+    };
+    let since = own
+        .values()
+        .filter_map(Option::as_deref)
+        .chain(shared.as_deref())
+        .min()?;
+    let mut workers = coordinators::list_finished_workers(&db, since).ok()?;
+    workers.retain(|worker| match own.get(&worker.coordinator) {
+        Some(Some(since)) => worker.done_at > *since,
+        Some(None) => false,
+        None => shared
+            .as_ref()
+            .is_some_and(|since| worker.is_old || worker.done_at > *since),
+    });
     retry_at.retain(|key, _| workers.iter().any(|worker| worker.key == *key));
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     // One that does not answer is not asked about its other workers in this pass.

@@ -119,6 +119,24 @@ pub(crate) struct RowSpec {
     in_parts: bool,
     /// Whether its control is off ([`RowSpec::held`]).
     held: Off,
+    /// See [`RowSpec::opens`].
+    opens: Option<BoundPress>,
+    /// See [`RowSpec::notes`].
+    notes: Vec<SharedString>,
+    /// See [`RowSpec::here`].
+    here: Option<Here>,
+    /// See [`RowSpec::quiet`].
+    quiet: bool,
+}
+
+/// What a row of one coordinator's Control panel says about the same row in Settings.
+#[derive(Clone)]
+pub(crate) enum Here {
+    /// Settings doesn't have it.
+    Only,
+    /// It differs; the press goes back to what Settings says, which stands beside it when it fits
+    /// in a few words.
+    Changed(BoundPress, Option<SharedString>),
 }
 
 /// What a row waits for ([`RowSpec::coming`], [`RowSpec::coming_row`], [`RowSpec::coming_name`]).
@@ -272,6 +290,30 @@ impl RowSpec {
     /// on the row changes the setting. The page refuses the change too, for one made with the keys.
     pub(crate) fn held(mut self, held: Off) -> Self {
         self.held = held;
+        self
+    }
+
+    /// The label is a button that opens the row's own dialog; a pencil shows beside it.
+    pub(crate) fn opens(mut self, press: BoundPress) -> Self {
+        self.opens = Some(press);
+        self
+    }
+
+    /// Short muted lines under the label about how the row is set, in the user's language.
+    pub(crate) fn notes(mut self, notes: Vec<SharedString>) -> Self {
+        self.notes = notes;
+        self
+    }
+
+    /// The line of a Control panel row that isn't as in Settings.
+    pub(crate) fn here(mut self, here: Option<Here>) -> Self {
+        self.here = here;
+        self
+    }
+
+    /// Greyed: it is there, but not used.
+    pub(crate) fn quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
         self
     }
 
@@ -679,7 +721,7 @@ pub(crate) fn setting_row<V: SettingsPage>(
 
 /// [`setting_row`] for a wide row that also has a control at the right end of its label line (the
 /// button that adds to the list below).
-pub(crate) fn setting_row_with_aside<V: SettingsPage>(
+pub(crate) fn setting_row_with_aside<V: 'static>(
     p: &SettingsPalette,
     id: impl Into<SharedString>,
     spec: RowSpec,
@@ -776,6 +818,96 @@ pub(crate) fn control_lane_width(p: &SettingsPalette) -> f32 {
     }
 }
 
+/// A label that opens its row's dialog ([`RowSpec::opens`]).
+fn opening_label(
+    p: &SettingsPalette,
+    id: &SharedString,
+    group: &SharedString,
+    label: String,
+    name: Div,
+    press: BoundPress,
+) -> Div {
+    let ring = ui_focus_ring_inset(p.ring);
+    div().min_w_0().child(
+        h_flex()
+            .id(ElementId::Name(format!("{id}-open").into()))
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .tab_index(0)
+            .min_w_0()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .cursor_pointer()
+            .focus_visible(move |this| this.shadow(ring))
+            .on_bound_press(press)
+            .child(name)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .opacity(0.6)
+                    .group_hover(group.clone(), |this| this.opacity(1.0))
+                    .child(settings_icon(icon::PENCIL, 13.0, p.muted)),
+            ),
+    )
+}
+
+/// "Changed here" with its way back, or "Only in this coordinator" ([`RowSpec::here`]).
+pub(crate) fn here_line(p: &SettingsPalette, id: &SharedString, here: Here) -> Div {
+    let words = match here {
+        Here::Only => "Only in this coordinator",
+        Here::Changed(..) => "Changed here",
+    };
+    let (muted, text) = (p.muted, p.foreground);
+    let (back, settings) = match here {
+        Here::Only => (None, None),
+        Here::Changed(press, settings) => (Some(press), settings),
+    };
+    let settings = settings.map(|value| {
+        div()
+            .text_color(hsla(muted))
+            .child(SharedString::from(ghostex_i18n::tr_args(
+                "Settings: {value}",
+                &[("value", &value)],
+            )))
+    });
+    let back = back.map(|press| {
+        h_flex()
+            .id(ElementId::Name(format!("{id}-use-settings").into()))
+            .role(gpui::Role::Button)
+            .aria_label(tr_text("Use Settings"))
+            .tab_index(0)
+            .items_center()
+            .gap(px(4.0))
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .cursor_pointer()
+            .text_color(hsla(muted))
+            .hover(move |this| this.text_color(hsla(text)))
+            .focus_visible(move |this| this.text_color(hsla(text)))
+            .on_bound_press(stopping_press(press))
+            .child(settings_icon(icon::ARROW_BACK_UP, 13.0, muted))
+            .child(tr_text("Use Settings"))
+    });
+    h_flex()
+        .min_w_0()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(10.0))
+        .gap_y(px(2.0))
+        .text_size(px(12.0))
+        .line_height(px(16.0))
+        .text_color(hsla(text))
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(7.0))
+                .child(div().size(px(6.0)).rounded_full().bg(hsla(text)))
+                .child(tr_text(words)),
+        )
+        .children(settings)
+        .children(back)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn setting_row_bound(
     p: &SettingsPalette,
@@ -837,13 +969,20 @@ fn setting_row_bound(
         .when(spec.readout.is_some(), |line| line.flex_wrap())
         .child(match spec.coming {
             Some(Coming::Row(index) | Coming::Name(index)) => waiting_name(p, index, 18.9),
-            _ => div()
-                .min_w_0()
-                .text_size(px(14.0))
-                .line_height(px(18.9))
-                .text_color(hsla(p.foreground))
-                .whitespace_normal()
-                .child(label),
+            _ => {
+                let name = div()
+                    .min_w_0()
+                    .text_size(px(14.0))
+                    .line_height(px(18.9))
+                    .text_color(hsla(p.foreground))
+                    .when(spec.quiet, |name| name.opacity(0.5))
+                    .whitespace_normal()
+                    .child(label.clone());
+                match spec.opens.clone() {
+                    Some(press) => opening_label(p, &id, &group, label, name, press),
+                    None => name,
+                }
+            }
         });
     if spec.modified
         && let Some(on_reset) = on_reset
@@ -953,6 +1092,15 @@ fn setting_row_bound(
             line
         }
     });
+    let notes = spec.notes.iter().map(|note| {
+        div()
+            .min_w_0()
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .text_color(hsla(p.muted))
+            .child(note.clone())
+    });
+    let here = spec.here.clone().map(|here| here_line(p, &id, here));
     // Under each other (`wide`) the room is a height, which the text has of itself.
     let label_room = match spec.coming {
         Some(Coming::Row(_) | Coming::Name(_)) => LABEL_ROOM,
@@ -967,7 +1115,9 @@ fn setting_row_bound(
         .min_w_0()
         .gap(px(4.0))
         .child(label_line)
-        .children(hint);
+        .children(hint)
+        .children(notes)
+        .children(here);
     let text = match spec.icon {
         Some(icon) => h_flex()
             .flex_1()

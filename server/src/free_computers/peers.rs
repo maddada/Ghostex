@@ -266,7 +266,8 @@ fn row(rules: &ComputerRules, row: Row<'_>) -> Value {
 }
 
 /// `/api/listComputerStates`: this computer first, then every connected one, the freest first.
-/// `{ cached: true }` answers from what was heard before.
+/// `{ cached: true }` answers from what was heard before; `{ coordinator: { projectId, sessionId } }`
+/// goes by that coordinator's own rules.
 pub(crate) async fn list_computer_states(
     state: &Arc<AppState>,
     params: &Map<String, Value>,
@@ -275,14 +276,20 @@ pub(crate) async fn list_computer_states(
         ask_all(state).await;
     }
     let blocking = state.clone();
-    tokio::task::spawn_blocking(move || rows(&blocking))
+    let key = |name: &str| params.get("coordinator")?.get(name)?.as_str();
+    let coordinator = key("projectId")
+        .zip(key("sessionId"))
+        .map(|(project, session)| (project.to_string(), session.to_string()));
+    tokio::task::spawn_blocking(move || rows(&blocking, coordinator.as_ref()))
         .await
         .unwrap_or_else(|_| json!({ "computers": [] }))
 }
 
-fn rows(state: &AppState) -> Value {
-    let rules = super::saved_rules(state);
+fn rows(state: &AppState, coordinator: Option<&(String, String)>) -> Value {
     let own_id = state.metadata.server_id.as_str();
+    let Ok((rules, _)) = super::start::rules_for(state, coordinator, own_id) else {
+        return json!({ "computers": [], "error": super::RULES_UNAVAILABLE });
+    };
     let own_name = crate::connected_computers::this_computer_name();
     let known = heard().clone();
     let mut rows = vec![row(

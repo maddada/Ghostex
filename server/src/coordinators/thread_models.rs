@@ -3,9 +3,10 @@
 //! was started with. `start-thread` writes it on the thread (`threadModels` in its runtime
 //! settings); accounts/next_model.rs reads it when the thread is at its limit.
 //!
-//! `{ kind?, models?, carryOn?, exact?, now, left }`: `kind` follows the list in
-//! Settings as it is by then, `models` is a list of its own (a case's, or the coordinator's
-//! computer's for a thread on another one), `exact` (`model` or `agent`) what was named for this thread instead of
+//! `{ kind?, models?, carryOn?, exact?, now, left, mostLeft?, notBy? }`: `kind` (kinds.rs) follows
+//! the list its coordinator has by then, `models` is the list it was started with (for one on
+//! another computer, or whose kind is gone), `mostLeft` goes on with what would be wasted most,
+//! `notBy` names the providers that did the work it checks, `exact` (`model` or `agent`) what was named for this thread instead of
 //! a list, `now` the model the thread is on and `left` when it left which model.
 //!
 //! See CDXC:Coordinators 2027-01-01 DECISION in setup_lineup.rs and in accounts/next_model.rs.
@@ -13,7 +14,9 @@
 use chrono::{DateTime, Utc};
 use serde_json::{json, Map, Value};
 
-use super::setup_lineup::{find_agent, short_name, Pick, KINDS};
+use super::kinds;
+use super::setup_lineup::{find_agent, short_name, Pick};
+use super::work_makers::NOT_BY;
 use crate::domain::{DomainRepository, DomainStateError};
 
 pub const THREAD_MODELS_KEY: &str = "threadModels";
@@ -53,6 +56,10 @@ pub(crate) struct ThreadModels {
     /// Go on with the next model without asking.
     pub carry_on: bool,
     pub models: Vec<ListModel>,
+    /// Go on with what would waste most at its reset, not with the next in the list.
+    pub most_left: bool,
+    /// Not with a model of these makers (kinds.rs `maker`).
+    not_by: Vec<String>,
     now_agent: String,
     now_model: String,
     left: Vec<(String, DateTime<Utc>)>,
@@ -77,6 +84,9 @@ impl ThreadModels {
                         || same(&next.model, &self.now_model)
                         || same(&next.model, model));
                 !current
+                    && !self
+                        .not_by
+                        .contains(&kinds::maker(&next.family, &next.model))
                     && !self
                         .left
                         .iter()
@@ -104,14 +114,24 @@ pub(crate) fn thread_models(
         return Ok(None);
     };
     let agents = super::settings::agents_here(repository)?;
-    let (setup, _) = super::settings::shared_setup(repository.connection(), &agents)?;
+    let db = repository.connection();
+    let owner = session["projectId"]
+        .as_str()
+        .zip(session["sessionId"].as_str())
+        .and_then(|(project, id)| super::records::read_thread(db, project, id).ok()?)
+        .map(|thread| thread.coordinator_key());
+    let (setup, _) = super::settings::setup_for(db, &agents, owner.as_ref())?;
     let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_string();
     let kind = record
         .get("kind")
         .and_then(Value::as_str)
-        .and_then(|kind| KINDS.iter().position(|(key, ..)| *key == kind));
+        .and_then(|kind| setup.kind(kind));
+    let most_left = match &kind {
+        Some(kind) => kind.most_left,
+        None => record.get("mostLeft") == Some(&json!(true)),
+    };
     let picks: Vec<Pick> = match kind {
-        Some(index) => setup.models(index),
+        Some(kind) => kind.models,
         None => record
             .get("models")
             .and_then(Value::as_array)
@@ -180,6 +200,15 @@ pub(crate) fn thread_models(
             .and_then(Value::as_bool)
             .unwrap_or(setup.carry_on),
         models,
+        most_left,
+        not_by: record
+            .get(NOT_BY)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
         now_agent: text(&now["agent"]),
         now_model: text(&now["model"]),
         left,

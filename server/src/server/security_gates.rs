@@ -1264,12 +1264,21 @@ fn agent_controls_action(
         )
     };
     match endpoint_path {
-        "/api/setCoordinatorSettings" => ["work", "carryOn", "lowUsage", "otherAgent"]
-            .iter()
-            .any(|key| params.contains_key(*key))
-            .then(thread_models)?,
+        "/api/setCoordinatorSettings" => [
+            "work",
+            "kind",
+            "removeKind",
+            "carryOn",
+            "lowUsage",
+            "otherAgent",
+        ]
+        .iter()
+        .any(|key| params.contains_key(*key))
+        .then(thread_models)?,
         "/api/setCoordinatorSetup" => thread_models(),
-        "/api/coordinatorWorkMenu" => (text(params, "op") == Some("pick")).then(thread_models)?,
+        "/api/coordinatorWorkMenu" => (text(params, "op") == Some("pick")
+            && params.get("draft") != Some(&Value::Bool(true)))
+        .then(thread_models)?,
         "/api/copyCoordinatorSettings" => {
             matches!(text(params, "op"), Some("apply" | "undo")).then(thread_models)?
         }

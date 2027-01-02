@@ -1,5 +1,5 @@
 //! Settings > Coordinators' Copy from <main computer>: this computer takes another computer's
-//! Thread models, When usage runs low and Playbook switches. The page asks the main computer for
+//! Thread models (the user's own kinds of work too), When usage runs low and Playbook switches. The page asks the main computer for
 //! what it has (`{ op: "source" }`), hands that to the edited computer (`preview`, then `apply`),
 //! and the edited computer's gxserver works out the changes, saves them and keeps the setup it
 //! had for Undo (`undo`). Desktop, web and phone send the same calls, so they get one behaviour.
@@ -11,9 +11,10 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
+use super::kinds::Kind;
 use super::records::{now_iso, sql_error};
 use super::settings::{agents_here, apply_change, shared_setup_as_saved};
-use super::setup_lineup::{find_agent, short_name};
+use super::setup_lineup::{find_agent, short_name, Pick, KINDS};
 use super::{set_setup_default, setup_default};
 use crate::domain::{DomainRepository, DomainStateError};
 
@@ -90,13 +91,59 @@ fn models_of(setup: &Value, key: &str) -> Vec<Value> {
         .collect()
 }
 
-/// "Claude Opus 5.5 · High, then Codex GPT 6.2 Sol · High".
-fn models_label(picks: &[Value]) -> String {
-    picks
+/// The kinds of work of a source; one from before own kinds names the models of the fixed ones.
+fn kinds_of(source: &Value) -> Vec<Kind> {
+    if let Ok(kinds) = serde_json::from_value(source["allKinds"].clone()) {
+        return kinds;
+    }
+    KINDS
         .iter()
-        .map(pick_label)
-        .collect::<Vec<_>>()
-        .join(", then ")
+        .enumerate()
+        .map(|(index, (key, ..))| Kind {
+            id: (*key).to_string(),
+            name: super::kinds::FIXED_NAMES[index].to_string(),
+            models: models_of(&source["setup"], key)
+                .iter()
+                .filter_map(Pick::from_json)
+                .collect(),
+            ..Kind::default()
+        })
+        .collect()
+}
+
+/// "Claude Opus 5.5 · High, then Codex GPT 6.2 Sol · High", and what else the row says.
+fn kind_label(kind: &Kind, computers: &[(String, String)]) -> String {
+    let picks: Vec<String> = kind
+        .models
+        .iter()
+        .map(|pick| pick_label(&pick.to_json()))
+        .collect();
+    let mut label = picks.join(if kind.most_left { ", " } else { ", then " });
+    let mut add = |words: &str| {
+        label.push_str(". ");
+        label.push_str(words);
+    };
+    if !kind.when.is_empty() {
+        add(&format!("When: {}", kind.when));
+    }
+    if kind.other_provider {
+        add("Another provider than the work");
+    }
+    if kind.most_left {
+        add("Most left to use first");
+    }
+    match kind.computer.as_str() {
+        "" => {}
+        super::AUTO_COMPUTER => add("Any free computer"),
+        id => add(&format!(
+            "On {}",
+            computers
+                .iter()
+                .find(|(known, _)| known == id)
+                .map_or(id, |(_, name)| name.as_str())
+        )),
+    }
+    label
 }
 
 fn low_label(choice: &str) -> &'static str {
@@ -115,13 +162,14 @@ fn source(
 ) -> Result<Value, DomainStateError> {
     let agents = agents_here(repository)?;
     let (setup, _) = shared_setup_as_saved(db, &agents)?;
+    let kinds = setup.all_kinds();
     let setup = setup.to_json();
     let playbook: Map<String, Value> = PLAYBOOK_KEYS
         .iter()
         .map(|(key, _)| (key.to_string(), setting(settings, key)))
         .collect();
     Ok(
-        json!({ "version": 1, "computer": crate::connected_computers::this_computer_name(), "setup": setup, "settings": playbook }),
+        json!({ "version": 1, "computer": crate::connected_computers::this_computer_name(), "setup": setup, "allKinds": kinds, "settings": playbook }),
     )
 }
 
@@ -158,55 +206,117 @@ fn plan(
         plan.changes
             .push(json!({ "section": section, "title": title, "from": from, "to": to }));
     };
-    for (key, kind, title) in [
-        ("large", "large", "Large and complex work"),
-        ("hard", "focused", "Hard, focused work"),
-        ("simple", "simple", "Simple work"),
-    ] {
-        let wanted = models_of(&source["setup"], key);
-        let current = models_of(&here, key);
-        let ids = |picks: &[Value]| -> Vec<[String; 3]> {
-            picks
-                .iter()
-                .map(|pick| ["agent", "model", "effort"].map(|field| text(pick, field).to_string()))
-                .collect()
-        };
-        if ids(&wanted) == ids(&current) || wanted.is_empty() {
+    let computers: Vec<(String, String)> =
+        super::settings::computers_view(&setup, &repository.server_id)
+            .iter()
+            .map(|row| {
+                (
+                    text(row, "serverId").to_string(),
+                    text(row, "name").to_string(),
+                )
+            })
+            .collect();
+    let whole = source["allKinds"].is_array();
+    let incoming = kinds_of(source);
+    // Exact matches take priority even if a renamed kind appears later in the source.
+    let mut claimed = std::collections::BTreeSet::new();
+    for mut wanted in incoming.iter().cloned() {
+        if wanted.models.is_empty() {
             continue;
         }
-        let missing: Vec<&Value> = wanted
+        let current = match wanted.fixed() {
+            true => setup.kind(&wanted.id),
+            // Made on each computer by itself, a kind has the name in common.
+            false => setup.kind(&wanted.id).or_else(|| {
+                let name = wanted.name.trim().to_lowercase();
+                let mut own = setup.kinds.iter();
+                own.find(|kind| {
+                    kind.name.trim().to_lowercase() == name
+                        && !incoming.iter().any(|row| row.id == kind.id)
+                })
+                .cloned()
+            }),
+        };
+        match &current {
+            Some(current) => {
+                wanted.id.clone_from(&current.id);
+                if !whole {
+                    wanted = Kind {
+                        models: wanted.models,
+                        ..current.clone()
+                    };
+                }
+            }
+            None => wanted.id = super::kinds::new_id(),
+        }
+        if !claimed.insert(wanted.id.clone()) {
+            return Err(DomainStateError::bad_request(
+                "Two kinds of work match the same row. Check their names before copying.",
+            ));
+        }
+        let known = ["", super::AUTO_COMPUTER, "main"].contains(&wanted.computer.as_str())
+            || computers.iter().any(|(id, _)| *id == wanted.computer);
+        if !known {
+            wanted.computer = current
+                .as_ref()
+                .map_or_else(String::new, |current| current.computer.clone());
+        }
+        if current
+            .as_ref()
+            .is_some_and(|current| wanted.same_as(current) && wanted.name == current.name)
+        {
+            continue;
+        }
+        let missing = wanted
+            .models
             .iter()
-            .filter(|pick| find_agent(&agents, text(pick, "agent")).is_none())
-            .collect();
-        if let Some(missing) = missing.first() {
+            .find(|pick| find_agent(&agents, &pick.agent).is_none());
+        if let Some(missing) = missing {
             plan.left.push(format!(
-                "{title}: {} isn't installed here, so it stays {}.",
-                short_name(text(missing, "agentLabel")),
-                models_label(&current)
+                "{}: {} isn't installed here, so it {}.",
+                wanted.name,
+                short_name(&missing.agent_label),
+                match &current {
+                    Some(current) => format!("stays {}", kind_label(current, &computers)),
+                    None => "isn't added".to_string(),
+                }
             ));
             continue;
         }
         change(
             &mut plan,
             "Thread models",
-            title,
-            models_label(&current),
-            models_label(&wanted),
+            &wanted.name,
+            current.as_ref().map_or_else(
+                || "Not here".to_string(),
+                |current| kind_label(current, &computers),
+            ),
+            kind_label(&wanted, &computers),
         );
         // What isn't named keeps the usual one, so an empty model or effort is left out.
         let list: Vec<Value> = wanted
+            .models
             .iter()
             .map(|pick| {
+                let pick = pick.to_json();
                 ["agent", "model", "effort"]
                     .into_iter()
-                    .filter(|field| !text(pick, field).is_empty())
-                    .map(|field| (field.to_string(), json!(text(pick, field))))
+                    .filter(|field| !text(&pick, field).is_empty())
+                    .map(|field| (field.to_string(), json!(text(&pick, field))))
                     .collect::<Map<_, _>>()
                     .into()
             })
             .collect();
-        plan.setup_changes
-            .push(json!({ "work": { "kind": kind, "list": list } }));
+        let mut row = json!({
+            "id": wanted.id, "models": list, "mostLeft": wanted.most_left, "computer": wanted.computer,
+        });
+        if !wanted.fixed() {
+            row["name"] = json!(wanted.name);
+            row["when"] = json!(wanted.when);
+            row["otherProvider"] = json!(wanted.other_provider);
+            row["restore"] = json!(true);
+        }
+        plan.setup_changes.push(json!({ "kind": row }));
     }
     // A computer from before several models answers none.
     if let Some(wanted) = source["setup"]["carryOn"].as_bool() {
@@ -329,15 +439,18 @@ pub fn handle_copy_coordinator_settings(
                 .keys()
                 .map(|key| (key.clone(), setting(settings, key)))
                 .collect();
-            write_undo(
-                db,
-                Some(&json!({ "setup": setup_default(db)?, "settings": before })),
-            )?;
-            for change in &plan.setup_changes {
-                if let Some(change) = change.as_object() {
-                    apply_change(db, repository, change)?;
+            super::playbook::in_write_transaction(db, |db| {
+                write_undo(
+                    db,
+                    Some(&json!({ "setup": setup_default(db)?, "settings": before })),
+                )?;
+                for change in &plan.setup_changes {
+                    if let Some(change) = change.as_object() {
+                        apply_change(db, repository, change)?;
+                    }
                 }
-            }
+                Ok(())
+            })?;
             answer["applied"] = json!(true);
             answer["canUndo"] = json!(true);
             Ok(CopyOutcome {
@@ -350,8 +463,10 @@ pub fn handle_copy_coordinator_settings(
                 return Err(DomainStateError::bad_request("There is nothing to undo."));
             };
             let setup = before.get("setup").filter(|setup| setup.is_object());
-            set_setup_default(db, setup)?;
-            write_undo(db, None)?;
+            super::playbook::in_write_transaction(db, |db| {
+                set_setup_default(db, setup)?;
+                write_undo(db, None)
+            })?;
             let patch = before["settings"].as_object().cloned().unwrap_or_default();
             Ok(CopyOutcome {
                 answer: json!({ "undone": true, "canUndo": false }),

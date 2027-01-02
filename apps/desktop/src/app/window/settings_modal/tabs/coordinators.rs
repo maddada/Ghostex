@@ -23,7 +23,8 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::saves::{Call, Notice, send};
+use super::super::saves::Notice;
+use super::super::store::store_machine_gxserver_rpc;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::customize_coordinator_modal::{
     CoordinatorModeKind, CustomizeCoordinatorState, HasCustomizeCoordinator,
@@ -35,9 +36,17 @@ use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, Window, div, px,
 };
+use std::collections::{HashMap, VecDeque};
+
+use super::super::super::work_kinds::{
+    CARRY_ON, CLOSE_FINISHED, CONTINUE_WORKERS, KINDS, KindRow, LOW_USAGE, RULES,
+    SWITCH_TO as SWITCH_TO_ROW, WorkKinds, WorkKindsEvent, WorkKindsLook, agent_name,
+    computer_options, kinds_of, low_usage_words, names_several,
+};
+use super::super::fields::model_picker::PickerHost;
+use super::super::fields::{ButtonSize, icon, settings_button_sized};
 
 mod copy_from;
-mod work_picker;
 use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -53,12 +62,6 @@ pub(crate) const SWITCH_TO: &str = "coordinators/switchTo";
 pub(crate) const SHAPE: &str = "/api/readCoordinatorShape";
 /// How often the open page reads the coordinator setup again (computers come and go).
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
-/// The kinds of work: the setup's key, what the page sends, the row's title.
-const KINDS: [(&str, &str, &str); 3] = [
-    ("large", "large", "Large and complex work"),
-    ("hard", "focused", "Hard, focused work"),
-    ("simple", "simple", "Simple work"),
-];
 pub(crate) fn coordinators_tab_view(
     store: &Entity<SettingsStore>,
     window: &mut Window,
@@ -78,10 +81,8 @@ pub(crate) struct CoordinatorsTab {
     customize: CustomizeCoordinatorState,
     /// Copy from <main> (coordinators/copy_from.rs).
     copy: copy_from::CopyState,
-    /// The Thread models rows' pickers (coordinators/work_picker.rs).
-    work_pickers: work_picker::WorkPickers,
-    /// The row whose picker for one more model opens with the next drawing.
-    add_model: Option<usize>,
+    /// The Thread models rows (window/work_kinds.rs).
+    kinds: Entity<WorkKinds>,
     /// The last `/api/readCoordinatorSettings` answer.
     view: Option<Value>,
     /// `view` is this visit's own answer, not what an earlier one read.
@@ -97,6 +98,9 @@ pub(crate) struct CoordinatorsTab {
     reading: bool,
     /// Changes not yet saved; a read that lands meanwhile keeps the page as it is.
     saving: usize,
+    // Whole kind edits must reach each computer in order even when its answers are slow.
+    writes: HashMap<Option<String>, VecDeque<Value>>,
+    read_number: u64,
     was_active: bool,
     _refresh: Option<Task<()>>,
 }
@@ -118,8 +122,8 @@ impl HasCustomizeCoordinator for CoordinatorsTab {
 }
 
 impl HoldsUnsavedInput for CoordinatorsTab {
-    fn holds_unsaved_input(&self, _cx: &App) -> bool {
-        self.customize.is_open()
+    fn holds_unsaved_input(&self, cx: &App) -> bool {
+        self.customize.is_open() || self.kinds.read(cx).is_editing()
     }
 }
 
@@ -174,18 +178,6 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// Whether some kind of work has a list of models.
-fn names_several(setup: &Value) -> bool {
-    KINDS
-        .iter()
-        .any(|(key, ..)| work_picker::models_of(setup, key).len() > 1)
-}
-
-/// "Claude" for "Claude CLI".
-fn agent_name(name: &str) -> &str {
-    name.strip_suffix(" CLI").unwrap_or(name)
-}
-
 impl CoordinatorsTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |page: &mut Self, store, cx| {
@@ -197,6 +189,7 @@ impl CoordinatorsTab {
             }
             if !active && page.was_active {
                 page.leave_copy();
+                page.kinds.update(cx, |kinds, cx| kinds.close(cx));
             }
             page.was_active = active;
             cx.notify();
@@ -212,14 +205,19 @@ impl CoordinatorsTab {
                 cx.background_executor().timer(REFRESH_EVERY).await;
             }
         });
-        let work_pickers = work_picker::work_pickers(&store, cx);
+        let host = PickerHost::Settings(store.clone());
+        let kinds = cx.new(|cx| WorkKinds::new(host, false, cx));
+        cx.observe(&kinds, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&kinds, |page: &mut Self, _, event, cx| {
+            page.change_kinds(event, cx)
+        })
+        .detach();
         Self {
             store,
             fields: FieldStates::default(),
             customize: Default::default(),
             copy: Default::default(),
-            work_pickers,
-            add_model: None,
+            kinds,
             view: last_answer(PAGE, None, "setup"),
             own_answer: false,
             machine: None,
@@ -228,6 +226,8 @@ impl CoordinatorsTab {
             unread: None,
             reading: false,
             saving: 0,
+            writes: HashMap::new(),
+            read_number: 0,
             was_active: true,
             _refresh: Some(refresh),
         }
@@ -282,6 +282,55 @@ impl CoordinatorsTab {
         self.view = Some(answer);
     }
 
+    /// Saves what the Thread models rows say.
+    fn change_kinds(&mut self, event: &WorkKindsEvent, cx: &mut Context<Self>) {
+        let change = match event {
+            WorkKindsEvent::Put { kind, work } => {
+                let Some(view) = self.view.as_mut() else {
+                    return;
+                };
+                let id = text(kind, "id");
+                let Some(kinds) = view["setup"]["allKinds"].as_array_mut() else {
+                    // From before own kinds of work.
+                    if let Some(work) = work {
+                        self.set(json!({ "work": work }), cx);
+                    }
+                    return;
+                };
+                let known = kinds.iter_mut().find(|known| known["id"] == id);
+                if let Some(known) = known.filter(|_| !id.is_empty()) {
+                    // Shown before it is saved.
+                    *known = kind.clone();
+                }
+                let mut sent = kind.clone();
+                if KINDS.iter().any(|(key, ..)| *key == id)
+                    && let Some(sent) = sent.as_object_mut()
+                {
+                    // What the fixed ones don't have.
+                    sent.retain(|key, _| {
+                        !["name", "when", "otherProvider"].contains(&key.as_str())
+                    });
+                }
+                json!({ "kind": sent })
+            }
+            WorkKindsEvent::Remove(id) => json!({ "removeKind": id }),
+            WorkKindsEvent::UseSettings(_) => return,
+            WorkKindsEvent::Page(page) => {
+                self.take_view(page.clone());
+                self.error = None;
+                self.reload(cx);
+                return;
+            }
+            WorkKindsEvent::Failed(error) => {
+                self.error = Some(error.clone());
+                cx.notify();
+                return;
+            }
+        };
+        self.set(change, cx);
+        cx.notify();
+    }
+
     /// One change (server/src/coordinators/settings.rs `apply_change`); the answer is the page.
     fn set(&mut self, change: Value, cx: &mut Context<Self>) {
         if self.machine.is_none()
@@ -303,32 +352,57 @@ impl CoordinatorsTab {
             cx.notify();
             return;
         }
-        let read = path == "/api/readCoordinatorSettings";
-        if read {
+        let machine = self.machine.clone();
+        if path == "/api/readCoordinatorSettings" {
             self.reading = true;
         } else {
-            self.saving += 1;
+            let queue = self.writes.entry(machine.clone()).or_default();
+            queue.push_back(params.clone());
+            self.saving = queue.len();
+            if self.saving > 1 {
+                return;
+            }
         }
-        let machine = self.machine.clone();
-        let shown = machine.clone();
-        let same = move |page: &Self| page.machine == shown;
+        self.send_next(machine, path, params, cx);
+    }
+
+    fn send_next(
+        &mut self,
+        machine: Option<String>,
+        path: &'static str,
+        params: Value,
+        cx: &mut Context<Self>,
+    ) {
+        let read = path == "/api/readCoordinatorSettings";
+        if self.machine == machine {
+            self.read_number += 1;
+            self.reading = read;
+        }
+        let number = self.read_number;
+        let adding = params["kind"].is_object() && params["kind"]["id"].is_null();
+        let draft = adding.then(|| params["kind"].clone());
         let known = machine.clone();
         let answered =
             move |page: &mut Self, result: Result<Value, String>, cx: &mut Context<Self>| {
                 if read {
                     page.reading = false;
-                } else {
-                    page.saving = page.saving.saturating_sub(1);
                 }
                 match result {
-                    Ok(_) if read && page.saving > 0 => {}
+                    // An answer from before a change that is still on its way.
+                    Ok(_) if page.saving > 0 => {}
                     Ok(answer) => {
                         keep_answer(PAGE, known.as_deref(), "setup", answer.clone());
                         page.remember_rows(&answer, cx);
                         page.take_view(answer);
                         page.own_answer = true;
-                        page.error = None;
+                        if !read || page.error.as_deref().is_some_and(is_service_unreachable) {
+                            page.error = None;
+                        }
                         page.unread = None;
+                        if !read {
+                            // Whether a new model has room.
+                            page.reload(cx);
+                        }
                     }
                     Err(error) if read && !is_service_unreachable(&error) => {
                         // An earlier visit's setup makes way for skeletons: it may be old.
@@ -342,21 +416,56 @@ impl CoordinatorsTab {
                             page.view = None;
                         }
                         page.error = Some(error);
+                        if let Some(draft) = draft {
+                            page.kinds
+                                .update(cx, |kinds, cx| kinds.restore_add(draft, cx));
+                        }
                         if !read {
                             page.reload(cx);
                         }
                     }
                 }
             };
-        let call = Call {
-            store: &self.store,
-            machine: machine.as_deref(),
+        let notice = (!read).then(|| Notice::new(&self.store, machine.as_deref(), cx));
+        let page = cx.weak_entity();
+        // A closed window can still have an edit waiting for the previous save.
+        let keep_alive = (!read).then(|| cx.entity());
+        let target = machine.clone();
+        store_machine_gxserver_rpc(
+            &self.store,
+            machine.as_deref(),
             path,
             params,
-            timeout: CALL_TIMEOUT,
-            notice: (!read).then(|| Notice::new(&self.store, machine.as_deref(), cx)),
-        };
-        send(cx.weak_entity(), call, same, answered, cx);
+            CALL_TIMEOUT,
+            move |result, cx| {
+                let _keep_alive = keep_alive;
+                let error = result.as_ref().err().cloned();
+                let shown = page.update(cx, |page, cx| {
+                    let here = page.machine == target;
+                    if read && (!here || page.read_number != number) {
+                        return false;
+                    }
+                    if !read && let Some(queue) = page.writes.get_mut(&target) {
+                        queue.pop_front();
+                        if here {
+                            page.saving = queue.len();
+                        }
+                        if let Some(next) = queue.front().cloned() {
+                            page.send_next(target, path, next, cx);
+                        }
+                    }
+                    if here {
+                        answered(page, result, cx);
+                        cx.notify();
+                    }
+                    here
+                });
+                if let (Some(notice), Some(error)) = (notice, error) {
+                    notice.say_unless_seen(shown.unwrap_or(false), &error, cx);
+                }
+            },
+            cx,
+        );
     }
 
     /// Writes the How coordinators work page Ghostex ships and opens it in the browser.
@@ -410,13 +519,12 @@ impl CoordinatorsTab {
         self.view = last_answer(PAGE, machine.as_deref(), "setup");
         self.own_answer = false;
         // The other one's saves go on, but this one's answers don't wait for them.
-        self.saving = 0;
+        self.saving = self.writes.get(&machine).map_or(0, VecDeque::len);
         self.error = None;
         self.unread = None;
         self.reset_copy();
-        for picker in self.work_pickers.clone().into_iter().flatten() {
-            picker.update(cx, |picker, _| picker.set_machine(machine.clone()));
-        }
+        self.kinds
+            .update(cx, |kinds, _| kinds.set_machine(machine.clone()));
         self.reload(cx);
     }
 
@@ -507,19 +615,63 @@ impl CoordinatorsTab {
     ) -> Option<PageBlock> {
         let (view, coming) = self.view_or_likely(cx)?;
         let search = self.store.read(cx).tab_search(SettingsTabId::Coordinators);
-        let mut rows = Vec::new();
-        for (index, (key, kind, title)) in KINDS.into_iter().enumerate() {
-            if !search.row_visible("models", &format!("coordinatorWork-{kind}")) {
-                continue;
-            }
-            let models = work_picker::models_of(&view["setup"], key);
-            let spec = RowSpec::new(title).coming(coming);
-            rows.push(self.work_pick_row(p, index, spec, &models, cx));
+        let kinds = kinds_of(&view["setup"]);
+        let own_kinds = view["setup"]["allKinds"].is_array();
+        let several = names_several(&kinds);
+        let look = WorkKindsLook {
+            palette: *p,
+            rows: kinds
+                .into_iter()
+                .map(|kind| KindRow {
+                    kind,
+                    ..KindRow::default()
+                })
+                .collect(),
+            agents: self.agents(),
+            no_room: view["noRoom"].clone(),
+            computers: computer_options(&view["computers"]),
+            own_kinds,
+            lists: own_kinds || coming || view["setup"]["then"].is_object(),
+            coming,
+        };
+        let shows_own = search.row_visible("models", "coordinatorOwnKinds");
+        let mut rows = self.kinds.update(cx, |kinds, cx| {
+            kinds.show(look);
+            kinds.rows(
+                |word| match word {
+                    "large" | "focused" | "simple" => {
+                        search.row_visible("models", &format!("coordinatorWork-{word}"))
+                    }
+                    _ => shows_own,
+                },
+                cx,
+            )
+        });
+        let mut add = (own_kinds && shows_own).then(|| {
+            h_flex().w_full().justify_end().child(settings_button_sized(
+                p,
+                "coordinator-add-kind",
+                "Add kind of work",
+                Some(icon::PLUS),
+                ButtonVariant::Outline,
+                ButtonSize::Sm,
+                false,
+                None,
+                |page: &mut Self, window, cx| {
+                    page.kinds.update(cx, |kinds, cx| kinds.add(window, cx));
+                },
+                cx,
+            ))
+        });
+        if rows.is_empty()
+            && let Some(button) = add.take()
+        {
+            rows.push(button.into_any_element());
         }
         settings_section(
             p,
             "Thread models",
-            Some(if names_several(&view["setup"]) {
+            Some(if several {
                 "What a coordinator starts a thread on for each kind of work. The first model with room gets it. A coordinator uses another only when you ask it to.".into()
             } else {
                 "What a coordinator starts a thread on for each kind of work. A coordinator uses another only when you ask it to.".into()
@@ -527,7 +679,7 @@ impl CoordinatorsTab {
             None,
             rows,
         )
-        .map(|section| PageBlock::section("models", section))
+        .map(|section| PageBlock::section("models", section.children(add)))
     }
 
     fn low_usage_section(
@@ -552,13 +704,11 @@ impl CoordinatorsTab {
         let mut rows = Vec::new();
         let setup = &view["setup"];
         // Only a list of models has a next one.
-        if names_several(setup) && visible("coordinatorCarryOn") {
+        if names_several(&kinds_of(setup)) && visible("coordinatorCarryOn") {
             rows.push(toggle_field_with(
                 p,
                 row_id("coordinatorCarryOn", "coordinatorCarryOn-remote"),
-                RowSpec::new("Go on with the next model").description(
-                    "When a thread's model runs out while it works, the thread goes on with the next model in its list. Off, it waits and you pick on its card.",
-                ),
+                RowSpec::new(CARRY_ON.0).description(CARRY_ON.1),
                 setup["carryOn"] != false,
                 None,
                 |page: &mut Self, on, _window, cx| page.set(json!({ "carryOn": on }), cx),
@@ -567,25 +717,18 @@ impl CoordinatorsTab {
         }
         if visible("coordinatorLowUsage") {
             rows.push(segmented_field(
-            p,
-            row_id("coordinatorLowUsage", "coordinatorLowUsage-remote"),
-            RowSpec::new("When an agent runs low").description(match choice {
-                "switch" => "Once every account of an agent has little room left, new threads start on the agent you pick below.",
-                "stay" => "New threads stay on the same agent and wait for its usage to reset.",
-                _ => "The coordinator asks you once before it starts new threads on another agent.",
-            })
-            .coming(coming),
-            None,
-            &[
-                option("Switch agent", "switch"),
-                option("Ask me", "ask"),
-                option("Wait for reset", "stay"),
-            ],
-            Some(choice),
-            None,
-            |page: &mut Self, next, _window, cx| page.set(json!({ "lowUsage": next }), cx),
-            cx,
-        ));
+                p,
+                row_id("coordinatorLowUsage", "coordinatorLowUsage-remote"),
+                RowSpec::new("When an agent runs low")
+                    .description(low_usage_words(choice))
+                    .coming(coming),
+                None,
+                &LOW_USAGE.map(|(value, label)| option(label, value)),
+                Some(choice),
+                None,
+                |page: &mut Self, next, _window, cx| page.set(json!({ "lowUsage": next }), cx),
+                cx,
+            ));
         }
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): Switch to matters only while
         // Switch agent is picked, so it is hidden otherwise.
@@ -610,10 +753,8 @@ impl CoordinatorsTab {
                     "coordinatorLowUsageAgent",
                     "coordinatorLowUsageAgent-remote",
                 ),
-                RowSpec::new("Switch to")
-                    .description(
-                        "Each kind of work moves to this agent's model and effort for that kind.",
-                    )
+                RowSpec::new(SWITCH_TO_ROW.0)
+                    .description(SWITCH_TO_ROW.1)
                     .dependent()
                     .coming(coming),
                 None,
@@ -677,11 +818,7 @@ impl CoordinatorsTab {
                     id,
                     spec,
                     None,
-                    &[
-                        option("Always", "always"),
-                        option("Only when I'm away", "away"),
-                        option("Never", "never"),
-                    ],
+                    &RULES.map(|(value, label)| option(label, value)),
                     rule,
                     Some(200.0),
                     move |page: &mut Self, next, _window, cx| {
@@ -852,8 +989,8 @@ impl CoordinatorsTab {
                 self,
                 p,
                 "coordinatorContinueWorkersAfterRestart",
-                RowSpec::new("Continue worker threads after Ghostex closes")
-                    .description("Worker threads that were working when Ghostex or the computer closed continue by themselves when it starts again, compacting long ones first. Off, their coordinator asks you first with Continue and Not now.")
+                RowSpec::new(CONTINUE_WORKERS.0)
+                    .description(CONTINUE_WORKERS.1)
                     .keyed(&values, "coordinatorContinueWorkersAfterRestart"),
                 values.bool("coordinatorContinueWorkersAfterRestart"),
                 cx,
@@ -864,8 +1001,8 @@ impl CoordinatorsTab {
                 self,
                 p,
                 "closeFinishedWorkers",
-                RowSpec::new("Close finished workers")
-                    .description("A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.")
+                RowSpec::new(CLOSE_FINISHED.0)
+                    .description(CLOSE_FINISHED.1)
                     .keyed(&values, "closeFinishedWorkers"),
                 values.bool("closeFinishedWorkers"),
                 cx,
@@ -1038,7 +1175,6 @@ impl Render for CoordinatorsTab {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
-        self.open_added_picker(window, cx);
         let playbook = shown("playbook");
         if shown("models") {
             blocks.extend(self.thread_models_section(&p, cx));
@@ -1061,10 +1197,12 @@ impl Render for CoordinatorsTab {
             blocks.extend(self.playbook_section(&p, cx));
         }
         let customize_sheet = render_customize_sheet(self, &p, window, cx);
+        let kind_dialog = self.kinds.update(cx, |kinds, cx| kinds.dialog(window, cx));
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &p, blocks, cx))
             .children(customize_sheet)
+            .children(kind_dialog)
     }
 }
 
@@ -1126,6 +1264,27 @@ mod tests {
             }
         });
         assert_eq!(shape(&json!({})), None);
+    }
+
+    #[gpui::test]
+    fn edits_to_the_same_kind_arrive_in_order(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let page = cx.update(|cx| cx.new(|cx| CoordinatorsTab::new(store, cx)));
+        cx.run_until_parked();
+        host.borrow_mut().asked.clear();
+        host.borrow_mut().sent.clear();
+        page.update(cx, |page, cx| {
+            for most in [true, false] {
+                page.set(json!({"kind":{"id":"hard","mostLeft":most}}), cx);
+            }
+        });
+        assert_eq!(host.borrow().asked.len(), 1);
+        assert_eq!(host.borrow().sent[0]["kind"]["mostLeft"], true);
+        let (_, first) = host.borrow_mut().asked.pop().unwrap();
+        cx.update(|cx| first(Ok(json!({})), cx));
+        assert_eq!(host.borrow().asked.len(), 1);
+        assert_eq!(host.borrow().sent[1]["kind"]["mostLeft"], false);
     }
 
     #[gpui::test]

@@ -559,6 +559,16 @@ fn what_the_project_shares_goes_along_as_its_own() {
     // It has this one itself, and nobody said yes to that one.
     share(RuleTrigger::default(), "Push at night", true);
     share(RuleTrigger::AfterDone, "Ring a bell", false);
+    let changes = json!({ "edits": [
+        { "number": 1, "pieces": [{ "part": "/sharedMemory" }] },
+        { "number": 2, "pieces": [{ "part": "/memory" }, { "part": "/sharedStandingRules" }] },
+    ] });
+    write_metadata(
+        &old,
+        "coordinatorControl/v1/P1/G1/changes",
+        &changes.to_string(),
+    )
+    .expect("changes");
 
     let mut records = Records::read(&old, &here).expect("read");
     records.take_along_shared(&old, &here).expect("taken along");
@@ -580,6 +590,13 @@ fn what_the_project_shares_goes_along_as_its_own() {
     let rules = coordinators::active_standing_rules(&new, &there);
     let texts: Vec<&str> = rules.iter().map(|rule| rule.text.as_str()).collect();
     assert_eq!(texts, ["Push at night", "Tell the team"]);
+    // Undo there finds nothing that was changed for the project here.
+    let changes = metadata(&new, "coordinatorControl/v1/P9/G9/changes").expect("read");
+    let changes: Value = serde_json::from_str(&changes.expect("its changes")).expect("json");
+    assert_eq!(
+        changes,
+        json!({ "edits": [{ "number": 2, "pieces": [{ "part": "/memory" }] }] })
+    );
     // Nobody else there follows them.
     assert!(coordinators::read_shared_memory(&new, "P9").is_empty());
     assert!(coordinators::read_shared_standing_rules(&new, "P9").is_empty());

@@ -703,20 +703,6 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("Tool call lines")),
     ]),
-    // CDXC:Coordinators 2026-12-30 DECISION:
-    // User: "hide the button that shows the ui to work on the coordinator in the ui under experimental (keep eveyrthing running the same just hide the ability to edit this please cuz i don't think we really need it for 99% of people and it's very rough ui still".
-    // Off by default under Settings > Extensions > Beta (category `experimental`). While off, every UI button/entry that opens the Coordinator Control panel editor is hidden (desktop, web and phone), while all coordinator runtime behavior, saved overrides, and CLI commands (`ghostex coordinator panel ...`, `playbook ...`) keep running identically.
-    // SEE-ALSO: apps/desktop/src/app/native_chat/first_message_card.rs (`control_panel_ui_enabled`), apps/mobile/app/src/coordinators/controlPanelSwitch.ts.
-    J::Obj(&[
-        ("description", J::Str("Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off.")),
-        ("category", J::Str("experimental")),
-        ("id", J::Str("coordinatorControlPanel")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("coordinatorControlPanelEnabled")),
-        ("settingsKeyEnables", J::Bool(true)),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Coordinator control panel")),
-    ]),
 ]);
 
 pub const GHOSTEX_OFFICIAL_EXTENSION_CATEGORIES: J = J::Arr(&[

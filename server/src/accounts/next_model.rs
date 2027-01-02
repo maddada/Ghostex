@@ -355,8 +355,12 @@ pub(super) fn next(
     }) {
         return Ok(Next::Nothing);
     }
+    let mut others = list.others(agent_id, model, Utc::now());
+    if list.most_left {
+        most_left_first(state, repo, accounts, &mut others);
+    }
     let mut steps: Vec<Step> = Vec::new();
-    for next in list.others(agent_id, model, Utc::now()) {
+    for next in others {
         if !next.agent.eq_ignore_ascii_case(agent_id) {
             if has_room(state, &next) {
                 steps.push(Step {
@@ -399,6 +403,59 @@ pub(super) fn next(
     } else {
         Next::Offer(Box::new(steps.swap_remove(0)))
     })
+}
+
+/// Puts what would waste most at its reset first (a kind of work's "Start with"); as the list has
+/// them while the accounts can't be read.
+fn most_left_first(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    accounts: Option<&Accounts<'_>>,
+    others: &mut Vec<ListModel>,
+) {
+    // Recovery already holds the account mutation gate. Even a cached roster request may
+    // register a discovered login and wait on that same gate. Use the planner's data directly.
+    let (registry, snapshot);
+    let (saved, readings) = match accounts {
+        Some(accounts) => (accounts.registry, accounts.snapshot),
+        None => {
+            let Ok(rows) = super::store::read(repo.connection()) else {
+                return;
+            };
+            registry = rows;
+            snapshot = state.accounts.snapshot();
+            (&registry, &snapshot)
+        }
+    };
+    let Ok(mut roster) = super::endpoint_state::state_value(
+        repo,
+        saved,
+        readings,
+        &state.paths.home_dir,
+        &Map::new(),
+    ) else {
+        return;
+    };
+    if super::cli::roster(repo, saved, readings, &mut roster, false).is_err() {
+        return;
+    }
+    roster["usageAccounts"] = json!(super::usage_only::rows(
+        &state.paths,
+        false,
+        super::usage_only::Wait::Never,
+        false
+    ));
+    let picks: Vec<Value> = others
+        .iter()
+        .enumerate()
+        .map(|(at, next)| json!({ "agent": next.agent, "model": next.model, "at": at }))
+        .collect();
+    let sorted: Vec<ListModel> =
+        crate::coordinators::agent_room::most_left_of_roster(&picks, &roster, Utc::now())
+            .iter()
+            .filter_map(|pick| others.get(pick["at"].as_u64()? as usize).cloned())
+            .collect();
+    *others = sorted;
 }
 
 fn remember(

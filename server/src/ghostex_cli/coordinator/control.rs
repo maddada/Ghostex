@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 const ENDPOINT: &str = "/api/coordinatorControlPanel";
 
 fn request(row: &Value, op: &str, parsed: &ParsedArgs) -> Value {
-    json!({"projectId":row["projectId"],"sessionId":row["sessionId"],"op":op,"item":flag_text(&parsed.flags,"item"),"newThread":parsed.flags.truthy("newThread"),"revision":flag_text(&parsed.flags,"revision"),"rule":flag_text(&parsed.flags,"rule"),"computer":flag_text(&parsed.flags,"computer"),"light":parsed.flags.truthy("light"),"releaseInstall":parsed.flags.truthy("installRelease")})
+    json!({"projectId":row["projectId"],"sessionId":row["sessionId"],"op":op,"item":flag_text(&parsed.flags,"item"),"newThread":parsed.flags.truthy("newThread"),"revision":flag_text(&parsed.flags,"revision"),"rule":flag_text(&parsed.flags,"rule"),"work":flag_text(&parsed.flags,"work"),"reviews":flag_text(&parsed.flags,"reviews"),"computer":flag_text(&parsed.flags,"computer"),"light":parsed.flags.truthy("light"),"releaseInstall":parsed.flags.truthy("installRelease")})
 }
 pub(super) fn panel(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     let op = parsed.rest.first().map(String::as_str).unwrap_or("show");
@@ -37,7 +37,7 @@ pub(super) fn panel(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         let view = super::command::read_view(&row, &flags)?;
         let (launch, _) = super::threads::resolve_launch(&row, &view, &flags, parsed)?;
         let (target, remote) = super::threads::thread_computer_flags(&launch.parsed, &flags)?;
-        let (pick, reason) = super::threads::thread_pick(&launch, &view, &flags)?;
+        let (pick, reason) = super::threads::thread_pick(&launch, &view, &flags, &target)?;
         agents::require_launchable_agent(
             agents::text(&pick, "agentId"),
             parsed.flags.truthy("allowHidden"),
@@ -62,12 +62,10 @@ pub(super) fn panel(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     if op == "show" && !parsed.flags.truthy("json") {
         reply = json!({
             "revision": reply["revision"],
-            "cases": reply["draft"]["config"]["rules"],
-            "fallback": reply["draft"]["config"]["fallback"],
+            "kindsOfWork": reply["kindsOfWork"],
             "sharedStandingRules": reply["draft"]["sharedStandingRules"],
             "standingRules": reply["draft"]["standingRules"],
             "hardGuards": reply["hardGuards"],
-            "sharedWork": reply["shared"]["work"],
             "computers": reply["computers"],
             "settings": settings_summary(&reply["settings"]),
             "pending": reply["pending"]["id"],
@@ -97,7 +95,7 @@ fn settings_summary(settings: &Value) -> Value {
         .into()
 }
 
-const SEE_IT: &str = "Control panel > Tools & checks > Recent changes";
+const SEE_IT: &str = "Control panel > Overview > Latest changes";
 
 /// `panel set <switch> <on|off|default>`, `panel undo [<number>]` and `panel changes`.
 fn direct(row: &Value, op: &str, parsed: &ParsedArgs, flags: &Flags) -> CliResult<()> {
@@ -133,13 +131,17 @@ fn direct(row: &Value, op: &str, parsed: &ParsedArgs, flags: &Flags) -> CliResul
         return Ok(());
     }
     if op == "changes" {
-        let changes = reply["changes"].as_array().cloned().unwrap_or_default();
+        let changes = reply["history"].as_array().cloned().unwrap_or_default();
         if changes.is_empty() {
-            println!("No direct changes yet.");
+            println!("No changes yet.");
         }
         for change in changes {
             println!("{}", change_line(&change));
         }
+        return Ok(());
+    }
+    if let Some(text) = reply["text"].as_str().filter(|_| op == "undo") {
+        println!("Undone: {text}.");
         return Ok(());
     }
     let label = agents::text(&reply, "label");
@@ -167,7 +169,7 @@ fn direct(row: &Value, op: &str, parsed: &ParsedArgs, flags: &Flags) -> CliResul
     Ok(())
 }
 
-/// "3. Work items: on to off, by the coordinator, 2026-12-24T14:05:00.000Z (undone by the user)".
+/// "3. Work items turned off, by the coordinator, 2026-12-24T14:05:00.000Z (undone by the user)".
 fn change_line(change: &Value) -> String {
     let who = |by: &str| {
         if by == "you" {
@@ -176,20 +178,21 @@ fn change_line(change: &Value) -> String {
             "the coordinator"
         }
     };
-    let state = |on: &Value| if *on == true { "on" } else { "off" };
     let undone = agents::text(change, "undoneBy");
     let undone = if undone.is_empty() {
         String::new()
     } else {
         format!(" (undone by {})", who(undone))
     };
+    let by = if change["suggested"] == true {
+        "suggested by the coordinator and applied by the user"
+    } else {
+        &format!("by {}", who(agents::text(change, "by")))
+    };
     format!(
-        "{}. {}: {} to {}, by {}, {}{undone}",
+        "{}. {}, {by}, {}{undone}",
         change["number"],
-        agents::text(change, "label"),
-        state(&change["wasOn"]),
-        state(&change["isOn"]),
-        who(agents::text(change, "by")),
+        agents::text(change, "text"),
         agents::text(change, "at"),
     )
 }
@@ -359,15 +362,24 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
 pub(super) struct Launch {
     pub parsed: ParsedArgs,
     pub pick: Value,
-    /// The caller named the agent or the model, so the case's own list doesn't count.
+    /// The caller named the agent or the model, so the list of the kind of work doesn't count.
     pub named: bool,
-    /// The caller named the model itself (`parsed` has the case's filled in).
+    /// The caller named the model itself.
     pub named_model: bool,
     request: Value,
 }
 impl Launch {
     pub fn resolve(row: &Value, flags: &Flags, parsed: &ParsedArgs) -> CliResult<Self> {
         let mut body = request(row, "resolve", parsed);
+        let work = crate::coordinators::launch_work(
+            agents::text(&body, "rule"),
+            agents::text(&body, "work"),
+            &flag_text(&parsed.flags, "agent").unwrap_or_default(),
+        );
+        if !work.is_empty() {
+            let work = json!(work);
+            body["work"] = work;
+        }
         let pick = call_gxserver_rpc(ENDPOINT, &body, flags)?;
         body["revision"] = pick["revision"].clone();
         let mut out = parsed.clone();
@@ -382,19 +394,6 @@ impl Launch {
         } else {
             out.flags.insert_text("computer", id)
         }
-        let agent = agents::text(&pick, "agent");
-        let same_agent = flag_text(&parsed.flags, "agent").is_none_or(|v| v == agent);
-        if !agent.is_empty() && same_agent {
-            out.flags.insert_text("agent", agent);
-            let model = agents::text(&pick, "model");
-            if !model.is_empty() && flag_text(&parsed.flags, "model").is_none_or(|v| v == model) {
-                out.flags.insert_text("model", model);
-                let effort = agents::text(&pick, "effort");
-                if !effort.is_empty() && flag_text(&parsed.flags, "effort").is_none() {
-                    out.flags.insert_text("effort", effort)
-                }
-            }
-        }
         Ok(Self {
             named: ["agent", "model"]
                 .iter()
@@ -405,7 +404,7 @@ impl Launch {
             request: body,
         })
     }
-    /// The case (or `--computer`) names any free computer, which is still to be picked.
+    /// The kind of work (or `--computer`) names any free computer, which is still to be picked.
     pub fn auto(&self) -> bool {
         self.pick["auto"] == true
     }
@@ -453,7 +452,12 @@ impl Launch {
         // Each RPC has a fresh requestId. Compare only the decision the server returned.
         let latest = call_gxserver_rpc(ENDPOINT, &self.request, flags)?;
         if [
-            "revision", "rule", "agent", "model", "effort", "then", "computer", "local",
+            "revision",
+            "rule",
+            "kind",
+            "modelsFrom",
+            "computer",
+            "local",
         ]
         .iter()
         .any(|key| latest[*key] != self.pick[*key])

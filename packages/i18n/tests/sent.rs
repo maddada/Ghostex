@@ -96,3 +96,30 @@ fn a_sentence_inside_another_one_is_said_in_german_too() {
         expected
     );
 }
+
+#[test]
+fn a_rule_someone_wrote_stays_as_it_is_when_it_ends_like_another_sentence() {
+    let words = german();
+    assert_eq!(
+        tr_sent("Rule added: Work items turned off"),
+        words["Rule added: {text}"].replace("{text}", "Work items turned off")
+    );
+    assert_eq!(
+        tr_sent("Work items turned off"),
+        words["{sentence} turned off"].replace("{sentence}", &words["Work items"])
+    );
+}
+
+#[test]
+fn a_sentence_before_fixed_words_keeps_its_own_when_it_also_looks_like_another() {
+    let words = german();
+    let asked = "It asked to run Bash: echo ok";
+    assert_eq!(
+        tr_sent(&format!(
+            "{asked} Autopilot already did this 12 times in the last hour."
+        )),
+        words["{sentence} Autopilot already did this {count} times in the last hour."]
+            .replace("{sentence}", &tr_sent(asked))
+            .replace("{count}", "12")
+    );
+}

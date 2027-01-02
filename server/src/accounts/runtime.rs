@@ -96,6 +96,9 @@ pub(crate) fn invalidate_snapshot() {
 }
 #[derive(Default)]
 pub(crate) struct AccountRuntime {
+    // A pair of test servers shares one process and therefore the real snapshot.
+    #[cfg(test)]
+    pub(crate) thread_roster: std::sync::OnceLock<serde_json::Value>,
     pub setup_jobs: super::setup::SetupJobs,
     mutations: Mutex<()>,
     pub history: Arc<super::history::HistoryRuntime>,

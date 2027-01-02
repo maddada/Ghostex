@@ -1762,14 +1762,18 @@ pub(super) async fn route_sessions_http(
             request_id,
             body_json,
             move |repository, db, params, _| {
-                crate::coordinators::control::handle(
+                let mut answer = crate::coordinators::control::handle(
                     &state,
                     db,
                     repository,
                     params,
                     caller.is_users_own_caller(),
                     caller_session(&caller),
-                )
+                )?;
+                if params.get("room").and_then(Value::as_bool) == Some(true) {
+                    super::add_models_without_room(&state, &mut answer);
+                }
+                Ok(answer)
             },
         ).await,
         "/api/readCoordinatorSettings"

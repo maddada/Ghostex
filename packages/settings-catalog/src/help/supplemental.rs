@@ -723,17 +723,6 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
-        key: "coordinatorControlPanelEnabled",
-        tab: EXTENSIONS,
-        group: None,
-        section: "official",
-        section_title: "Beta",
-        title: "Coordinator control panel",
-        subtitle: "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
-        options: &[],
-        user_only: false,
-    },
-    Supplemental {
         key: "gxAirEnabled",
         tab: EXTENSIONS,
         group: None,

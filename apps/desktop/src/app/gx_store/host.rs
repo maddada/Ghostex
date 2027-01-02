@@ -251,7 +251,7 @@ pub(crate) struct GxStoreHost {
     /// The custom session tag catalog's debounced push to this computer's gxserver.
     pub(crate) custom_tags: super::custom_tags_sync::CustomTagsSyncHost,
     /// Per-coordinator / per-computer caches, in-flight deduplication and active-modal handle for
-    /// instant Goal & Instructions, Memory, Playbook, and Control panel opens (`coordinator_actions.rs`).
+    /// instant Control panel opens (`coordinator_actions.rs`).
     pub(crate) coordinator_cache: super::coordinator_actions::CoordinatorModalCache,
     /// The coordinator Move Coordinator… is about (`coordinator_move.rs`).
     pub(crate) coordinator_move: Option<super::coordinator_move::CoordinatorMove>,

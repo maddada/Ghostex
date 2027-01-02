@@ -294,6 +294,8 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             "inUse": in_use,
             "flag": room["flag"],
             "modelFlags": room["modelFlags"],
+            "unused": room["unused"],
+            "unusedModels": room["unusedModels"],
         }));
     }
     json!({

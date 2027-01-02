@@ -10,8 +10,11 @@
 
 use super::tone_card::ToneButton;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::coordinator_control_lifecycle::NewCoordinatorPanel;
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::coordinator_control::PanelPage;
 use ghostex_gx_chat_core::transcript::line_breaks::user_line_breaks;
+use ghostex_gx_core::MachineId;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -21,21 +24,6 @@ use serde_json::json;
 
 /// A message longer than this many characters gets Show all even on two lines (they wrap).
 const LONG_TEXT_CHARS: usize = 140;
-
-/// Settings > Extensions > Beta > Coordinator control panel (`coordinatorControlPanelEnabled`);
-/// a missing key reads as its default, off.
-///
-/// CDXC:Coordinators 2026-12-30 DECISION:
-/// User: "hide the button that shows the ui to work on the coordinator in the ui under experimental (keep eveyrthing running the same just hide the ability to edit this please cuz i don't think we really need it for 99% of people and it's very rough ui still".
-/// Off by default; while off, every UI button that opens the Coordinator Control panel editor (composer pills strip, maximized chat menu, Bots mode details panel, and phone composer) is hidden while all coordinator runtime behavior, saved overrides, and CLI commands keep running identically.
-/// SEE-ALSO: packages/settings-catalog/src/data/official_extensions.rs (`coordinatorControlPanel`), apps/mobile/app/src/coordinators/controlPanelSwitch.ts.
-pub(super) fn control_panel_ui_enabled() -> bool {
-    crate::shared_settings::shared_sidebar_settings_snapshot()
-        .object()
-        .get("coordinatorControlPanelEnabled")
-        .and_then(serde_json::Value::as_bool)
-        == Some(true)
-}
 
 impl NativeChatView {
     pub(super) fn render_first_message_card(
@@ -261,10 +249,13 @@ impl NativeChatView {
         )
     }
 
-    /// None for ordinary chats or while Coordinator control panel is off in Settings > Extensions >
-    /// Beta, otherwise whether to edit the unsent draft.
+    /// None for ordinary chats, otherwise whether to edit the unsent draft.
+    ///
+    /// CDXC:Coordinators 2027-01-02 DECISION:
+    /// User (Q4276, who sees the Control panel with its new rows): "At once, with the new Settings". Every coordinator chat has the button on every app, without a switch. Supersedes the 2026-12-30 decision that hid it under Settings > Extensions > Beta ("it's very rough ui still").
+    /// SEE-ALSO: apps/desktop/src/app/window/coordinator_control.rs.
     pub(super) fn control_panel_target(&self) -> Option<bool> {
-        if self.collab_guest() || !control_panel_ui_enabled() {
+        if self.collab_guest() {
             return None;
         }
         if self.snapshot["firstMessageCard"].is_object() {
@@ -287,7 +278,7 @@ impl NativeChatView {
             "id": super::chat_pills::CONTROL_PANEL,
             "label": label,
             "ariaLabel": label,
-            "hint": "Edit thread rules, profiles, memory and instructions"
+            "hint": "Goal, models, memory and playbook"
         }))
     }
 
@@ -301,35 +292,40 @@ impl NativeChatView {
         let chat = cx.weak_entity();
         let remote = self.config.remote.clone();
         let target = self.pending_draft_target.clone().filter(|_| draft);
-        let project = target
-            .as_ref()
-            .map(|t| t.project_id.clone())
-            .unwrap_or_else(|| self.config.project_id.clone());
-        let sid = if draft {
-            String::new()
-        } else {
-            self.config.session_id.clone()
-        };
-        let initial = if draft {
-            self.coordinator_control.clone()
-        } else {
-            None
-        };
+        let mut session = self.links_session_key();
+        if draft {
+            session.session_id.clear();
+        }
+        if let Some(target) = &target {
+            session.project_id = target.project_id.clone();
+            session.machine = match target.machine_id.as_str() {
+                ghostex_gx_core::LOCAL_MACHINE_ID => MachineId::Local,
+                id => MachineId::Remote(id.to_string()),
+            };
+        }
+        let initial = self.coordinator_control.clone();
         cx.defer(move |cx| {
-                let _ = app.update(cx, |app, cx| {
-                    let remote=match target {
-                        None=>remote,
-                        Some(t) if t.machine_id==ghostex_gx_core::LOCAL_MACHINE_ID=>None,
-                        Some(t)=>match app.gpui_remote_gxserver_request_target(&t.machine_id){
-                            Some(remote)=>Some(remote),
-                            None=>{
-                                let _=chat.update(cx,|view,cx|{view.error=Some("Connect to the selected computer to edit its control panel.".into());cx.notify()});
-                                return;
-                            }
-                        }
-                    };
-                    app.open_coordinator_control(chat, remote, project, sid, initial, cx)
-                });
+            let _ = app.update(cx, |app, cx| {
+                let remote = match (target, &session.machine) {
+                    (None, _) => remote,
+                    (Some(_), MachineId::Local) => None,
+                    (Some(_), MachineId::Remote(id)) => {
+                        let Some(remote) = app.gpui_remote_gxserver_request_target(id) else {
+                            let _ = chat.update(cx, |view, cx| {
+                                view.error = Some(
+                                    "Connect to the selected computer to edit its control panel."
+                                        .into(),
+                                );
+                                cx.notify()
+                            });
+                            return;
+                        };
+                        Some(remote)
+                    }
+                };
+                let new = draft.then_some(NewCoordinatorPanel { chat, initial });
+                app.open_coordinator_control(session, remote, PanelPage::default(), new, cx)
             });
+        });
     }
 }

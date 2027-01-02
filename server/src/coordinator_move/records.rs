@@ -621,7 +621,16 @@ impl Records {
         let mut rules = coordinators::try_read_shared_standing_rules(db, &key.0)?;
         // One that waits for a yes goes with the coordinator that has its card.
         rules.retain(|rule| rule.confirmed || rule.confirm_session_id == key.1);
-        self.add_rules(rules)
+        self.add_rules(rules)?;
+        // Undo there would write what was changed for this project into the one there. A record that
+        // can't be read undoes nothing, so it is no reason to stay.
+        if let Some(kept) = self.own.get_mut("coordinatorControl/v1/{}/changes") {
+            if let Ok(mut row) = serde_json::from_str(kept) {
+                coordinators::drop_shared_changes(&mut row);
+                *kept = row.to_string();
+            }
+        }
+        Ok(())
     }
 
     fn add_notes(&mut self, notes: &[coordinators::CoordinatorMemoryNote]) -> Result<()> {

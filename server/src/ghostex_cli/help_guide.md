@@ -67,6 +67,7 @@ they ask for one.
    ```bash
    ghostex features [on|off <name>]           # built-in features and installed extensions
    ghostex coordinator setup threads simple --agent codex   # which model new threads use
+   ghostex coordinator setup kind "Writing" --models "<agent> <model> <effort>" --when "Articles and emails" # the user's own kinds of work
    ghostex agents default claude --model opus --effort high # what its new chats start on
    ghostex agents hide <agent>                # hide an agent nobody uses
    ghostex projects close <project>|--unused-for 30d [--dry-run] # tidy the sidebar (chats stay; also reopen)

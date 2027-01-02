@@ -80,10 +80,9 @@ pub fn handle_coordinator_endpoint(
         "/api/readCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
             let coordinator = resolve_coordinator(db, &key)?;
-            // Fast path for the Goal & Instructions and Memory editors, which only need the
-            // coordinator's own record and title and never consume the full thread list,
-            // customization resolution, or compaction/idle scans. Older clients omit
-            // `detailsOnly` and keep receiving the full view unchanged.
+            // Fast path for the command line and for apps before 15.3, whose Goal &
+            // Instructions and Memory editors only need the coordinator's own record and title,
+            // never the thread list, customization resolution, or compaction/idle scans.
             if params.get("detailsOnly").and_then(Value::as_bool) == Some(true) {
                 let session =
                     repository.get_session(&coordinator.project_id, &coordinator.session_id)?;
