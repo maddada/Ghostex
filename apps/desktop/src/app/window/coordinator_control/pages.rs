@@ -1718,11 +1718,11 @@ impl ControlPanel {
     fn playbook_part(&self, path: String, label: String, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
         let here = self.is_own_text(&path).then(|| {
+            let id: SharedString = format!("control-part{path}").into();
             let path = path.clone();
             let back = bind_press(cx, move |this: &mut Self, _, cx| {
                 this.use_base_text(&path, cx)
             });
-            let id: SharedString = format!("control-part{path}").into();
             here_line(&p, &id, Here::Changed(back, None))
         });
         let open = path.clone();
