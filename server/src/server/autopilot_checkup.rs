@@ -204,12 +204,17 @@ pub(super) fn look(
             }
         }
     }
-    // The same words, three times running: an agent looping on one error.
-    let repeated = words
+    // The same words, three times running: an agent looping on one error. An agent out of usage
+    // answers every message with the same notice, and no look can change that.
+    let repeated = tail
+        .messages
         .iter()
         .rev()
+        .filter(|message| message.role == SessionChatRole::Assistant && !message.queued)
+        .filter(|message| !text_of(&message.blocks).is_empty())
         .take(LOOP_REPEATS)
-        .map(|(text, _)| normalized(text))
+        .take_while(|message| message.api_error.as_deref() != Some("rate_limit"))
+        .map(|message| normalized(&text_of(&message.blocks)))
         .collect::<Vec<_>>();
     if repeated.len() == LOOP_REPEATS
         && repeated
