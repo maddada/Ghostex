@@ -272,4 +272,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0121_coordinator_moves",
     "0122_session_chat_queue_comes_back",
     "0123_session_inbox_deliveries",
+    "0125_inbox_delivery_agent_and_link",
 ];

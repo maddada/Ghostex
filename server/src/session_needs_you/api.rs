@@ -655,6 +655,8 @@ pub(crate) fn handle_needs_you_request_with_window(
             changed(state, db, repository, &owner.0, &owner.1, &record);
             let sender = thread.as_ref().map(|_| crate::coordinators::NewsSender {
                 thread: from_thread.clone(),
+                agent: crate::inbox_deliveries::agent_of(db, &format!("{project_id}:{session_id}"))
+                    .unwrap_or_default(),
                 thread_ref: format!("{project_id}:{session_id}"),
             });
             crate::coordinators::note_answer_line(

@@ -142,6 +142,9 @@ pub struct KnownSession {
     pub agent_id: String,
     /// The agent's display name (`Claude`, `Codex`).
     pub agent_name: String,
+    /// The icon its row in the session list draws: an agent of the user's own ("My Claude") has an
+    /// id and a name of its own, and the icon of the one it is made of.
+    pub agent_icon: String,
     /// The session is a coordinator (an orchestrator): its cards draw the coordinator's crown, as its sidebar
     /// row does.
     pub coordinator: bool,
@@ -195,6 +198,7 @@ impl KnownSession {
             && a.title == b.title
             && a.agent_id == b.agent_id
             && a.agent_name == b.agent_name
+            && a.agent_icon == b.agent_icon
             && a.coordinator == b.coordinator
     }
 }

@@ -283,6 +283,7 @@ impl NativeChatView {
             label,
             expanded,
             expandable,
+            false,
             open_inner,
             actions,
             Vec::new(),
@@ -302,6 +303,8 @@ impl NativeChatView {
         label: StyledText,
         expanded: bool,
         expandable: bool,
+        // The arrow shows at rest too (`QuietStretch::arrow`).
+        arrow_stays: bool,
         open_inner: Option<String>,
         actions: Vec<Value>,
         trailing: Vec<AnyElement>,
@@ -314,7 +317,7 @@ impl NativeChatView {
         let chevron = super::disclosure_motion::turned_chevron(turn, true)
             .size(px(12.0 * s))
             .flex_shrink_0()
-            .text_color(if expanded || turn > 0.0 {
+            .text_color(if expanded || arrow_stays || turn > 0.0 {
                 p.quiet_dim()
             } else {
                 gpui::transparent_black()

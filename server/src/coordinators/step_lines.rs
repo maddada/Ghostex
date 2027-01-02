@@ -10,6 +10,7 @@
 //! User, of the Inbox and the chat saying the same thing twice, picked "One place at a time" (Q4070): small news is a line in the chat and goes straight into the Inbox's Recent; what they should look at or answer stands only in the Inbox, and comes into the chat once they dealt with it. Then, of the chat's rows in many looks, picked "Bubbles with pictures" (Q4118) with "the name of the chat should only show on hover of the agent icon": every piece of news is a bubble of its own beside its thread's agent icon, so results no longer share a "Done: A · B · C" line. An item that finishes again says so in the newer line alone.
 //! SEE-ALSO: server/src/session_needs_you/news.rs (what goes into Recent by itself), packages/gx-chat-core/src/transcript/step_lines.rs (draws them, placed by time), panel.rs (rides as `work.stepLines`), control_direct.rs (the switch that turns them off).
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use chrono::DateTime;
@@ -22,6 +23,7 @@ use super::playbook::{in_write_transaction, read_metadata, write_metadata};
 use super::records::{read_coordinator, sql_error, SessionKey};
 use super::work::WorkItem;
 use crate::domain::DomainStateError;
+pub(crate) use crate::inbox_deliveries::Sender;
 use crate::session_needs_you::{Stands, AUTO_CLOSED};
 
 const PENDING_PREFIX: &str = "coordinatorStepLines/pending/v1/";
@@ -72,17 +74,6 @@ struct Pending {
     at: i64,
     #[serde(default, flatten)]
     from: Sender,
-}
-
-/// The thread something came from; empty for what the coordinator said itself.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub(crate) struct Sender {
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub(crate) thread: String,
-    /// `<project>:<session>`, with its computer before it when it runs on another one.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub(crate) thread_ref: String,
 }
 
 /// A line in the chat.
@@ -253,8 +244,7 @@ fn sender_of(db: &Connection, item: &WorkItem) -> Sender {
     let Some(thread) = item.threads.last() else {
         return Sender::default();
     };
-    let (thread, thread_ref) = crate::inbox_deliveries::sender(db, thread).unwrap_or_default();
-    Sender { thread, thread_ref }
+    crate::inbox_deliveries::sender(db, thread).unwrap_or_default()
 }
 
 /// Keeps an answer posted to the Inbox ("<subject>: <short answer>"), by the coordinator or by the
@@ -293,6 +283,7 @@ pub(crate) fn note_next_model(db: &Connection, thread: &Value, text: &str) {
         at: now_ms(),
         from: Sender {
             thread: super::thread_title_of(thread),
+            agent: crate::presentation::session_agent_icon(None, thread).unwrap_or_default(),
             thread_ref: format!("{}:{}", id("projectId"), id("sessionId")),
         },
     };
@@ -555,8 +546,11 @@ pub(super) fn written_at(db: &Connection, key: &SessionKey) -> Option<String> {
         .ok()
 }
 
-/// The lines of a coordinator's chat, oldest first: `[{ at, text, since?, say?, thread?, threadRef? }]`.
+/// The lines of a coordinator's chat, oldest first:
+/// `[{ at, text, since?, say?, thread?, threadRef?, agent? }]`.
 pub(super) fn lines_value(db: &Connection, key: &SessionKey) -> Value {
+    // Lines from before they kept their thread's agent; many are of the same few threads.
+    let mut agents: HashMap<String, String> = HashMap::new();
     read_shown(db, key)
         .iter()
         .map(|line| {
@@ -569,6 +563,17 @@ pub(super) fn lines_value(db: &Connection, key: &SessionKey) -> Value {
                 value["say"] = json!(line.say);
                 value["thread"] = json!(line.from.thread);
                 value["threadRef"] = json!(line.from.thread_ref);
+                value["agent"] = if line.from.agent.is_empty() {
+                    let known = agents
+                        .entry(line.from.thread_ref.clone())
+                        .or_insert_with(|| {
+                            crate::inbox_deliveries::agent_of(db, &line.from.thread_ref)
+                                .unwrap_or_default()
+                        });
+                    json!(known)
+                } else {
+                    json!(line.from.agent)
+                };
             }
             value
         })

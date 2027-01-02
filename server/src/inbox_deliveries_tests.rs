@@ -137,3 +137,26 @@ fn a_suggestion_names_the_thread_that_sent_it() {
     assert_eq!(stored[0].place, "suggestions");
     assert_eq!(stored[0].thread_ref, "P1:G5");
 }
+
+/// A closed thread is in no app's list, so its logo comes from here.
+#[test]
+fn what_a_closed_thread_sent_keeps_its_agent() {
+    let db = database();
+    db.execute_batch(
+        "INSERT INTO projects (projectId, name, path, createdAt, updatedAt) \
+         VALUES ('P1', 'Doors', '/doors', '', ''); \
+         INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, providerStateJson, \
+                               zmxName, agentId, launchSettingsJson, createdAt, updatedAt) \
+         VALUES ('P1', 'G5', 'agent', 'Doors', 'stopped', '{}', 'z5', 'custom-claude-7-x1', \
+                 '{\"icon\":\"claude\"}', '', ''), \
+                ('P1', 'G6', 'agent', 'Doors', 'stopped', '{}', 'z6', 'codex', '{}', '', '');",
+    )
+    .unwrap();
+    assert_eq!(agent_of(&db, "P1:G5").unwrap(), "claude");
+    assert_eq!(agent_of(&db, "P1:G6").unwrap(), "codex");
+    assert_eq!(agent_of(&db, "P1:G7").unwrap(), "");
+    note_statuses(&db, KEY, &[status("S1")]).unwrap();
+    db.execute("DELETE FROM sessions", []).unwrap();
+    note_statuses(&db, KEY, &[status("S1")]).unwrap();
+    assert_eq!(read_stored(&db, KEY.0, KEY.1).unwrap()[0].agent, "claude");
+}

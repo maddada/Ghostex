@@ -313,6 +313,8 @@ pub(crate) struct NativeChatView {
     pub(super) delivered_row: bool,
     /// That row's time.
     pub(super) delivered_time: String,
+    /// That row drew its time on a line below its bubble.
+    pub(super) delivered_timed: std::cell::Cell<bool>,
     /// The bubbles in the chat by row id, with whether another one follows right after it.
     pub(super) joined_bubbles: HashMap<String, bool>,
     /// How the finished turn row an opened Quiet View line is drawing right now looks there
@@ -1113,6 +1115,7 @@ impl NativeChatView {
             quiet_boxed: false,
             delivered_row: false,
             delivered_time: String::new(),
+            delivered_timed: Default::default(),
             joined_bubbles: HashMap::new(),
             quiet_working: false,
             quiet_turn: None,

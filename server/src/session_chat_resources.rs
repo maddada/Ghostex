@@ -336,6 +336,7 @@ fn merge_and_write_with(
                                 title,
                                 project_id: pid,
                                 session_id: sid,
+                                agent: String::new(),
                             });
                         }
                     }
@@ -352,6 +353,7 @@ fn merge_and_write_with(
             }
         }
     }
+    name_page_agents(db, &mut merged);
     let unchanged = *known == merged;
     // The first read of a session also writes an empty index, so "backfilled, nothing found" is
     // told apart from "never read" (`has_row`).
@@ -672,6 +674,7 @@ pub(crate) fn frame_index_with_digest(
         })
         .collect();
     repair_linked_pages(&root_dir, &mut own);
+    name_page_agents(db, &mut own);
     let mut entries: Vec<Value> = own
         .into_iter()
         .filter_map(|entry| serde_json::to_value(entry).ok())
@@ -839,6 +842,23 @@ fn lower_case_ids(ids: Value) -> HashSet<String> {
         .collect()
 }
 
+/// Fills in the agent of the threads that published `entries`, for their logo once they are closed.
+fn name_page_agents(db: &rusqlite::Connection, entries: &mut [ResourceEntry]) {
+    let mut agents: HashMap<(String, String), String> = HashMap::new();
+    let unnamed = (entries.iter_mut())
+        .filter_map(|entry| entry.from_thread.as_mut())
+        .filter(|thread| thread.agent.is_empty());
+    for thread in unnamed {
+        let key = (thread.project_id.clone(), thread.session_id.clone());
+        thread.agent = agents
+            .entry(key)
+            .or_insert_with_key(|(project, session)| {
+                crate::inbox_deliveries::agent_of_thread(db, project, session).unwrap_or_default()
+            })
+            .clone();
+    }
+}
+
 fn thread_pages_with_overlay(
     db: &rusqlite::Connection,
     root_dir: &std::path::Path,
@@ -883,7 +903,11 @@ fn thread_pages_with_overlay(
         }
         .map(lower_case_ids)
         .unwrap_or_default();
+        let agent = (session.as_deref())
+            .and_then(|session| crate::presentation::util::session_agent_icon(None, session))
+            .unwrap_or_default();
         let reference = ThreadRef {
+            agent,
             title,
             project_id,
             session_id,

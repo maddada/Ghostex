@@ -1091,7 +1091,7 @@ fn build_row(
         if !links.is_empty() {
             row["links"] = Value::Array(links);
         }
-        if let Some(agent) = session.get("agentId").and_then(Value::as_str) {
+        if let Some(agent) = crate::presentation::util::session_agent_icon(None, session) {
             row["agent"] = json!(agent);
         }
     }
@@ -1225,7 +1225,7 @@ fn build_lead_row(
         if !links.is_empty() {
             row["links"] = Value::Array(links);
         }
-        if let Some(agent) = session.get("agentId").and_then(Value::as_str) {
+        if let Some(agent) = crate::presentation::util::session_agent_icon(None, session) {
             row["agent"] = json!(agent);
         }
         if let Some(lifecycle) = session.get("lifecycleState") {

@@ -1,7 +1,8 @@
 //! What a coordinator's threads did, in its chat: a bubble with a small tail beside the thread's
-//! agent icon. The icon's hover names the chat and a click on it opens that chat. News, a delivery
-//! the user dealt with and an answered or seen Live page all draw this way, the page with a small
-//! picture of itself.
+//! agent icon, and its time below. The icon's hover names the chat and a click on it opens that
+//! chat. News, a delivery the user dealt with and an answered or seen Live page all draw this way,
+//! the page with a small picture of itself. A bubble that opens something stands out a little and
+//! ends in an arrow; one with nothing to open is flat.
 //!
 //! CDXC:Coordinators 2027-01-01 SEE-ALSO: packages/gx-chat-core/src/transcript/inbox_deliveries.rs
 //! (the user's decision and the words), inbox_delivery_card.rs (what a delivery opens) and
@@ -12,13 +13,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{
-    appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView, transcript::text,
+    appearance::ChatAppearance,
+    cursor::ChatCursor as _,
+    message_actions::{message_actions_row, time_words},
+    state::NativeChatView,
+    transcript::text,
 };
 use ghostex_gx_chat_core::TranscriptItem;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, svg,
 };
 use serde_json::Value;
 
@@ -32,9 +37,15 @@ const PADDING_X: f32 = 13.0;
 const PADDING_Y: f32 = 8.0;
 const MAX_WIDTH: f32 = 520.0;
 const PICTURE_WIDTH: f32 = 300.0;
-const TIME_SIZE: f32 = 11.5;
-/// How far the check mark reaches over the bubble's corner.
-const CHECK_OUT: f32 = 6.0;
+/// The line below a bubble: its time, the check mark and the ⋯.
+const UNDER_HEIGHT: f32 = 22.0;
+const UNDER_INSET: f32 = 4.0;
+const ARROW_SIZE: f32 = 15.0;
+/// How far the arrow moves under the pointer.
+const ARROW_MOVES: f32 = 2.0;
+pub(super) const OPEN_CHAT: &str = "Open the chat";
+pub(super) const OPEN_PAGE: &str = "Open the page";
+const BUBBLE_GROUP: &str = "thread-bubble";
 /// Between two bubbles with nothing between them.
 const BUBBLE_GAP: f32 = 9.0;
 
@@ -56,55 +67,142 @@ fn holds_bubbles(item: &TranscriptItem) -> bool {
     }
 }
 
+/// What a click on a bubble opens.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Opens {
+    /// Something in Ghostex, as its tooltip says: a chat, a Live page, a card of the Inbox.
+    Here(&'static str),
+    /// A pull request.
+    PullRequest,
+    Nothing,
+}
+
 /// A bubble's frame, `width` for one that is as wide as its picture.
-pub(super) fn frame(width: Option<f32>, p: &ChatAppearance) -> gpui::Div {
+pub(super) fn frame(width: Option<f32>, opens: Opens, p: &ChatAppearance) -> gpui::Div {
     let s = p.scale;
-    div()
+    let bubble = div()
         .min_w_0()
         .max_w(px(MAX_WIDTH * s))
         .when_some(width, |bubble, width| bubble.w(px(width * s)))
         .rounded(px(RADIUS * s))
         .rounded_bl(px(TAIL_RADIUS * s))
-        .bg(p.card_row)
-        .border_1()
-        .border_color(p.border)
+        .border_1();
+    if opens == Opens::Nothing {
+        return bubble.bg(p.card_row).border_color(p.border);
+    }
+    bubble
+        .group(BUBBLE_GROUP)
+        .bg(raised(p))
+        .border_color(p.border.blend(p.foreground.opacity(0.08)))
 }
 
-/// The words in a bubble with the time at their end.
+/// A bubble that can be pressed: a little above the chat.
+fn raised(p: &ChatAppearance) -> gpui::Hsla {
+    if p.light {
+        p.card_panel
+    } else {
+        p.card_row.blend(p.foreground.opacity(0.05))
+    }
+}
+
+/// How a bubble that opens something takes the pointer and the press.
+pub(super) fn pressable(
+    bubble: gpui::Stateful<gpui::Div>,
+    p: &ChatAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    let (hover, edge) = (
+        raised(p).blend(p.foreground.opacity(if p.light { 0.02 } else { 0.06 })),
+        p.border.blend(p.foreground.opacity(0.3)),
+    );
+    let pressed = p
+        .card_row
+        .blend(p.foreground.opacity(if p.light { 0.06 } else { 0.0 }));
+    bubble
+        .role(gpui::Role::Button)
+        .chat_cursor_pointer()
+        .hover(move |style| style.bg(hover).border_color(edge))
+        .active(move |style| style.bg(pressed).border_color(edge))
+}
+
+/// The words in a bubble, with the arrow of what they open at their end.
 pub(super) fn words(
     lead: Option<AnyElement>,
     words: AnyElement,
+    opens: Opens,
+    p: &ChatAppearance,
+) -> AnyElement {
+    let s = p.scale;
+    let (arrow, tip) = match opens {
+        Opens::Here(tip) => (Some("titlebar/chevron-right.svg"), tip),
+        Opens::PullRequest => (Some("titlebar/arrow-up-right.svg"), "Open the pull request"),
+        Opens::Nothing => (None, ""),
+    };
+    let ink = p.foreground;
+    div()
+        .flex()
+        .items_start()
+        .min_w_0()
+        .gap(px(8.0 * s))
+        .px(px(PADDING_X * s))
+        .py(px(PADDING_Y * s))
+        // Its own tooltip says what it is, so the rest of the bubble has the one of the click.
+        .children(lead.map(|lead| div().flex_shrink_0().pt(px(2.0 * s)).child(lead)))
+        .child(
+            div()
+                .id("thread-bubble-opens")
+                .flex()
+                .items_center()
+                .flex_grow_1()
+                .min_w_0()
+                .gap(px(10.0 * s))
+                .when(!tip.is_empty(), |words| {
+                    words.tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(tip).build(window, cx)
+                    })
+                })
+                .child(div().min_w_0().child(words))
+                .children(arrow.map(|arrow| {
+                    svg()
+                        .path(arrow)
+                        .size(px(ARROW_SIZE * s))
+                        .flex_shrink_0()
+                        .ml_auto()
+                        .relative()
+                        .left(px(0.0))
+                        .text_color(p.card_muted)
+                        .group_hover(BUBBLE_GROUP, move |style| {
+                            style.text_color(ink).left(px(ARROW_MOVES * s))
+                        })
+                })),
+        )
+        .into_any_element()
+}
+
+/// `bubble` with the line below it: its time, as under the user's own messages, the `check` of what
+/// they did with it, and its ⋯, which comes and goes without moving anything.
+pub(super) fn with_time(
+    id: &str,
+    bubble: AnyElement,
     time: String,
+    check: Option<AnyElement>,
+    more: Option<AnyElement>,
     p: &ChatAppearance,
 ) -> AnyElement {
     let s = p.scale;
     div()
         .flex()
-        .items_end()
+        .flex_col()
+        .items_start()
         .min_w_0()
-        .gap(px(10.0 * s))
-        .px(px(PADDING_X * s))
-        .py(px(PADDING_Y * s))
+        .child(bubble)
         .child(
-            div()
-                .flex()
-                .items_start()
-                .flex_shrink(1.0)
-                .min_w_0()
-                .gap(px(8.0 * s))
-                .children(lead.map(|lead| div().flex_shrink_0().pt(px(2.0 * s)).child(lead)))
-                .child(div().min_w_0().child(words)),
+            message_actions_row(p)
+                .h(px(UNDER_HEIGHT * s))
+                .pl(px(UNDER_INSET * s))
+                .children((!time.is_empty()).then(|| time_words(id, time, String::new(), p)))
+                .children(check)
+                .children(more),
         )
-        .when(!time.is_empty(), |row| {
-            row.child(
-                div()
-                    .flex_shrink_0()
-                    .whitespace_nowrap()
-                    .text_size(px(TIME_SIZE * s))
-                    .text_color(p.muted)
-                    .child(time),
-            )
-        })
         .into_any_element()
 }
 
@@ -127,28 +225,6 @@ pub(super) fn picture(image: Arc<gpui::Image>, aspect: f32, p: &ChatAppearance) 
 /// The width of a bubble with a picture.
 pub(super) fn picture_width() -> f32 {
     PICTURE_WIDTH
-}
-
-/// `check` over the top right corner of `bubble`.
-pub(super) fn with_check(
-    bubble: AnyElement,
-    check: Option<AnyElement>,
-    p: &ChatAppearance,
-) -> AnyElement {
-    let s = p.scale;
-    div()
-        .relative()
-        .flex()
-        .min_w_0()
-        .child(bubble)
-        .children(check.map(|check| {
-            div()
-                .absolute()
-                .top(px(-CHECK_OUT * s))
-                .right(px(-CHECK_OUT * s))
-                .child(check)
-        }))
-        .into_any_element()
 }
 
 impl NativeChatView {
@@ -189,15 +265,21 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .on_click(cx.listener(move |chat, _, _, cx| chat.invoke(command.clone(), cx)))
             });
-        let bubble = if id.starts_with("step-line:") {
-            self.news_bubble(&id, message, session, p, cx)
+        let (bubble, timed) = if id.starts_with("step-line:") {
+            (self.news_bubble(&id, message, session, p, cx), true)
         } else {
             self.delivered_row = true;
+            self.delivered_timed.set(false);
             self.delivered_time = text(&message["delivered"], "time");
             let row = self.message_row_open(message, p, window, cx);
             self.delivered_row = false;
-            row
+            (row, self.delivered_timed.get())
         };
+        // Beside the bubble, above the line with its time.
+        let avatar = div()
+            .flex_shrink_0()
+            .when(timed, |avatar| avatar.mb(px(UNDER_HEIGHT * s)))
+            .child(avatar);
         div()
             .flex()
             .items_end()
@@ -228,18 +310,22 @@ impl NativeChatView {
             &look,
             cx,
         );
-        frame(None, p)
+        let opens = if session.is_object() {
+            Opens::Here(OPEN_CHAT)
+        } else {
+            Opens::Nothing
+        };
+        let bubble = frame(None, opens, p)
             .id(SharedString::from(format!("thread-news:{id}")))
-            .child(words(None, said, text(&message["delivered"], "time"), p))
-            .when(session.is_object(), |bubble| {
+            .child(words(None, said, opens, p))
+            .when(opens != Opens::Nothing, |bubble| {
                 let command = super::inbox_delivery_card::open_thread(session);
-                bubble
-                    .role(gpui::Role::Button)
-                    .chat_cursor_pointer()
-                    .hover(|style| style.bg(super::cards::card_hover_fill(p)))
+                pressable(bubble, p)
                     .on_click(cx.listener(move |chat, _, _, cx| chat.invoke(command.clone(), cx)))
             })
-            .into_any_element()
+            .into_any_element();
+        let time = text(&message["delivered"], "time");
+        with_time(id, bubble, time, None, None, p)
     }
 
     /// The gap under row `index` when a bubble ends it and the next row drawn is one.

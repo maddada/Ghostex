@@ -13,7 +13,7 @@
 use serde_json::{json, Value};
 
 use crate::composer::delivery_words::MAYBE_NOT_RECEIVED;
-use crate::extras::agents::{agent_icon_id, default_agent_by_id};
+use crate::extras::agents::{agent_icon_id, base_agent_icon, default_agent_by_id};
 use crate::transcript::jsstr::js_trim;
 use crate::transcript::session_mentions::card_pill;
 
@@ -34,7 +34,29 @@ pub(crate) fn agent_icon(agent_id: &str, agent_name: &str) -> Value {
         .or_else(|| default_agent_by_id(Some(agent_name)))
         .map(|(icon, _)| icon)
         .or_else(|| agent_icon_id(Some(agent_name)))
+        .or_else(|| base_agent_icon(agent_id))
         .map_or(Value::Null, Value::from)
+}
+
+/// The artwork id of a session: its agent's when that is one of Ghostex's own, else `row_icon`, the
+/// one its row in the session list draws. The name and the id of an agent of the user's own say what
+/// the user called it, not what it is made of (a Codex agent can be "Claude reviewer"), so they only
+/// count when no icon is known.
+fn icon_with_row(agent_id: &str, agent_name: &str, row_icon: &str) -> Value {
+    default_agent_by_id(Some(agent_id))
+        .map(|(icon, _)| Value::from(icon))
+        .or_else(|| Some(agent_icon(row_icon, "")).filter(|icon| !icon.is_null()))
+        .unwrap_or_else(|| agent_icon(agent_id, agent_name))
+}
+
+/// The artwork id of a listed session.
+pub(crate) fn session_icon(session: &crate::event::KnownSession) -> Value {
+    icon_with_row(&session.agent_id, &session.agent_name, &session.agent_icon)
+}
+
+/// The artwork id of the other session of a message, `agentIcon` being what the session list draws.
+fn icon_of(other: &Value, agent_name: &str) -> Value {
+    icon_with_row(text(other, "agentId"), agent_name, text(other, "agentIcon"))
 }
 
 /// An agent's name as the app writes it (`claude` is "Claude"), or the name as given.
@@ -211,13 +233,17 @@ pub fn agent_cli_received_card(agent_id: &str, sender: &str) -> Value {
 pub(crate) fn sender_card(
     title: &str,
     session: Option<&crate::event::KnownSession>,
+    kept_agent: &str,
     gone: bool,
 ) -> Value {
     let (agent_id, agent_name) = session.map_or(("", ""), |session| {
         (session.agent_id.as_str(), session.agent_name.as_str())
     });
     let agent = agent_display_name(agent_id, agent_name);
-    let icon = agent_icon(agent_id, &agent);
+    let icon = match session.map_or(Value::Null, session_icon) {
+        Value::Null => agent_icon(kept_agent, ""),
+        icon => icon,
+    };
     let coordinator = session.is_some_and(|session| session.coordinator);
     let target = session.map_or(Value::Null, |session| session_target(&session.global_ref));
     let title = match js_trim(title) {
@@ -281,7 +307,7 @@ pub fn dress_received(message: &mut Value) {
             error => error,
         }
     };
-    let icon = agent_icon(text(inter, "agentId"), &agent);
+    let icon = icon_of(inter, &agent);
     let session = session_target(text(inter, "replyTo"));
     let coordinator = inter["coordinator"] == true;
     let pill = titled_pill(
@@ -565,7 +591,7 @@ fn recipient_session(recipient: &Value) -> Value {
 }
 
 fn recipient_icon(recipient: &Value) -> Value {
-    agent_icon(text(recipient, "agentId"), text(recipient, "agentName"))
+    icon_of(recipient, text(recipient, "agentName"))
 }
 
 /// What a recipient is called on the card: its `name`, which `sent_message::resolve_recipients`
@@ -711,6 +737,15 @@ fn add_preview(sent: &mut Value) {
 #[cfg(test)]
 mod pill_logo_tests {
     use super::*;
+
+    /// The id and name of an agent of the user's own can name another agent than the one it runs.
+    #[test]
+    fn an_own_agents_known_icon_goes_before_its_name() {
+        let (id, name) = ("custom-claude-reviewer-k3x9", "Claude reviewer");
+        assert_eq!(icon_with_row(id, name, "codex"), json!("codex"));
+        assert_eq!(icon_with_row(id, name, ""), json!("claude"));
+        assert_eq!(icon_with_row("claude", "Claude", "codex"), json!("claude"));
+    }
 
     /// One message sent to two sessions: the row has no pill (it names a count), and each listed
     /// recipient's pill sits beside that recipient's own tile, so none draws the logo again.

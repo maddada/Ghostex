@@ -617,7 +617,7 @@ impl NativeChatView {
 ///
 /// CDXC:SessionChat 2026-09-19 WHY:
 /// The row takes no negative margin and no `flex_shrink_0`. The list measures a row at min-content height, where taffy sizes a non-shrinking item with a negative main-axis margin as `basis + basis * margin`, which made a reply's row about 94px too short and drew the next message over it.
-fn message_actions_row(p: &ChatAppearance) -> gpui::Div {
+pub(super) fn message_actions_row(p: &ChatAppearance) -> gpui::Div {
     div().flex().items_center().gap(px(4.0 * p.scale))
 }
 
@@ -638,22 +638,27 @@ fn message_time(id: &str, message: &Value, p: &ChatAppearance) -> Option<AnyElem
     if label.is_empty() {
         return None;
     }
-    let title = gpui::SharedString::from(text(&message["time"], "title"));
-    Some(
-        div()
-            .id(gpui::SharedString::from(format!("message-time:{id}")))
-            .flex_shrink_0()
-            .whitespace_nowrap()
-            .text_size(px(
-                crate::app::window::native_modal_kit::UI_TEXT_TIME * p.scale
-            ))
-            .text_color(p.muted)
-            .tooltip(move |window, cx| {
+    Some(time_words(id, label, text(&message["time"], "title"), p))
+}
+
+/// The time under a message: under the user's own and under a thread's bubble (thread_bubble.rs).
+pub(super) fn time_words(id: &str, label: String, title: String, p: &ChatAppearance) -> AnyElement {
+    let title = gpui::SharedString::from(title);
+    div()
+        .id(gpui::SharedString::from(format!("message-time:{id}")))
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .text_size(px(
+            crate::app::window::native_modal_kit::UI_TEXT_TIME * p.scale
+        ))
+        .text_color(p.muted)
+        .when(!title.is_empty(), |time| {
+            time.tooltip(move |window, cx| {
                 crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
             })
-            .child(label)
-            .into_any_element(),
-    )
+        })
+        .child(label)
+        .into_any_element()
 }
 
 /// The time in a Compact footer: [`message_time`] half a pixel smaller, as dim as the footer's icons, 6px

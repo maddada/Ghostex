@@ -607,6 +607,20 @@ pub fn set_remote_thread_title(
     Ok(changed)
 }
 
+/// Keeps which agent the thread runs on, for its logo beside what it sent once it is closed.
+pub fn set_remote_thread_agent(
+    db: &Connection,
+    key: &RemoteThreadKey,
+    agent: &str,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE coordinator_remote_threads SET agent = ?4 WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3 AND agent != ?4",
+        params![key.0, key.1, key.2, agent],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 /// The other computer's activity time a finished check covered (whether it reported or not), so
 /// that time is never read again.
 pub fn record_remote_thread_checked(

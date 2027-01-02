@@ -450,6 +450,13 @@ pub struct InboxDelivery {
     pub at_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settled_at_ms: Option<i64>,
+    /// The agent the thread runs on, by its icon or id: its logo once the thread is closed and no
+    /// session list has it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub agent: String,
+    /// The pull request it is about, which a click opens.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
 }
 
 /// The Mode menu's "Claude in Chrome" switch of a Claude Code chat

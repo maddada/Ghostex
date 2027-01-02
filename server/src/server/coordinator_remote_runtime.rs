@@ -1279,6 +1279,15 @@ fn tick_computer(
         {
             let _ = crate::coordinators::set_remote_thread_title(&db, &key, title);
         }
+        if let Some(agent) = session
+            .as_ref()
+            .and_then(|session| session.get("agentIcon").or_else(|| session.get("agentId")))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|agent| !agent.is_empty())
+        {
+            let _ = crate::coordinators::set_remote_thread_agent(&db, &key, agent);
+        }
         let mut observation = observe_remote_session(session.as_ref());
         // A row missing from the snapshot is closed only once its computer's session list
         // says so (stopped, or gone); a snapshot can leave out a running session.

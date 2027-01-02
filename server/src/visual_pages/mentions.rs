@@ -155,6 +155,8 @@ fn build_mentions(state: &AppState, page_id: &str) -> MentionsResult {
                     last
                 }
             };
+            let agent_icon =
+                crate::presentation::session_agent_icon(None, &session).unwrap_or_default();
             KnownSession {
                 global_ref: field(&session, "globalRef"),
                 project_id,
@@ -162,6 +164,7 @@ fn build_mentions(state: &AppState, page_id: &str) -> MentionsResult {
                 title: field(&session, "title"),
                 agent_id,
                 agent_name,
+                agent_icon,
                 coordinator,
                 main_coordinator,
                 coordinator_worker: false,
