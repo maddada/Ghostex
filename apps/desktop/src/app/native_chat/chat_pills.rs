@@ -936,6 +936,36 @@ impl NativeChatView {
         }
     }
 
+    /// A row of Chat Resources opened something: its list stays (`ChatOptionMenu::stay_open`).
+    pub(super) fn keep_question_list_open(&mut self, cx: &mut Context<Self>) {
+        self.question_list.stays = true;
+        if let Some(menu) = &self.option_menu {
+            menu.update(cx, |menu, _| menu.stay_open());
+        }
+    }
+
+    /// Where that list stands while it stays open, in the space all windows share.
+    pub(super) fn staying_list_bounds(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let menu = self
+            .option_menu
+            .as_ref()
+            .filter(|menu| menu.read(cx).stays())?;
+        let list = menu.read(cx).first_window()?;
+        list.update(cx, |_, window, _| window.bounds()).ok()
+    }
+
+    /// Escape in the chat closes that list, which has no keyboard while what it opened is read.
+    pub(super) fn close_staying_list(&mut self, cx: &mut Context<Self>) -> bool {
+        let stays = (self.option_menu.as_ref()).is_some_and(|menu| menu.read(cx).stays());
+        if stays {
+            self.close_pill_menu(cx);
+        }
+        stays
+    }
+
     /// A pill's menu went away. The Threads list goes back to its first step, as folding the panel
     /// did (CDXC:Coordinators 2026-10-18 in gx-chat-core's coordinator_threads.rs).
     pub(super) fn pill_menu_closed(&mut self, trigger: &'static str, cx: &mut Context<Self>) {
