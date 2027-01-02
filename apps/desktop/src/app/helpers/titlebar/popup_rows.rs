@@ -437,6 +437,11 @@ pub(crate) fn titlebar_sidebar_command_icon_path(icon: &str) -> &'static str {
         "package" => "titlebar/package.svg",
         "pencilCode" => "titlebar/pencil-code.svg",
         "refresh" => "titlebar/refresh.svg",
+        // CDXC:Icons 2027-01-01 DECISION: User, of the standing robot with arms and legs: "please never
+        // use this robot icon, let's please do another icon (like a robot face) to show for agent
+        // icon". The name stays, because people's saved icons use it; the drawing is a robot's face
+        // everywhere (also modals/settings, modals/space-editor, core-ui `acp.svg`, a Live page's
+        // `AGENT_ICON` and the phone's scripts/generate-tabler-icons.mjs).
         "robot" => "titlebar/robot.svg",
         "route" => "titlebar/route.svg",
         "rocket" => TITLEBAR_ICON_ROCKET,
