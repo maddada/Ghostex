@@ -2,7 +2,10 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
 };
 
 use serde::{Deserialize, Serialize};
@@ -92,19 +95,43 @@ fn grants() -> &'static Mutex<Grants> {
     GRANTS.get_or_init(|| Mutex::new(load(&store_path())))
 }
 
-/// The token of `grant`: the one it has, or a new one, kept in `store`.
-fn token_for(grants: &mut Grants, store: &Path, grant: Grant) -> String {
-    if let Some((token, _)) = grants.iter().find(|(_, kept)| **kept == grant) {
-        return token.clone();
-    }
-    let token = uuid::Uuid::new_v4().simple().to_string();
-    grants.insert(token.clone(), grant);
+/// Whether the grants in memory have a change that a failed write did not save.
+static UNSAVED: AtomicBool = AtomicBool::new(false);
+
+fn save_grants(grants: &Grants, store: &Path, unsaved: &AtomicBool) {
     let saved = serde_json::to_vec(grants)
         .map_err(std::io::Error::other)
         .and_then(|bytes| crate::security::persist::write_file_private(store, &bytes));
-    if let Err(error) = saved {
-        eprintln!("[file links] not saved, they end with this gxserver: {error}");
+    match saved {
+        Ok(()) => unsaved.store(false, Ordering::Relaxed),
+        Err(error) => {
+            unsaved.store(true, Ordering::Relaxed);
+            eprintln!("[file links] not saved, they end with this gxserver: {error}");
+        }
     }
+}
+
+/// The token of `grant`: the one it has, or a new one, kept in `store`.
+fn token_for(grants: &mut Grants, store: &Path, grant: Grant) -> String {
+    token_for_with_unsaved(grants, store, grant, &UNSAVED)
+}
+
+fn token_for_with_unsaved(
+    grants: &mut Grants,
+    store: &Path,
+    grant: Grant,
+    unsaved: &AtomicBool,
+) -> String {
+    if let Some((token, _)) = grants.iter().find(|(_, kept)| **kept == grant) {
+        let token = token.clone();
+        if unsaved.load(Ordering::Relaxed) {
+            save_grants(grants, store, unsaved);
+        }
+        return token;
+    }
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    grants.insert(token.clone(), grant);
+    save_grants(grants, store, unsaved);
     token
 }
 
@@ -293,5 +320,22 @@ mod tests {
         std::os::unix::fs::symlink(&other, &page).unwrap();
         let grants = load(&store);
         assert!(!serves(&grants, &token, "page.html"));
+    }
+
+    #[test]
+    fn a_failed_save_is_retried_when_the_grant_is_used_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = plain_windows_path(fs::canonicalize(temp.path()).unwrap());
+        let store = root.join("links.json");
+        fs::create_dir(&store).unwrap();
+        let grant = Grant::Folder(root.join("folder"));
+        let mut grants = Grants::new();
+        let unsaved = AtomicBool::new(false);
+        let first = token_for_with_unsaved(&mut grants, &store, grant.clone(), &unsaved);
+        assert!(store.is_dir());
+        fs::remove_dir(&store).unwrap();
+        let second = token_for_with_unsaved(&mut grants, &store, grant, &unsaved);
+        assert_eq!(first, second);
+        assert!(store.is_file());
     }
 }
