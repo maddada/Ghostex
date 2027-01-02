@@ -336,12 +336,19 @@ impl Phone {
             self.event(Event::Tick);
         }
         let drawn = self.core.frame(0).revision;
+        // By what they hold: in every app a finished turn is a new item whenever a window comes, with nothing
+        // new in it (`FrameParts::item_identities`).
+        let items = |phone: &Self| {
+            let items = &*phone.core.state().transcript_view.items;
+            serde_json::to_value(items).unwrap()
+        };
+        let list = items(self);
         let document = |phone: &Self| serde_json::to_value(phone.core.document()).unwrap();
         let before = document(self);
         change(self);
         let after = self.core.frame(drawn);
         let mut changed = Vec::new();
-        if after.items_splice.is_some() {
+        if items(self) != list {
             changed.push("rows");
         }
         if after.minimap.is_some() {
@@ -861,18 +868,52 @@ fn the_whole_window_that_comes_meanwhile_moves_nothing_below() {
                 .iter()
                 .position(|(id, _)| !id.contains('-'))
                 .unwrap_or(0);
+            // The app of today, with the chat as whole as it gets.
+            let mut without = at_once(&computer);
+            without.answer_all(&computer);
             computer.epoch += 1;
-            let mut without = Phone::open(None, None);
             for phone in [&mut phone, &mut without] {
                 phone.snapshot(&computer, 300);
             }
             assert!(!phone.owed(), "{turns:?}");
             let now = phone.window();
             assert_eq!(now, without.window(), "{turns:?} {up} {pages}");
-            let below = &shown[first..];
-            let at = now.iter().position(|row| *row == below[0]);
-            let at = at.unwrap_or_else(|| panic!("{turns:?}: {:?} is gone", below[0]));
-            assert_eq!(&now[at..], below, "{turns:?} {up} {pages}");
+            // Both apps fill up the turn this window begins in once more. All below it stays as it is.
+            let turn = |(id, _): &(String, u64)| -> usize {
+                id[1..].split('-').next().unwrap().parse().unwrap()
+            };
+            let begins = now[0].0.contains('-').then(|| turn(&now[0]));
+            // The newest one is shown row for row: its first row only counts the steps that are still to come.
+            let newest = format!("t{}", turns.len() - 1);
+            let uncounted = |rows: &[(String, u64)]| -> Vec<(String, u64)> {
+                let count = |(id, held): &(String, u64)| if *id == newest { 0 } else { *held };
+                rows.iter().map(|row| (row.0.clone(), count(row))).collect()
+            };
+            let (shown, now) = (uncounted(&shown), uncounted(&now));
+            let prompt = shown.iter().position(|(id, _)| *id == newest);
+            let end = match begins {
+                // This window begins in the newest turn, without its first row.
+                Some(begins) if begins == turns.len() - 1 => {
+                    let at = shown.iter().position(|row| *row == now[0]);
+                    at.unwrap_or(prompt.map_or(0, |at| at + 1))
+                }
+                _ => {
+                    let below = |row| begins.is_none_or(|begins| turn(row) > begins);
+                    let at = shown[first..].iter().position(below);
+                    let at = first + at.expect("a turn below");
+                    // Down to what was asked last. What is missing below it comes in between.
+                    let above = &shown[at..prompt.map_or(at, |at| at + 1)];
+                    assert!(
+                        above.is_empty() || now.windows(above.len()).any(|rows| rows == above),
+                        "{turns:?} {up} {pages}: {above:?} became {now:?}"
+                    );
+                    at + above.len()
+                }
+            };
+            assert!(
+                end < shown.len() && now.ends_with(&shown[end..]),
+                "{turns:?} {up} {pages}: {shown:?} became {now:?}"
+            );
             // Nothing that was on its way for the short window is mixed in: only what that app gets too, the
             // start of the turn its window begins in.
             phone.answer_all(&computer);
