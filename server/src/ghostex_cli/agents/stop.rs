@@ -29,9 +29,11 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
         ));
     }
     let force = args.iter().any(|arg| arg == "--force");
-    eprintln!("Stop all agents on this computer? Chats and waiting messages stay.");
+    eprintln!(
+        "Stop all agents on this computer? Ghostex keeps your chats, drafts and queued messages."
+    );
     if force {
-        eprintln!("Agents still working after the interrupt will be forced to quit.");
+        eprintln!("Forcing agents to quit after the interrupt can lose unsaved work.");
     }
     eprint!("Type 'quit all agents' to confirm: ");
     let mut line = String::new();
