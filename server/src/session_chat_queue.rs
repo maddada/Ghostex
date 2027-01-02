@@ -698,8 +698,12 @@ pub fn handle_session_chat_queue_endpoint(
         "/api/queueSessionChatPrompt" => {
             // Never queued for a coordinator's thread whose worktree was cleaned up: it can't run
             // (`cleaned_thread_wake_refusal` in work_mode/cleanup.rs).
-            if let Some(refusal) = DomainRepository::new(&db, server_id)
-                .get_session(&project_id, &session_id)?
+            let session =
+                DomainRepository::new(&db, server_id).get_session(&project_id, &session_id)?;
+            let held = session
+                .as_ref()
+                .is_some_and(crate::server::stop_all_agents::held);
+            if let Some(refusal) = session
                 .as_ref()
                 .and_then(crate::work_mode::cleaned_thread_wake_refusal)
             {
@@ -735,7 +739,7 @@ pub fn handle_session_chat_queue_endpoint(
             // A panel can queue its own review while the coordinator wakes. Even identical
             // text in an older client's unversioned draft belongs to the user.
             let draft_before_queue =
-                if params.get("preserveDraft").and_then(Value::as_bool) == Some(true) {
+                if held || params.get("preserveDraft").and_then(Value::as_bool) == Some(true) {
                     None
                 } else {
                     read_snapshot(&transaction, &project_id, &session_id)?.draft
@@ -852,6 +856,9 @@ pub fn handle_session_chat_queue_endpoint(
                 .find(|row| row.id == prompt.id)
                 .unwrap_or(&prompt);
             insert_prompt(&mut value, enriched);
+            if held {
+                value["queuedReason"] = json!("quitAllAgents");
+            }
             transaction.commit().map_err(sql_error)?;
             stored.kept();
             drop(suggestions);

@@ -2,6 +2,12 @@ use crate::app::helpers::*;
 use crate::app::model::*;
 use crate::*;
 
+pub(super) struct RemoteOpen {
+    pub(super) pane: Option<WorkspacePaneId>,
+    pub(super) placement: AgentsWorkspaceNewTerminalPlacement,
+    pub(super) workspace_restore: bool,
+}
+
 impl GhostexGpuiApp {
     // The peer grant has no terminal or attachSessionMetadata. A presentation
     // row contains the title and icon the native chat tab needs.
@@ -159,11 +165,11 @@ impl GhostexGpuiApp {
         &mut self,
         reference: GpuiRemoteAttachSessionReference,
         requested_pane_id: Option<WorkspacePaneId>,
-        placement: AgentsWorkspaceNewTerminalPlacement,
+        workspace_restore: bool,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if crate::app::gx_store::linked::server(&reference.remote_machine_id).is_some() {
-            self.open_linked_chat(&reference, false, cx);
+            self.open_linked_chat(&reference, workspace_restore, cx);
             return true;
         }
         // A Cloud Box has no connect state of its own: it is ready once its address is known
@@ -223,22 +229,29 @@ impl GhostexGpuiApp {
             reference,
             config,
             target,
-            requested_pane_id,
-            placement,
+            RemoteOpen {
+                pane: requested_pane_id,
+                placement: AgentsWorkspaceNewTerminalPlacement::Tab,
+                workspace_restore,
+            },
             cx,
         );
         true
     }
 
-    pub(crate) fn begin_gpui_remote_attach_terminal_open(
+    pub(super) fn begin_gpui_remote_attach_terminal_open(
         &mut self,
         reference: GpuiRemoteAttachSessionReference,
         config: GpuiRemoteMachineConfig,
         target: GpuiRemoteGxserverRequestTarget,
-        requested_pane_id: Option<WorkspacePaneId>,
-        placement: AgentsWorkspaceNewTerminalPlacement,
+        open: RemoteOpen,
         cx: &mut gpui::Context<Self>,
     ) {
+        let RemoteOpen {
+            pane: requested_pane_id,
+            placement,
+            workspace_restore,
+        } = open;
         let key = GpuiRemoteAttachSessionKey::from(&reference);
         /*
         A remote sidebar click or restored native placeholder activates the
@@ -287,6 +300,7 @@ impl GhostexGpuiApp {
             config,
             target,
             super::attach_request::RemoteAttachRequestIntent::Open {
+                workspace_restore,
                 requested_pane_id,
                 placement,
                 preview_pane_id: open_chat_early.then_some(preview_pane_id),

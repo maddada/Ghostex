@@ -93,6 +93,7 @@ pub const DOOR_SESSION_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 /// `is_door_call` in the desktop app sent the app's door session on these five routes without
 /// listing them here, so gxserver answered 401 and refused every desktop user.
 pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
+    "/api/stopAllAgents",
     "/api/remotePairingCode",
     "/api/pairedDevices",
     "/api/removePairedDevice",

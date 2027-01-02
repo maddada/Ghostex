@@ -202,7 +202,6 @@ impl GhostexGpuiApp {
         {
             return;
         }
-        let focused_pane_id = self.agents_workspace.focused_pane;
         for (pane_id, session_id) in surfaced {
             if self.agents_session_is_native_chat(session_id) {
                 continue;
@@ -216,15 +215,12 @@ impl GhostexGpuiApp {
             {
                 continue;
             }
-            let mutation_kind = if pane_id == focused_pane_id {
-                GpuiLocalWorkspaceLifecycleMutationKind::DirectWake
-            } else {
-                GpuiLocalWorkspaceLifecycleMutationKind::RestoreWake
-            };
+            // Even the focused pane is restoring here. Only an explicit wake releases a
+            // chat the user put to sleep with Quit All Agents.
             self.request_mapped_sleeping_agents_terminal_wake(
                 pane_id,
                 session_id,
-                mutation_kind,
+                GpuiLocalWorkspaceLifecycleMutationKind::RestoreWake,
                 cx,
             );
         }

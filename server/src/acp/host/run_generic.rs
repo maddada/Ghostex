@@ -1157,6 +1157,7 @@ pub(super) fn run_generic(
         "acp",
         "send",
         "abort",
+        "interrupt_only",
         "approve",
         "answer_question",
         "model",
@@ -1280,7 +1281,7 @@ pub(super) fn run_generic(
                         .snapshot_json();
                     ep.ack(id, true, snap, None);
                 }
-                "abort" => {
+                "abort" | "interrupt_only" => {
                     let sid = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         if s.working {
@@ -1292,6 +1293,10 @@ pub(super) fn run_generic(
                         let _ = transport.notify("session/cancel", json!({ "sessionId": sid }));
                     }
                     cancel_all_pending_permissions(&transport, &state);
+                    if kind == "interrupt_only" {
+                        ep.ack(id, true, json!({ "requested": true }), None);
+                        continue;
+                    }
                     let wait_until = SystemTime::now() + Duration::from_secs(2);
                     while SystemTime::now() < wait_until {
                         if !state.lock().unwrap_or_else(|p| p.into_inner()).working {

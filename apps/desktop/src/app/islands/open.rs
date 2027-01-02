@@ -16,8 +16,8 @@ use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::{GpuiRemoteAttachSessionReference, gpui_sidebar_agent_icon};
 use crate::app::model::{
-    GpuiBrowserRendererOpenReuse, GpuiPreferredAgentInterface, GpuiSidebarOpenBrowserUrlMessage,
-    GpuiSidebarWorkspaceTerminalFocusMessage, TerminalSessionId,
+    GpuiBrowserRendererOpenReuse, GpuiLocalWorkspaceAttachIntent, GpuiPreferredAgentInterface,
+    GpuiSidebarOpenBrowserUrlMessage, GpuiSidebarWorkspaceTerminalFocusMessage, TerminalSessionId,
 };
 use crate::app::native_chat::state::{NativeChatView, PendingDraftSend};
 use crate::app::row_open::RowOpen;
@@ -45,7 +45,8 @@ impl GhostexGpuiApp {
         };
         let wants = self.wanted_view(&session, message.preferred_interface);
         // The one who asked already shows it as running (`gx_store_focus_local_session`).
-        let Some(opened) = self.islands_open(session, wants, message.wake_sleeping, cx) else {
+        let intent = GpuiLocalWorkspaceAttachIntent::Attach.for_focus(message);
+        let Some(opened) = self.islands_open_with_intent(session, wants, intent, cx) else {
             return true;
         };
         if message.force_remount {
@@ -56,6 +57,7 @@ impl GhostexGpuiApp {
             let params = json!({
                 "projectId": message.project_id,
                 "reason": "gpui-sidebar",
+                "workspaceRestore": message.keep_sleeping,
                 "sessionId": message.session_id,
             });
             cx.spawn(async move |_, _| {
@@ -116,6 +118,22 @@ impl GhostexGpuiApp {
         wake: bool,
         cx: &mut Context<Self>,
     ) -> Option<Content> {
+        let intent = if wake {
+            GpuiLocalWorkspaceAttachIntent::Wake
+        } else {
+            GpuiLocalWorkspaceAttachIntent::Attach
+        };
+        self.islands_open_with_intent(session, wants, intent, cx)
+    }
+
+    fn islands_open_with_intent(
+        &mut self,
+        session: SessionKey,
+        wants: Option<GpuiPreferredAgentInterface>,
+        intent: GpuiLocalWorkspaceAttachIntent,
+        cx: &mut Context<Self>,
+    ) -> Option<Content> {
+        let wake = intent != GpuiLocalWorkspaceAttachIntent::Attach;
         let asked = self.take_row_open(&session);
         self.islands_user_opened(&session);
         if is_pending_session_id(&session.session_id) && self.failed_start(&session).is_none() {
@@ -130,7 +148,7 @@ impl GhostexGpuiApp {
         if let Some(popped) = open.filter(|content| self.is_popped_out(content.id)) {
             self.session_popup_bring_forward_for_row(&session.to_sidebar_session_id(), cx);
             if wake && popped.kind == ContentKind::Terminal {
-                self.wake_island_terminal(shell_id(popped.id), cx);
+                self.wake_island_terminal_with_intent(shell_id(popped.id), intent, cx);
             }
             // The click selected its row; the strip still shows what it had.
             self.islands_focus_moved(cx);
@@ -174,7 +192,7 @@ impl GhostexGpuiApp {
         });
         if wake && kind == ContentKind::Terminal {
             self.ensure_island_terminal(content.id, cx);
-            self.wake_island_terminal(shell_id(content.id), cx);
+            self.wake_island_terminal_with_intent(shell_id(content.id), intent, cx);
         }
         self.islands_reconcile(cx);
         // The one who asked wants to type there, also when it had the focus all along.

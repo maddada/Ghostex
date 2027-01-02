@@ -78,6 +78,7 @@ struct HealLaunchFields {
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct HealRuntimeFields {
+    quit_all_agents: bool,
     session_persistence_provider: Option<String>,
     draft_status: Option<String>,
     agentbox: Option<Value>,
@@ -159,6 +160,9 @@ fn load_heal_candidates(
             .and_then(|raw| serde_json::from_str::<HealRuntimeFields>(raw).ok())
             .unwrap_or_default();
 
+        if runtime.quit_all_agents {
+            continue;
+        }
         let mut provider_map = Map::new();
         if let Some(v) = provider.provider {
             provider_map.insert("provider".to_string(), Value::String(v));
@@ -304,6 +308,7 @@ fn text_field(session: &Value, key: &str) -> Option<String> {
 /// Static (DB-derived) portion of `heal_candidate`, cacheable across unchanged revisions.
 fn heal_candidate_static(session: &Value) -> Option<(SessionKey, String)> {
     if session.get("kind").and_then(Value::as_str) != Some("agent")
+        || super::stop_all_agents::held(session)
         || session_state_sync::read_session_persistence_provider(session).as_deref() != Some("zmx")
         || crate::agents::session_is_draft(session)
         || crate::agentbox::is_agentbox_session(session)

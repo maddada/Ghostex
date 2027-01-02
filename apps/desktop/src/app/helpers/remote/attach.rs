@@ -89,11 +89,13 @@ pub(crate) fn gpui_remote_sidebar_session_id_allowed(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+pub(crate) use crate::app::model::local_workspace_attach::GpuiLocalWorkspaceAttachIntent as RemoteAttachMode;
+
 pub(crate) fn gpui_prepare_remote_attach_terminal_plan(
     config: &GpuiRemoteMachineConfig,
     target: &GpuiRemoteGxserverRequestTarget,
     reference: &GpuiRemoteAttachSessionReference,
-    wake_session: bool,
+    mode: RemoteAttachMode,
     interactive_attach: bool,
 ) -> Result<GpuiRemoteAttachTerminalPlan, String> {
     /*
@@ -101,7 +103,7 @@ pub(crate) fn gpui_prepare_remote_attach_terminal_plan(
     Remote attach validates session/project ownership through the Rust-owned gxserver tunnel before creating a GPUI terminal. The interactive pane runs the authoritative attach command returned by that validation over a fresh SSH connection; asking the remote CLI to resolve the same ids again would repeat its full session-inventory RPC sequence before input becomes available. Renderer text, gxserver bearer tokens, remote paths, stdout/stderr, and daemon bodies are never logged or copied to CEF.
 
     CDXC:RemoteMachines 2026-08-29:
-    `wake_session` and `interactive_attach` answer different questions and must
+    `mode` and `interactive_attach` answer different questions and must
     stay separate. The first picks the RPC that resolves attach metadata: wake
     for a session whose provider may be asleep, plain metadata for one whose
     provider this app just started with its own startup command — re-waking
@@ -117,22 +119,16 @@ pub(crate) fn gpui_prepare_remote_attach_terminal_plan(
     if let Some(box_id) = ghostex_gx_core::protocol::cloud_box::cloud_box_id_from_machine_id(
         reference.remote_machine_id.as_str(),
     ) {
-        return gpui_prepare_cloud_box_attach_terminal_plan(
-            target,
-            reference,
-            box_id,
-            wake_session,
-        );
+        return gpui_prepare_cloud_box_attach_terminal_plan(target, reference, box_id, mode);
     }
-    let path = if wake_session {
-        "/api/wakeSession"
-    } else {
-        "/api/attachSessionMetadata"
-    };
+    let path = mode.rpc_path();
     let mut params = serde_json::json!({
         "projectId": reference.project_id.as_str(),
         "sessionId": reference.session_id.as_str(),
     });
+    if mode == RemoteAttachMode::RestoreWake {
+        params["workspaceRestore"] = serde_json::json!(true);
+    }
     if target.capabilities.code_server_prompt_editor {
         params["promptEditor"] = serde_json::json!("code-server");
     }

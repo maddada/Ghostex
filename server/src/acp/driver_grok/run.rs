@@ -166,6 +166,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "steer",
         "mid_turn_send",
         "abort",
+        "interrupt_only",
         "approve",
         "answer_question",
         "model",
@@ -343,7 +344,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .snapshot_json();
                     ep.ack(id, true, snap, None);
                 }
-                "abort" => {
+                "abort" | "interrupt_only" => {
                     let (was_working, sid, spawned_mode) = {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
                         let w = s.working;
@@ -365,7 +366,11 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     cancel_all_pending_requests(&proc.transport, &state);
                     {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.abort_all_prompt_waiters();
+                        s.finish_cancel_request(kind == "interrupt_only");
+                    }
+                    if kind == "interrupt_only" {
+                        ep.ack(id, true, json!({ "requested": true }), None);
+                        continue;
                     }
                     if was_working {
                         let wait_until = SystemTime::now() + Duration::from_secs(2);

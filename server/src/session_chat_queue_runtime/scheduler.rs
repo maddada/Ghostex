@@ -725,6 +725,15 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Skip;
         };
+        if crate::server::stop_all_agents::held(&session) {
+            self.reset_gate(key);
+            let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
+            return snapshot
+                .deliverable_head()
+                .map_or(Assessment::Skip, |head| {
+                    hold(head, WaitReason::QuitAllAgents)
+                });
+        }
         // A GBot chat Ghostex can't watch whose first message waits for the user's Start: what
         // comes after it waits too, and nothing wakes the chat (CDXC:GBots 2026-11-30 in
         // gbots/user_start.rs).

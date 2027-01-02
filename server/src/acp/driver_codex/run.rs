@@ -358,6 +358,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "mid_turn_send",
         "steer",
         "abort",
+        "interrupt_only",
         "approve",
         "answer_question",
         "model",
@@ -619,8 +620,12 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .snapshot_json();
                     ep.ack(id, true, snap, None);
                 }
-                "abort" => {
+                "abort" | "interrupt_only" => {
                     interrupt_active_codex_turn(&proc_opt, &state);
+                    if kind == "interrupt_only" {
+                        ep.ack(id, true, json!({ "requested": true }), None);
+                        continue;
+                    }
                     let needs_restart = state.lock().unwrap_or_else(|p| p.into_inner()).working;
                     if needs_restart {
                         process_gen.fetch_add(1, Ordering::AcqRel);

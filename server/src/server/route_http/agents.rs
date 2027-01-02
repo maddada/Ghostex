@@ -14,6 +14,9 @@ pub(super) async fn route_agents_http(
         caller,
     } = request;
     Ok(match endpoint.path.as_str() {
+        "/api/stopAllAgents" => {
+            stop_all_agents::handle(&state, &caller, endpoint.path, request_id, &body_json).await
+        }
         "/api/readAutomationState"
         | "/api/saveAutomation"
         | "/api/deleteAutomation"

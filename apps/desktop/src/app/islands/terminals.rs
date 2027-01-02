@@ -66,7 +66,7 @@ pub(crate) struct IslandTerminal {
     listed: bool,
     asleep: bool,
     /// It was asked back from sleep.
-    waking: bool,
+    intent: GpuiLocalWorkspaceAttachIntent,
     /// Made here a moment ago and not seen running yet. Until its program runs its row says that it
     /// sleeps, and one that sleeps gets no keyboard.
     starting: bool,
@@ -135,7 +135,7 @@ impl IslandTerminal {
     }
 
     fn sleeps(&self) -> bool {
-        self.asleep && !self.waking
+        self.asleep && self.intent == GpuiLocalWorkspaceAttachIntent::Attach
     }
 
     /// Nothing is attached, and what was known about attaching is not good any more.
@@ -410,13 +410,22 @@ impl GhostexGpuiApp {
         shell: TerminalSessionId,
         cx: &mut Context<Self>,
     ) {
+        self.wake_island_terminal_with_intent(shell, GpuiLocalWorkspaceAttachIntent::Wake, cx);
+    }
+
+    pub(super) fn wake_island_terminal_with_intent(
+        &mut self,
+        shell: TerminalSessionId,
+        intent: GpuiLocalWorkspaceAttachIntent,
+        cx: &mut Context<Self>,
+    ) {
         let Some(terminal) = self.island_terminal_mut(shell) else {
             return;
         };
         if matches!(terminal.state, Attachment::Live(_)) {
             return;
         }
-        terminal.waking = true;
+        terminal.intent = intent;
         self.remount_island_terminal(shell, cx);
     }
 
@@ -427,7 +436,11 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         if let Some(terminal) = self.island_terminal_mut(shell) {
-            terminal.waking = terminal.asleep;
+            terminal.intent = if terminal.asleep {
+                GpuiLocalWorkspaceAttachIntent::Wake
+            } else {
+                GpuiLocalWorkspaceAttachIntent::Attach
+            };
             self.remount_island_terminal(shell, cx);
         }
     }
@@ -511,7 +524,7 @@ impl GhostexGpuiApp {
             seen: Instant::now(),
             listed: false,
             asleep: false,
-            waking: false,
+            intent: GpuiLocalWorkspaceAttachIntent::Attach,
             starting,
             refused: None,
             typed_early: TypedEarly::default(),
@@ -643,7 +656,7 @@ impl GhostexGpuiApp {
         terminal.asleep = asleep;
         // Until its computer was asked, what the list says may be the wish and not the fact.
         if !matches!(terminal.state, Attachment::Idle | Attachment::Asking(_)) && !asleep {
-            terminal.waking = false;
+            terminal.intent = GpuiLocalWorkspaceAttachIntent::Attach;
         }
         let ended = terminal
             .record()
@@ -722,9 +735,11 @@ impl GhostexGpuiApp {
         let Some(session) = self.islands.contents.key(id).cloned() else {
             return;
         };
-        let wake = known.is_some_and(|terminal| terminal.waking);
+        let intent = known.map_or(GpuiLocalWorkspaceAttachIntent::Attach, |terminal| {
+            terminal.intent
+        });
         // A computer that is not connected yet: it is asked once it is.
-        let Some(asking) = self.ask_way_to_terminal(&session, wake, cx) else {
+        let Some(asking) = self.ask_way_to_terminal(&session, intent, cx) else {
             return;
         };
         let task = cx.spawn(async move |app, cx| {
@@ -739,7 +754,7 @@ impl GhostexGpuiApp {
     fn ask_way_to_terminal(
         &self,
         session: &SessionKey,
-        wake: bool,
+        intent: GpuiLocalWorkspaceAttachIntent,
         cx: &mut Context<Self>,
     ) -> Option<Task<Result<Way, GpuiGxserverRpcError>>> {
         let executor = cx.background_executor();
@@ -747,11 +762,6 @@ impl GhostexGpuiApp {
             let key = GpuiLocalWorkspaceSessionKey {
                 project_id: session.project_id.clone(),
                 session_id: session.session_id.clone(),
-            };
-            let intent = if wake {
-                GpuiLocalWorkspaceAttachIntent::Wake
-            } else {
-                GpuiLocalWorkspaceAttachIntent::Attach
             };
             return Some(executor.spawn(async move {
                 gpui_prepare_local_workspace_attach_terminal_plan_waiting_for_gxserver(&key, intent)
@@ -768,7 +778,7 @@ impl GhostexGpuiApp {
         };
         Some(executor.spawn(async move {
             let config = config.ok_or_else(|| "its connection details are missing".to_string())?;
-            gpui_prepare_remote_attach_terminal_plan(&config, &target, &reference, wake, true)
+            gpui_prepare_remote_attach_terminal_plan(&config, &target, &reference, intent, true)
                 .map(Way::from)
                 .map_err(GpuiGxserverRpcError::from)
         }))
@@ -803,7 +813,7 @@ impl GhostexGpuiApp {
                     "an island's terminal could not be attached: {}",
                     error.message
                 );
-                terminal.waking = false;
+                terminal.intent = GpuiLocalWorkspaceAttachIntent::Attach;
                 terminal.starting = false;
                 terminal.forget(Attachment::Ended);
                 self.lose_what_came_early(id, cx);

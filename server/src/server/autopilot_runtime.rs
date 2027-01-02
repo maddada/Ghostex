@@ -802,6 +802,7 @@ fn candidate(
     now: i64,
 ) -> bool {
     if session.get("kind").and_then(Value::as_str) != Some("agent")
+        || super::stop_all_agents::held(session)
         || crate::agents::session_is_draft(session)
         || crate::agentbox::is_agentbox_session(session)
         // A bot's conversation (Hermes) is a chat, not a task: its greeting's "I'll follow

@@ -153,6 +153,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "send",
         "mid_turn_send",
         "abort",
+        "interrupt_only",
         "approve",
         "answer_question",
         "stage_question",
@@ -450,6 +451,30 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .unwrap_or_else(|p| p.into_inner())
                         .snapshot_json();
                     ep.ack(id, true, snap, None);
+                }
+                // The usual abort kills and resumes a wedged process. Quit All Agents
+                // must leave it running until the user explicitly asks for force.
+                "interrupt_only" => {
+                    let working = {
+                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                        if s.working {
+                            s.last_turn_interrupted = true;
+                            s.turn_interrupt_requested = true;
+                        }
+                        s.working
+                    };
+                    cancel_all_pending_claude(&proc.transport, &state);
+                    let sent = !working
+                        || proc
+                            .transport
+                            .send_control_request_no_wait(json!({ "subtype": "interrupt" }))
+                            .is_ok();
+                    ep.ack(
+                        id,
+                        sent,
+                        json!({ "requested": sent }),
+                        (!sent).then_some("Could not interrupt Claude."),
+                    );
                 }
                 "abort" => {
                     if params["pauseHeld"] == true {

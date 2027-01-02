@@ -13,6 +13,7 @@
 - **A tidier Thread models list.** In **Settings > Agents > Coordinators**, each kind of work has a full-width list with **Add model** beside the heading. Hover over a model to reorder or remove it. Models with no room appear in grey, with the reset time when available.
 - **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > Power User Flags**.
 - **Everything about a Space is in one window.** Right-click a Space > **Edit Space**: beside its name, icon and color are now **Accounts**, **Connectors** and **Browser**. Its chats can use all of them until you turn on **Only some Claude accounts**, **Only some Codex accounts** or **Only some connectors** and pick. Home has the same pages under right-click > **Accounts and connectors**.
+- **Quit All Agents.** Open the menu at the top of the sidebar, then **Ghostex**, or Quick Access: it stops every agent on this computer and keeps Ghostex, your terminals and your chats. Resume the chats you want. Every row of that menu now says on hover what it does and what keeps running.
 
 ## 15.2.0 - 2027-01-01
 

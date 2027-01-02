@@ -684,11 +684,12 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
 }
 
 /// CDXC:ContextMenus 2026-12-06 DECISION:
-/// User (Q629): Quick Access's destructive commands ask "Are you sure?" in their own row, the same confirm-in-place as the menus (crate::confirm_in_place): Session: Close, Restart Ghostex, Quit Ghostex and Quit Ghostex & BG Service. Quick Access is a list, not a menu, so the first Enter or click arms the row and the window stays open; a second press under 200 ms counts for nothing; the row goes back after 4 s, when the selection moves, when the query or tab changes, or when Quick Access closes (QuickAccessController::armed_command). A Session: Close confirmed here does not ask the busy-close dialog again.
+/// User (Q629): Quick Access's destructive commands ask "Are you sure?" in their own row, the same confirm-in-place as the menus (crate::confirm_in_place): Session: Close, Restart Ghostex, Quit Ghostex, Quit Ghostex & BG Service and, since 2027-01-02, Quit All Agents. Quick Access is a list, not a menu, so the first Enter or click arms the row and the window stays open; a second press under 200 ms counts for nothing; the row goes back after 4 s, when the selection moves, when the query or tab changes, or when Quick Access closes (QuickAccessController::armed_command). A Session: Close confirmed here does not ask the busy-close dialog again.
 const CONFIRM_IN_PLACE_COMMAND_KEYS: &[&str] = &[
     "hotkey:closeFocusedSession",
     "appLifecycle:restart",
     "appLifecycle:quit",
+    "appLifecycle:quitAllAgents",
     "appLifecycle:quitWithBackgroundServices",
 ];
 

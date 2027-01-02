@@ -105,6 +105,29 @@ impl Worker {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_all_agents_inbox_answer_releases_only_the_asking_worker() {
+    use crate::server::stop_all_agents::held;
+    let worker = Worker::new("claude");
+    let ask = worker.asks("Commit the parser?");
+    let chat = &worker.chat;
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    db.execute(
+        "UPDATE sessions SET lifecycleState = 'sleeping', runtimeSettingsJson = json_set(runtimeSettingsJson, '$.quitAllAgents', json('true')) WHERE projectId = ?1",
+        [&chat.project],
+    ).unwrap();
+    assert!(held(&chat.stored()));
+    worker.takes_answer(&ask, "Yes").await;
+    assert!(!held(&chat.stored()));
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    assert!(held(
+        &repo
+            .get_session(&chat.project, &worker.coordinator)
+            .unwrap()
+            .unwrap()
+    ));
+}
+
 /// GitHub #3611: answers waited for the end of the turn, up to 2 hours and 24 minutes.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_reaches_the_agent_in_the_middle_of_its_turn() {

@@ -49,6 +49,7 @@ pub(super) fn print_send_receipt(result: &Value, full: bool, body_file: Option<&
         compact["heldUntil"] = json!(until);
     }
     if text(result, "mode") == "queue"
+        || text(result, "queuedReason") == "quitAllAgents"
         || (text(result, "queuedReason") == crate::session_chat_queue::BEHIND_EARLIER
             && text(result, "status") == "pending")
     {
@@ -296,7 +297,10 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
     }
     let receipt = receipt(&result);
     let compacted = compacted_first_note(&result);
-    let queued_reason = result["queuedReason"].as_str();
+    // A request-id retry replays the original receipt even after the chat has resumed.
+    let queued_reason = result["queuedReason"]
+        .as_str()
+        .filter(|reason| !duplicate || *reason != "quitAllAgents");
     if queued_reason == Some("modelChangeFailed") {
         return Err(CliError::Other(
             "Message was held behind a failed model change on the recipient. Pick a model again on that session to clear it and retry."
@@ -312,7 +316,12 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
             text(&recipient, "globalRef"),
         )
     });
-    let (status, note) = if args.delivery == Delivery::Queue {
+    let (status, note) = if queued_reason == Some("quitAllAgents") {
+        (
+            "queued",
+            "The user quit all agents. This message waits until they resume the chat. Do not send it again.",
+        )
+    } else if args.delivery == Delivery::Queue {
         ("queued", held_note.as_deref().unwrap_or(if duplicate {
             "This request was already queued. Ghostex did not queue it again."
         } else {
@@ -411,7 +420,7 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
         "note": note,
         "mode": match args.delivery { Delivery::Normal => "normal", Delivery::Interrupt => "interrupt", Delivery::Queue => "queue", Delivery::WithNext => "with-next" },
         "interruptRequested": interrupted,
-        "wakingRecipient": waking,
+        "wakingRecipient": waking && result["queuedReason"] != "quitAllAgents",
         "sendRequestId": send_request_id,
         "duplicate": duplicate,
         "reopenedThread": reopened,

@@ -62,6 +62,8 @@ const CALL_SOURCES = ['apps/desktop/src', 'apps/gpui-web/src', 'packages/gx-core
 const SENT = 'packages/i18n/src/sent.rs';
 /** The Boosts Ghostex brings: Settings > Boosts draws what each does. Their prompts are for agents. */
 const BOOSTS = 'packages/gx-chat-core/src/extras/boosts.rs';
+/** The Ghostex menu's rows: what each is called and what its tooltip says. Their search words aren't drawn. */
+const APP_ROWS = 'packages/gx-core/src/app_lifecycle.rs';
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */
 const SKIP = ['packages/settings-catalog/src/help'];
 /** Drawn words that look like an identifier: the unit after a number box, and what an empty field shows. */
@@ -164,6 +166,8 @@ function extract() {
   }
   for (const [, does] of drawnText(BOOSTS).matchAll(/^\s*description: "((?:[^"\\]|\\.)*)"/gm))
     found.add(unescapeRust(does));
+  for (const [, words] of drawnText(APP_ROWS).matchAll(/^\s*(?:title|hint):\s*"((?:[^"\\]|\\.)+)"/gm))
+    found.add(unescapeRust(words));
   return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

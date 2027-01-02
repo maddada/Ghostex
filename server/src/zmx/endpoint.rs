@@ -402,6 +402,12 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             json!({ "session": bring_back_asleep(repository, params)? })
         }
         "/api/attachSessionMetadata" | "/api/wakeSession" => {
+            if endpoint_path == "/api/wakeSession" {
+                crate::server::stop_all_agents::check_start(
+                    repository,
+                    &require_session(repository, &read_lifecycle_params(params)?)?,
+                )?;
+            }
             // Wait for any in-flight background sleep/close teardown for this session before
             // inspecting or starting its provider so a fast sleep -> wake never races a dying
             // daemon or loses its socket.

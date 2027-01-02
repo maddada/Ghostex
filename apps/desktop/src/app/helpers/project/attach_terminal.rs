@@ -106,7 +106,10 @@ pub(crate) fn gpui_prepare_local_workspace_attach_terminal_plan_with_code(
     sequence. The text is consumed only by gxserver's startupTextDisposition path;
     it is not stored in launchSettings or used as the terminal process command.
     */
-    let attach_params = gpui_local_workspace_attach_rpc_params(reference, startup_text);
+    let mut attach_params = gpui_local_workspace_attach_rpc_params(reference, startup_text);
+    if intent == GpuiLocalWorkspaceAttachIntent::RestoreWake {
+        attach_params["workspaceRestore"] = serde_json::json!(true);
+    }
     let mut result = gpui_gxserver_rpc_result_with_code(
         intent.rpc_path(),
         &attach_params,

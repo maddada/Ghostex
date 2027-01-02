@@ -76,25 +76,22 @@ fn ghostex_cli_path() -> Result<PathBuf, String> {
         .ok_or_else(|| "Ghostex CLI is unavailable.".to_string())
 }
 
-/// The plan a box session's pane opens with. `wake_session` picks the RPC as on any remote
+/// The plan a box session's pane opens with. `mode` picks the RPC as on any remote
 /// machine (it wakes the session's agent on the box, never the box itself).
 pub(crate) fn gpui_prepare_cloud_box_attach_terminal_plan(
     target: &GpuiRemoteGxserverRequestTarget,
     reference: &GpuiRemoteAttachSessionReference,
     box_id: &str,
-    wake_session: bool,
+    mode: RemoteAttachMode,
 ) -> Result<GpuiRemoteAttachTerminalPlan, String> {
-    let path = if wake_session {
-        "/api/wakeSession"
-    } else {
-        "/api/attachSessionMetadata"
-    };
+    let path = mode.rpc_path();
     let result = gpui_remote_gxserver_rpc_result(
         target,
         path,
         &serde_json::json!({
             "projectId": reference.project_id.as_str(),
             "sessionId": reference.session_id.as_str(),
+            "workspaceRestore": mode == RemoteAttachMode::RestoreWake,
         }),
         Duration::from_secs(15),
     )?;

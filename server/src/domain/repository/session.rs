@@ -96,6 +96,13 @@ impl<'a> DomainRepository<'a> {
         params: &Map<String, Value>,
         create_agent_session: bool,
     ) -> DomainResult<Value> {
+        if (create_agent_session || params.get("kind").and_then(Value::as_str) == Some("agent"))
+            && crate::server::stop_all_agents::stopping(self)
+        {
+            return Err(DomainStateError::bad_request(
+                "Agents are still stopping. Try again in a moment.",
+            ));
+        }
         // No new session in a project, or a folder, that is moving (project_folder_move/registry.rs).
         if let Some(project_id) = params.get("projectId").and_then(Value::as_str) {
             crate::project_folder_move::refuse_if_moving(

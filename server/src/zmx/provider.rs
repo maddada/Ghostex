@@ -40,13 +40,14 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     observed: ObservedProviderState,
 ) -> ZmxEndpointResult<Value> {
     let lifecycle = read_lifecycle_params(params)?;
+    let existing_session = require_session(repository, &lifecycle)?;
+    crate::server::stop_all_agents::check_start(repository, &existing_session)?;
     crate::server::note_started(&lifecycle.project_id, &lifecycle.session_id);
     let project = repository
         .get_project(&lifecycle.project_id)?
         .ok_or_else(|| {
             DomainStateError::not_found(format!("Project {} does not exist.", lifecycle.project_id))
         })?;
-    let existing_session = require_session(repository, &lifecycle)?;
     refuse_a_moving_coordinator(repository, &lifecycle)?;
     // A coordinator's thread whose worktree was cleaned up never runs in the project's folder.
     if let Some(message) = crate::work_mode::cleaned_thread_wake_refusal(&existing_session) {
@@ -261,6 +262,8 @@ pub(crate) fn start_session_provider_with_observed_state(
     observed: ObservedProviderState,
 ) -> ZmxEndpointResult<(Value, ObservedProviderState)> {
     let lifecycle = read_lifecycle_params(params)?;
+    let row = require_session(repository, &lifecycle)?;
+    crate::server::stop_all_agents::check_start(repository, &row)?;
     crate::server::note_started(&lifecycle.project_id, &lifecycle.session_id);
     let project = repository
         .get_project(&lifecycle.project_id)?
@@ -268,9 +271,7 @@ pub(crate) fn start_session_provider_with_observed_state(
             DomainStateError::not_found(format!("Project {} does not exist.", lifecycle.project_id))
         })?;
     // A coordinator's thread whose worktree was cleaned up never runs in the project's folder.
-    if let Some(message) =
-        crate::work_mode::cleaned_thread_wake_refusal(&require_session(repository, &lifecycle)?)
-    {
+    if let Some(message) = crate::work_mode::cleaned_thread_wake_refusal(&row) {
         return Err(DomainStateError::bad_request(message).into());
     }
     refuse_a_moving_coordinator(repository, &lifecycle)?;

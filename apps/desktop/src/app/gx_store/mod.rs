@@ -125,6 +125,7 @@ mod pump_yield;
 mod quick_access_data;
 mod quick_access_files;
 mod quick_access_search;
+mod quit_all_agents;
 mod records_storage;
 mod remote_clients;
 mod remote_last_contact;

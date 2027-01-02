@@ -541,6 +541,9 @@ pub(super) fn handle(
                 return Err(bad("There is nothing left to approve there."));
             }
             let tells = !items.is_empty();
+            if tells {
+                crate::server::stop_all_agents::resume_chat(repository, &project_id, &session_id)?;
+            }
             record.approvals.push(Approval {
                 id: approval.clone(),
                 delivery: tells.then(|| AnswerDelivery {

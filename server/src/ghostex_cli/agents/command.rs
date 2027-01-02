@@ -43,12 +43,23 @@ const SHORT_HELP: &str = "ghostex agents: create, message and manage agent sessi
   create <agent-id> --title <title> --task <text>|--body-file <path>
   send <ref> <text>|--body-file <path> [--interrupt|--queue|--with-next]
   switch-account <ref> --account <n>|--computer-login | reload <ref> | close <ref>
+  stop --all [--force] (your own terminal)
   wait-reply <ref> | held | unhold <ref> | role | link | unlink | links
   default <agent> --model <model> [--effort <effort>] | show <agent> | hide <agent>
   <verb> --help shows its usage; --help --all shows the full reference.
   ghostex agents guide explains the habits.";
 
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
+    if args.first().map(String::as_str) == Some("stop") {
+        if args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
+        {
+            focused_help("stop");
+            return Ok(());
+        }
+        return super::stop::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("guide") {
         crate::ghostex_cli::computers::refuse_other_computer(&args[1..], "ghostex agents guide")?;
         match args.get(1).map(String::as_str) {

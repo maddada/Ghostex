@@ -151,6 +151,17 @@ pub(crate) fn register_ghostex_gpui_main_menu_actions(
         GPUI_APP_QUIT_IN_PROGRESS.store(true, Ordering::Release);
         cx.quit();
     });
+    cx.on_action({
+        let app = app.clone();
+        move |_: &QuitAllAgentsGpui, cx| {
+            let (window, app) = menu_target_window(main_window, &app, cx);
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| app.ask_to_quit_all_agents(window, cx));
+                });
+            });
+        }
+    });
     cx.on_action(|_: &QuitGhostexGpuiAndBackgroundServices, cx| {
         /*
         CDXC:OsIntegration 2026-08-28:
@@ -243,6 +254,7 @@ pub(crate) fn ghostex_gpui_main_menus_for_source_focus(
             // User: add Restart Ghostex to the app menu directly above Quit Ghostex.
             MenuItem::action(ghostex_i18n::tr("Restart Ghostex"), RestartGhostexGpui),
             MenuItem::action(ghostex_i18n::tr("Quit Ghostex"), QuitGhostexGpui),
+            MenuItem::action(ghostex_i18n::tr("Quit All Agents"), QuitAllAgentsGpui),
             MenuItem::action(
                 ghostex_i18n::tr("Quit Ghostex & BG Service"),
                 QuitGhostexGpuiAndBackgroundServices,

@@ -15,6 +15,7 @@ use crate::support_logs;
 #[derive(Clone, Copy)]
 pub(crate) enum RemoteAttachRequestIntent {
     Open {
+        workspace_restore: bool,
         requested_pane_id: Option<WorkspacePaneId>,
         placement: AgentsWorkspaceNewTerminalPlacement,
         preview_pane_id: Option<WorkspacePaneId>,
@@ -23,6 +24,18 @@ pub(crate) enum RemoteAttachRequestIntent {
         pane_id: WorkspacePaneId,
         session_id: TerminalSessionId,
     },
+}
+
+impl RemoteAttachRequestIntent {
+    fn restores(self) -> bool {
+        !matches!(
+            self,
+            Self::Open {
+                workspace_restore: false,
+                ..
+            }
+        )
+    }
 }
 
 struct PendingRemoteAttach {
@@ -97,7 +110,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let key = GpuiRemoteAttachSessionKey::from(&reference);
-        let restore_slot = match intent {
+        let mut restore_slot = match intent {
             RemoteAttachRequestIntent::Restore {
                 pane_id,
                 session_id,
@@ -105,13 +118,18 @@ impl GhostexGpuiApp {
             RemoteAttachRequestIntent::Open { .. } => None,
         };
         if let Some(pending) = self.remote_attach_requests.pending.get_mut(&key) {
-            if matches!(intent, RemoteAttachRequestIntent::Open { .. }) {
-                pending.intent = intent;
-            }
-            if restore_slot.is_some() {
+            // A restore cannot replace a user's click. A click during a restore
+            // needs its own wake, since the restore may already be on the wire.
+            restore_slot = restore_slot.or(pending.restore_slot);
+            if !pending.intent.restores() || intent.restores() {
+                if matches!(intent, RemoteAttachRequestIntent::Open { .. })
+                    && pending.intent.restores() == intent.restores()
+                {
+                    pending.intent = intent;
+                }
                 pending.restore_slot = restore_slot;
+                return;
             }
-            return;
         }
         self.remote_attach_requests.next_id = self.remote_attach_requests.next_id.wrapping_add(1);
         let id = self.remote_attach_requests.next_id;
@@ -203,7 +221,11 @@ impl GhostexGpuiApp {
                         &config,
                         &target,
                         &prepare_reference,
-                        true,
+                        if intent.restores() {
+                            RemoteAttachMode::RestoreWake
+                        } else {
+                            RemoteAttachMode::Wake
+                        },
                         true,
                     )
                 })

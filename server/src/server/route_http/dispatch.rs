@@ -1118,6 +1118,9 @@ async fn route_http_unboxed(
             crate::phone_net_log::endpoint_confirmed(&state.paths, device_id, link);
         }
     }
+    if let Err(error) = stop_all_agents::resume(&state, &caller, &endpoint.path, &body_json).await {
+        return domain_error_response(endpoint.path, request_id, error);
+    }
     let request = RouteHttpRequest {
         state,
         endpoint,

@@ -2106,6 +2106,9 @@ pub(crate) fn route_board_answer(
     }
     let note = text(params, "note");
     record.note_last_answer(&note);
+    if owner_caller && outcome == "answered" {
+        crate::server::stop_all_agents::resume_chat(repository, &project_id, &session_id)?;
+    }
     let merge = (record.settled_of(&tag)).and_then(|settled| settled.merge.clone());
     let job = merge.as_ref().and_then(|ask| {
         super::merge_asks::note_settled(&mut record, ask, &crate::coordinators::now_iso());

@@ -6,6 +6,7 @@ mod leads;
 mod lifecycle;
 mod main_coordinator;
 mod role;
+mod stop;
 mod wait_reply;
 
 pub(super) use command::run;

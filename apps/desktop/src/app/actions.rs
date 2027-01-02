@@ -64,6 +64,7 @@ gpui::actions!(
         ShowAllGhostexGpuiApps,
         RestartGhostexGpui,
         QuitGhostexGpui,
+        QuitAllAgentsGpui,
         QuitGhostexGpuiAndBackgroundServices,
         MinimizeGhostexGpuiWindow,
         ZoomGhostexGpuiWindow,

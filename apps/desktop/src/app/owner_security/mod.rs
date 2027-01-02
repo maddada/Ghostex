@@ -310,7 +310,7 @@ fn is_page_click(path: &str, params: &Value) -> bool {
             op.starts_with("claude")
                 || (op == "createPage" && params.get("online") == Some(&Value::Bool(true)))
         }
-        "/api/sendPageToClaude" => true,
+        "/api/sendPageToClaude" | "/api/stopAllAgents" => true,
         // Settings > Projects: Enable leads for this project, which gxserver takes from the owner
         // session alone (server/src/agents/lead_links/project_switch.rs).
         "/api/projectLeads" => params.get("op").and_then(Value::as_str) == Some("set"),

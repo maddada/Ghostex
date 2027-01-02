@@ -26,13 +26,24 @@ pub(crate) struct GpuiLocalWorkspaceSessionKey {
 pub(crate) enum GpuiLocalWorkspaceAttachIntent {
     Attach,
     Wake,
+    RestoreWake,
 }
 
 impl GpuiLocalWorkspaceAttachIntent {
     pub(crate) fn rpc_path(self) -> &'static str {
         match self {
             Self::Attach => "/api/attachSessionMetadata",
-            Self::Wake => "/api/wakeSession",
+            Self::Wake | Self::RestoreWake => "/api/wakeSession",
+        }
+    }
+
+    pub(crate) fn for_focus(self, message: &GpuiSidebarWorkspaceTerminalFocusMessage) -> Self {
+        if !message.wake_sleeping && self == Self::Attach {
+            Self::Attach
+        } else if message.keep_sleeping || message.startup_restore {
+            Self::RestoreWake
+        } else {
+            Self::Wake
         }
     }
 }
@@ -77,7 +88,7 @@ pub(crate) enum GpuiLocalWorkspaceLifecycleMutationKind {
     DirectSleep,
     DirectWake,
     /// CDXC:Workarea 2026-09-04 WHY:
-    /// A startup-restore wake of a pane that is not the focused pane.
+    /// A startup-restore wake of any pane, including the focused pane.
     /// It mutates the tab exactly like `DirectWake`, but the sidebar must not move its focused session to it: every restored split pane wakes at once, the RPCs finish in any order, and the last one to finish used to become the persisted focus, so the next restart came back on a different pane's session.
     RestoreWake,
     ScopedSleep,

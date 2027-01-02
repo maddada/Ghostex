@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use crate::app::consts::*;
 use crate::app::core::*;
-use crate::app::helpers::agents_hub::workspace_agent_actions::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::types::*;
@@ -142,7 +141,7 @@ impl GhostexGpuiApp {
         }
         if mutation_kind == GpuiLocalWorkspaceLifecycleMutationKind::RestoreWake {
             message.insert(
-                "keepSidebarFocus".to_string(),
+                "workspaceRestore".to_string(),
                 serde_json::Value::Bool(true),
             );
         }
@@ -438,7 +437,7 @@ impl GhostexGpuiApp {
                     session_id: key.session_id,
                 },
                 Some(pane_id),
-                AgentsWorkspaceNewTerminalPlacement::Tab,
+                mutation_kind == GpuiLocalWorkspaceLifecycleMutationKind::RestoreWake,
                 cx,
             );
         }
