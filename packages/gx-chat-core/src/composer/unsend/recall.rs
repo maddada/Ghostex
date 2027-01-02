@@ -141,10 +141,14 @@ pub(super) fn settle(
         state.core.request_render();
         return Some(effects);
     }
+    let expired =
+        matches!(waiting.copy, Copy::Kept { until_ms, .. } if until_ms <= context.now_millis());
     // After a disconnect the server may have restarted or forgotten the hold. A
     // successful cancel alone then says nothing about the durable delivery id.
     if !recall.checking
-        && result.is_some_and(|r| r["sent"] == true || (recall.warned && r["cancelled"] == true))
+        && result.is_some_and(|r| {
+            r["sent"] == true || ((expired || recall.warned) && r["cancelled"] == true)
+        })
     {
         recall.checking = true;
         waiting.recall = Some(recall);
@@ -165,7 +169,8 @@ pub(super) fn settle(
             After::TakeBack => take_back(state, vec![at]),
             After::Pause => {
                 let row = shown_id(waiting);
-                if crate::composer::queue_early::paused(state, Some(&waiting.id)) {
+                let id = waiting.id.clone();
+                if crate::composer::queue_early::paused(state, Some(&id)) {
                     pause(state, context, &row, true)
                 } else {
                     Vec::new()
@@ -175,8 +180,6 @@ pub(super) fn settle(
     }
     recall.request = None;
     let effects = warn(&mut recall).into_iter().collect();
-    let expired =
-        matches!(waiting.copy, Copy::Kept { until_ms, .. } if until_ms <= context.now_millis());
     waiting.recall = Some(recall);
     let delay = if expired {
         CHECK_RETRY_MS
