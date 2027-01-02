@@ -1,8 +1,8 @@
-//! `POST /api/sendPageToClaude`: Send to Claude on a Live page. The page's exported file goes to a new
+//! `POST /api/sendPageToClaude`: Open as a chat in a Live page's Share window, and Send to Claude on a phone from before 2027-01-01. The page's exported file goes to a new
 //! chat with the user's own Claude Code, which publishes it as a private artifact on claude.ai.
 //!
 //! CDXC:LivePages 2026-12-28 DECISION:
-//! User picked "B. Send to Claude" (Q3306): "Hands the page to a Claude chat, which publishes it as a private artifact. You press Share there yourself."
+//! User picked "B. Send to Claude" (Q3306): "Hands the page to a Claude chat, which publishes it as a private artifact. You press Share there yourself." Since 2027-01-01 the Share window makes that page without a chat (sharing/claude_page/mod.rs, with the user's words); this is what it offers when that fails.
 //!
 //! CDXC:LivePages 2026-12-28 WHY:
 //! Anthropic doesn't let another app use someone's Claude sign-in, so Ghostex never publishes by itself: it asks the user's own chat, the way they would. Only a press of the user starts it (`SecurityState::makes_owner_clicks`), never an agent, also not one that reads the token file.

@@ -62,7 +62,6 @@ pub(crate) use browser_favicon_cache::*;
 pub(crate) use chrome_palette::*;
 pub(crate) use clipboard_read::*;
 pub(crate) use copy_picture::*;
-pub(crate) use dev_server_stop::*;
 pub(crate) use dev_servers::*;
 pub(crate) use drag_ghost::*;
 pub(crate) use even_tabs::*;

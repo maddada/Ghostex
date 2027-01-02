@@ -118,7 +118,7 @@ function buildMentionPopup(trigger,cat){
     if(!ss.length)return null;
     heading="Agents in this project";
     ss.forEach(function(item){
-      rows.push({label:item.title,detail:item.detail||"",token:item.token,section:"",spaced:true,kind:"session",working:!!item.working,coordinator:!!item.coordinator,mainCoordinator:!!item.mainCoordinator});
+      rows.push({label:item.title,detail:item.detail||"",token:item.token,section:"",spaced:true,kind:"session",working:!!item.working,coordinator:!!item.coordinator,mainCoordinator:!!item.mainCoordinator,logo:item.logo||null});
     });
     return{kind:"session",heading:heading,rows:rows,empty:null,trigger:trigger};
   }
@@ -189,7 +189,11 @@ function renderMention(){
     if(row.kind==="boost"){var ic=el("span","gx-m-ico gx-m-boost");ic.innerHTML=BOOST_ICON;b.append(ic);}
     else if(row.kind==="session"){
       var sic=el("span","gx-m-ico"+(row.coordinator&&row.mainCoordinator?" gx-m-main":""));
-      sic.innerHTML=row.coordinator?CROWN_ICON:AGENT_ICON;b.append(sic);
+      /* CDXC:LivePages 2027-01-02 DECISION: User picked "The agent's own icon" for each agent here (Q4273). An agent without artwork keeps the robot's face. */
+      if(!row.coordinator&&row.logo&&row.logo.url){
+        var logo=el("i");logo.style.setProperty("--m",'url("'+row.logo.url+'")');if(row.logo.color)logo.style.setProperty("--c",row.logo.color);sic.append(logo);
+      }else sic.innerHTML=row.coordinator?CROWN_ICON:AGENT_ICON;
+      b.append(sic);
     }
     b.append(el("span","gx-m-lbl",row.label));
     if(row.detail)b.append(el("span","gx-m-det"+(row.working?" gx-m-work":""),row.detail));

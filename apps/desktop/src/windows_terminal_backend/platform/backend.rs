@@ -194,14 +194,14 @@ pub(in crate::windows_terminal_backend) fn resolve(
         Some(distribution) => distribution,
         None => {
             let detected = match requested_distribution.as_deref() {
-                    Some(requested) => resolve_initialized_wsl2_distribution(requested)
+                    Some(requested) => resolve_initialized_wsl2_distribution(requested)?
                         .ok_or_else(|| {
                             format!(
                                 "The configured WSL distribution '{requested}' is not an initialized WSL2 distribution. Update Windows Settings > Terminal > WSL Distribution using the exact name from `wsl.exe --list --verbose`."
                             )
                         })
                         .map(Some)?,
-                    None => detect_initialized_wsl2_distribution(),
+                    None => detect_initialized_wsl2_distribution()?,
                 };
             if let Ok(mut state) = state().lock() {
                 state.detection_complete = true;
@@ -259,18 +259,20 @@ pub(in crate::windows_terminal_backend) fn prepare_gxserver(
     let installed = run_wsl_status(
         distribution,
         &format!("test -x {}", posix_single_quote(&gxserver_path)),
-    );
-    let installed_package_matches = package.sha256.as_deref().is_none_or(|expected| {
-        run_wsl_capture(
+    )?;
+    // A timeout is not evidence that the installed package needs replacing.
+    let installed_package_matches = if let Some(expected) = package.sha256.as_deref() {
+        run_wsl_status(
             distribution,
             &format!(
-                "test -r {} && cat {}",
-                posix_single_quote(&package_identity_path),
-                posix_single_quote(&package_identity_path),
+                "test -r {file} && test \"$(cat {file})\" = {expected}",
+                file = posix_single_quote(&package_identity_path),
+                expected = posix_single_quote(expected),
             ),
-        )
-        .is_some_and(|actual| actual.trim() == expected)
-    });
+        )?
+    } else {
+        true
+    };
     if update_required || !installed || !installed_package_matches {
         if package.needs_download() {
             progress(WindowsWslSetupPhase::Downloading);

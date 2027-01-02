@@ -11,7 +11,6 @@ use crate::app::helpers::browser::*;
 use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::dev_server_stop::*;
 use crate::app::helpers::dev_servers::*;
-use crate::app::helpers::os_cli::notifications::*;
 use crate::app::helpers::remote::browser_sites::*;
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;

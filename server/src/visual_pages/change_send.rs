@@ -245,6 +245,21 @@ pub(super) fn newest(gxserver_state_dir: &Path, id: &str) -> Option<(String, Val
     None
 }
 
+/// Whether the page `id` is the newer version of `older`, or the one after that.
+pub(crate) fn is_newer_version(gxserver_state_dir: &Path, older: &str, id: &str) -> bool {
+    let mut page = older.to_string();
+    for _ in 0..MAX_REPLACEMENTS {
+        let next = read_record(gxserver_state_dir, &page)
+            .and_then(|record| replaced_by(&record).map(str::to_string));
+        match next {
+            Some(next) if next == id => return true,
+            Some(next) => page = next,
+            None => return false,
+        }
+    }
+    false
+}
+
 /// Keeps the words of a request gxserver refused, on the page the reader finds next, preserving
 /// any unsent words that page already holds (from an earlier version or another open tab). An
 /// answered page has no box for them; the app that sent them shows them.

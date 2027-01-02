@@ -22,6 +22,7 @@ pub(crate) enum ResolvedWindowsTerminalBackend {
 pub(crate) enum WindowsWslReadiness {
     Ready,
     MissingWsl,
+    Failed(String),
     MissingDistribution,
     ChooseDistribution(Vec<String>),
     ConfiguredDistributionUnavailable(String),
