@@ -259,6 +259,17 @@ pub(crate) fn normalize_optional_startup_text(value: Option<&Value>) -> Option<S
 }
 
 fn get_agent_launch_startup_text_for_session(session: &Value) -> Option<String> {
+    let text = saved_launch_text(session)?;
+    if crate::acp::session_is_acp(session)
+        && crate::acp::approval::chat_names_ask(session)
+        && crate::acp::is_acp_host_command(&text)
+    {
+        return Some(crate::acp::spec::asking_host_launch(&text));
+    }
+    Some(text)
+}
+
+fn saved_launch_text(session: &Value) -> Option<String> {
     let plan = session
         .get("launchSettings")
         .and_then(Value::as_object)
@@ -372,9 +383,8 @@ A DRAFT has no conversation to reopen. It publishes an agent session id at
 startup but writes no transcript until the first prompt, so `build_agent_resume_plan`
 would either resume a conversation that was never recorded or, with no identity
 at all, degrade to a bare shell — and the user would come back to a terminal with
-no agent in it. Relaunch it from its stored launch plan instead, which is exactly
-the command it was created with, so waking or reopening a draft is byte-identical
-to opening it the first time.
+no agent in it. Relaunch it from its stored launch plan instead, applying a later Ask
+before the host starts.
 */
 /// CDXC:SessionSleep 2026-10-17 WHY:
 /// An agent session with no conversation to reopen comes back on the command it was created with. This supersedes the 2026-09-23 rule, which relaunched only when the session had no stored id, no first message and no `lastActiveAt`: a login or approval screen stamps `lastActiveAt` before any prompt (Grok, Antigravity CLI), and OMP stores its id at launch but writes nothing until the first prompt, so those sessions slept before their first prompt ran nothing on wake. The row still flipped to running, `ghostex wake` said "woke", and a chat message that woke it waited forever. The launch command is the agent alone (the first prompt is typed by the queue), so relaunching never repeats a prompt.
@@ -571,5 +581,93 @@ mod switched_to_terminal_tests {
         let terminal = get_agent_launch_startup_text_for_session(&session).expect("terminal start");
         assert!(!terminal.contains("acp-host"), "{terminal}");
         assert!(terminal.contains("--effort high"), "{terminal}");
+    }
+}
+
+#[cfg(test)]
+mod saved_launch_tests {
+    use super::*;
+
+    fn draft(command: &str) -> Value {
+        json!({
+            "kind": "agent", "agentId": "antigravity",
+            "runtimeSettings": {
+                "draftStatus": "draft", "agentCommand": "agy",
+                "acpFamily": "antigravity", "nonCliMode": true,
+                "acpApprovalLevel": "ask", "acpApprovalLevelPicked": true,
+            },
+            "launchSettings": {
+                "runtimeRelevant": { "queueProviderStartupText": true },
+                "agentLaunchPlan": {
+                    "command": command,
+                    "startupText": crate::agents::as_atuin_ignored_shell_input(command),
+                },
+            },
+        })
+    }
+
+    #[test]
+    fn antigravity_uses_the_chats_ask_on_each_fresh_start() {
+        let start = |session: &Value| {
+            get_provider_restart_startup_text_for_session(&json!({}), session, &Map::new())
+                .expect("restart")
+        };
+        for original in ["", " --approval-level full-access"] {
+            let command = format!("ghostex acp-host --agent antigravity{original} --model test");
+            let mut session = draft(&command);
+            let expected =
+                " ghostex acp-host --agent antigravity --approval-level ask --model test\r";
+            assert_eq!(
+                get_queued_agent_launch_startup_text_for_session(&session).unwrap(),
+                expected
+            );
+            assert_eq!(start(&session), expected);
+            session["runtimeSettings"]
+                .as_object_mut()
+                .unwrap()
+                .remove("draftStatus");
+            assert_eq!(start(&session), expected);
+            assert_eq!(
+                session["launchSettings"]["agentLaunchPlan"]["command"],
+                command
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_keeps_the_plan_unless_the_chat_names_ask() {
+        for (saved, picked, original) in [
+            (Value::Null, false, "full-access"),
+            (json!("ask"), false, "full-access"),
+            (json!("full-access"), true, "ask"),
+            (json!("auto"), true, "ask"),
+        ] {
+            let command =
+                format!("ghostex acp-host --agent antigravity --approval-level {original}");
+            let mut session = draft(&command);
+            session["runtimeSettings"]["acpApprovalLevel"] = saved;
+            session["runtimeSettings"]["acpApprovalLevelPicked"] = json!(picked);
+            assert_eq!(
+                get_agent_launch_startup_text_for_session(&session).unwrap(),
+                crate::agents::as_atuin_ignored_shell_input(&command)
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_keeps_the_restore_script_and_asks_in_both_commands() {
+        let script = |level: &str| {
+            let first = format!("ghostex acp-host --agent antigravity --resume first --approval-level {level} --model test");
+            let second = format!(
+                "ghostex acp-host --agent antigravity --approval-level {level} --effort low"
+            );
+            crate::agents::wrap_restored_terminal_resume_command(&first, &first, Some(&second))
+        };
+        let mut session = draft("ghostex acp-host --agent antigravity");
+        session["launchSettings"]["agentLaunchPlan"]["startupText"] = json!(script("full-access"));
+        assert_eq!(
+            get_agent_launch_startup_text_for_session(&session).unwrap(),
+            script("ask")
+        );
     }
 }
