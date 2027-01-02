@@ -267,7 +267,19 @@ impl CoordinatorsTab {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.call("/api/readCoordinatorSettings", json!({}), cx);
+        // With the models that have no room now.
+        self.call("/api/readCoordinatorSettings", json!({ "room": true }), cx);
+    }
+
+    /// Takes a saved change's answer as the page. Only a read says which models have no room
+    /// ([`Self::reload`]), so what the last one said stays until the next.
+    fn take_view(&mut self, mut answer: Value) {
+        if answer["noRoom"].is_null()
+            && let Some(known) = self.view.as_ref().map(|view| view["noRoom"].clone())
+        {
+            answer["noRoom"] = known;
+        }
+        self.view = Some(answer);
     }
 
     /// One change (server/src/coordinators/settings.rs `apply_change`); the answer is the page.
@@ -313,7 +325,7 @@ impl CoordinatorsTab {
                     Ok(answer) => {
                         keep_answer(PAGE, known.as_deref(), "setup", answer.clone());
                         page.remember_rows(&answer, cx);
-                        page.view = Some(answer);
+                        page.take_view(answer);
                         page.own_answer = true;
                         page.error = None;
                         page.unread = None;

@@ -248,7 +248,6 @@ fn main() {
     inputs.ui = SidebarUiState::default();
     inputs.settings = SidebarSettings {
         worktree_sessions_in_project: true,
-        separate_by_machine: false,
         ..SidebarSettings::default()
     };
     inputs.host = SidebarHostInputs {

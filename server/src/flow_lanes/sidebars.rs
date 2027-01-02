@@ -80,7 +80,7 @@ pub fn list_from_sidebars(
 fn list_inputs(settings: &Value, client_storage: &Path) -> SidebarInputs {
     let mut inputs = SidebarInputs::default();
     inputs.settings = SidebarSettings::from_settings_json(settings, SessionSortMode::LastActivity);
-    inputs.host.merge_machines = !inputs.settings.separate_by_machine;
+    inputs.host.merge_machines = true;
     inputs.ui.hidden_items = hidden_items(client_storage);
     inputs
 }

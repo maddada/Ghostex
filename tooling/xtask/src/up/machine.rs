@@ -8,13 +8,13 @@ use crate::bail;
 use crate::util::{root, Res};
 
 const GB: u64 = 1_000_000_000;
-/// The largest single compile (gxserver's own code) took 8.3 GB on 1 January 2027, with one job or many.
+/// A cold build of the app and its server side by side on 1 January 2027: 10 GB with 16 jobs for each, 14 GB for a moment when one of the two largest parts compiles, which it takes with few jobs too.
 const LEAST_MEMORY: u64 = 10;
-/// What stays free for the user's own programs.
-const SPARE_MEMORY: u64 = 8;
-/// Two builds run side by side (the app and its server), each with this many jobs of about 4 GB.
-const MEMORY_PER_JOB: u64 = 8;
-const MOST_JOBS: u64 = 8;
+/// Jobs for each of the two builds: 3 for every 2 GB, as measured there.
+const JOBS: u64 = 3;
+const JOBS_MEMORY: u64 = 2;
+/// One compile takes about 0.3 GB, so fewer than this save next to nothing and a whole build would crawl for one short moment of little memory.
+const LEAST_JOBS: u64 = 4;
 /// GB a first build writes, and a later one at most.
 const FIRST_BUILD: u64 = 25;
 const NEXT_BUILD: u64 = 8;
@@ -46,19 +46,22 @@ pub fn check_room(built_before: bool) -> Res<u64> {
     {
         return Ok(set);
     }
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get() as u64);
     let Some(free) = free_memory().map(|bytes| bytes / GB) else {
-        return Ok(1);
+        return Ok(jobs(0, cores));
     };
     // A computer whose heavy work takes turns waits for room by itself (in_turn).
     if free < LEAST_MEMORY && !takes_turns() {
         bail!("Only {free} GB of memory is free, and the build needs {LEAST_MEMORY} GB. Close something large, then run cargo up again.");
     }
-    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get() as u64);
     Ok(jobs(free, cores))
 }
 
+/// CDXC:Build 2027-01-01 DECISION: the user wants a strong computer to use all its cores ("can we do more?", after 1 job on a Mac with 18 cores), so this is cargo's own default, and only memory that is really short lowers it.
 fn jobs(free: u64, cores: u64) -> u64 {
-    (free.saturating_sub(SPARE_MEMORY) / MEMORY_PER_JOB).clamp(1, MOST_JOBS.min((cores / 2).max(1)))
+    (free * JOBS / JOBS_MEMORY)
+        .max(LEAST_JOBS)
+        .min(cores.max(1))
 }
 
 /// Whether this Linux computer lets heavy work take turns (tooling/test-slot).
@@ -75,6 +78,19 @@ fn takes_turns() -> bool {
         .is_some_and(|path| !path.trim().is_empty())
 }
 
+/// Lowers CARGO_BUILD_JOBS when memory got short: on the computer, or inside the limit heavy work shares. Counted there like in tooling/test-slot: file caches are free, because Linux takes them back by itself.
+fn fewer_jobs() -> String {
+    format!(
+        r#"group=/sys/fs/cgroup$(systemctl --user show -P ControlGroup ghostex-agent-work.slice); now=$(set --; for f in "$group"/memory.high "$group"/memory.swap.current "$group"/memory.stat; do [ -r "$f" ] && set -- "$@" "$f"; done; awk '
+FILENAME ~ /memory.high$/ && $1 != "max" {{ limit = $1 }}
+FILENAME ~ /swap.current$/ {{ used += $1 }}
+$1 == "anon" || $1 == "shmem" {{ used += $2 }}
+$1 == "MemAvailable:" {{ free = $2 * 1024 }}
+END {{ if (limit && limit - used < free) free = limit - used; jobs = int(int(free / {GB}) * {JOBS} / {JOBS_MEMORY}); print jobs < {LEAST_JOBS} ? {LEAST_JOBS} : jobs }}
+' "$@" /proc/meminfo) && [ "$now" -lt "${{CARGO_BUILD_JOBS:-1}}" ] && export CARGO_BUILD_JOBS="$now"; "#
+    )
+}
+
 /// The build, at low priority, and as the next in line where heavy work takes turns: the user is waiting for this one.
 pub fn in_turn(program: &Path, args: &[&str]) -> Command {
     if !cfg!(target_os = "linux") {
@@ -88,7 +104,7 @@ pub fn in_turn(program: &Path, args: &[&str]) -> Command {
     let fewer = if std::env::var_os("CARGO_BUILD_JOBS").is_some() {
         String::new()
     } else {
-        format!("now=$(awk '/^MemAvailable:/ {{ jobs = int(($2 * 1024 / {GB} - {SPARE_MEMORY}) / {MEMORY_PER_JOB}); print jobs < 1 ? 1 : jobs }}' /proc/meminfo) && [ \"$now\" -lt \"${{CARGO_BUILD_JOBS:-1}}\" ] && export CARGO_BUILD_JOBS=\"$now\"; ")
+        fewer_jobs()
     };
     if takes_turns() {
         command
@@ -121,31 +137,17 @@ fn free_memory() -> Option<u64> {
     Some(kilobytes.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
 }
 
-/// Free memory plus what macOS gives back at once: files it only remembers, which its speculative pages are among.
+/// What macOS itself counts as available (`memory_pressure -Q`): it also compresses or writes out what other programs leave unused, so its free pages alone say far too little.
 #[cfg(target_os = "macos")]
 fn free_memory() -> Option<u64> {
-    let text = crate::util::stdout_if_ok(&mut Command::new("/usr/bin/vm_stat"))?;
-    let page: u64 = text
-        .split_once("page size of ")?
-        .1
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
-    let pages = |name: &str| {
-        text.lines().find_map(|line| {
-            line.strip_prefix(name)?
-                .trim()
-                .trim_end_matches('.')
-                .parse::<u64>()
-                .ok()
-        })
-    };
-    Some(
-        page * (pages("Pages free:")?
-            + pages("Pages purgeable:").unwrap_or(0)
-            + pages("File-backed pages:").unwrap_or(0)),
-    )
+    let numbers = crate::util::stdout_if_ok(Command::new("/usr/sbin/sysctl").args([
+        "-n",
+        "hw.memsize",
+        "kern.memorystatus_level",
+    ]))?;
+    let mut numbers = numbers.split_whitespace().map(|n| n.parse::<u64>().ok());
+    let (total, percent) = (numbers.next()??, numbers.next()??);
+    Some(total / 100 * percent)
 }
 
 #[cfg(windows)]
@@ -188,10 +190,11 @@ fn free_disk(folder: &Path) -> Option<u64> {
 mod tests {
     #[test]
     fn jobs_follow_the_free_memory() {
-        assert_eq!(super::jobs(7, 32), 1);
-        assert_eq!(super::jobs(9, 10), 1);
-        assert_eq!(super::jobs(40, 32), 4);
-        assert_eq!(super::jobs(200, 32), 8);
-        assert_eq!(super::jobs(200, 4), 2);
+        assert_eq!(super::jobs(0, 32), 4);
+        assert_eq!(super::jobs(0, 2), 2);
+        assert_eq!(super::jobs(10, 10), 10);
+        assert_eq!(super::jobs(10, 32), 15);
+        assert_eq!(super::jobs(20, 18), 18);
+        assert_eq!(super::jobs(200, 32), 32);
     }
 }

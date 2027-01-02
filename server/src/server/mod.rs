@@ -245,7 +245,7 @@ pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;
 pub(crate) use coordinator_work_menu::{
-    handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
+    add_models_without_room, handle_coordinator_work_menu, COORDINATOR_WORK_MENU_ENDPOINT,
 };
 pub(crate) use http_dispatch::{blocking_section, mark_off_worker, request_client_address};
 pub(crate) use security_http::approvals_require_presence;

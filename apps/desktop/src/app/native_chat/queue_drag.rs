@@ -1,4 +1,4 @@
-//! Dragging a queued message to another place in the queue above the chat box (queue.rs).
+//! Dragging a queued message to another place in the queue's list (queue.rs `queue_menu_body`).
 //!
 //! CDXC:SessionChat 2026-12-30 DECISION:
 //! User, of the drag label that followed the pointer in larger text: "it's too large text now and doesn't look like original. also i wish if we can do nice dragging flow for this just vertically not free fragging around like now so there's no need for drag ghost, i actually just drag the actual queued message basically". So GPUI's own drag, which always draws a label at the pointer, is not used here: the row itself follows the pointer up and down inside the list, the others make room, and on release every row glides to its place. A press anywhere on the row but its buttons can become a drag; without one it stays the click that opens the message.
@@ -114,11 +114,6 @@ impl QueueDrag {
         !self.places.is_empty()
     }
 
-    /// Whether a row is pressed, dragged or still gliding: its list must stay on screen.
-    pub(super) fn in_hand(&self) -> bool {
-        self.hold.is_some() || self.running()
-    }
-
     /// Whether the rows need the next frame without the pointer moving.
     pub(super) fn needs_frame(&self) -> bool {
         self.landing.is_some()
@@ -140,6 +135,8 @@ impl QueueDrag {
     }
 
     /// Ends a press or drag without a release; a dragged row goes back.
+    /// For the list's closing only: its window may become the active one with the very press that
+    /// starts a drag, so the chat losing the focus must not end it.
     pub(super) fn let_go(&mut self) {
         self.hold = None;
     }
@@ -284,7 +281,7 @@ impl NativeChatView {
         &mut self,
         id: String,
         event: &MouseDownEvent,
-        cx: &mut Context<Self>,
+        window: &mut Window,
     ) {
         self.queue_drag.hold = Some(Hold {
             id,
@@ -297,7 +294,8 @@ impl NativeChatView {
             scrolled: Instant::now(),
             _escape: None,
         });
-        self.notify_composer(cx);
+        // The list stands in a window of its own.
+        window.refresh();
     }
 
     /// Whether the click being handled is the end of a drag.
@@ -306,7 +304,7 @@ impl NativeChatView {
     }
 
     /// The window-wide move and release listeners of a press on a row, while there is one: the
-    /// pointer may leave the row, the list and the chat box.
+    /// pointer may leave the row and the list.
     pub(super) fn queue_drag_listeners(&self, cx: &Context<Self>) -> Option<AnyElement> {
         self.queue_drag.hold.as_ref()?;
         let dragging = self.queue_drag.dragged().is_some();
@@ -326,9 +324,10 @@ impl NativeChatView {
                         }
                     });
                     let up = chat.clone();
-                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                         if phase.capture() && event.button == MouseButton::Left {
-                            let _ = up.update(cx, |chat, cx| chat.queue_drag_release(event, cx));
+                            let _ = up
+                                .update(cx, |chat, cx| chat.queue_drag_release(event, window, cx));
                         }
                     });
                 },
@@ -351,7 +350,7 @@ impl NativeChatView {
         if event.pressed_button != Some(MouseButton::Left) {
             // The release happened somewhere that never told us (another window): the row goes back.
             self.queue_drag.hold = None;
-            self.notify_composer(cx);
+            window.refresh();
             return;
         }
         if hold.cancelled {
@@ -365,7 +364,7 @@ impl NativeChatView {
             let id = hold.id.clone();
             self.lift_queue_row(id, window, cx);
         }
-        self.notify_composer(cx);
+        window.refresh();
     }
 
     /// The press became a drag: the row is taken from where it is on screen, so it starts still.
@@ -399,7 +398,7 @@ impl NativeChatView {
             if window.window_handle().window_id() == here
                 && event.keystroke.key == "escape"
                 && chat
-                    .update(cx, |chat, cx| chat.cancel_queue_drag(cx))
+                    .update(cx, |chat, _| chat.cancel_queue_drag(window))
                     .unwrap_or(false)
             {
                 cx.stop_propagation();
@@ -415,17 +414,22 @@ impl NativeChatView {
     }
 
     /// Escape: the row goes back to its place. Returns whether one was dragged.
-    fn cancel_queue_drag(&mut self, cx: &mut Context<Self>) -> bool {
+    fn cancel_queue_drag(&mut self, window: &mut Window) -> bool {
         let Some(hold) = self.queue_drag.hold.as_mut().filter(|hold| hold.moved) else {
             return false;
         };
         hold.cancelled = true;
-        self.notify_composer(cx);
+        window.refresh();
         true
     }
 
     /// The release: a drag drops the row where the others made room, a click stays a click.
-    fn queue_drag_release(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+    fn queue_drag_release(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (ids, kinds) = self.queue_order();
         let (pitch, gap) = self.queue_pitch();
         let drag = &mut self.queue_drag;
@@ -454,10 +458,10 @@ impl NativeChatView {
             drag.landing = Some((order, Instant::now()));
             self.invoke(command, cx);
         }
-        self.notify_composer(cx);
+        window.refresh();
     }
 
-    /// Puts every row where this frame draws it. Before `render_queue`, which only reads it.
+    /// Puts every row where this frame draws it. Before the rows are drawn, which only read it.
     pub(super) fn settle_queue_rows(
         &mut self,
         p: &ChatAppearance,

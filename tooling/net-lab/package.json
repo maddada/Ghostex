@@ -1,0 +1,8 @@
+{
+  "name": "ghostex-net-lab",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "react-reconciler": "0.34.0"
+  }
+}

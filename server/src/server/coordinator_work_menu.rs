@@ -122,6 +122,25 @@ fn standalone(agents: &[LineupAgent], saved: &Value) -> Option<StandalonePick> {
     })
 }
 
+/// `noRoom` of a `/api/readCoordinatorSettings` asked with `{ room: true }`: the models of its
+/// Thread models that new threads skip now, `[{ agent, model, until, signedOut }]`. Read from the
+/// accounts as Ghostex keeps them; left out while those can't be read.
+pub(crate) fn add_models_without_room(state: &crate::server::AppState, page: &mut Value) {
+    if !page["setup"].is_object() {
+        return;
+    }
+    let mut roster = Map::new();
+    roster.insert("operation".into(), json!("roster"));
+    roster.insert("cachedOnly".into(), json!(true));
+    if let Ok(roster) = crate::accounts::endpoint::dispatch(state, &roster) {
+        page["noRoom"] = json!(crate::coordinators::agent_room::models_without_room(
+            &page["setup"],
+            &roster,
+            chrono::Utc::now()
+        ));
+    }
+}
+
 fn menu_for(
     agents: &[LineupAgent],
     pick: Option<&StandalonePick>,

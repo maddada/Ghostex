@@ -1,0 +1,4 @@
+#!/bin/sh
+# git, as on a disk that hangs while the lab's file says so (case 19).
+while [ -e /mnt/lab/git-hangs ]; do sleep 0.2; done
+exec /usr/bin/git "$@"

@@ -601,8 +601,7 @@ impl GhostexGpuiApp {
                             .child(self.render_workarea_panel_toggles(cx)),
                     )
                 },
-            )
-            .child(self.render_titlebar_extension_popup_panel(window, cx));
+            );
 
         h_flex()
             .flex_shrink(1.0)

@@ -13,14 +13,18 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::idle_wait::IdleWaitReason;
-use super::live::{classify_thread_live, thread_live, waits_for_users_approval};
+use super::live::{classify_thread_live, thread_live};
 use super::playbook::{read_metadata, write_metadata};
-use super::records::{list_threads_for, SessionKey, ThreadRecord};
+use super::records::{list_threads_for, read_thread, SessionKey, ThreadRecord};
 use super::remote_stall::remote_stuck_since;
-use super::remote_threads::{list_remote_threads_for, RemoteThreadRecord};
+use super::remote_threads::{
+    list_remote_threads_for, read_remote_thread, RemoteThreadKey, RemoteThreadRecord,
+};
 use super::stall::session_stuck_since;
-use super::state::{ThreadProgress, ThreadState};
-use super::work::{list_work_items, WorkThread};
+use super::state::{
+    thread_needs_user_approval, thread_wait_info, ThreadProgress, ThreadState, ThreadWaitKind,
+};
+use super::work::{list_work_items, until_ahead, WorkItem, WorkThread};
 use crate::domain::DomainRepository;
 
 /// Whether any open thread of the coordinator, here or on another computer, runs.
@@ -86,42 +90,80 @@ pub(super) fn remote_thread_stuck_since(thread: &RemoteThreadRecord) -> Option<i
         .filter(|_| thread.last_state.as_deref() == Some(ThreadState::Working.as_str()))
 }
 
-/// Whether a worker is held up: it is stuck, or waits for the user's approval, or for the answer to
-/// a question it put on the coordinator's board before it ended its turn, or waits on another
-/// computer, or worked on one that cannot be reached now. It has not ended, so all is not done.
-/// Approvals and questions have rung; a stuck worker is its coordinator's to heal, and rings for the
-/// user once when that did not help (stuck_told.rs), or as Settings > Notifications > Workers says
-/// (worker_alerts.rs). A question the user put off counts as nothing until it is back.
-pub(super) fn a_worker_is_held_up(repository: &DomainRepository<'_>, key: &SessionKey) -> bool {
+pub(super) struct WorkerHold {
+    pub(super) held_up: bool,
+    pub(super) failed: bool,
+}
+
+/// A worker that still needs help holds back the all-done alert. A snoozed question only counts
+/// once it comes back. Failed workers with board items hold it back while any of their items is
+/// open. A failed worker without an item holds it back until it runs again or is resolved.
+///
+/// CDXC:Notifications 2027-01-01 WHY:
+/// A worker that stopped on an error still owes its work even after the coordinator receives the error report.
+pub(super) fn worker_hold(repository: &DomainRepository<'_>, key: &SessionKey) -> WorkerHold {
     let db = repository.connection();
     let open: Vec<ThreadRecord> = list_threads_for(db, &key.0, &key.1)
         .unwrap_or_default()
         .into_iter()
-        .filter(|thread| !thread.is_resolved() && thread.closed_with_coordinator_at.is_none())
+        .filter(|thread| {
+            !thread.is_resolved()
+                && thread.closed_with_coordinator_at.is_none()
+                && thread.key() != *key
+        })
         .collect();
     let remote: Vec<_> = list_remote_threads_for(db, key)
         .unwrap_or_default()
         .into_iter()
         .filter(|thread| thread.resolved_at.is_none())
         .collect();
-    let held_up = open.iter().any(|thread| {
-        session_stuck_since(&thread.project_id, &thread.session_id).is_some()
-            || repository
-                .get_session(&thread.project_id, &thread.session_id)
-                .ok()
-                .flatten()
-                .is_some_and(|session| {
-                    waits_for_users_approval(&session, ThreadProgress::of(thread))
-                })
-    });
-    if held_up
-        || remote.iter().any(|thread| {
-            thread.last_state.as_deref() == Some(ThreadState::Waiting.as_str())
+    let items = list_work_items(db, key).unwrap_or_default();
+    let now = super::records::now_iso();
+    let mut held_up = false;
+    let mut failed = false;
+    for thread in &open {
+        let stuck = session_stuck_since(&thread.project_id, &thread.session_id).is_some();
+        let Ok(Some(session)) = repository.get_session(&thread.project_id, &thread.session_id)
+        else {
+            held_up |= stuck;
+            continue;
+        };
+        let state = classify_thread_live(Some(&session), ThreadProgress::of(thread), &now);
+        if worker_failed(&session, state) {
+            failed |= worker_failure_is_open("", &thread.project_id, &thread.session_id, &items);
+        } else {
+            held_up |=
+                stuck || (state == ThreadState::Waiting && thread_needs_user_approval(&session));
+        }
+    }
+    for thread in &remote {
+        let waiting = thread.last_state.as_deref() == Some(ThreadState::Waiting.as_str());
+        // The peer read expires. An already delivered failure report still holds while the
+        // peer is offline, even if we never saw the worker working between polls.
+        let failed_remotely = matches!(
+            thread.last_state.as_deref(),
+            Some("waiting" | "unreachable" | "sleeping")
+        ) && super::remote_thread_read(&thread.key()).map_or_else(
+            || {
+                thread
+                    .reported_prompt_key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("failed:"))
+            },
+            |read| read["failedSince"].is_string(),
+        );
+        if failed_remotely {
+            failed |= worker_failure_is_open(
+                &thread.server_id,
+                &thread.project_id,
+                &thread.session_id,
+                &items,
+            );
+        } else {
+            held_up |= waiting
                 || (thread.last_state.as_deref() == Some("unreachable") && thread.observed_working)
-                || remote_thread_stuck_since(thread).is_some()
-        })
-    {
-        return true;
+                || remote_thread_stuck_since(thread).is_some();
+        }
     }
     let is_open = |asker: &WorkThread| {
         if asker.server_id.is_empty() {
@@ -137,17 +179,105 @@ pub(super) fn a_worker_is_held_up(repository: &DomainRepository<'_>, key: &Sessi
         }
     };
     let now = chrono::Utc::now();
-    list_work_items(db, key).is_ok_and(|items| {
-        items
-            .iter()
-            .filter(|item| item.dropped_at.is_none())
-            .flat_map(|item| &item.asks)
-            .any(|ask| {
-                ask.is_open()
-                    && !ask.is_snoozed(now)
-                    && ask.from_thread.as_ref().is_some_and(is_open)
+    held_up |= items
+        .iter()
+        .filter(|item| item.dropped_at.is_none())
+        .flat_map(|item| &item.asks)
+        .any(|ask| {
+            ask.is_open() && !ask.is_snoozed(now) && ask.from_thread.as_ref().is_some_and(is_open)
+        });
+    WorkerHold { held_up, failed }
+}
+
+/// A run that failed, or an agent that exited without finishing its work.
+pub(super) fn worker_failed(session: &Value, state: ThreadState) -> bool {
+    (state == ThreadState::Waiting
+        && thread_wait_info(session, state)
+            .is_some_and(|wait| wait.kind == ThreadWaitKind::AgentExited))
+        || (state != ThreadState::Working
+            && crate::accounts::api_errors::failed_turn_since(session).is_some())
+}
+
+/// An unassigned worker can be settled by resolving the thread. Assigned workers can also be
+/// settled by closing their items.
+pub(super) fn worker_failure_is_open(
+    server_id: &str,
+    project_id: &str,
+    session_id: &str,
+    items: &[WorkItem],
+) -> bool {
+    let mut assigned = items
+        .iter()
+        .filter(|item| {
+            item.threads.iter().any(|worker| {
+                worker.server_id == server_id
+                    && worker.project_id == project_id
+                    && worker.session_id == session_id
             })
-    })
+        })
+        .peekable();
+    let now = chrono::Utc::now();
+    assigned.peek().is_none()
+        || assigned.any(|item| {
+            let deferred_to_date = item.status == "waiting"
+                && item.waits.iter().any(|wait| {
+                    wait.over.is_empty() && wait.on == "date" && until_ahead(&wait.until, now)
+                });
+            item.finished_at.is_none()
+                && item.dropped_at.is_none()
+                && !(item.status == "later" && item.reason == "held")
+                && !deferred_to_date
+        })
+}
+
+/// A failed worker's alert goes read when its run or its work is settled. While its computer
+/// cannot be reached, the last known failure still counts.
+pub(crate) fn worker_failure_still_open(
+    repository: &DomainRepository<'_>,
+    coordinator: &SessionKey,
+    worker: &RemoteThreadKey,
+) -> bool {
+    let db = repository.connection();
+    let (server_id, project_id, session_id) = worker;
+    let still_failed = if server_id.is_empty() {
+        read_thread(db, project_id, session_id).and_then(|thread| {
+            let Some(thread) = thread.filter(|thread| {
+                !thread.is_resolved()
+                    && thread.closed_with_coordinator_at.is_none()
+                    && thread.coordinator_key() == *coordinator
+            }) else {
+                return Ok(false);
+            };
+            repository
+                .get_session(project_id, session_id)
+                .map(|session| {
+                    session.is_some_and(|session| {
+                        let state = classify_thread_live(
+                            Some(&session),
+                            ThreadProgress::of(&thread),
+                            &super::records::now_iso(),
+                        );
+                        crate::accounts::api_errors::failed_turn_since(&session).is_some()
+                            || worker_failed(&session, state)
+                    })
+                })
+        })
+    } else {
+        read_remote_thread(db, worker).map(|thread| {
+            thread.is_some_and(|thread| {
+                thread.resolved_at.is_none()
+                    && thread.coordinator_key() == *coordinator
+                    && thread.last_state.as_deref() != Some("closed")
+                    && super::remote_thread_read(worker).is_none_or(|read| {
+                        read["state"] == "working" || read["failedSince"].is_string()
+                    })
+            })
+        })
+    };
+    still_failed.unwrap_or(true)
+        && list_work_items(db, coordinator)
+            .map(|items| worker_failure_is_open(server_id, project_id, session_id, &items))
+            .unwrap_or(true)
 }
 
 /// Whether a worker worked and its end has not reached the coordinator yet.

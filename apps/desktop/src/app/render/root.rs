@@ -464,10 +464,19 @@ impl Render for GhostexGpuiApp {
                 if !this.root_letter_is_for_terminal(&terminal, window, cx) {
                     return;
                 }
-                let Some(text) = committed_terminal_text_from_key_down_event(event) else {
-                    return;
+                let text = committed_terminal_text_from_key_down_event(event)
+                    .filter(|text| !text.contains(char::is_control));
+                let sent = match text {
+                    Some(text) => this.send_text_to_focused_terminal_surface(text, cx),
+                    // Enter, the arrows, Ctrl+C.
+                    None if crate::terminal_element::may_be_typed_later(event) => {
+                        let caps_lock = window.capslock().on;
+                        terminal.update(cx, |view, cx| view.type_key(event, caps_lock, cx));
+                        true
+                    }
+                    None => false,
                 };
-                if this.send_text_to_focused_terminal_surface(text, cx) {
+                if sent {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -550,7 +559,12 @@ impl Render for GhostexGpuiApp {
                         div()
                             .absolute()
                             .size_0()
-                            .track_focus(&self.root_action_focus_handle),
+                            .track_focus(&self.root_action_focus_handle)
+                            // The keyboard waits here for a terminal that wakes up: Paste and the
+                            // rest have the keys they have in a terminal, and Ctrl+W is its own.
+                            .when(self.waking_island_terminal().is_some(), |this| {
+                                this.key_context(crate::terminal_element::TERMINAL_KEY_CONTEXT)
+                            }),
                     )
                     // The rail, left of the sidebar; it stays when the sidebar hides
                     // (app/sidebar_rail/).
@@ -781,6 +795,9 @@ impl Render for GhostexGpuiApp {
             // A dropdown (menu or popover panel) drawn in the window with Windowless web views on
             // (titlebar/in_window_popup.rs).
             .children(self.render_in_window_titlebar_popup(window, cx))
+            // An extension that opens as a popup. Here and not in the work area header, which Flow
+            // does not have.
+            .children(self.render_titlebar_extension_popup_panel(window, cx))
             // Under the button that opens a page of another computer outside.
             .children(self.render_outside_notice(window, cx))
             // Toasts beside a sidebar row or above the chat's controls (window/toast/placement.rs).
@@ -794,6 +811,8 @@ impl Render for GhostexGpuiApp {
             // before the panes it is dragged across do.
             .child(self.render_resize_drag_pointer_tracker(cx))
             .into_any_element();
+        // What's New, in the middle of the window (app/in_window_modal_lifecycle.rs).
+        let content = self.with_in_window_modal(content);
 
         #[cfg(target_os = "linux")]
         let content = crate::app::render::linux_window_edges::main_window_frame(content, window);

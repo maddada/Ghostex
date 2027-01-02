@@ -76,7 +76,6 @@ pub(super) fn run_coordinator_hygiene_sweep(
             );
         }
     }
-    coordinators::prune_orphaned_item_outcome_rows(db);
     coordinators::keep_words_of(db, || {
         let here = coordinators::list_open_threads(db).ok()?;
         let elsewhere = coordinators::list_remote_threads(db).ok()?;
@@ -463,4 +462,27 @@ pub(super) fn auto_resolve_finished_item_threads(
             let _ = coordinators::set_remote_thread_resolved(db, &rkey, true);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn hourly_cleanup_keeps_an_ordinary_chats_open_item_notes() {
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    crate::storage::run_gxserver_migrations(&mut db).unwrap();
+    let key = ("P1".to_string(), "Gchat".to_string());
+    let item = coordinators::WorkItem {
+        number: 1,
+        title: "Open work".to_string(),
+        status: "moving".to_string(),
+        created_at: "2026-01-01T00:00:00.000Z".to_string(),
+        updated_at: "2026-01-01T00:00:00.000Z".to_string(),
+        ..Default::default()
+    };
+    coordinators::write_work_item(&db, &key, &item).unwrap();
+    coordinators::upsert_item_outcome(&db, &key, 1, None, Some("phone"), Some("tested"));
+    run_coordinator_hygiene_sweep(&db, &DomainRepository::new(&db, "S1"));
+    assert_eq!(
+        coordinators::read_item_outcome(&db, &key, 1).done_when,
+        "tested"
+    );
 }

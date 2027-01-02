@@ -1289,7 +1289,7 @@ pub(super) async fn route_sessions_http(
                     .get("params")
                     .and_then(|params| params.get("op"))
                     .and_then(Value::as_str),
-                Some("runCommand" | "stopCommand")
+                Some("runCommand" | "stopCommand" | "connectOpened")
             ) =>
         {
             let caller = caller.clone();
@@ -1366,6 +1366,15 @@ pub(super) async fn route_sessions_http(
             super::super::session_clear_http::handle_clear_session_http(
                 &state,
                 &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        super::super::session_clear_http::COMPACTION_PROGRESS_ENDPOINT => {
+            super::super::session_clear_http::handle_compaction_progress_http(
+                &state,
                 endpoint.path,
                 request_id,
                 &body_json,
@@ -1742,6 +1751,7 @@ pub(super) async fn route_sessions_http(
         | "/api/readCoordinatorShape"
         | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
+            let room_state = state.clone();
             handle_domain_http(
                 state.clone(),
                 endpoint.path,
@@ -1749,9 +1759,13 @@ pub(super) async fn route_sessions_http(
                 body_json,
                 move |repository, db, params, _| {
                     let own = caller.is_users_own_caller();
-                    crate::coordinators::handle_coordinator_settings_endpoint(
+                    let mut view = crate::coordinators::handle_coordinator_settings_endpoint(
                         &path, db, repository, params, own,
-                    )
+                    )?;
+                    if params.get("room").and_then(Value::as_bool) == Some(true) {
+                        super::add_models_without_room(&room_state, &mut view);
+                    }
+                    Ok(view)
                 },
             ).await
         }

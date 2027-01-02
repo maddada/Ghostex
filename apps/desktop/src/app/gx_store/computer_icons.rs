@@ -1055,7 +1055,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The icon a computer tile in the sidebar's top row draws.
+    /// The icon a computer draws in the sidebar and its dialogs; `None` for one without a mark.
     pub(crate) fn sidebar_machine_icon_asset(&self, machine_id: &str) -> Option<ComputerGlyph> {
         self.gx_store
             .remote

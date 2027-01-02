@@ -368,7 +368,7 @@ impl RuntimeArchives {
 
     /// CDXC:PlatformSupport 2026-09-22 WHY:
     /// The gxserver runtime is a public release asset, so it is fetched straight from the release download URL. `gh release download` was used here before, but the GitHub CLI refuses to run unauthenticated and answers 401 whenever its stored token has expired, which blocked the start on a machine that never needed GitHub credentials to build the app.
-    pub fn ensure_downloaded(&self, log: &Log) -> Res {
+    pub fn ensure_downloaded(&self, log: &Log, is_wsl: bool) -> Res {
         if (self.require_wsl_runtime || self.explicit_gxserver_archive)
             && !self.gxserver_archive.exists()
         {
@@ -417,6 +417,21 @@ impl RuntimeArchives {
                     self.code_server_archive.display()
                 );
             }
+            let repository = components_repo()?;
+            let base = format!(
+                "https://github.com/{repository}/releases/download/{}",
+                self.code_server_download_tag
+            );
+            let archive_url = format!("{base}/{}", self.code_server_archive_name);
+            // CDXC:PlatformSupport 2027-01-02 WHY:
+            // Moving `.dependencies/code-server` on `main` changes the content-addressed tag before a release publishes it to `maddada/ghostex-components` (standalone `release-gpui-code-server.yml` runs cannot publish), so local Windows starts (`cargo xtask start`, `cargo up`) failed with HTTP 404 until the next release. `build-windows-app.ps1` only requires the WSL2 Source archive in on-demand release builds, so skipping a 404 archive lets local Windows starts succeed while explicit archives and real network errors still fail loudly.
+            if !is_wsl && url_is_not_found(&archive_url) {
+                log.detail(&format!(
+                    "Skipping the WSL2 Source runtime: {} is not published yet.",
+                    self.code_server_download_tag
+                ));
+                return Ok(());
+            }
             fs::create_dir_all(
                 self.code_server_archive
                     .parent()
@@ -426,15 +441,7 @@ impl RuntimeArchives {
                 "Downloading the Ghostex WSL2 Source runtime {}...",
                 self.code_server_component_version
             ));
-            let repository = components_repo()?;
-            let base = format!(
-                "https://github.com/{repository}/releases/download/{}",
-                self.code_server_download_tag
-            );
-            util::download(
-                &format!("{base}/{}", self.code_server_archive_name),
-                &self.code_server_archive,
-            )?;
+            util::download(&archive_url, &self.code_server_archive)?;
             util::download(
                 &format!("{base}/{}.sha256", self.code_server_archive_name),
                 &sidecar,
@@ -442,6 +449,20 @@ impl RuntimeArchives {
         }
         Ok(())
     }
+}
+
+/// True only when GitHub explicitly answers HTTP 404 (not published yet); transient network errors return false so download fails loudly.
+fn url_is_not_found(url: &str) -> bool {
+    let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    output(
+        Command::new(curl)
+            .args(["-sSL", "-I", "-o", null, "-w", "%{http_code}"])
+            .arg(url),
+    )
+    .is_ok_and(|result| {
+        result.status.success() && String::from_utf8_lossy(&result.stdout).trim() == "404"
+    })
 }
 
 /// The public repository on-demand components are published to (GHOSTEX_COMPONENTS_REPO overrides it); release tooling owns the name.

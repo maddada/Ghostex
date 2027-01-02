@@ -243,7 +243,8 @@ impl GhostexGpuiApp {
     /// A new terminal opens beside the focused island, in its lane (`gx_store_flow_chat_made`), so a
     /// split is the same thing.
     pub(super) fn islands_new_terminal(&mut self, cx: &mut Context<Self>) {
-        self.gx_store_create_terminal(None, cx).detach();
+        let group = self.new_terminal_group(cx);
+        self.gx_store_create_terminal(group.as_deref(), cx).detach();
     }
 
     /// The key of Classic's Commands pane: the terminal of this strip that was used last, or a new
@@ -477,8 +478,16 @@ impl GhostexGpuiApp {
         let moves_next = self.keyboard_moves_next();
         let takes = match moves_next {
             true if overview => false,
-            true => self.island_takes_key(event) || self.island_keeps_key(event, window, cx),
-            false => free && !overview && self.island_types_ahead(event),
+            true => {
+                self.island_takes_key(event)
+                    || self.island_keeps_key(event, window, cx)
+                    || self.waking_terminal_keeps_key(event, window, cx)
+            }
+            false => {
+                free && !overview
+                    && (self.island_types_ahead(event)
+                        || self.waking_terminal_keeps_key(event, window, cx))
+            }
         };
         if takes {
             return true;
@@ -495,7 +504,12 @@ impl GhostexGpuiApp {
             if stage.update(cx, |stage, cx| stage.unblur(cx)) {
                 self.islands_reconcile(cx);
             }
-            return self.wake_focused_island_terminal(cx);
+            if !self.wake_focused_island_terminal(cx) {
+                return false;
+            }
+            // It may be the first letter of a command, which would be another one without it.
+            self.waking_terminal_keeps_key(event, window, cx);
+            return true;
         }
         false
     }

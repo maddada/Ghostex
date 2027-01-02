@@ -3,7 +3,7 @@
 //! shared `CommandIconPicker`.
 //!
 //! CDXC:Spaces 2026-09-15 DECISION:
-//! User: the React app modals are being rebuilt in GPUI one at a time and each native dialog must match its React twin 1 to 1: the same layout, copy, colors, states and behaviour in both appearances. The Space editor keeps the React contract: it owns no Space document and reports only name, icon and color (or a Delete), the icon picker offers the same 59-icon allowlist ranked by cmdk's scorer, and the color strip is the group palette drawn as swatches.
+//! User: the React app modals are being rebuilt in GPUI one at a time and each native dialog must match its React twin 1 to 1: the same layout, copy, colors, states and behaviour in both appearances. (Since 2027-01-01 Edit Space in Ghostex Flow has pages and a layout of its own, CDXC:Spaces in space_editor_holds.rs; this is New Space, and Edit Space in Ghostex Classic.) The Space editor keeps the React contract: it owns no Space document and reports only name, icon and color (or a Delete), the icon picker offers the same 59-icon allowlist ranked by cmdk's scorer, and the color strip is the group palette drawn as swatches.
 //! SEE-ALSO: packages/core-ui/space-editor-modal.tsx (deleted 2026-10-01), packages/core-ui/command-icon-picker.tsx (deleted 2026-10-01) and the `.space-editor-*` / `.command-icon-picker-*` rules in packages/core-ui/styles/modals.css (deleted 2026-11-06) and modals-light.css (deleted 2026-11-06) (the React twin), packages/shared/sidebar-command-icons.ts (deleted 2026-10-01) and packages/core-ui/sidebar-command-icon.tsx (deleted 2026-10-01) (the icon allowlist mirrored in `SPACE_EDITOR_ICONS`), packages/core-ui/project-collections.ts (deleted 2026-10-01) (the color palette), apps/desktop/src/app/window/native_modal_kit/ (shared chrome and controls), apps/desktop/src/app/space_editor_modal_lifecycle.rs (open and sidebar bridge), apps/desktop/src/bin/native_modal_demo/space_editor.rs (standalone preview).
 use super::native_modal_kit::*;
 use ghostex_gx_protocol::{SPACE_COLOR_TILE_ICON, SpaceIconChoice, SpaceOwnIcon};
@@ -26,6 +26,9 @@ mod space_editor_logo;
 #[path = "space_editor_logo_input.rs"]
 pub(crate) mod space_editor_logo_input;
 use space_editor_logo_input::{PictureField, TakesPicture, other_ways};
+#[path = "space_editor_holds.rs"]
+pub(crate) mod space_editor_holds;
+use space_editor_holds::{SpaceHoldsPick, SpaceHoldsShown, SpacePage, SpacePages};
 
 /// `APP_MODAL_HOST_SIDEBAR_SPACE_EDITOR_WINDOW_WIDTH`.
 pub(crate) const SPACE_EDITOR_MODAL_WIDTH: f32 = 480.0;
@@ -267,6 +270,8 @@ pub(crate) fn space_display_color(color: &str, light: bool) -> &str {
 pub(crate) enum SpaceEditorMode {
     Create,
     Edit,
+    /// What the chats outside every Space can use: the dialog without a name, icon and color.
+    Home,
 }
 
 pub(crate) struct SpaceEditorModalConfig {
@@ -278,10 +283,13 @@ pub(crate) struct SpaceEditorModalConfig {
     pub(crate) initial_logo: Option<String>,
     /// The Space's stored icon choice (gx-protocol `SpaceIconChoice`).
     pub(crate) initial_icon_source: Option<String>,
+    /// What the Space's chats can use, which gives the dialog its pages (Ghostex Flow).
+    pub(crate) holds: Option<SpaceHoldsShown>,
     pub(crate) palette: ModalPalette,
 }
 
-/// What the dialog asks its host to do. The dialog removes its own window before sending any of these.
+/// What the dialog asks its host to do. The dialog removes its own window before sending any of these
+/// but a pick, which counts while it stays open.
 pub(crate) enum SpaceEditorModalCommand {
     Submit {
         name: String,
@@ -294,6 +302,7 @@ pub(crate) enum SpaceEditorModalCommand {
     },
     Delete,
     Cancel,
+    Holds(SpaceHoldsPick),
 }
 
 pub(crate) type SpaceEditorModalHost = Rc<dyn Fn(SpaceEditorModalCommand, &mut App)>;
@@ -319,6 +328,7 @@ pub(crate) struct GpuiSpaceEditorModalWindow {
     picker_scroll: ScrollHandle,
     picker_trigger_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     fit: ModalFit,
+    pages: Option<SpacePages>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -334,7 +344,11 @@ impl GpuiSpaceEditorModalWindow {
         let initial_name = config.initial_name.unwrap_or_default();
         let name = cx.new(|cx| InputState::new(window, cx).default_value(initial_name.clone()));
         let picker_search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_ICONS));
-        let subscriptions = vec![
+        let mode = config.mode;
+        let pages = config
+            .holds
+            .map(|shown| SpacePages::new(shown, mode, window, cx));
+        let mut subscriptions = vec![
             cx.subscribe_in(
                 &name,
                 window,
@@ -357,12 +371,24 @@ impl GpuiSpaceEditorModalWindow {
                 },
             ),
         ];
-        // The same initial-focus contract as Rename Session: the name is focused and fully selected.
-        name.update(cx, |input, cx| {
-            input.focus(window, cx);
-            let len = input.value().len();
-            input.set_selected_range(0..len, cx);
-        });
+        let finds = pages.iter().flat_map(SpacePages::finds);
+        subscriptions.extend(finds.map(|find| {
+            cx.subscribe(find, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+        }));
+        if mode == SpaceEditorMode::Home {
+            focus_handle.focus(window, cx);
+        } else {
+            // The same initial-focus contract as Rename Session: the name is focused and fully selected.
+            name.update(cx, |input, cx| {
+                input.focus(window, cx);
+                let len = input.value().len();
+                input.set_selected_range(0..len, cx);
+            });
+        }
         let icon_choice = SpaceIconChoice::read(
             config.initial_icon_source.as_deref(),
             config.initial_icon.as_deref().unwrap_or_default(),
@@ -371,7 +397,7 @@ impl GpuiSpaceEditorModalWindow {
         Self {
             host,
             palette: config.palette,
-            mode: config.mode,
+            mode,
             name,
             icon: (config.initial_icon.as_deref() != Some(SPACE_COLOR_TILE_ICON))
                 .then(|| resolve_icon_index(config.initial_icon.as_deref())),
@@ -390,6 +416,7 @@ impl GpuiSpaceEditorModalWindow {
             picker_scroll: ScrollHandle::new(),
             picker_trigger_bounds: Rc::new(Cell::new(None)),
             fit: ModalFit::new(),
+            pages,
             focus_handle,
             _subscriptions: subscriptions,
         }
@@ -413,16 +440,26 @@ impl GpuiSpaceEditorModalWindow {
         self.name.read(cx).value().trim().to_string()
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.trimmed_name(cx);
-        if name.is_empty() || self.logo.pending() {
-            return;
+    /// Whether the dialog has no pages, or shows the one with the name, icon and color.
+    fn general_open(&self) -> bool {
+        let page = self.pages.as_ref().map(|pages| pages.page);
+        page.is_none_or(|page| page == SpacePage::General)
+    }
+
+    fn can_submit(&self, cx: &App) -> bool {
+        !self.trimmed_name(cx).is_empty() && !self.logo.pending()
+    }
+
+    /// The name, icon and color to save; `None` while they can't be.
+    fn edited(&self, cx: &App) -> Option<SpaceEditorModalCommand> {
+        if self.mode == SpaceEditorMode::Home || !self.can_submit(cx) {
+            return None;
         }
         let icon = self
             .icon
             .map_or(SPACE_COLOR_TILE_ICON, |icon| SPACE_EDITOR_ICONS[icon].id);
-        let command = SpaceEditorModalCommand::Submit {
-            name,
+        Some(SpaceEditorModalCommand::Submit {
+            name: self.trimmed_name(cx),
             icon: icon.to_string(),
             color: self.color.clone(),
             logo: self.logo.url.clone(),
@@ -430,8 +467,15 @@ impl GpuiSpaceEditorModalWindow {
                 .newer_icon_source
                 .clone()
                 .or_else(|| self.icon_choice.stored(icon, self.logo.url.as_deref())),
-        };
-        self.close_window_and_send(command, window, cx);
+        })
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == SpaceEditorMode::Home {
+            self.cancel(window, cx);
+        } else if let Some(edited) = self.edited(cx) {
+            self.close_window_and_send(edited, window, cx);
+        }
     }
 
     fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -568,6 +612,8 @@ impl GpuiSpaceEditorModalWindow {
     }
 
     fn on_input_escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        // Without this the same key press goes on to `on_key_down`, which closes the dialog.
+        cx.stop_propagation();
         if self.picker_open {
             // `CommandInput` clears a non-empty query on Escape; an empty one lets the popover close.
             if self.picker_search_focused(window, cx) && !self.picker_query(cx).is_empty() {
@@ -586,7 +632,19 @@ impl GpuiSpaceEditorModalWindow {
             self.close_source_menu(cx);
             return;
         }
-        self.cancel(window, cx);
+        if !self.clear_typed_find(window, cx) {
+            self.cancel(window, cx);
+        }
+    }
+
+    /// Escape clears a typed search before it closes the dialog.
+    fn clear_typed_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(find) = self.typed_find(window, cx) else {
+            return false;
+        };
+        find.update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+        true
     }
 
     fn on_input_enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
@@ -640,7 +698,7 @@ impl GpuiSpaceEditorModalWindow {
             "escape" => {
                 if self.picker_open {
                     self.close_picker(window, cx);
-                } else {
+                } else if !self.clear_typed_find(window, cx) {
                     self.cancel(window, cx);
                 }
             }
@@ -650,6 +708,8 @@ impl GpuiSpaceEditorModalWindow {
                 }
                 self.submit(window, cx);
             }
+            "down" if !self.general_open() => window.focus_next(cx),
+            "up" if !self.general_open() => window.focus_prev(cx),
             _ if self.paste_picture_key(event, window, cx) => {}
             _ => return,
         }
@@ -1209,7 +1269,7 @@ impl GpuiSpaceEditorModalWindow {
             },
             None,
             ModalButtonTone::Neutral,
-            self.trimmed_name(cx).is_empty() || self.logo.pending(),
+            !self.can_submit(cx),
             |this, window, cx| this.submit(window, cx),
             cx,
         ));
@@ -1296,7 +1356,7 @@ impl TakesPicture for GpuiSpaceEditorModalWindow {
     }
 
     fn picture_chosen(&self) -> bool {
-        self.logo_chosen()
+        self.logo_chosen() && self.general_open()
     }
 
     fn typing(&self, window: &Window, cx: &Context<Self>) -> bool {
@@ -1307,16 +1367,6 @@ impl TakesPicture for GpuiSpaceEditorModalWindow {
 impl Render for GpuiSpaceEditorModalWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let title = if self.mode == SpaceEditorMode::Edit {
-            TITLE_EDIT
-        } else {
-            TITLE_CREATE
-        };
-        let content = vec![
-            modal_header(&p, title, Some(DESCRIPTION)),
-            self.render_body(window, cx),
-        ];
-        let footer = self.render_footer(cx);
         let source_items = IconSourceRow::ALL.map(|row| row.label().to_string());
         let current = IconSourceRow::of(self.icon_choice);
         let source_menu = modal_select_menu(
@@ -1331,29 +1381,44 @@ impl Render for GpuiSpaceEditorModalWindow {
             cx,
         );
         let picker = self.render_icon_picker(window, cx).or(source_menu);
-        modal_shell(
-            &p,
-            "ghostex-gpui-space-editor-modal",
-            &self.focus_handle,
-            &self.fit,
-            Self::on_key_down,
-            content,
-            footer,
-            picker,
-            cx,
-        )
-        .capture_action(cx.listener(Self::on_input_escape))
-        .capture_action(cx.listener(Self::on_input_enter))
-        .capture_action(cx.listener(Self::on_input_move_up))
-        .capture_action(cx.listener(Self::on_input_move_down))
-        .when(self.logo_chosen(), |shell| {
-            shell.group(DROP_GROUP).on_drop(cx.listener(
-                |this, paths: &ExternalPaths, _window, cx| {
-                    this.drop_picture(paths, cx);
-                    cx.stop_propagation();
-                },
-            ))
-        })
+        let shell = match &self.pages {
+            Some(pages) => self.render_pages(pages, window, cx).children(picker),
+            None => {
+                let title = match self.mode {
+                    SpaceEditorMode::Create => TITLE_CREATE,
+                    SpaceEditorMode::Edit | SpaceEditorMode::Home => TITLE_EDIT,
+                };
+                let content = vec![
+                    modal_header(&p, title, Some(DESCRIPTION)),
+                    self.render_body(window, cx),
+                ];
+                let footer = self.render_footer(cx);
+                modal_shell(
+                    &p,
+                    "ghostex-gpui-space-editor-modal",
+                    &self.focus_handle,
+                    &self.fit,
+                    Self::on_key_down,
+                    content,
+                    footer,
+                    picker,
+                    cx,
+                )
+            }
+        };
+        shell
+            .capture_action(cx.listener(Self::on_input_escape))
+            .capture_action(cx.listener(Self::on_input_enter))
+            .capture_action(cx.listener(Self::on_input_move_up))
+            .capture_action(cx.listener(Self::on_input_move_down))
+            .when(self.picture_chosen(), |shell| {
+                shell.group(DROP_GROUP).on_drop(cx.listener(
+                    |this, paths: &ExternalPaths, _window, cx| {
+                        this.drop_picture(paths, cx);
+                        cx.stop_propagation();
+                    },
+                ))
+            })
     }
 }
 

@@ -2,6 +2,7 @@
 //! request and the agent.
 
 use crate::app::native_sidebar::project_tile::project_icon_element;
+use crate::app::native_sidebar::sessions::name_with_id;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -173,6 +174,26 @@ pub(super) fn show_project_icons(hud: &Value) -> bool {
 /// `hideLastActiveTimeOnSessionCards` (native_sidebar/sessions.rs).
 pub(super) fn show_last_active_time(hud: &Value) -> bool {
     hud["settings"]["hideLastActiveTimeOnSessionCards"].as_bool() != Some(true)
+}
+
+/// Without an age the ID takes the end of the row, not a gap before an empty label.
+pub(super) fn card_age(
+    card: &UnifiedCard,
+    hud: &Value,
+    now: i64,
+    scale: f32,
+    has_id: bool,
+) -> Option<AnyElement> {
+    let age = card
+        .row
+        .last_interaction_label(now.max(0) as u64)
+        .filter(|_| show_last_active_time(hud))
+        .unwrap_or_default();
+    (!has_id || !age.is_empty()).then(|| {
+        crate::app::native_sidebar::sessions::session_time_label(age, false, scale)
+            .flex_shrink_0()
+            .into_any_element()
+    })
 }
 
 /*
@@ -380,7 +401,7 @@ impl GhostexGpuiApp {
                     cx,
                 );
                 let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
-                app.reveal_floating_sessions(cx);
+                app.reveal_opened_session(&session_id, cx);
             }),
         )
         .on_mouse_down(
@@ -462,28 +483,28 @@ impl GhostexGpuiApp {
         let strip = (hovered && work.is_none())
             .then(|| self.render_unified_card_strip(card, appearance, cx))
             .flatten();
-        let right: AnyElement = if let Some(work) = work {
-            crate::app::native_sidebar::sessions::session_time_label(work.label(), false, scale)
+        let mut label = session.title().to_owned();
+        let mut short_id = self.sidebar_short_id(
+            &session.session_id,
+            session.is_chief || strip.is_some(),
+            &mut label,
+            appearance,
+        );
+        let mut right = if let Some(work) = work {
+            Some(
+                crate::app::native_sidebar::sessions::session_time_label(
+                    work.label(),
+                    false,
+                    scale,
+                )
                 .flex_shrink_0()
-                .into_any_element()
-        } else if let Some(strip) = strip {
-            strip
+                .into_any_element(),
+            )
         } else {
-            super::threads::folded_slot(card, appearance)
+            strip
+                .or_else(|| super::threads::folded_slot(card, appearance))
                 .or_else(|| status_slot(card, appearance, now, cx))
-                .unwrap_or_else(|| {
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(13.55 * scale))
-                        .text_color(chrome_color(0xa6a6a6, 0x424242))
-                        .child(
-                            card.row
-                                .last_interaction_label(now.max(0) as u64)
-                                .filter(|_| show_last_active_time(hud))
-                                .unwrap_or_default(),
-                        )
-                        .into_any_element()
-                })
+                .or_else(|| card_age(card, hud, now, scale, short_id.is_some()))
         };
         let pull_request = card
             .row
@@ -581,9 +602,14 @@ impl GhostexGpuiApp {
                 .child(if coordinator {
                     crate::app::native_sidebar::icons::session_agent_logo(session, hud, appearance)
                 } else {
-                    crate::app::native_sidebar::icons::session_icon(
+                    let icon = crate::app::native_sidebar::icons::session_icon(
                         session, hud, appearance, false, false,
-                    )
+                    );
+                    // One with a mark before its title turns there.
+                    match has_identity {
+                        true => icon,
+                        false => self.icon_or_waiting(session, icon, appearance),
+                    }
                 })
         };
         let title_color = if needs_you || focused {
@@ -607,7 +633,6 @@ impl GhostexGpuiApp {
         let tooltips = hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false)
             && self.native_sidebar.pointer_inside
             && self.native_sidebar.menu.is_none();
-        let mut right = Some(right);
         let pin = || {
             gpui::svg()
                 .path("titlebar/pin-filled.svg")
@@ -618,7 +643,7 @@ impl GhostexGpuiApp {
         let card_row = div()
             .id(format!("native-unified-card-{}", session.session_id))
             .role(gpui::Role::TreeItem)
-            .aria_label(session.title().to_owned())
+            .aria_label(label)
             .aria_selected(focused)
             .w_full()
             .flex()
@@ -651,7 +676,8 @@ impl GhostexGpuiApp {
                                 .text_size(px(12.5 * scale))
                                 .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(appearance.muted)
-                                .child(project),
+                                .child(project)
+                                .map(|name| name_with_id(name, short_id.take(), px(6.0 * scale))),
                         )
                         .children(right.take()),
                 )
@@ -680,11 +706,11 @@ impl GhostexGpuiApp {
                     })
                     // A one-line card's agent icon leads its title, as the Settings preview draws it.
                     .when(one_line && !has_identity, |line| {
-                        line.child(div().flex_shrink_0().opacity(0.75).child(
-                            crate::app::native_sidebar::icons::session_icon(
-                                session, hud, appearance, false, hovered,
-                            ),
-                        ))
+                        let icon = crate::app::native_sidebar::icons::session_icon(
+                            session, hud, appearance, false, hovered,
+                        );
+                        let icon = self.icon_or_waiting(session, icon, appearance);
+                        line.child(div().flex_shrink_0().opacity(0.75).child(icon))
                     })
                     .when(title_line_only && session.is_pinned, |line| {
                         line.child(pin())
@@ -706,7 +732,8 @@ impl GhostexGpuiApp {
                                         == Some(true),
                                 |title| title.font_weight(gpui::FontWeight::SEMIBOLD),
                             )
-                            .child(crate::app::screenshot_mode::masked_string(session.title())),
+                            .child(crate::app::screenshot_mode::masked_string(session.title()))
+                            .map(|name| name_with_id(name, short_id.take(), px(6.0 * scale))),
                     )
                     // What the card holds: its crew count (CDXC:Coordinators 2026-11-11 in
                     // native_sidebar/threads.rs).
