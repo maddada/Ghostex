@@ -757,7 +757,7 @@ fn gpui_remote_sign_in(
             if answer.recv().is_err() {
                 return Err(GpuiRemoteGxserverConnectResult::without_connection(
                     GpuiRemoteGxserverConnectState::SshFailed,
-                    "Another connection attempt took this one's place.",
+                    "This connection attempt was called off.",
                 ));
             }
         }

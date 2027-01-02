@@ -22,6 +22,7 @@ use crate::app::core::*;
 use crate::app::helpers::remote::connect::*;
 use crate::app::helpers::remote::link_log::*;
 use crate::app::helpers::remote::network_change::{NetworkChange, NetworkWatch};
+use crate::app::helpers::remote::tunnel_liveness::gpui_remote_tunnel_answered_within;
 use crate::app::helpers::*;
 use crate::shared_settings;
 
@@ -86,22 +87,27 @@ impl OldLink {
         link
     }
 
-    /// Whether it still answers. Blocks for a moment when it was hardly asked yet, and for up to
-    /// [`OLD_LINK_ANSWERED_WITHIN`] when it has answered but not lately.
+    /// Whether it still answers, these questions or any other request since they began: a link too
+    /// slow for them can still bring a chat (GitHub #361). Blocks for a moment when it was hardly
+    /// asked yet, and for up to [`OLD_LINK_ANSWERED_WITHIN`] when it has answered but not lately.
     pub(crate) fn answered(self) -> bool {
         std::thread::sleep(OLD_LINK_ASKED_FOR.saturating_sub(self.started.elapsed()));
         let last_answer = *self
             .last_answer
             .lock()
             .unwrap_or_else(|held| held.into_inner());
-        last_answer.is_some_and(|last| {
-            last.elapsed() < OLD_LINK_ANSWERED_WITHIN
-                || ghostex_paths::port_conflict::open_health(
+        let asked_for = self.started.elapsed();
+        let answered_within = |window: Duration| {
+            last_answer.is_some_and(|last| last.elapsed() < window)
+                || gpui_remote_tunnel_answered_within(self.local_port, window)
+        };
+        answered_within(OLD_LINK_ANSWERED_WITHIN.min(asked_for))
+            || (answered_within(asked_for)
+                && ghostex_paths::port_conflict::open_health(
                     self.local_port,
                     OLD_LINK_ANSWERED_WITHIN,
                 )
-                .is_some()
-        })
+                .is_some())
     }
 }
 
@@ -294,6 +300,7 @@ impl GhostexGpuiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::helpers::remote::tunnel_liveness::gpui_remote_tunnel_note_answer;
 
     /// A link that stopped asking, with its last answer `ago`, whose computer takes `thinks` for
     /// the next one.
@@ -314,7 +321,7 @@ mod tests {
         let before = |ago| Instant::now().checked_sub(ago).unwrap();
         OldLink {
             local_port,
-            started: before(Duration::from_secs(1)),
+            started: before(Duration::from_secs(20)),
             last_answer: Arc::new(Mutex::new(ago.map(before))),
             asked_enough: Arc::new(AtomicBool::new(true)),
         }
@@ -334,6 +341,19 @@ mod tests {
         let asked = Instant::now();
         assert!(!link(None, Some(Duration::ZERO)).answered());
         assert!(link(Some(Duration::ZERO), None).answered());
-        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert!(asked.elapsed() < OLD_LINK_ANSWERED_WITHIN);
+    }
+
+    #[test]
+    fn a_link_that_brought_something_else_meanwhile_is_kept() {
+        let too_slow_for_the_questions = link(None, None);
+        gpui_remote_tunnel_note_answer(too_slow_for_the_questions.local_port);
+        assert!(too_slow_for_the_questions.answered());
+        // Before this attempt doesn't count.
+        let mut dead = link(None, None);
+        gpui_remote_tunnel_note_answer(dead.local_port);
+        std::thread::sleep(Duration::from_millis(10));
+        dead.started = Instant::now();
+        assert!(!dead.answered());
     }
 }
