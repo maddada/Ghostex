@@ -284,6 +284,21 @@ pub(crate) fn raise_window(native: NativeWindow) {
     x11::raise(native);
 }
 
+/// Puts one of Ghostex's own windows over its others, without the keyboard and without pinning it
+/// over other apps.
+pub(crate) fn raise_among_own(native: NativeWindow) {
+    if cfg!(target_os = "macos") {
+        show_window(native, false);
+    }
+    #[cfg(target_os = "windows")]
+    windows::to_top(native);
+    #[cfg(target_os = "linux")]
+    {
+        x11::raise(native);
+        crate::linux_hyprland::usable_areas::raise_own_window(native as u32);
+    }
+}
+
 /// A window that pictures of the screen are taken without, by the system's number for it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LeftOut(#[cfg_attr(not(target_os = "macos"), allow(dead_code))] pub(crate) u32);
@@ -654,9 +669,9 @@ mod windows {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWLP_HWNDPARENT, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
-        HWND_NOTOPMOST, HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-        ShowWindow,
+        HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
+        SetWindowPos, ShowWindow,
     };
 
     use super::FrontmostApp;
@@ -750,6 +765,20 @@ mod windows {
 
     pub(super) fn focus(native: usize) {
         unsafe { SetForegroundWindow(native as HWND) };
+    }
+
+    pub(super) fn to_top(native: usize) {
+        unsafe {
+            SetWindowPos(
+                native as HWND,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
     }
 
     pub(super) fn set_stays_on_top(native: usize, on_top: bool) {

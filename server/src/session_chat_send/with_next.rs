@@ -602,6 +602,16 @@ pub(crate) struct RemoteNotice {
     pub notice: String,
 }
 
+fn remote_sender(note: &Value) -> Option<(String, (String, String))> {
+    Some((
+        from_field(note, "serverId")?,
+        (
+            from_field(note, "projectId")?,
+            from_field(note, "sessionId")?,
+        ),
+    ))
+}
+
 /// Drops what is held for `project_id:session_id` when it is closed, suppressing notices when
 /// `close_actor` says the sender or its coordinator closed/resolved it (or when the target thread
 /// is already resolved), and coalescing multiple held notes per sender into ONE compact notice.
@@ -612,6 +622,7 @@ fn drop_held_for_closed_target(
     session_id: &str,
     session: Option<&Value>,
     close_actor: Option<&crate::session_chat_queue_undelivered::CloseActor>,
+    remote_slots: usize,
 ) -> (Vec<DroppedHeldNote>, Vec<RemoteNotice>) {
     use ghostex_gx_chat_core::transcript::delivery_notice::{
         format_delivery_notice, short_first_line, DELIVERY_NOTICE_PREVIEW_MAX_CHARS,
@@ -619,11 +630,26 @@ fn drop_held_for_closed_target(
 
     let held = {
         let _lock = lock();
-        let row = read_row(db, project_id, session_id);
-        if row.waiting.is_empty() || write_held(db, project_id, session_id, &row, &[]).is_err() {
+        let mut row = read_row(db, project_id, session_id);
+        // One notice per remote sender, even for nonadjacent notes. Leave
+        // overflow in this row while still settling every local sender.
+        let mut selected = std::collections::HashSet::new();
+        let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut row.waiting)
+            .into_iter()
+            .partition(|note| {
+                let Some(sender) = remote_sender(note) else {
+                    return true;
+                };
+                if selected.len() == remote_slots {
+                    return selected.contains(&sender);
+                }
+                selected.insert(sender);
+                true
+            });
+        if ready.is_empty() || write_held(db, project_id, session_id, &row, &later).is_err() {
             return (Vec::new(), Vec::new());
         }
-        row.waiting
+        ready
     };
 
     let mut dropped = Vec::new();
@@ -651,10 +677,7 @@ fn drop_held_for_closed_target(
         std::collections::BTreeMap::new();
 
     for note in held {
-        let remote_sender = from_field(&note, "serverId")
-            .zip(from_field(&note, "projectId"))
-            .zip(from_field(&note, "sessionId"))
-            .map(|((server, project), session)| (server, (project, session)));
+        let remote_sender = remote_sender(&note);
         let local_sender = note_sender(&note);
         if local_sender.is_none() && remote_sender.is_none() {
             continue;
@@ -785,6 +808,7 @@ fn drop_held_for_closed_target(
 pub(crate) fn drop_held_for_closed_sessions(
     db: &rusqlite::Connection,
     server_id: &str,
+    remote_slots: usize,
 ) -> (Vec<DroppedHeldNote>, Vec<RemoteNotice>) {
     let mut dropped = Vec::new();
     let mut remote = Vec::new();
@@ -813,6 +837,7 @@ pub(crate) fn drop_held_for_closed_sessions(
             &session_id,
             session.as_ref(),
             None,
+            remote_slots.saturating_sub(remote.len()),
         );
         dropped.extend(target_dropped);
         remote.extend(target_remote);
@@ -939,6 +964,7 @@ pub(crate) fn settle_held_for_closed_session_with_actor(
         session_id,
         session.as_ref(),
         Some(close_actor),
+        usize::MAX,
     );
     (settle_dropped_cards(db, dropped), remote)
 }
@@ -949,8 +975,9 @@ pub(crate) fn settle_held_for_closed_session_with_actor(
 pub(crate) fn settle_held_for_closed_sessions(
     db: &rusqlite::Connection,
     server_id: &str,
+    remote_slots: usize,
 ) -> (Vec<(String, String)>, Vec<RemoteNotice>) {
-    let (dropped, remote) = drop_held_for_closed_sessions(db, server_id);
+    let (dropped, remote) = drop_held_for_closed_sessions(db, server_id, remote_slots);
     (settle_dropped_cards(db, dropped), remote)
 }
 
@@ -1423,6 +1450,33 @@ mod tests {
         rig.other.execute_batch("COMMIT").expect("commit");
         deletion.join().expect("delete");
         assert_eq!(rig.stored(), ["moved here"]);
+    }
+
+    #[test]
+    fn closed_session_keeps_remote_notices_until_dispatch_has_room() {
+        let rig = Rig::holding(&[]);
+        let note = |session: &str, text: &str| {
+            json!({
+                "text":text, "from":{"serverId":"S2","projectId":"P2","sessionId":session}
+            })
+        };
+        let notes = [
+            note("G2", "first"),
+            note("G3", "second"),
+            note("G2", "third"),
+        ];
+        write_stored(&rig.db, CHAT.0, CHAT.1, &notes).unwrap();
+        assert!(drop_held_for_closed_sessions(&rig.db, "S1", 0).1.is_empty());
+        assert_eq!(rig.held(), ["first", "second", "third"]);
+        let (_, sent) = drop_held_for_closed_sessions(&rig.db, "S1", 1);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].sender.1, "G2");
+        assert_eq!(rig.held(), ["second"]);
+        let reopened = open_gxserver_database(&rig.paths).unwrap();
+        let (_, sent) = drop_held_for_closed_sessions(&reopened, "S1", 1);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].sender.1, "G3");
+        assert!(rig.held().is_empty());
     }
 
     #[test]

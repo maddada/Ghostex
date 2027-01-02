@@ -35,6 +35,37 @@ pub(crate) struct NativeAppModal {
     pub(crate) view: AnyEntity,
 }
 
+/// A modal's window as `Root` draws it: `view` in its frame, on a card with what is frozen behind it
+/// for a `card`.
+pub(crate) fn modal_root<V: ModalCornerClose>(
+    view: gpui::Entity<V>,
+    palette: ModalPalette,
+    follows_moves: bool,
+    card: Option<Option<FrozenGlass>>,
+    window: &mut Window,
+    cx: &mut gpui::Context<Root>,
+) -> Root {
+    let frame = cx.new(|cx| {
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
+            }
+        })
+        .detach();
+        if follows_moves && let Some(follow) = ModalWindowFrame::follow_window_moves(window, cx) {
+            follow.detach();
+        }
+        let frame = ModalWindowFrame::new(view, palette);
+        match card {
+            Some(frozen) => frame.on_card(frozen),
+            None => frame,
+        }
+    });
+    Root::new(frame, window, cx)
+        .bordered(false)
+        .bg(gpui::transparent_black())
+}
+
 impl GhostexGpuiApp {
     /// The modal palette for the current appearance and sidebar theme, frosted under window glass,
     /// where the modal's window blurs what is behind it (`open_native_app_modal`).
@@ -276,12 +307,10 @@ impl GhostexGpuiApp {
                 } else {
                     attach_gpui_app_modal_window_to_main_window(window, main_window_native_view);
                 }
-                if let Some(minimum) = minimum && let Ok(native) = crate::app::helpers::cef_parent_native_view(window)
+                if let Some(minimum) = minimum
+                    && let Ok(native) = crate::app::helpers::cef_parent_native_view(window)
                 {
-                    crate::app::ghostex_capture::platform::make_resizable(
-                        native as usize,
-                        minimum,
-                    );
+                    crate::app::ghostex_capture::platform::make_resizable(native as usize, minimum);
                 }
                 /*
                 CDXC:AppModal 2026-10-06 WHY:
@@ -291,25 +320,9 @@ impl GhostexGpuiApp {
                 crate::app::window::own_gpui_dialog_window(window, main_window_native_view, cx);
                 let view = build(window, cx);
                 *view_out.borrow_mut() = Some(view.clone().into_any());
-                let frame = cx.new(|cx| {
-                    cx.observe_window_activation(window, |_, window, cx| {
-                        if window.is_window_active() {
-                            crate::app::workspace_windows::schedule_release_all_popups_held_for_return(cx);
-                        }
-                    })
-                    .detach();
-                    if (movable || minimum.is_some()) && let Some(follow) = ModalWindowFrame::follow_window_moves(window, cx)
-                    {
-                        follow.detach();
-                    }
-                    let frame = ModalWindowFrame::new(view, palette);
-                    if on_card { frame.on_card(frozen) } else { frame }
-                });
-                cx.new(|cx| {
-                    Root::new(frame, window, cx)
-                        .bordered(false)
-                        .bg(gpui::transparent_black())
-                })
+                let follows_moves = movable || minimum.is_some();
+                let card = on_card.then_some(frozen);
+                cx.new(|cx| modal_root(view, palette, follows_moves, card, window, cx))
             })
             .ok();
         let view = view_slot.borrow_mut().take();

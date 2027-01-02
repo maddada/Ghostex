@@ -171,7 +171,7 @@ pub fn open_from_list(state: &mut ChatState, context: &ChatContext, id: &str) ->
         return show(state, context, id);
     }
     let effects = jump_to_id(state, context, id);
-    with_place(state, id, effects)
+    with_place(state, id, false, effects)
 }
 
 /// `stepPage {from, back}`: Previous or Next pressed on the page `from`. A page that can no longer
@@ -179,6 +179,7 @@ pub fn open_from_list(state: &mut ChatState, context: &ChatContext, id: &str) ->
 ///
 /// CDXC:SessionChat 2027-01-01 DECISION:
 /// User, of the page "Going through your Live pages", picked "Yes, with arrows": a Live page opened from Chat Resources has Previous and Next, which go through the list as it was filtered.
+/// User, later that day: "please when i click here to switch between pages we should just show the next page from the very top" (`PageStep::from_top`). A page opened by its row still goes back to where it was left.
 pub fn step_page(
     state: &mut ChatState,
     context: &ChatContext,
@@ -219,7 +220,7 @@ pub fn step_page(
     state.questions.open_questions.last_opened = Some(id.clone());
     state.core.request_publish();
     let effects = jump_to_id(state, context, &id);
-    with_place(state, &id, effects)
+    with_place(state, &id, true, effects)
 }
 
 /// The ids of the list's pages in the order it shows them (`listed_rows`).
@@ -258,7 +259,12 @@ fn listed_rows(
 }
 
 /// Says on the opened page `id` where it stands among the pages to step through.
-fn with_place(state: &ChatState, id: &str, mut effects: Vec<Effect>) -> Vec<Effect> {
+fn with_place(
+    state: &ChatState,
+    id: &str,
+    from_top: bool,
+    mut effects: Vec<Effect>,
+) -> Vec<Effect> {
     let steps = &state.questions.open_questions.steps;
     if let Some(at) = steps.iter().position(|step| step == id) {
         for effect in &mut effects {
@@ -266,6 +272,7 @@ fn with_place(state: &ChatState, id: &str, mut effects: Vec<Effect>) -> Vec<Effe
                 *step = Some(crate::effect::PageStep {
                     at: at as u32 + 1,
                     of: steps.len() as u32,
+                    from_top,
                 });
             }
         }

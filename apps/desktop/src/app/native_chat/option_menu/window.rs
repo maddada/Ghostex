@@ -192,6 +192,8 @@ pub(in crate::app::native_chat) struct ChatOptionMenu {
     selection_highlight: Option<gpui_base::SelectionHighlightHold>,
     /// The working-row pill this menu belongs to (`chat_pills.rs`), told when the menu goes away.
     pill: Option<&'static str>,
+    /// A row opened something and the menu waits for the next pick (`stay_open`).
+    stays: bool,
     /// Whether the text box may still be getting the user's typing; see [`typing_belongs_to_message`].
     typing: TypingAtOpen,
     /// Its first panel opens above the trigger on this side of it (`NativeChatView::menu_side`).
@@ -402,6 +404,9 @@ impl ChatOptionMenu {
             return;
         }
         self.closed = true;
+        if self.stays {
+            crate::app::window::popup_dismissal::set_staying_list(None);
+        }
         self.tooltips = None;
         self.selection_highlight = None;
         let restore_focus = restore_focus && !command.as_ref().is_some_and(row_opens_key_window);
@@ -482,7 +487,7 @@ impl ChatOptionMenu {
     /// within the last moments, or the app itself is no longer active, the menu takes key status
     /// back instead of closing, up to `MAX_REKEYS` times.
     fn check_active(&mut self, cx: &mut Context<Self>) {
-        if self.opening || self.closed || self.any_window_active(cx) {
+        if self.stays || self.opening || self.closed || self.any_window_active(cx) {
             return;
         }
         if self.retake_key(cx) {
@@ -502,6 +507,59 @@ impl ChatOptionMenu {
             .chat
             .update(cx, |chat, _| chat.menu_toggle.note_dismissed());
         self.close_with_focus(None, false, cx);
+    }
+
+    /// A row of Chat Resources opened something: the list stays for the next pick while the
+    /// keyboard goes to what it opened.
+    ///
+    /// CDXC:SessionChat 2027-01-01 DECISION:
+    /// User: "for this one let's keep resources open when i click on one to open it please right now i keep needing to lcick again on it to pick anbother one". The user closes it: its pill, Escape in it or in the chat, or a click in Ghostex beside it. The click that puts the page aside leaves it, so the list is there for the next page; the click after that closes it. The phone's list stays under the page's sheet (ChatPills.tsx).
+    /// CDXC:SessionChat 2027-01-02 DECISION:
+    /// User, of a list that went over the page: "it should remain open behind the live page not infront of it !!!". What a row opened is always in front (`bring_page_over_list`).
+    pub(in crate::app::native_chat) fn stay_open(&mut self) {
+        self.stays = true;
+        crate::app::window::popup_dismissal::set_staying_list(self.first_window());
+    }
+
+    pub(in crate::app::native_chat) fn first_window(&self) -> Option<gpui::AnyWindowHandle> {
+        self.windows.first().map(|window| (*window).into())
+    }
+
+    pub(in crate::app::native_chat) fn stays(&self) -> bool {
+        self.stays && !self.closed
+    }
+
+    /// A press in Ghostex outside the menu.
+    fn pressed_elsewhere(
+        &mut self,
+        press: crate::app::window::popup_dismissal::MainWindowPointerPress,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.stays {
+            // Elsewhere the press takes the keyboard from the menu, which closes it.
+            if cfg!(target_os = "linux") {
+                self.dismiss(cx);
+            }
+            return;
+        }
+        if press.window != self.source.window_id() {
+            return;
+        }
+        // Only the desktop puts a floating page aside on this press. The web build opens
+        // Live pages in a separate browser tab.
+        #[cfg(not(ghostex_web))]
+        if let Some(chat) = self.chat.upgrade()
+            && let Some(app) = chat
+                .read(cx)
+                .config
+                .app
+                .as_ref()
+                .and_then(|app| app.upgrade())
+            && app.read(cx).press_put_resources_page_aside(press.at, cx)
+        {
+            return;
+        }
+        self.dismiss(cx);
     }
 
     /// Makes the deepest panel key again when nothing the user did took key status away.
@@ -1078,13 +1136,15 @@ impl ChatOptionMenu {
                                 },
                             );
                             let press =
-                                crate::app::window::popup_dismissal::observe_main_window_press(
+                                crate::app::window::popup_dismissal::observe_press_elsewhere(
                                     window,
                                     cx,
-                                    |panel: &mut ChatOptionMenuPanel, _, cx| {
+                                    |panel: &mut ChatOptionMenuPanel, press, _, cx| {
                                         let menu = panel.menu.clone();
                                         cx.defer(move |cx| {
-                                            menu.update(cx, |menu, cx| menu.dismiss(cx))
+                                            menu.update(cx, |menu, cx| {
+                                                menu.pressed_elsewhere(press, cx)
+                                            })
                                         });
                                     },
                                 );
@@ -1586,6 +1646,7 @@ impl NativeChatView {
             tooltips,
             selection_highlight,
             pill: None,
+            stays: false,
             typing,
             side,
         });
