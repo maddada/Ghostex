@@ -133,3 +133,103 @@ pub(super) fn refresh_claude_ask_rules(transport: &ClaudeTransport, state: &Mute
         .unwrap_or_else(|p| p.into_inner())
         .shell_ask_rules = rules;
 }
+
+/// An older server sends no grant. Never carry a new level over to a request
+/// queued while still planning.
+pub(super) fn may_restore_skip(
+    state: &ClaudeState,
+    target_tool_use_id: Option<&str>,
+    params: &Value,
+) -> bool {
+    state.read_only
+        && state.approval_level == AcpApprovalLevel::Ask
+        && target_tool_use_id.is_some()
+        && state.pending_requests.is_empty()
+        && params.get("restoreSkipAfterPlan") == Some(&Value::Bool(true))
+}
+
+/// Claude can enter Plan again after the original read-only plan ended.
+/// A successful second exit at Full keeps the first exit's grant.
+pub(super) fn skip_after_plan(
+    previously_restored: bool,
+    restore: bool,
+    level: AcpApprovalLevel,
+    applied: bool,
+) -> bool {
+    applied && level == AcpApprovalLevel::FullAccess && (restore || previously_restored)
+}
+
+/// A reconnect can preserve a live grant, never confer one on a fresh host.
+pub(super) fn keep_restored_skip(
+    restored: bool,
+    current: AcpApprovalLevel,
+    desired: AcpApprovalLevel,
+    reply: &Value,
+) -> bool {
+    restored
+        && current == AcpApprovalLevel::FullAccess
+        && desired == AcpApprovalLevel::Ask
+        && reply["newlyRegistered"] == true
+        && reply["keepRestoredSkip"] == true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_exit_needs_one_named_request_and_an_active_read_only_plan() {
+        let mut state = ClaudeState::new(None, true, PathBuf::from("/"), vec![], None, None);
+        let grant = json!({"restoreSkipAfterPlan":true});
+        assert!(may_restore_skip(&state, Some("plan"), &grant));
+        assert!(!may_restore_skip(&state, None, &grant));
+        assert!(!may_restore_skip(&state, Some("plan"), &json!({})));
+        state.read_only = false;
+        assert!(!may_restore_skip(&state, Some("plan"), &grant));
+        state.read_only = true;
+        state.pending_requests.push_back(PendingClaudeRequest {
+            request_id: "req2".into(),
+            tool_name: "Bash".into(),
+            summary: "pwd".into(),
+            tool_use_id: Some("second".into()),
+            raw_input: json!({}),
+            reason: None,
+            is_question: false,
+            elicitation: None,
+        });
+        assert!(!may_restore_skip(&state, Some("plan"), &grant));
+    }
+
+    #[test]
+    fn second_plan_exit_keeps_the_first_grant_for_reconnect() {
+        use AcpApprovalLevel::{Ask, FullAccess};
+        let first = skip_after_plan(false, true, FullAccess, true);
+        let second = skip_after_plan(first, false, FullAccess, true);
+        let reply = json!({"newlyRegistered":true, "keepRestoredSkip":true});
+        assert!(keep_restored_skip(second, FullAccess, Ask, &reply));
+        assert!(!skip_after_plan(first, false, Ask, true));
+        assert!(!skip_after_plan(first, false, FullAccess, false));
+        assert!(!skip_after_plan(false, false, FullAccess, true));
+    }
+
+    #[test]
+    fn reconnect_preserves_only_a_live_skip_with_fresh_confirmation() {
+        use AcpApprovalLevel::{Ask, FullAccess};
+        let reply = json!({"newlyRegistered":true, "keepRestoredSkip":true});
+        assert!(keep_restored_skip(true, FullAccess, Ask, &reply));
+        assert!(!keep_restored_skip(false, FullAccess, Ask, &reply));
+        assert!(!keep_restored_skip(true, Ask, Ask, &reply));
+        assert!(!keep_restored_skip(
+            true,
+            FullAccess,
+            Ask,
+            &json!({"newlyRegistered":true})
+        ));
+        assert!(!keep_restored_skip(
+            true,
+            FullAccess,
+            Ask,
+            &json!({"keepRestoredSkip":true})
+        ));
+    }
+}

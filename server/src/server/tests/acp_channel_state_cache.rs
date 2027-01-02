@@ -542,6 +542,7 @@ async fn channel_state_reflects_all_status_transitions_with_zero_staleness() {
         None,
         Some("toolu_appr_1"),
         None,
+        None,
     )
     .await
     .unwrap();

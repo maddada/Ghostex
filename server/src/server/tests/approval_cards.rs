@@ -19,12 +19,15 @@ fn approval(id: &str, command: &str) -> Value {
 
 /// The chat's Native host: it waits on the first of `waiting`, and an answer takes that one off.
 struct Host {
+    approvals: Arc<Mutex<Vec<Value>>>,
     waiting: Arc<Mutex<Vec<Value>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Host {
     async fn open(chat: &Chat, waiting: Vec<Value>) -> Self {
+        let approvals = Arc::new(Mutex::new(Vec::new()));
+        let sent = approvals.clone();
         let waiting = Arc::new(Mutex::new(waiting));
         let (state, requests) = (chat.state.clone(), waiting.clone());
         let reference = json!(format!(
@@ -46,6 +49,7 @@ impl Host {
                     let result = {
                         let mut requests = requests.lock().unwrap();
                         if command["kind"] == "approve" {
+                            sent.lock().unwrap().push(command["params"].clone());
                             requests
                                 .retain(|one| one["toolUseId"] != command["params"]["toolUseId"]);
                         }
@@ -63,7 +67,11 @@ impl Host {
                 }
             }
         });
-        let host = Self { waiting, task };
+        let host = Self {
+            waiting,
+            approvals,
+            task,
+        };
         chat.until("the host is connected", |chat| {
             crate::pi_chat_channel::live(&chat.project, &chat.session).is_some()
         })
@@ -653,4 +661,60 @@ async fn a_thread_kept_apart_is_not_switched_from_its_coordinators_card() {
     assert!(said.contains("keeps its chats apart"), "{said}");
     assert_eq!(chat.stored(), before);
     assert_eq!(open_cards().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plan_exit_only_the_owners_answer_can_restore_skip_through_the_route() {
+    use crate::security::{Principal, SessionRole};
+    for owner in [false, true] {
+        let chat = Chat::new(
+            "claude",
+            json!({
+                "readOnlyThread":true,"coordinatorThread":true,"acpApprovalLevel":"ask"
+            }),
+        );
+        std::fs::create_dir_all(&chat.state.paths.app_config_dir).unwrap();
+        std::fs::write(
+            crate::shared_settings_file::shared_settings_path(&chat.state.paths),
+            json!({"agentPermissionLevel":"skip-permissions",
+                "agentPermissionLevelConfirmedAt":"2027-01-02T00:00:00Z"})
+            .to_string(),
+        )
+        .unwrap();
+        let plan = json!({"kind":"approval","tool":"ExitPlanMode",
+            "summary":"Approve plan and start implementing","toolUseId":"plan1"});
+        let host = Host::open(&chat, vec![plan.clone()]).await;
+        store_card(&chat.state, &chat.project, &chat.session, &plan);
+        let caller = if owner {
+            Principal::Owner {
+                device_id: "desktop".into(),
+            }
+        } else {
+            Principal::Session {
+                project_id: chat.project.clone(),
+                session_id: "another".into(),
+                role: SessionRole::Agent,
+            }
+        };
+        let routed = crate::session_chat_send::handle_answer_session_chat_prompt_http(
+            &chat.state,
+            Some(&caller),
+            "/api/answerSessionChatPrompt".to_string(),
+            uuid::Uuid::new_v4().to_string(),
+            &json!({"params":{"projectId":chat.project, "sessionId":chat.session,
+                "kind":"approval","approvalSend":"1","toolUseId":"plan1",
+                "restoreSkipAfterPlan": !owner}}),
+        )
+        .await;
+        assert!(
+            routed.response.status().is_success(),
+            "{:?}",
+            response_json(routed.response).await
+        );
+        assert_eq!(
+            host.approvals.lock().unwrap()[0]["restoreSkipAfterPlan"],
+            owner
+        );
+        assert_eq!(chat.runtime("/acpApprovalLevel"), "ask");
+    }
 }

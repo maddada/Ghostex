@@ -635,6 +635,9 @@ fn refused_limit(config: &AutopilotConfig, class: Class) -> Option<Limit> {
     }
 }
 
+/// Only after the host confirmed the transition for this request.
+pub(super) const PLAN_SKIP_DID: &str = "Approved leaving Plan mode. Claude is now on Skip permissions and can run commands without asking, even pushes, merges, releases and posts that Autopilot would block.";
+
 /// A plan exit: Claude's "Ready to code?" (`dialog`, when the screen shows it) or the ExitPlanMode
 /// card its hooks stored. A read-only thread that stays read-only gets "No, keep planning" as the
 /// card's Deny sends it, Escape (the dialog's last row, "No, keep planning" or "Tell Claude what to

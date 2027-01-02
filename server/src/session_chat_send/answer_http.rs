@@ -1825,6 +1825,7 @@ async fn answer_session_chat_prompt(
                         message: message.to_string(),
                     })
                 };
+                let named_plan = named.clone();
                 let mut answered = None;
                 let tool_use_id = match front {
                     crate::acp::waiting_request::HostRequest::Waiting(
@@ -1884,6 +1885,12 @@ async fn answer_session_chat_prompt(
                         named
                     }
                 };
+                let approved_plan = crate::acp::channel::plan_exit::authorized(
+                    caller,
+                    answered.as_ref(),
+                    named_plan.as_deref(),
+                    decision,
+                );
                 return match crate::acp::channel::answer_permission(
                     &target.project_id,
                     &target.session_id,
@@ -1891,10 +1898,15 @@ async fn answer_session_chat_prompt(
                     option_id,
                     tool_use_id.as_deref(),
                     params.get("declinedBy").and_then(Value::as_str),
+                    approved_plan.then_some(state),
                 )
                 .await
                 {
-                    Ok(_) => {
+                    Ok(host_result) => {
+                        let mut result = json!({"queued": false});
+                        if approved_plan && host_result["restoredSkipAfterPlan"] == true {
+                            result["restoredSkipAfterPlan"] = json!(true);
+                        }
                         if let Some(prompt) = &answered {
                             over_approvals::note_answered_approval(
                                 &target.project_id,
@@ -1922,7 +1934,7 @@ async fn answer_session_chat_prompt(
                         routed_json(
                             Some(endpoint_path),
                             StatusCode::OK,
-                            rpc_success(request_id, json!({ "queued": false })),
+                            rpc_success(request_id, result),
                         )
                     }
                     Err(error) => domain_error_response(endpoint_path, request_id, error),

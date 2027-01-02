@@ -570,10 +570,33 @@ async fn poll(
         None
     };
 
+    // A live Claude host may have already left its read-only plan. Recheck the
+    // user's current level, but never send Full for a saved Ask. Only the same
+    // running host knows whether it already restored Skip after approval.
+    let keep_restored = if newly_registered
+        && agent_for_reconcile == "acp:claude"
+        && initial_approval_level == Some(crate::acp::AcpApprovalLevel::Ask)
+        && params.get("restoredSkipAfterPlan") == Some(&Value::Bool(true))
+    {
+        let (state, key) = (state.clone(), channel_key.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::acp::channel::plan_exit::restore(&state, &key.0, &key.1)
+        })
+        .await
+        .ok()
+        .flatten()
+            == Some(true)
+    } else {
+        false
+    };
+
     if let Some(commands) = immediate_commands {
         let mut resp = json!({ "commands": commands });
         if is_acp && newly_registered {
             resp["newlyRegistered"] = json!(true);
+        }
+        if keep_restored {
+            resp["keepRestoredSkip"] = json!(true);
         }
         if let Some(level) = initial_approval_level {
             resp["desiredApprovalLevel"] = json!(level.as_str());
@@ -587,6 +610,9 @@ async fn poll(
         });
         if is_acp && newly_registered {
             resp["newlyRegistered"] = json!(true);
+        }
+        if keep_restored {
+            resp["keepRestoredSkip"] = json!(true);
         }
         if let Some(level) = initial_approval_level {
             resp["desiredApprovalLevel"] = json!(level.as_str());

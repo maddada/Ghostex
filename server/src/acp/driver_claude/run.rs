@@ -166,6 +166,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
+    let mut restored_skip = false;
     let mut crash_restarts: VecDeque<Instant> = VecDeque::new();
 
     loop {
@@ -380,6 +381,9 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                 Some(&state.lock().unwrap_or_else(|p| p.into_inner()).native_mode),
             ),
         });
+        if restored_skip {
+            poll_params["restoredSkipAfterPlan"] = json!(true);
+        }
         if is_working_now || waits_for_record {
             poll_params["holdMs"] = json!(1500);
         }
@@ -409,7 +413,13 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         let s = state.lock().unwrap_or_else(|p| p.into_inner());
                         (s.approval_level, s.explicit_approval_level)
                     };
-                    if desired != current || !explicit {
+                    restored_skip = keep_restored_skip(
+                        restored_skip,
+                        current,
+                        desired,
+                        resp.get("result").unwrap_or(&resp),
+                    );
+                    if !restored_skip && (desired != current || !explicit) {
                         let _ = apply_claude_approval_level(
                             &proc.transport,
                             &state,
@@ -559,22 +569,36 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     };
                     match res {
                         Ok(()) => {
+                            let mut result = json!({ "answered": true });
                             if leaving_plan {
-                                let level = {
+                                let (level, restore) = {
                                     let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                                    let restore = may_restore_skip(&s, target_tool_use_id, &params);
                                     s.read_only = false;
-                                    s.approval_level
+                                    (
+                                        if restore {
+                                            AcpApprovalLevel::FullAccess
+                                        } else {
+                                            s.approval_level
+                                        },
+                                        restore,
+                                    )
                                 };
-                                let _ = apply_claude_approval_level(
+                                let applied = apply_claude_approval_level(
                                     &proc.transport,
                                     &state,
                                     &mode_sync_lock,
                                     level,
                                     true,
                                 );
+                                restored_skip =
+                                    skip_after_plan(restored_skip, restore, level, applied.is_ok());
+                                if restore && restored_skip {
+                                    result["restoredSkipAfterPlan"] = json!(true);
+                                }
                             }
                             activity.sync();
-                            ep.ack(id, true, json!({ "answered": true }), None);
+                            ep.ack(id, true, result, None);
                         }
                         Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
@@ -783,6 +807,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         );
                         continue;
                     };
+                    restored_skip = false;
                     if let Err(err) = apply_claude_approval_level(
                         &proc.transport,
                         &state,
