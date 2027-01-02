@@ -478,6 +478,13 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        // Quick Access closes before its Open command runs. Let the popup keep the
+        // keyboard until it closes, then resume the original return to the pane.
+        if self.pending_keyboard_handoff_returns_from_modal
+            && self.titlebar_extension_popup.is_some()
+        {
+            return;
+        }
         // CDXC:FocusRouting 2026-12-28 WHY:
         // So does an open menu. A right-click on the bar of an island that isn't in front opens its
         // menu and brings the island forward; its page then got the keyboard, and Escape never

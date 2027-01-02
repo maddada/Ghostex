@@ -265,45 +265,49 @@ impl GhostexGpuiApp {
     /// about.
     ///
     /// CDXC:Islands 2026-12-25 WHY:
-    /// In Flow the active project stays the one Classic was left on, so hiding Start or Open there hid them over every strip, and hiding them in the strip's own project did nothing. Only the header's buttons ask here: which of Classic's own views may be open, and is saved as open, still goes by Classic's project.
+    /// In Flow the active project stays the one Classic was left on, so hiding Start or Open there hid them over every strip, and hiding them in the strip's own project did nothing. Classic's saved views still go by Classic's project.
     pub(crate) fn header_button_scope_allows(&self, official_extension_id: &str) -> bool {
         let key = official_view_scope_key(official_extension_id);
-        if !self.islands_on() {
-            return self.view_scope_allows(&key);
-        }
-        let settings = shared_settings::shared_sidebar_settings_snapshot();
-        let settings = settings.object();
-        let Some(scope) = settings.get("viewScopes").and_then(|map| map.get(&key)) else {
-            return true;
-        };
-        let project = self.view_project_id();
-        let spaces = match ghostex_settings_catalog::spaces::enabled(settings) {
-            true => space_keys_of(&active_project_space_refs(
-                self.gx_store.core.presentation(),
-                project,
-            )),
-            false => Vec::new(),
-        };
-        ViewScope::from_json(scope).resolve(project, &spaces) == ViewScopeState::Shown
+        self.view_scope_allows_in_view(&key)
     }
 
-    /// False when the user hid this view in the active project, in one of its spaces, or everywhere.
+    /// `view_scope_allows` for the project currently shown in this window (the active strip in
+    /// Flow, or Classic's selected project).
+    pub(crate) fn view_scope_allows_in_view(&self, key: &str) -> bool {
+        self.view_scope_allows_for(key, self.islands_on())
+    }
+
+    /// Classic keeps its own project while Flow is visible. Inside a Flow pane or
+    /// `in_strip_project`, the snapshot changes to that project but the sidebar HUD does not.
     pub(crate) fn view_scope_allows(&self, key: &str) -> bool {
+        self.view_scope_allows_for(key, self.view_scope().is_some())
+    }
+
+    fn view_scope_allows_for(&self, key: &str, flow: bool) -> bool {
         let settings = shared_settings::shared_sidebar_settings_snapshot();
-        let Some(scope) = settings
-            .object()
-            .get("viewScopes")
-            .and_then(|map| map.get(key))
-        else {
+        let settings = settings.object();
+        let Some(scope) = settings.get("viewScopes").and_then(|map| map.get(key)) else {
             return true;
         };
-        let project_id = self
-            .latest_sidebar_project_snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.active_project_id.as_ref())
-            .map(|id| id.0.as_str());
-        ViewScope::from_json(scope).resolve(project_id, &self.active_project_space_keys())
-            == ViewScopeState::Shown
+        let project = if flow {
+            self.view_project_id()
+        } else {
+            self.latest_sidebar_project_snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.active_project_id.as_ref())
+                .map(|id| id.0.as_str())
+        };
+        let spaces = if !flow {
+            self.active_project_space_keys()
+        } else if ghostex_settings_catalog::spaces::enabled(settings) {
+            space_keys_of(&active_project_space_refs(
+                self.gx_store.core.presentation(),
+                project,
+            ))
+        } else {
+            Vec::new()
+        };
+        ViewScope::from_json(scope).resolve(project, &spaces) == ViewScopeState::Shown
     }
 
     /// `view_scope_allows` for `project_id`, on screen or not. A project that is not on screen is

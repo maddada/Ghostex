@@ -72,15 +72,14 @@ pub struct QuickAccessOpenTarget {
     pub custom: bool,
 }
 
-/// One enabled extension Quick Access can open with one click: a terminal pane, a view or a modal.
-/// Chat-bar panels and titlebar popups need a place on screen to open from, so they are not listed.
+/// One enabled extension Quick Access can open with one click: a terminal pane, a view, a modal or a popup.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct QuickAccessExtension {
     pub id: String,
     pub title: String,
     pub description: String,
-    /// `terminal`, `view` or `modal`: how the extension opens, for the search words.
+    /// `terminal`, `view`, `modal` or `popup`: how the extension opens, for the search words.
     pub kind: String,
 }
 
