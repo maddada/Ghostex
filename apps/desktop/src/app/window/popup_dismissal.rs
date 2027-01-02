@@ -14,7 +14,7 @@ use gpui::{Context, Subscription, Window};
 /// (window/visual_page_modal.rs).
 #[derive(Clone, Copy)]
 pub(crate) struct MainWindowPointerPress {
-    pub(crate) at: std::time::Instant,
+    pub(crate) at: web_time::Instant,
     pub(crate) window: gpui::WindowId,
 }
 
@@ -68,7 +68,7 @@ const FOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
 /// in (Linux).
 pub(crate) fn note_main_window_pointer_press(window: gpui::WindowId, cx: &mut gpui::App) {
     cx.set_global(MainWindowPointerPress {
-        at: std::time::Instant::now(),
+        at: web_time::Instant::now(),
         window,
     });
 }
@@ -89,7 +89,7 @@ pub(crate) fn note_main_window_pointer_press(window: gpui::WindowId, cx: &mut gp
 /// (`GhostexGpuiSidebarOutsideMouseDown`, `GhostexGpuiFirstResponderDidChange`).
 #[derive(Clone, Copy)]
 pub(crate) struct PagePointerPress {
-    pub(crate) at: std::time::Instant,
+    pub(crate) at: web_time::Instant,
     pub(crate) window: gpui::WindowId,
 }
 
@@ -100,7 +100,7 @@ impl gpui::Global for PagePointerPress {}
 pub(crate) fn note_page_pointer_press(window: gpui::WindowId, cx: &mut gpui::App) {
     note_main_window_pointer_press(window, cx);
     cx.set_global(PagePointerPress {
-        at: std::time::Instant::now(),
+        at: web_time::Instant::now(),
         window,
     });
 }
@@ -110,7 +110,7 @@ pub(crate) fn note_page_pointer_press(window: gpui::WindowId, cx: &mut gpui::App
 /// other windows' click-away rules, since a focus the app hands a page itself looks the same.
 pub(crate) fn note_page_focus(window: gpui::WindowId, cx: &mut gpui::App) {
     cx.set_global(PagePointerPress {
-        at: std::time::Instant::now(),
+        at: web_time::Instant::now(),
         window,
     });
 }
@@ -161,7 +161,7 @@ pub(crate) fn observe_press_elsewhere<T: 'static>(
     cx: &mut Context<T>,
     pressed: impl Fn(&mut T, MainWindowPointerPress, &mut Window, &mut Context<T>) + 'static,
 ) -> Subscription {
-    let opened_at = std::time::Instant::now();
+    let opened_at = web_time::Instant::now();
     let own_window = window.window_handle().window_id();
     cx.observe_global_in::<MainWindowPointerPress>(window, move |this, window, cx| {
         let press = *cx.global::<MainWindowPointerPress>();
@@ -202,7 +202,7 @@ pub(crate) const APP_SWITCH_SETTLE: std::time::Duration = std::time::Duration::f
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 #[derive(Clone, Copy)]
 struct WorkspaceWindowActivation {
-    at: std::time::Instant,
+    at: web_time::Instant,
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -214,7 +214,7 @@ pub(crate) fn note_workspace_window_activation(window: gpui::WindowId, cx: &mut 
     let _ = window;
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     cx.set_global(WorkspaceWindowActivation {
-        at: std::time::Instant::now(),
+        at: web_time::Instant::now(),
     });
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let _ = cx;
@@ -223,7 +223,7 @@ pub(crate) fn note_workspace_window_activation(window: gpui::WindowId, cx: &mut 
 /// Whether the user went to a workspace window after `since`: one became active, or on Linux,
 /// where the pointer alone can do that, was pressed. A press in `except` does not count.
 pub(crate) fn workspace_window_used_since(
-    since: std::time::Instant,
+    since: web_time::Instant,
     except: gpui::WindowId,
     cx: &gpui::App,
 ) -> bool {
@@ -410,7 +410,7 @@ pub(crate) fn keep_open_across_app_switch<T: 'static>(
 /// press in an embedded web page.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn came_back_by_click(
-    left_at: std::time::Instant,
+    left_at: web_time::Instant,
     own_window: gpui::WindowId,
     cx: &gpui::App,
 ) -> bool {
@@ -491,7 +491,7 @@ mod page_press_tests {
         let main = gpui::WindowId::from(1);
         let other = gpui::WindowId::from(2);
         let press = PagePointerPress {
-            at: std::time::Instant::now(),
+            at: web_time::Instant::now(),
             window: main,
         };
         assert!(page_press_closes_popups_in(main, press));
