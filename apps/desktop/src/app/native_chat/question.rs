@@ -76,6 +76,7 @@ impl NativeChatView {
             .flex()
             .flex_col()
             .gap(px(8.0 * s))
+            .min_h_0()
             .max_h(max_h * 0.45)
             .overflow_y_scroll()
             // Clear of the thumb, which sits over the list's right edge.
@@ -159,7 +160,10 @@ impl NativeChatView {
                     .relative()
                     .flex()
                     .flex_col()
-                    .min_h_0()
+                    // Scroll the question first, but keep a line visible even when
+                    // a wrapped reply makes the footer taller in a short window.
+                    .flex_shrink(1000.0)
+                    .min_h(px(22.0 * s))
                     .min_w_0()
                     .child({
                         let question_text = text(question, "question");
@@ -237,7 +241,9 @@ impl NativeChatView {
             .child(
                 div()
                     .relative()
-                    .flex_shrink_0()
+                    // The list can give up space once the question is down to
+                    // one line. Its rows scroll instead of painting behind the footer.
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .min_w_0()
