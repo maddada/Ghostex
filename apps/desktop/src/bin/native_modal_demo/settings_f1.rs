@@ -616,6 +616,9 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
                     "nightCover": { "since": at(-2), "signInEndedAt": at(-2) },
                 });
             }
+            "accounts-line-year-ending" => {
+                work["longToken"] = json!({ "endsAt": at(20), "endsSoon": true, "from": "Desk" });
+            }
             _ => work["signInEndsAt"] = json!(at(20)),
         }
     }

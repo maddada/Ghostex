@@ -181,11 +181,19 @@ fn confirm_words(account: &Account, reset: &Reset, left: i64) -> String {
     };
     let names: Vec<String> = limits.iter().map(used).collect();
     let does = match limit_resets::scope(&reset.raw) {
-        _ if names.is_empty() => tr("It clears this account's limits.").to_string(),
-        Some(_) => tr_args(
-            "It clears only {limit}. The other limits stay as they are.",
-            &[("limit", &joined(&names))],
-        ),
+        Some(model) => {
+            // An older computer names the model, not the limits.
+            let limit = if names.is_empty() {
+                tr_args("{model}'s week", &[("model", model)])
+            } else {
+                joined(&names)
+            };
+            tr_args(
+                "It clears only {limit}. The other limits stay as they are.",
+                &[("limit", &limit)],
+            )
+        }
+        None if names.is_empty() => tr("It clears this account's limits.").to_string(),
         None => tr_args("It clears {limits}.", &[("limits", &joined(&names))]),
     };
     let after = match left - 1 {
@@ -493,5 +501,26 @@ impl AccountsTab {
             },
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_reset_for_one_model_says_so_without_its_limits() {
+        let account = Account {
+            raw: json!({
+                "provider": "claude",
+                "status": "ready",
+                "resetCredits": 1,
+                "resetCreditDetails": [{ "id": "grant", "expiresAt": null, "scope": "Fable" }],
+            }),
+        };
+        let resets = resets(&account);
+        let words = confirm_words(&account, &resets[0], 1);
+        assert!(words.starts_with("It clears only Fable's week."), "{words}");
     }
 }
