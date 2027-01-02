@@ -52,13 +52,8 @@ pub const SESSION_CHAT_QUEUE_STATE_FAILED: &str = "failed";
 /// What a paused row's status chip says, and its tooltip. Worded here so every client, an older
 /// phone that has no Pause control included, shows the same chip.
 pub(crate) use ghostex_gx_chat_core::composer::queue_press::{
-    PAUSED_WAIT_LABEL, PAUSED_WAIT_REASON,
+    BEHIND_FAILED_WAIT_LABEL, BEHIND_FAILED_WAIT_REASON, PAUSED_WAIT_LABEL, PAUSED_WAIT_REASON,
 };
-
-/// What a message held back by one that was not sent shows (`held_behind_failed`).
-pub(crate) const BEHIND_FAILED_WAIT_REASON: &str =
-    "An earlier message wasn’t sent. Retry or remove it to send this one.";
-pub(crate) const BEHIND_FAILED_WAIT_LABEL: &str = "Held back";
 
 /// Kept on a `queued` row that was mid-delivery when gxserver went down (`recover_session_chat_queue_after_restart`): the agent may already have it, so its delivery reads the transcript first. Never on the wire.
 pub const SESSION_CHAT_QUEUE_RESTART_REASON: &str =
@@ -1606,6 +1601,7 @@ impl ClaimedDelivery {
                 outcome
             }
             Begin::Sent(_) => Ok(()),
+            Begin::TakenBack => Err(crate::session_chat_send_requests::taken_back()),
             Begin::InFlight(_) | Begin::Interrupted { .. } => Err(DomainStateError::bad_request(
                 "This message is going to the agent now, so it can't be changed.",
             )),

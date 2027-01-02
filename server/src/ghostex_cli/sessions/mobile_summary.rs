@@ -51,18 +51,33 @@ pub(super) fn fetch_session_list_result(
         .cloned()
         .unwrap_or_default();
     if write_cache {
-        let mut cache = Map::new();
-        cache.insert(
-            "createdAt".to_string(),
-            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
-        );
-        insert_present(&mut cache, "revision", result.get("revision"));
-        cache.insert("sessions".to_string(), Value::Array(sessions.clone()));
-        selector::write_session_alias_cache(&Value::Object(cache));
+        write_alias_cache(sessions.clone(), result.get("revision"));
     }
     let mut merged = result.as_object().cloned().unwrap_or_default();
     merged.insert("sessions".to_string(), Value::Array(sessions));
     Ok(Value::Object(merged))
+}
+
+fn write_alias_cache(sessions: Vec<Value>, revision: Option<&Value>) {
+    let mut cache = Map::new();
+    cache.insert(
+        "createdAt".to_string(),
+        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+    );
+    insert_present(&mut cache, "revision", revision);
+    cache.insert("sessions".to_string(), Value::Array(sessions));
+    selector::write_session_alias_cache(&Value::Object(cache));
+}
+
+/// Keeps which session each number of this list stands for, as every list the CLI prints does.
+/// Only that: it is all a selector reads back from the file.
+pub(super) fn note_session_aliases(sessions: &[Value], revision: Option<&Value>) {
+    let aliases = sessions
+        .iter()
+        .filter(|session| session.get("alias").is_some())
+        .map(|session| json!({ "alias": session["alias"], "sessionId": session["sessionId"] }))
+        .collect();
+    write_alias_cache(aliases, revision);
 }
 
 /// `settings` is the computer's settings file, which carries the two session-links choices the
@@ -332,7 +347,7 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("worktreeSessionsInProject".to_string(), json!(false));
     }
-    // CDXC:RemoteMachines 2026-11-09 SEE-ALSO: packages/gx-core/src/sidebar_view/merged.rs; the phone's Project list merges one computer's copies of a repository as the computer's list does (apps/mobile/app/src/contract/grouping.ts). The list merges only while Separate by machine is off, so both are sent: Merge copies of the same repository only when off (the default is on), Separate by machine only when on (the default is off).
+    // CDXC:RemoteMachines 2026-11-09 SEE-ALSO: packages/gx-core/src/sidebar_view/merged.rs; the phone's Project list merges one computer's copies of a repository as the computer's list does (apps/mobile/app/src/contract/grouping.ts). Sent only when off (the default is on).
     if settings
         .get("sidebarMergeRepositoryCopies")
         .and_then(Value::as_bool)
@@ -347,13 +362,6 @@ pub(crate) fn mobile_session_list_with_preview(
         == Some(true)
     {
         map.insert("sidebarHideDisconnectedMachines".to_string(), json!(true));
-    }
-    if settings
-        .get("sidebarSeparateByMachine")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        map.insert("sidebarSeparateByMachine".to_string(), json!(true));
     }
     if let Some(projects) = &projects {
         map.insert(

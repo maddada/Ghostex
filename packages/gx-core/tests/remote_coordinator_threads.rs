@@ -436,10 +436,9 @@ fn a_mention_of_another_computers_session_names_that_computer() {
         Some("[Session LC](S9l:L1:LC)")
     );
 
-    // The one list of every computer ("Separate by machine" off).
+    // The one list of every computer (what the sidebar draws).
     let mut merged = inputs.clone();
     merged.host.merge_machines = true;
-    merged.settings.separate_by_machine = false;
     let view = SidebarViewModel::build_from_scratch(&core, &merged, NOW_MS);
     assert_eq!(
         mention(
@@ -452,7 +451,7 @@ fn a_mention_of_another_computers_session_names_that_computer() {
         Some("[Session RO](S4k:R1:RO)")
     );
 
-    // The other computer's own list ("Separate by machine" on, and its Unified sidebar lane).
+    // The other computer's own list (its Unified sidebar lane).
     let lanes = lanes(&core);
     let (machine, model) = lanes
         .iter()

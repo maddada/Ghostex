@@ -268,9 +268,9 @@ pub(crate) struct UnifiedSidebarHost {
     /// The last machine order seen by `update_lanes` (`flow_machines` order affects `flow_list`).
     last_lane_machines: Vec<MachineId>,
     /// Flow-only settings that `flow_list` reads outside per-machine `lane.model` (which runs with
-    /// `spaces_lifted` and `merge_machines = false`): `(separate_by_machine,
-    /// merge_repository_copies, sidebar_spaces_enabled)`.
-    last_flow_flags: Option<(bool, bool, bool)>,
+    /// `spaces_lifted` and `merge_machines = false`): `(merge_repository_copies,
+    /// sidebar_spaces_enabled)`.
+    last_flow_flags: Option<(bool, bool)>,
     /// This window shows Ghostex Flow, whose strips keep the chats of a computer out of reach.
     keeps_out_of_reach: bool,
     /// What the header's filter bar keeps.
@@ -691,7 +691,6 @@ impl UnifiedSidebarHost {
             moved = true;
         }
         let flow_flags = (
-            list_inputs.settings.separate_by_machine,
             list_inputs.settings.merge_repository_copies,
             list_inputs.settings.sidebar_spaces_enabled,
         );
@@ -2373,7 +2372,7 @@ mod tests {
         );
         assert!(!host.moved);
 
-        // Spaces side-state change, Merge copies, Separate by machine, Spaces on/off, and machine
+        // Spaces side-state change, Merge copies, Spaces on/off, and machine
         // reorder must each mark `moved` so Flow strips rebuild without building snapshots.
         let mut space_change = ChangeSummary::default();
         space_change.side_state.spaces = true;
@@ -2382,18 +2381,6 @@ mod tests {
         assert!(host.moved);
 
         inputs.settings.merge_repository_copies = !inputs.settings.merge_repository_copies;
-        host.moved = false;
-        host.update_lanes(
-            &core,
-            &inputs,
-            &machines,
-            &ChangeSummary::default(),
-            None,
-            TEST_NOW_MS,
-        );
-        assert!(host.moved);
-
-        inputs.settings.separate_by_machine = !inputs.settings.separate_by_machine;
         host.moved = false;
         host.update_lanes(
             &core,

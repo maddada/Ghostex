@@ -2,6 +2,7 @@
 //! sessions and reports back. The supervisor's clock is `server/coordinator_runtime/`.
 
 mod active_pipeline;
+pub mod agent_room;
 mod answer_change;
 mod ask_guard;
 mod auto_sleep;
@@ -294,3 +295,4 @@ pub(crate) use work_reports::report_on_item;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;
 pub use worker_words::*;
+pub(crate) use workers_run::worker_failure_still_open;

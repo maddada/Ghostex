@@ -1,6 +1,9 @@
 //! Which rows of the sidebar have a pane in the strips (native_sidebar/open_in_flow.rs), the pane
 //! of the row under the pointer, and the row the list goes to with the user.
 
+use std::collections::BTreeSet;
+
+use ghostex_gx_core::flow_lanes::flow_chat_ref;
 use ghostex_gx_core::{GroupView, SessionKey, owner_project_group_id, rendered_session_ids};
 use ghostex_islands_core::spring::Spring;
 use ghostex_islands_core::{ContentId, metrics::RADIUS};
@@ -9,6 +12,7 @@ use gpui::{App, Context, Hsla, ParentElement as _, Styled as _, div, px};
 use super::element::at;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
+use crate::app::gx_store::client_presence::update_open_panes;
 use crate::app::helpers::chrome_ink;
 use crate::app::native_sidebar::open_in_flow::OpenInFlow;
 
@@ -21,7 +25,7 @@ impl GhostexGpuiApp {
         Some(main.unwrap_or_else(|| key.clone()))
     }
 
-    /// Tells the sidebar what is open.
+    /// Tells the sidebar what is open, and the phone's list through gxserver.
     pub(super) fn islands_tell_open_rows(&mut self, cx: &App) {
         let mut open = OpenInFlow::default();
         let stage = self.islands.stage.as_ref().filter(|_| self.islands_on());
@@ -32,9 +36,17 @@ impl GhostexGpuiApp {
                 .map(|content| content.id)
                 .collect::<Vec<_>>()
         });
+        let mut panes = BTreeSet::new();
         let popped = self.islands.popped.keys().copied();
         let ids = ids.into_iter().flatten().chain(popped);
         for key in ids.filter_map(|id| self.island_row(id)) {
+            if let Some(loaded) = self.gx_store.core.presentation().loaded(&key.machine) {
+                panes.insert(flow_chat_ref(
+                    &loaded.server_id,
+                    &key.project_id,
+                    &key.session_id,
+                ));
+            }
             let row = key.to_sidebar_session_id();
             if !open.rows.insert(row) {
                 continue;
@@ -44,6 +56,7 @@ impl GhostexGpuiApp {
             self.note_coordinators_above(key, |row| open.above.insert(row));
         }
         self.native_sidebar.open_in_flow = open;
+        update_open_panes(panes, cx);
     }
 
     /// The nearest one first, until `note` says that it knew one already.

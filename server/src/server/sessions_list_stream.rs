@@ -25,12 +25,14 @@ use crate::ghostex_cli::sessions::{
 };
 use crate::presentation::{presentation_db_write_track, DbFileStamp, PresentationSnapshotOverlays};
 use crate::server::{
-    all_snapshot_sessions_fresh, has_fresh_full_repair,
-    read_cached_full_presentation_snapshot_in_sequence_with_prefetched, read_db_data_version,
-    read_presentation_snapshot_in_sequence, run_due_full_repair_passes, run_due_repair_passes,
-    strip_snapshot_icons_to_refs, try_get_cached_full_presentation_snapshot_in_sequence, AppState,
+    all_rows_fresh, has_fresh_full_repair,
+    read_cached_full_presentation_snapshot_in_sequence_with_prefetched,
+    read_presentation_snapshot_in_sequence, repair_rows_beside, strip_snapshot_icons_to_refs,
+    AppState, LIST_REPAIR_WAIT,
 };
 use crate::storage::open_gxserver_database;
+
+use super::sessions_list_history::{ListHistory, ListPosition};
 
 const CHECK_MS: u64 = 1_000;
 const REBUILD_MS: u64 = 5_000;
@@ -45,6 +47,9 @@ const ALIVE_MS: u64 = 20_000;
 pub(crate) const SUMMARY_FRAME: &str = "sessionsListSummary";
 pub(crate) const PATCH_FRAME: &str = "sessionsListPatch";
 pub(crate) const ALIVE_FRAME: &str = "sessionsListAlive";
+/// The first list of a socket opened with a `position` this gxserver knows: what changed since then,
+/// in the form of a patch (sessions_list_history.rs).
+pub(crate) const RESUMED_FRAME: &str = "sessionsListResumed";
 /// CDXC:StateSync 2026-11-12 DECISION:
 /// The user asked to fold the phone's Cloud Boxes list into the same push ("ride the same push, same capability rules"): the phone asked every computer `POST /api/cloudBoxes {action: list}` every 5 s, which became its most frequent call once the sessions list was pushed. The stream sends that action's answer whenever it differs from the last one sent (at the summary's cadence), and a phone takes it only from a computer that lists `cloudBoxesPush`; others keep the poll.
 pub(crate) const CLOUD_BOXES_FRAME: &str = "cloudBoxesList";
@@ -79,6 +84,8 @@ impl SummaryShape {
 #[derive(Default)]
 pub(crate) struct SessionsListCache {
     slots: [tokio::sync::Mutex<Option<BuiltSummary>>; 16],
+    /// When each part of a shape's list last changed (sessions_list_history.rs).
+    histories: [std::sync::Mutex<ListHistory>; 16],
     resolved_db_path: OnceLock<String>,
     #[cfg(test)]
     cursor_config_path_override: std::sync::Mutex<Option<std::path::PathBuf>>,
@@ -97,9 +104,10 @@ impl SessionsListStream {
         state: Arc<AppState>,
         outbound: EventClientSender,
         shape: SummaryShape,
+        resume: Option<ListPosition>,
     ) -> Self {
         let (reads, read_rx) = mpsc::unbounded_channel();
-        let task = tokio::spawn(run(state, outbound, read_rx, shape));
+        let task = tokio::spawn(run(state, outbound, read_rx, shape, resume));
         Self { task, reads }
     }
 
@@ -186,6 +194,7 @@ struct StreamStamp {
     workspaces_enabled: bool,
     settings_stamp: Option<FileMetaStamp>,
     flow_client_storage_stamp: Option<DbFileStamp>,
+    open_panes: Vec<String>,
 }
 
 impl StreamStamp {
@@ -211,6 +220,7 @@ struct BuiltSummary {
     origin_at: u64,
     at: u64,
     summary: Summary,
+    position: Option<ListPosition>,
 }
 
 impl BuiltSummary {
@@ -256,7 +266,7 @@ async fn resolve_db_path(state: &Arc<AppState>) -> String {
         return path.clone();
     }
     let state_clone = state.clone();
-    let resolved = crate::server::blocking_background(move || {
+    let resolved = crate::server::reading(crate::server::ReadingLane::Lists, move || {
         open_gxserver_database(&state_clone.paths)
             .ok()
             .and_then(|db| db.path().filter(|p| !p.is_empty()).map(str::to_string))
@@ -313,6 +323,7 @@ fn capture_stamp_blocking(state: &AppState, db_path: &str, shape: SummaryShape) 
             workspaces_enabled,
             settings_stamp,
             flow_client_storage_stamp,
+            open_panes: state.client_presence.open_panes(),
         },
         any_pooled_write_gen,
         db_stamp,
@@ -326,36 +337,23 @@ async fn capture_stamp_async(
 ) -> Option<CapturedStamp> {
     let state = state.clone();
     let db_path = db_path.to_string();
-    crate::server::blocking_background(move || capture_stamp_blocking(&state, &db_path, shape))
-        .await
+    crate::server::reading(crate::server::ReadingLane::Lists, move || {
+        capture_stamp_blocking(&state, &db_path, shape)
+    })
+    .await
 }
 
-fn check_repairs_only_blocking(state: &AppState) -> bool {
+fn check_repairs_only_blocking(state: &Arc<AppState>) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return true;
     };
     if has_fresh_full_repair(&db) {
         return false;
     }
-    let server_id = state.metadata.server_id.as_str();
-    let repository = DomainRepository::new(&db, server_id);
-    let Ok(revision_before) = crate::presentation::read_presentation_revision(&db) else {
-        return true;
-    };
-    let clean_before = (db.is_autocommit() && crate::domain::sessions_active_writers() == 0)
-        .then_some((crate::domain::sessions_write_generation(), revision_before));
-    let Ok(sessions) = repository.list_presentation_sessions() else {
-        return true;
-    };
-    run_due_full_repair_passes(
-        state,
-        &db,
-        &repository,
-        &sessions,
-        "sessions-list-stream-repair-check",
-        clean_before,
-    )
-    .unwrap_or(true)
+    drop(db);
+    // Repairs that still run count as no change: what they write changes the stamp.
+    repair_rows_beside(state, "sessions-list-stream-repair-check", LIST_REPAIR_WAIT)
+        .unwrap_or(false)
 }
 
 async fn check_repairs_and_capture_stamp(
@@ -363,7 +361,7 @@ async fn check_repairs_and_capture_stamp(
     db_path: String,
     shape: SummaryShape,
 ) -> Option<(bool, Option<CapturedStamp>)> {
-    crate::server::blocking_background(move || {
+    crate::server::reading(crate::server::ReadingLane::Lists, move || {
         let repair_changed = check_repairs_only_blocking(&state);
         let after_repair =
             (!repair_changed).then(|| capture_stamp_blocking(&state, &db_path, shape));
@@ -374,6 +372,8 @@ async fn check_repairs_and_capture_stamp(
 
 struct SharedSummaryHit {
     summary: Summary,
+    /// Where this list is in its shape's history; `None` for one that cannot be patched.
+    position: Option<ListPosition>,
     origin_at: u64,
     at: u64,
     stamp: StreamStamp,
@@ -390,7 +390,7 @@ async fn shared_summary(
 ) -> Option<SharedSummaryHit> {
     // Each wire shape has its own build slot on `AppState`. Patches, sequence numbers and
     // request acknowledgements remain per socket. All filesystem/SQLite work runs off Tokio
-    // async workers via `crate::server::blocking_background`.
+    // async workers on the lists' own threads (reading_lane.rs).
     let slot = &state.sessions_list_cache.slots[shape.slot_index()];
     let mut held = slot.lock().await;
     let now = now_ms();
@@ -402,6 +402,7 @@ async fn shared_summary(
             {
                 return Some(SharedSummaryHit {
                     summary: old.summary.clone(),
+                    position: old.position.clone(),
                     origin_at: old.origin_at,
                     at: old.at,
                     stamp: old.stamp.clone(),
@@ -425,6 +426,7 @@ async fn shared_summary(
                         old.at = refreshed_at;
                         return Some(SharedSummaryHit {
                             summary: old.summary.clone(),
+                            position: old.position.clone(),
                             origin_at: old.origin_at,
                             at: refreshed_at,
                             stamp: old.stamp.clone(),
@@ -449,41 +451,58 @@ async fn shared_summary(
     // committed while waiting on `slot` is reflected in the cached entry's pre-build stamp.
     let state_clone = state.clone();
     let db_path_owned = db_path.to_string();
-    let (pre, built) = crate::server::blocking_background(move || {
+    let (pre, built) = crate::server::reading(crate::server::ReadingLane::Lists, move || {
         let pre = capture_stamp_blocking(&state_clone, &db_path_owned, shape);
-        let built = build_in_process_blocking(&state_clone, shape);
+        let built = build_in_process_blocking(&state_clone, shape).map(|built| {
+            let summary = Arc::new(built.summary);
+            // `slot` is held, so lists are noted in the order they were built.
+            let position = history(&state_clone, shape).record(&summary);
+            (
+                summary,
+                position,
+                built.has_clock_dependent_rows,
+                built.hud_degraded,
+            )
+        });
         (pre, built)
     })
     .await?;
-    let built = built?;
-    let summary = Arc::new(built.summary);
+    let (summary, position, has_clock_dependent_rows, hud_degraded) = built?;
     // A cold build can itself take a full refresh interval. Start the freshness window on
     // completion, keeping the pre-build change stamp so any write during the build invalidates.
     // Never cache a transiently HUD-degraded build (e.g. `SQLITE_BUSY` on Global Actions) so the
     // next tick retries HUD enrichment promptly.
     let completed_at = now_ms();
-    if pre.stamp.is_cacheable() && !built.hud_degraded {
+    if pre.stamp.is_cacheable() && !hud_degraded {
         *held = Some(BuiltSummary {
             stamp: pre.stamp.clone(),
             any_pooled_write_gen: pre.any_pooled_write_gen,
             db_stamp: pre.db_stamp.clone(),
-            has_clock_dependent_rows: built.has_clock_dependent_rows,
+            has_clock_dependent_rows,
             origin_at: completed_at,
             at: completed_at,
             summary: summary.clone(),
+            position: position.clone(),
         });
     } else {
         *held = None;
     }
     Some(SharedSummaryHit {
         summary,
+        position,
         origin_at: completed_at,
         at: completed_at,
         stamp: pre.stamp,
         any_pooled_write_gen: pre.any_pooled_write_gen,
         db_stamp: pre.db_stamp,
-        hud_degraded: built.hud_degraded,
+        hud_degraded,
     })
+}
+
+fn history(state: &AppState, shape: SummaryShape) -> std::sync::MutexGuard<'_, ListHistory> {
+    state.sessions_list_cache.histories[shape.slot_index()]
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 struct InProcessSummaryBuild {
@@ -573,7 +592,7 @@ fn has_clock_dependent_rows(
 }
 
 fn build_in_process_blocking(
-    state: &AppState,
+    state: &Arc<AppState>,
     shape: SummaryShape,
 ) -> Option<InProcessSummaryBuild> {
     let db = open_gxserver_database(&state.paths).ok()?;
@@ -588,56 +607,19 @@ fn build_in_process_blocking(
 
     // 1. Live (non-stopped) sessions, mirroring `/api/listSessions { includeStopped: false }`.
     let mut sessions = repository.list_sessions_excluding_stopped(None).ok()?;
-    let live_repaired =
-        run_due_repair_passes(state, &db, &repository, &sessions, "sessions-list-stream").ok()?;
-    if live_repaired {
+    let repaired = has_fresh_full_repair(&db) && all_rows_fresh(&db, &sessions);
+    if !repaired
+        && repair_rows_beside(state, "sessions-list-stream", LIST_REPAIR_WAIT) == Some(true)
+    {
         sessions = repository.list_sessions_excluding_stopped(None).ok()?;
     }
 
     // 2. Shared full presentation snapshot (reusing the in-process cache populated by desktop WS,
     // HTTP `/api/readPresentationSnapshot`, and other `sessionsList` stream shapes).
-    let cached = if has_fresh_full_repair(&db) {
-        try_get_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
-            .ok()?
-            .filter(|cached| all_snapshot_sessions_fresh(&db, &cached.snapshot(false)))
-    } else {
-        None
-    };
-    let cached = match cached {
-        Some(cached) => cached,
-        None => {
-            let revision_before = crate::presentation::read_presentation_revision(&db).ok()?;
-            let clean_before = (db.is_autocommit()
-                && crate::domain::sessions_active_writers() == 0)
-                .then_some((crate::domain::sessions_write_generation(), revision_before));
-            let data_version_before = read_db_data_version(&db);
-            let total_changes_before = db.total_changes();
-            let presentation_sessions = repository.list_presentation_sessions().ok()?;
-            let sessions_changed = run_due_full_repair_passes(
-                state,
-                &db,
-                &repository,
-                &presentation_sessions,
-                "sessions-list-stream",
-                clean_before,
-            )
-            .ok()?;
-            if sessions_changed {
-                sessions = repository.list_sessions_excluding_stopped(None).ok()?;
-            }
-            let prefetched = (!sessions_changed && db.total_changes() == total_changes_before)
-                .then_some((
-                    revision_before,
-                    data_version_before,
-                    total_changes_before,
-                    presentation_sessions,
-                ));
-            read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
-                state, &db, server_id, prefetched,
-            )
-            .ok()?
-        }
-    };
+    let cached = read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
+        state, &db, server_id, None,
+    )
+    .ok()?;
 
     let base_snapshot = if shape.icon_refs {
         cached.http_icon_refs_snapshot()
@@ -731,6 +713,10 @@ fn build_in_process_blocking(
                 projects,
                 Some(&settings),
             );
+            let open_panes = state.client_presence.open_panes();
+            if let Some(hud) = hud.as_object_mut().filter(|_| !open_panes.is_empty()) {
+                hud.insert("openPanes".to_string(), json!(open_panes));
+            }
             let (mobile_hud, hud_degraded) = if actions_on {
                 // Match legacy `fetch_mobile_sidebar_hud(...).ok()` resilience: if reading Global
                 // Actions fails, omit the optional HUD fields instead of failing the session list,
@@ -811,10 +797,12 @@ pub(crate) async fn build_summary_for_test(
     state: Arc<AppState>,
     shape: SummaryShape,
 ) -> Option<Map<String, Value>> {
-    crate::server::blocking_background(move || build_in_process_blocking(&state, shape))
-        .await
-        .flatten()
-        .map(|b| b.summary)
+    crate::server::reading(crate::server::ReadingLane::Lists, move || {
+        build_in_process_blocking(&state, shape)
+    })
+    .await
+    .flatten()
+    .map(|b| b.summary)
 }
 
 #[cfg(test)]
@@ -823,6 +811,30 @@ pub(crate) fn keyed_fallbacks_for_test(state: &AppState) -> u64 {
         .sessions_list_cache
         .keyed_fallbacks
         .load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The finished list `ghostex sessions --json --mobile-summary` prints, from the same shared build
+/// the pushed stream sends.
+///
+/// CDXC:StateSync 2026-12-30 WHY: the CLI made it out of five calls in three rounds. With 3,000
+/// sessions those moved 9.6 MB of JSON between the two processes, parsed it all and printed 3.9 MB,
+/// 1.7 to 3.6 s for a list gxserver itself makes in about 0.1 s. Only this computer's own clients
+/// may ask (protocol.rs): it is the whole list, as the main token reads it.
+pub(crate) const READ_MOBILE_SUMMARY_ENDPOINT: &str = "/api/readMobileSummary";
+
+pub(crate) async fn read_mobile_summary(state: &Arc<AppState>, params: &Value) -> Option<Summary> {
+    let asks = |key: &str| params.get(key).and_then(Value::as_bool) == Some(true);
+    let shape = SummaryShape {
+        icon_refs: asks("iconRefs"),
+        chosen_icon_refs: asks("chosenIconRefs"),
+        recent_preview: asks("recentPreview"),
+        flow_lanes: asks("flowLanes"),
+    };
+    let db_path = resolve_db_path(state).await;
+    let captured = capture_stamp_async(state, &db_path, shape).await?;
+    let hit = shared_summary(state, &db_path, &captured, shape).await?;
+    // Without its launcher rows the list is not finished: the CLI's own calls try them once more.
+    (!hit.hud_degraded).then_some(hit.summary)
 }
 
 #[cfg(test)]
@@ -915,6 +927,7 @@ async fn run(
     outbound: EventClientSender,
     mut reads: mpsc::UnboundedReceiver<Value>,
     shape: SummaryShape,
+    mut resume: Option<ListPosition>,
 ) {
     let db_path = resolve_db_path(&state).await;
     let mut pres_rx = state.event_hub.subscribe_presentation_changes();
@@ -1040,9 +1053,25 @@ async fn run(
             built_db_stamp = Some(hit.db_stamp);
             built_origin_at = hit.origin_at;
             built_at = hit.at;
-            let next = hit.summary;
+            let mut next = hit.summary;
+            let mut position = hit.position;
             frame = match &sent {
-                None => Some(summary_frame(seq + 1, &next)),
+                None => {
+                    // A phone that came back gets what changed since the list it holds.
+                    let since = resume
+                        .take()
+                        .and_then(|from| history(&state, shape).since(&from));
+                    match since {
+                        Some((mut patch, latest, at)) => {
+                            patch.insert("type".into(), json!(RESUMED_FRAME));
+                            patch.insert("seq".into(), json!(seq + 1));
+                            next = latest;
+                            position = Some(at);
+                            Some(Value::Object(patch))
+                        }
+                        None => Some(summary_frame(seq + 1, &next)),
+                    }
+                }
                 Some(previous) if Arc::ptr_eq(previous, &next) => None,
                 Some(previous) => match list_patch(previous, &next) {
                     PatchOutcome::Unchanged => None,
@@ -1054,6 +1083,9 @@ async fn run(
                     PatchOutcome::Whole => Some(summary_frame(seq + 1, &next)),
                 },
             };
+            if let (Some(position), Some(Value::Object(frame))) = (position, frame.as_mut()) {
+                frame.insert("position".into(), position.to_value());
+            }
             if frame.is_some() {
                 seq += 1;
                 pushed_at = now_ms();
@@ -1098,13 +1130,16 @@ pub(crate) enum PatchOutcome {
 }
 
 /// A session's key on the wire: `[projectId, sessionId]`.
-fn session_key(session: &Value) -> Option<(String, String)> {
+pub(super) type SessionKey = (String, String);
+
+fn session_key(session: &Value) -> Option<SessionKey> {
     let project = session.get("projectId")?.as_str()?.to_string();
     let id = session.get("sessionId")?.as_str()?.to_string();
     Some((project, id))
 }
 
-fn keyed(sessions: Option<&Value>) -> Option<Vec<((String, String), &Value)>> {
+/// The rows with their keys; `None` when one has no ids or two have the same.
+pub(super) fn keyed(sessions: Option<&Value>) -> Option<Vec<(SessionKey, &Value)>> {
     let list = match sessions {
         None => return Some(Vec::new()),
         Some(Value::Array(list)) => list,

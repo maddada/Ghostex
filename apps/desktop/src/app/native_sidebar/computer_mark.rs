@@ -33,7 +33,7 @@ const DOT_OPACITY: f32 = 0.55;
 /// User, of the line under this computer's icon (Q4248, D): "make it a faint dot instead, like the
 /// dock on macOS has". A 3px round dot centred 2px under the icon of the computer you're on, in the
 /// row's muted text colour at 55%, wherever a computer's icon shows on the desktop and in the web
-/// build: the sidebar's computer tiles and the folded computers button, session rows and Unified
+/// build: session rows and Unified
 /// cards, a project header's computer icons, the chat's where pill and its card, Session details
 /// and Settings > Devices's row for this computer. With one computer nothing is marked, and the
 /// phone marks nothing (it is not one of the computers, so none is the one you're on). A tile's

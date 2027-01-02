@@ -239,53 +239,21 @@ fn explicit_live_page_pointer_phrase(text: &str) -> Option<String> {
     find_lead_target(&words, EXPLICIT_SURFACE_LEADS, EXPLICIT_SURFACE_TARGETS)
 }
 
-/// First `/visual/<16..64 hex>` Live page link found outside fenced code blocks in `text`,
-/// returning the full URL when an `http://` or `https://` scheme precedes it, else `/visual/<id>`.
-fn visual_page_url_in(text: &str) -> Option<String> {
-    let mut fenced = false;
-    for raw_line in text.lines() {
-        let trimmed = raw_line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        let lower = raw_line.to_ascii_lowercase();
-        let mut search = 0;
-        while let Some(rel) = lower[search..].find("/visual/") {
-            let at = search + rel;
-            let id_start = at + "/visual/".len();
-            let id_len = raw_line.as_bytes()[id_start..]
-                .iter()
-                .take_while(|b| b.is_ascii_hexdigit())
-                .count();
-            let id_end = id_start + id_len;
-            let right_ok = raw_line
-                .as_bytes()
-                .get(id_end)
-                .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-'));
-            if (16..=64).contains(&id_len) && right_ok {
-                // Walk backward to include any `http://` or `https://` scheme + host prefix.
-                let prefix = &raw_line[..at];
-                let url_start = prefix
-                    .rfind(|c: char| {
-                        c.is_whitespace() || matches!(c, '(' | '[' | '<' | '"' | '\'' | '`')
-                    })
-                    .map_or(0, |idx| idx + 1);
-                let candidate = &raw_line[url_start..id_end];
-                let candidate_lower = candidate.to_ascii_lowercase();
-                if candidate_lower.starts_with("http://") || candidate_lower.starts_with("https://")
-                {
-                    return Some(candidate.to_string());
-                }
-                return Some(raw_line[at..id_end].to_string());
-            }
-            search = id_start;
-        }
-    }
-    None
+/// A Live page link in any field, even in a block offered for copying.
+fn links_live_page(text: &str) -> bool {
+    text.to_ascii_lowercase()
+        .split("/visual/")
+        .skip(1)
+        .any(|tail| {
+            let id_len = tail.bytes().take_while(u8::is_ascii_hexdigit).count();
+            let suffix = &tail.as_bytes()[id_len..];
+            // Ignore file extensions, but allow sentence punctuation after a page link.
+            (16..=64).contains(&id_len)
+                && !matches!(suffix, [b'.', next, ..] if next.is_ascii_alphanumeric())
+                && suffix
+                    .first()
+                    .is_none_or(|b| !b.is_ascii_alphanumeric() && !matches!(b, b'_' | b'-'))
+        })
 }
 
 /// Refuses a `needs-you add` ping (including worker threads) that points at a Ghostex Live page
@@ -299,18 +267,46 @@ fn visual_page_url_in(text: &str) -> Option<String> {
 /// page.. and not even using the live page link button that it can have in the flaoting card...".
 /// Put questions and choices inside the Live page's `<gx-questions>` block; never add a separate
 /// Inbox ping pointing at or linking a Live page.
-pub fn live_page_pointer_refusal(title: &str, detail: &str) -> Option<String> {
-    if let Some(phrase) = explicit_live_page_pointer_phrase(title)
-        .or_else(|| explicit_live_page_pointer_phrase(detail))
-    {
-        return Some(format!(
-            "Do not ask a question that points at a Live page or form (matched \"{phrase}\"). Put the question and its clickable choices inside the Live page itself (`<gx-questions>`); a Live page or form already goes to the user's Inbox and collects the answer directly, so remove this separate ask."
-        ));
-    }
-    if let Some(url) = visual_page_url_in(title).or_else(|| visual_page_url_in(detail)) {
-        return Some(format!(
-            "Do not ask a separate Inbox question that links to a Live page (found \"{url}\"). Put the question and its clickable choices inside that Live page (`<gx-questions>`); the Live page already lands in the user's Inbox and routes the user's answer back directly, so never ask about it outside the page."
-        ));
+///
+/// CDXC:Coordinators 2027-01-02 DECISION:
+/// User (Q4323): "JUST SEND ME A LIFE PAGE". Keep pictures, explanations, the question and its choices on one Live page. A separate question must not point there from any field.
+pub(crate) fn live_page_pointer_refusal<'a>(
+    fields: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    fields
+        .into_iter()
+        .find_map(|text| pointer_refusal(text, explicit_live_page_pointer_phrase))
+}
+
+/// "Look at a Live page" directs the reader elsewhere only as an instruction.
+/// A question like "Should users look at a Live page offline?" can stand alone.
+fn directs_to_live_page(text: &str) -> bool {
+    const LEADS: &[&[&str]] = &[
+        &["look", "at"],
+        &["see", "pictures"],
+        &["see", "screenshots"],
+        &["pictures", "are"],
+        &["screenshots", "are"],
+    ];
+    text.split(['.', '!', '?', ':', ';', '\n']).any(|sentence| {
+        let words = normalized_words(sentence);
+        let start = words
+            .iter()
+            .take_while(|word| matches!(word.as_str(), "please" | "first"))
+            .count();
+        slice_matches(&words, start, &["see", "live", "page"])
+            || LEADS.iter().any(|lead| {
+                slice_matches(&words, start, lead)
+                    && (0..=MAX_POINTER_GAP_WORDS).any(|gap| {
+                        slice_matches(&words, start + lead.len() + gap, &["live", "page"])
+                    })
+            })
+    })
+}
+
+fn pointer_refusal(text: &str, phrase: fn(&str) -> Option<String>) -> Option<String> {
+    if links_live_page(text) || phrase(text).is_some() || directs_to_live_page(text) {
+        return Some("Do not send a separate question pointing to a Live page or form. Put the question, choices, pictures and explanations together on one Live page with `ghostex show`. If the page already exists, update it with `--replaces`.".to_string());
     }
     None
 }
@@ -611,14 +607,11 @@ fn check_question(
     detail_field: &str,
 ) -> Option<String> {
     let mut problems = Vec::new();
-    if let Some(phrase) = pointer_phrase(title).or_else(|| pointer_phrase(detail)) {
-        problems.push(format!(
-            "Do not ask a question that points at a Live page or form (matched \"{phrase}\"). Put the question and its clickable choices inside the Live page itself (`<gx-questions>`); a Live page or form already goes to the user's Inbox and collects the answer directly, so remove this separate ask."
-        ));
-    } else if let Some(url) = visual_page_url_in(title).or_else(|| visual_page_url_in(detail)) {
-        problems.push(format!(
-            "Do not ask a separate Inbox question that links to a Live page (found \"{url}\"). Put the question and its clickable choices inside that Live page (`<gx-questions>`); the Live page already lands in the user's Inbox and routes the user's answer back directly, so never ask about it outside the page."
-        ));
+    if let Some(refusal) = [title, detail]
+        .into_iter()
+        .find_map(|text| pointer_refusal(text, pointer_phrase))
+    {
+        problems.push(refusal);
     }
     let refs = internal_refs_in_title(title, items);
     if !refs.is_empty() {

@@ -75,10 +75,11 @@ fn the_followed_messages_outlive_a_restart() {
         delivered: Some("> quoted\nlook at this".into()),
         image_paths: vec!["/tmp/a.png".into()],
         sent_at_ms: 1_798_311_133_469,
+        pause_on_recovery: false,
     }];
-    store(&db, &sends);
+    store(&db, &sends).unwrap();
     assert_eq!(stored(&db), sends);
-    store(&db, &[]);
+    store(&db, &[]).unwrap();
     assert!(stored(&db).is_empty());
 }
 
@@ -133,6 +134,7 @@ async fn a_lost_message_becomes_one_not_sent_row_dated_when_it_was_sent() {
         delivered: None,
         image_paths: Vec::new(),
         sent_at_ms: 1_798_311_133_469,
+        pause_on_recovery: false,
     };
     not_sent(&state, &session, &send);
     // A second look, or a message already waiting in the queue, never adds a copy.
@@ -187,6 +189,7 @@ async fn what_a_dead_host_held_goes_out_again_first_and_in_order() {
                 delivered: None,
                 image_paths: Vec::new(),
                 sent_at_ms: chrono::Utc::now().timestamp_millis(),
+                pause_on_recovery: false,
             }))
         });
     };

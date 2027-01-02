@@ -660,6 +660,7 @@ impl GhostexGpuiApp {
             view_icon: None,
             view_rows: Vec::new(),
             terminal: false,
+            computer: None,
             page: tab.map(|tab| PageFace::of(tab, self.island_page_surface(id).is_some())),
             heard: false,
             dot: None,

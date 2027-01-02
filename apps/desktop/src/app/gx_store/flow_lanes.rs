@@ -42,6 +42,9 @@ pub(crate) struct FlowLanesHost {
     pub(super) list: Option<Arc<FlowList>>,
     /// Where each open or listed session is in `list`.
     pub(super) places: HashMap<SessionKey, FlowPlace>,
+    /// The strips of terminals that were opened there though their project has another one, until
+    /// `places` says the same. A row that waits for its session has no other place.
+    pub(super) put: HashMap<SessionKey, String>,
     deadline_booked: Option<u64>,
     /// The list changed while the islands were sliding; it waits for them to stop.
     pub(super) held: bool,
@@ -279,6 +282,14 @@ impl GhostexGpuiApp {
         let deadline = list.deadline_ms;
         store.flow_lanes.ordered_by = (rows, flat);
         store.flow_lanes.places = places(&list);
+        let listed = &store.flow_lanes.places;
+        let there = |session: &SessionKey, lane: &String| {
+            listed.get(session).is_some_and(|place| place.lane == *lane)
+        };
+        store
+            .flow_lanes
+            .put
+            .retain(|session, lane| !there(session, lane));
         store.flow_lanes.scope = flow_scope(presentation, list_inputs, &list);
         store.flow_lanes.home_listed = home_listed(store.sidebar_list.view());
         let first = store.flow_lanes.list.replace(Arc::new(list)).is_none();

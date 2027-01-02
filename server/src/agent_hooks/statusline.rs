@@ -982,6 +982,9 @@ fn store_and_render_statusline(
         })
     };
     if let Some(path) = &path {
+        let account_id = matches!(agent, StatuslineAgent::Claude)
+            .then(current_claude_statusline_account_id)
+            .flatten();
         // Claude's file is also written by the status line command's runs (statusline_command.rs).
         let _write_lock = matches!(agent, StatuslineAgent::Claude)
             .then(|| super::statusline_command::lock_payload_writes(path));
@@ -991,9 +994,6 @@ fn store_and_render_statusline(
                     super::statusline_command::keep_stored_line(&previous.payload, &mut payload);
                 }
             }
-            let account_id = matches!(agent, StatuslineAgent::Claude)
-                .then(current_claude_statusline_account_id)
-                .flatten();
             store_statusline_payload(path, &payload, account_id.as_deref(), late_since)?;
         }
     }
@@ -1035,11 +1035,7 @@ fn current_claude_statusline_account_id() -> Option<String> {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| ghostex_paths::agent_homes::claude_default_home(&home));
-    let identity = crate::accounts::session_identity::login_identity(
-        crate::accounts::model::Provider::Claude,
-        &config_dir,
-        &home,
-    )?;
+    let identity = crate::accounts::session_identity::claude_label(&config_dir, &home)?;
     Some(crate::accounts::endpoint::id_of(
         crate::accounts::model::Provider::Claude,
         &identity,

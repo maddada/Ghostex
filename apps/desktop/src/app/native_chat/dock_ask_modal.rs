@@ -610,6 +610,22 @@ impl Render for DockAskPanel {
     }
 }
 
+/// The middle of a form's card `width` wide beside the Chat Resources list it was opened from, on
+/// the side with more room, as far as the main window goes: the form is answered with the list in
+/// sight. What still overlaps is the card's.
+fn beside_list(
+    width: gpui::Pixels,
+    main: gpui::Bounds<gpui::Pixels>,
+    list: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Pixels {
+    let (half, margin) = (width / 2.0, px(CARD_MARGIN));
+    if list.left() - main.left() >= main.right() - list.right() {
+        (list.left() - margin - half).max(main.left() + margin + half)
+    } else {
+        (list.right() + margin + half).min(main.right() - margin - half)
+    }
+}
+
 impl NativeChatView {
     /// Snapshot of an open floating Inbox card window on this chat (`row_key`, `for_agents`,
     /// `scroll_y`) for reopening at the same spot after a restart. Excludes transient panels
@@ -943,6 +959,7 @@ impl NativeChatView {
         // The click arrives while the main window is mid-update: its frame is read in the deferred
         // pass (maximized.rs `sync_maximized_window`).
         cx.defer(move |cx| {
+            let list = chat.update(cx, |this, cx| this.staying_list_bounds(cx));
             let Ok((bounds, centre, popup_owner, main_height, frozen)) =
                 main.update(cx, |_, window, cx| {
                     let content = super::child_window::content_bounds(window);
@@ -961,9 +978,13 @@ impl NativeChatView {
                         })
                         .unwrap_or(PANEL_OPEN_HEIGHT * scale);
                     let height = px(open_height).min(area.size.height - px(2.0 * CARD_MARGIN));
+                    let mut centre = area.center();
+                    if let Some(list) = list {
+                        centre.x = beside_list(width, content, list);
+                    }
                     (
-                        gpui::Bounds::centered_at(area.center(), gpui::size(width, height)),
-                        area.center() - content.origin,
+                        gpui::Bounds::centered_at(centre, gpui::size(width, height)),
+                        centre - content.origin,
                         crate::app::window::popup_frame::PopupOwner::of(window, cx),
                         main_height,
                         #[cfg(not(ghostex_web))]
@@ -1730,6 +1751,24 @@ pub(super) fn title_markdown(title: &str, runs: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_form_opens_beside_the_list_it_was_picked_in() {
+        let at = |x: f32, width: f32| {
+            gpui::Bounds::new(
+                gpui::point(px(x), px(0.0)),
+                gpui::size(px(width), px(400.0)),
+            )
+        };
+        let margin = px(CARD_MARGIN);
+        let left = beside_list(px(680.0), at(0.0, 1650.0), at(734.0, 520.0));
+        assert_eq!(left + px(340.0) + margin, px(734.0));
+        let right = beside_list(px(680.0), at(0.0, 1650.0), at(300.0, 520.0));
+        assert_eq!(right - px(340.0) - margin, px(820.0));
+        // Too narrow for both: at the window's edge, over the list.
+        let over = beside_list(px(680.0), at(0.0, 1000.0), at(400.0, 520.0));
+        assert_eq!(over - px(340.0), margin);
+    }
 
     #[test]
     fn a_menu_pick_closes_the_panel_snooze_lengths_included() {

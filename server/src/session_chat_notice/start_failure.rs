@@ -12,8 +12,16 @@ pub const SESSION_CHAT_NOTICE_ACTION_RETRY_START: &str = "retryStart";
 
 /// What claude-swap prints when `cswap run <slot>` finds no saved login for that slot.
 const CSWAP_NO_CREDENTIALS: &str = "has no stored credentials";
+/// What claude-swap 1.9.0+ prints when `cswap run <slot>` finds no saved API key for an API-key slot.
+const CSWAP_NO_API_KEY: &str = "has no stored API key";
 /// What it prints when that login is signed out: "Session profile for Account-1 (<email>) failed validation. Log in with that account and re-add it: …".
 const CSWAP_SIGNED_OUT: &str = "failed validation. Log in with that account";
+/// What claude-swap 1.8.0+ prints when the token endpoint rejects the stored login before seeding:
+/// "Account-1 (<email>): the token endpoint refused the stored login (invalid_grant), …".
+const CSWAP_REFUSED_LOGIN: &str = "refused the stored login";
+/// What claude-swap 1.9.0+ prints when a slot's stored login belongs to another account (#405):
+/// "Account-1 (<email>): the stored login is another account's, so no session can start from it. …".
+const CSWAP_FOREIGN_LOGIN: &str = "the stored login is another account's";
 
 /// CDXC:AgentProviders 2026-10-14 WHY:
 /// Waking a session on a cswap account with no saved login printed "Error: Account-5 has no stored credentials", the restore script's fallback failed the same way, and the terminal dropped to the shell; nothing classified that screen, so gxserver kept the session running and idle, the chat showed nothing, and the message the user had sent waited as a startup send for good. The screen now becomes a sign-in card that names the account and offers Switch account (every `loginExpired` card has it), Sign in to that account and Try again. Waiting cannot bring a login back, so the queue holds the message behind this card instead of retrying it, and sends it once the agent is up (session_chat_agent_restart.rs heals the start when a working account or the login appears).
@@ -70,6 +78,10 @@ pub fn agent_start_failure_notice(
     }
     let screen_tail = screen.screen_tail();
     let error_lines = start_failure_error_lines(screen_text);
+    let private = crate::accounts::apart::private_launch_refused(&flatten_tail(
+        &screen.folded,
+        NOTICE_EXIT_SCAN_LINES,
+    ));
     let message_waits = message_waits();
     Some(
         SessionChatTerminalNotice::new(
@@ -79,7 +91,15 @@ pub fn agent_start_failure_notice(
             stopped_title("The agent"),
         )
         .with_input_blocking(true)
-        .with_detail(stopped_detail(error_lines.is_some(), message_waits))
+        .with_detail(if private {
+            format!(
+                "This account can't be used because {}.{}",
+                crate::accounts::apart::MAIN_LOGIN,
+                waiting_words(message_waits)
+            )
+        } else {
+            stopped_detail(error_lines.is_some(), message_waits)
+        })
         .with_error_lines(error_lines)
         .with_other_agent()
         .with_screen_tail(screen_tail)
@@ -476,17 +496,25 @@ pub(crate) fn claude_slot_email(slot: &str) -> Option<String> {
     }
 }
 
-/// The cswap slot named by the last "Account-<slot> has no stored credentials", or by the message
-/// about a signed-out login, in `text`.
+/// The cswap slot named by the last "Account-<slot> has no stored credentials" (or API key), or by
+/// the message about a signed-out, refused or foreign stored login, in `text`.
 pub fn cswap_missing_login_slot(text: &str) -> Option<String> {
-    if let Some(at) = text.rfind(CSWAP_SIGNED_OUT) {
+    if let Some(at) = [CSWAP_SIGNED_OUT, CSWAP_REFUSED_LOGIN, CSWAP_FOREIGN_LOGIN]
+        .into_iter()
+        .filter_map(|marker| text.rfind(marker))
+        .max()
+    {
         let before = &text[..at];
         let label = &before[before.rfind("Account-")? + "Account-".len()..];
         let slot = label.split_once('(')?.0.trim();
         return (!slot.is_empty() && slot.chars().all(|ch| ch.is_ascii_digit()))
             .then(|| slot.to_string());
     }
-    let before = &text[..text.rfind(CSWAP_NO_CREDENTIALS)?];
+    let at = [CSWAP_NO_CREDENTIALS, CSWAP_NO_API_KEY]
+        .into_iter()
+        .filter_map(|marker| text.rfind(marker))
+        .max()?;
+    let before = &text[..at];
     let after_label = &before[before.rfind("Account-")? + "Account-".len()..];
     // A narrow terminal can wrap the line right after the hyphen.
     let slot = after_label.trim();
@@ -624,6 +652,30 @@ mod tests {
         .expect("the failed start is classified");
         assert!(missing.missing_login());
         assert!(!missing.sign_in_error());
+        let refused = classify_session_chat_terminal_notice(
+            Some("claude"),
+            "Error: Account-3 (alice@example.com): the token endpoint refused the stored login (invalid_grant), so no session can start from it. The session profile was left as it is. Sign in again with: cswap login 3\nuser@mac ~ % ",
+        )
+        .expect("the refused stored login is classified");
+        assert!(refused.missing_login());
+        assert_eq!(refused.missing_login_slot().as_deref(), Some("3"));
+        assert!(!refused.sign_in_error());
+        let foreign = classify_session_chat_terminal_notice(
+            Some("claude"),
+            "Error: Account-4 (alice@example.com): the stored login is another account's, so no session can start from it. Log in as alice@example.com and run: cswap add --slot 4\nuser@mac ~ % ",
+        )
+        .expect("the foreign stored login is classified");
+        assert!(foreign.missing_login());
+        assert_eq!(foreign.missing_login_slot().as_deref(), Some("4"));
+        assert!(!foreign.sign_in_error());
+        let missing_key = classify_session_chat_terminal_notice(
+            Some("claude"),
+            "Error: Account-6 has no stored API key. Re-add with: cswap add-token --slot 6\nuser@mac ~ % ",
+        )
+        .expect("the missing API key is classified");
+        assert!(missing_key.missing_login());
+        assert_eq!(missing_key.missing_login_slot().as_deref(), Some("6"));
+        assert!(!missing_key.sign_in_error());
     }
 
     /// GitHub #422: Cursor 2026.11.05 refusing the "Auto Balance" name Ghostex had pinned as its

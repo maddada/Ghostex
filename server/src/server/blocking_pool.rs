@@ -226,7 +226,7 @@ struct PoolState {
     last_progress: Instant,
 }
 
-struct LifoBlockingPool {
+pub(super) struct LifoBlockingPool {
     soft_max_threads: usize,
     hard_max_threads: usize,
     overflow_stall_delay: Duration,
@@ -558,17 +558,20 @@ fn default_soft_max_threads() -> usize {
 
 fn global_pool() -> &'static Arc<LifoBlockingPool> {
     static POOL: OnceLock<Arc<LifoBlockingPool>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        LifoBlockingPool::new(
-            default_soft_max_threads(),
-            MAX_POOL_THREADS,
-            OVERFLOW_STALL_DELAY,
-            OVERFLOW_MAX_QUEUE_WAIT,
-            IDLE_COLLECT_DELAY,
-            IDLE_REAP_TIMEOUT,
-            PERIODIC_COLLECT_INTERVAL,
-        )
-    })
+    POOL.get_or_init(|| with_threads(MAX_POOL_THREADS))
+}
+
+/// A pool of its own with up to `hard_max_threads` threads, timed as the shared one.
+pub(super) fn with_threads(hard_max_threads: usize) -> Arc<LifoBlockingPool> {
+    LifoBlockingPool::new(
+        default_soft_max_threads(),
+        hard_max_threads,
+        OVERFLOW_STALL_DELAY,
+        OVERFLOW_MAX_QUEUE_WAIT,
+        IDLE_COLLECT_DELAY,
+        IDLE_REAP_TIMEOUT,
+        PERIODIC_COLLECT_INTERVAL,
+    )
 }
 
 /// Runs `work` on the global LIFO blocking pool and awaits its completion without blocking a Tokio
@@ -592,13 +595,32 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return panic::catch_unwind(AssertUnwindSafe(work)).ok();
-    };
-    if runtime.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
-        return panic::catch_unwind(AssertUnwindSafe(work)).ok();
+    background_on(global_pool(), work).await
+}
+
+/// [`blocking_background`] on `pool`.
+pub(super) async fn background_on<R, F>(pool: &Arc<LifoBlockingPool>, work: F) -> Option<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            threads_on(pool, work).await
+        }
+        _ => panic::catch_unwind(AssertUnwindSafe(work)).ok(),
     }
-    run_on_result(global_pool(), move || {
+}
+
+/// `work` on a thread of `pool` on every runtime, the current-thread one of a test included, as
+/// `tokio::task::spawn_blocking` does. `None` when it panicked.
+pub(super) async fn threads_on<R, F>(pool: &Arc<LifoBlockingPool>, work: F) -> Option<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let runtime = tokio::runtime::Handle::current();
+    run_on_result(pool, move || {
         let _enter = runtime.enter();
         let _off = super::http_dispatch::mark_off_worker();
         work()

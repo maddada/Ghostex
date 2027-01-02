@@ -29,6 +29,7 @@ use super::page_bar::{Address, PageAsked, PageFace};
 use super::page_swipe::Asked;
 use super::picture::Pictures;
 use super::pointer::Hold;
+use super::terminal_computer::TabComputer;
 use super::view_menu::ViewRow;
 use crate::GhostexGpuiApp;
 use crate::app::element::GroundCards;
@@ -46,6 +47,8 @@ pub(crate) struct Face {
     /// A Classic view's icon path (titlebar/*.svg).
     pub(super) view_icon: Option<&'static str>,
     pub(super) terminal: bool,
+    /// Where a terminal runs, while there is more than one computer.
+    pub(super) computer: Option<TabComputer>,
     /// What only a page has.
     pub(super) page: Option<PageFace>,
     /// A sound of this chat plays (`sound_player/`).

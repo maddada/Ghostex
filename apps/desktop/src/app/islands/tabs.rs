@@ -13,6 +13,7 @@ use gpui_component::ElementExt as _;
 use super::bar::{SPEAKER, TEXT, button, dot, sound, tab_icon, text_width, title};
 use super::middle::Middle;
 use super::stage::{CloseAsked, IslandsStage, on_stage};
+use super::terminal_computer::button_room;
 use crate::app::consts::WORKAREA_VIEW_TAB_GAP;
 use crate::app::helpers::*;
 use crate::app::render::view_tab_strip::view_strip_drop_line;
@@ -252,7 +253,10 @@ impl IslandsStage {
             false => GAP + CLOSE,
         };
         let heard = sound(face).map_or(0.0, |_| GAP + SPEAKER);
-        let room = width - PAD - ICON - GAP - heard - end_room - END;
+        // The list of computers opens from the tab in front.
+        let picks = self.picks_computer(tab.content.id).filter(|_| active);
+        let list = picks.map_or(0.0, |_| button_room(width, ICON));
+        let room = width - PAD - ICON - list - GAP - heard - end_room - END;
         let whole = text_width(&face.title, TEXT, window);
         let cut = (whole > room).then(|| face.title.clone());
         let speaker = self.speaker(tab.content.id, face, cx);
@@ -360,7 +364,10 @@ impl IslandsStage {
             .when_some(cut, |tab, whole| {
                 tab.tooltip(move |window, cx| titlebar_tooltip(whole.clone(), window, cx))
             })
-            .child(tab_icon(face, middle.icon(ICON * scale)))
+            .child(match picks {
+                Some(computer) => self.computer_button(island, tab.content.id, computer, width, cx),
+                None => tab_icon(face, middle.icon(ICON * scale)),
+            })
             .child(match readable(whole, room) {
                 true => words.of(title(face, TEXT * scale)).flex_1(),
                 false => div().flex_1(),

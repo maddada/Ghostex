@@ -37,6 +37,28 @@ fn is_notice_window(window: gpui::AnyWindowHandle) -> bool {
     NOTICE_WINDOW.with(|notice| notice.get() == Some(window))
 }
 
+thread_local! {
+    /// The Chat Resources list while it stays open beside what was opened from it
+    /// (`ChatOptionMenu::stay_open`).
+    static STAYING_LIST: std::cell::Cell<Option<gpui::AnyWindowHandle>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Records that list's window, or `None` once it closed: a click in it is no click away from the
+/// page opened from it.
+pub(crate) fn set_staying_list(window: Option<gpui::AnyWindowHandle>) {
+    STAYING_LIST.with(|list| list.set(window));
+}
+
+pub(crate) fn a_list_stays_open() -> bool {
+    STAYING_LIST.with(|list| list.get().is_some())
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn is_staying_list(window: gpui::AnyWindowHandle) -> bool {
+    STAYING_LIST.with(|list| list.get() == Some(window))
+}
+
 /// How long a Linux focus loss waits for another Ghostex window to report focus before it counts
 /// as focus leaving the app: the lost and the gained focus arrive as separate X11 events.
 #[cfg(target_os = "linux")]
@@ -132,6 +154,23 @@ pub(crate) fn dismiss_on_focus_loss<T: 'static>(
     dismiss(this, window, cx);
 }
 
+/// Runs `pressed` with each press in a Ghostex window other than this popup's own, made after it
+/// opened.
+pub(crate) fn observe_press_elsewhere<T: 'static>(
+    window: &mut Window,
+    cx: &mut Context<T>,
+    pressed: impl Fn(&mut T, MainWindowPointerPress, &mut Window, &mut Context<T>) + 'static,
+) -> Subscription {
+    let opened_at = std::time::Instant::now();
+    let own_window = window.window_handle().window_id();
+    cx.observe_global_in::<MainWindowPointerPress>(window, move |this, window, cx| {
+        let press = *cx.global::<MainWindowPointerPress>();
+        if press.at > opened_at && press.window != own_window {
+            pressed(this, press, window, cx);
+        }
+    })
+}
+
 /// Runs `dismiss` when the main window is pressed after this popup opened. Only Linux needs it:
 /// elsewhere that press takes focus from the popup and `dismiss_on_focus_loss` covers it.
 ///
@@ -144,13 +183,8 @@ pub(crate) fn observe_main_window_press<T: 'static>(
 ) -> Subscription {
     #[cfg(target_os = "linux")]
     {
-        let opened_at = std::time::Instant::now();
-        let own_window = window.window_handle().window_id();
-        cx.observe_global_in::<MainWindowPointerPress>(window, move |this, window, cx| {
-            let press = *cx.global::<MainWindowPointerPress>();
-            if press.at > opened_at && press.window != own_window {
-                dismiss(this, window, cx);
-            }
+        observe_press_elsewhere(window, cx, move |this, _, window, cx| {
+            dismiss(this, window, cx)
         })
     }
     #[cfg(not(target_os = "linux"))]
@@ -269,6 +303,7 @@ fn close_app_modal_when_clicked_away<V: super::native_modal_kit::ModalCornerClos
                         Some(active) => {
                             active != modal
                                 && !is_notice_window(active)
+                                && !is_staying_list(active)
                                 && (other_apps_close || !left)
                         }
                         None => other_apps_close && left,

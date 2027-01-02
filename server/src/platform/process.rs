@@ -488,7 +488,7 @@ pub(crate) fn process_runs_gxserver(pid: u32) -> bool {
 
 /// The full path of the executable `pid` runs, or `None` when it has exited or cannot be opened (another user's or an elevated process).
 #[cfg(windows)]
-pub(crate) fn process_image_path(pid: u32) -> Option<std::path::PathBuf> {
+pub fn process_image_path(pid: u32) -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::{
         Foundation::CloseHandle,

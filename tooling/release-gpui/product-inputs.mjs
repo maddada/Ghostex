@@ -100,7 +100,6 @@ export const IGNORED_FOR_RELEASE = Object.freeze([
   { path: 'appcast.xml', why: 'Sparkle feed output written by the publisher, not a build input.' },
   { path: 'claude-code-codex-keybindings.json', why: 'Developer keybindings; not packaged.' },
   { path: 'favicon.png', why: 'Web asset for local tooling; not packaged by any release job.' },
-  { path: 'apps/history-cli', why: 'Local history CLI; not packaged by any release job.' },
   {
     path: 'apps/mac-installer',
     why: 'Small Mac installer; its own workflow builds it from a release that is already out.',
@@ -191,6 +190,9 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: ':(exclude)packages/video-convert/target' },
   { pathspec: 'server/**' },
   { pathspec: ':(exclude)server/target' },
+  /* The history viewer is linked into gxserver, like Find. */
+  { pathspec: 'apps/history-cli/**' },
+  { pathspec: ':(exclude)apps/history-cli/target' },
   /* The tray / menu bar helper beside gxserver (apps/tray-helper), shipped on macOS, Windows and Linux. */
   { pathspec: 'apps/tray-helper/**' },
   { pathspec: ':(exclude)apps/tray-helper/target' },
@@ -278,6 +280,9 @@ const PROMPT_EDITOR_PATHSPECS = Object.freeze([
 const GXSERVER_PATHSPECS = Object.freeze([
   { pathspec: 'server/**' },
   { pathspec: ':(exclude)server/target' },
+  /* The history viewer is linked into gxserver, like Find. */
+  { pathspec: 'apps/history-cli/**' },
+  { pathspec: ':(exclude)apps/history-cli/target' },
   { pathspec: 'packages/paths/**' },
   { pathspec: 'packages/find/**' },
   { pathspec: ':(exclude)packages/find/target' },

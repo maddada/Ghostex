@@ -7,7 +7,7 @@
 //! refused with 403 Forbidden.
 //!
 //! CDXC:Sharing 2026-12-28 WHY:
-//! A copy online stays public without this computer, so `online` takes the stricter check: also an agent that reads the shared token file is refused (`SecurityState::makes_owner_clicks`).
+//! A copy online stays public without this computer, so `online` and everything on claude.ai (`claude…`) takes the stricter check: also an agent that reads the shared token file is refused (`SecurityState::makes_owner_clicks`).
 
 use std::sync::Arc;
 
@@ -15,13 +15,13 @@ use axum::http::StatusCode;
 use serde_json::Value;
 
 use crate::{
-    domain::read_domain_rpc_params,
+    domain::{read_domain_rpc_params, DomainStateError},
     protocol::{rpc_error, rpc_success},
     security::Principal,
     server::{domain_error_response, routed_json, AppState, RoutedResponse},
 };
 
-use super::config::ShareExpiry;
+use super::{claude_page::page_id_of, config::ShareExpiry};
 
 pub(crate) const SHARING_ENDPOINT: &str = "/api/sharing";
 pub(crate) const SHARING_ENDPOINTS: &[&str] = &[SHARING_ENDPOINT];
@@ -169,6 +169,9 @@ pub(crate) async fn handle_sharing_http(
             StatusCode::OK,
             rpc_success(request_id, state.share_manager.online_account().await),
         ),
+        op if op.starts_with("claude") => {
+            claude_page_http(state, caller, endpoint_path, request_id, op, &params).await
+        }
         "createPort" => {
             let Some(port) = params
                 .get("port")
@@ -274,5 +277,73 @@ pub(crate) async fn handle_sharing_http(
                 Some(request_id),
             ),
         ),
+    }
+}
+
+/// A Live page on claude.ai (claude_page/): `claudeRead` `{pageId}`, `claudeCreate` `{pageId}` or
+/// `{url}` with `accountId` and `anyway` (also when it shows something private), `claudeCancel` and
+/// `claudeLook` (who may open it). Each answers as `claudeRead` does, at once; an older gxserver has
+/// none of them, so a client that gets an error offers no claude.ai.
+async fn claude_page_http(
+    state: Arc<AppState>,
+    caller: &Principal,
+    endpoint_path: String,
+    request_id: String,
+    op: &str,
+    params: &serde_json::Map<String, Value>,
+) -> RoutedResponse {
+    if !state.security.makes_owner_clicks(caller) {
+        return routed_json(
+            Some(endpoint_path),
+            StatusCode::FORBIDDEN,
+            rpc_error(
+                "forbidden",
+                "Only you, from Ghostex on your computer or phone, can put a page on claude.ai.",
+                Some(request_id),
+            ),
+        );
+    }
+    let bad = |message: String| DomainStateError::bad_request(message);
+    let Some(page_id) = page_id_of(params) else {
+        return domain_error_response(
+            endpoint_path,
+            request_id,
+            bad(format!("{op} requires pageId or url.")),
+        );
+    };
+    let pages = state.share_manager.claude_pages.clone();
+    let done = match op {
+        "claudeRead" => Ok(()),
+        "claudeCancel" => {
+            pages.cancel(&page_id);
+            Ok(())
+        }
+        "claudeLook" => {
+            pages.look(&state, &page_id);
+            Ok(())
+        }
+        "claudeCreate" => match params.get("accountId").and_then(Value::as_str) {
+            Some(account_id) => {
+                state.share_manager.keep_claude_account(account_id).await;
+                pages.create(&state, params, account_id).map(drop)
+            }
+            None => Err(bad("claudeCreate requires accountId.".to_string())),
+        },
+        other => Err(bad(format!("Unknown sharing operation '{other}'."))),
+    };
+    if let Err(error) = done {
+        return domain_error_response(endpoint_path, request_id, error);
+    }
+    let picked = state.share_manager.claude_account().await;
+    let worker = state.clone();
+    let read =
+        tokio::task::spawn_blocking(move || pages.read(&worker, &page_id, picked.as_deref())).await;
+    match read {
+        Ok(read) => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, read),
+        ),
+        Err(error) => domain_error_response(endpoint_path, request_id, bad(error.to_string())),
     }
 }

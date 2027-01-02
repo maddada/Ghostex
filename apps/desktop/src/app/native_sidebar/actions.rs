@@ -43,12 +43,10 @@ impl GhostexGpuiApp {
             // A row of an island's menu (islands/menu.rs) shown with this menu.
             #[cfg(not(ghostex_web))]
             self.run_islands_menu_command(&action.command, window, cx);
-        } else if action.command["type"] == "spaceHolds" {
-            // Accounts and connectors in a Space tile's menu (flow/space_panel.rs).
+        } else if action.command["type"] == "homeHolds" {
+            // Accounts and connectors in Home's menu (space_editor_modal_lifecycle.rs).
             #[cfg(not(ghostex_web))]
-            if let Some(space) = action.command["space"].as_str() {
-                self.open_flow_space_panel(space, cx);
-            }
+            self.open_gpui_home_holds(cx);
         } else if action.command["type"] == "chief" {
             // Chief's row and menu (native_sidebar/chief.rs).
             self.run_native_sidebar_chief_command(&action.command, window, cx);
@@ -236,7 +234,7 @@ impl GhostexGpuiApp {
             self.clone_project_on_machine(&command, cx);
             return;
         }
-        // A computer tile's Open screen, and its card's Turn on Remote screen
+        // A computer's Open screen and Turn on Remote screen
         // (app/remote_screen_state.rs).
         if command["type"] == "openRemoteScreen" {
             if let Some(machine_id) = command["machineId"].as_str() {
@@ -491,8 +489,6 @@ impl GhostexGpuiApp {
         // The Space a `selectSpace` is LEAVING, read before the intent below moves it: the restore
         // that follows only runs when the selection really changed (gx_store/space_switch.rs).
         let space_switch = self.gx_store_space_switch_before(&command);
-        // The same for a machine-picker switch (gx_store/machine_switch.rs).
-        let machine_switch = self.gx_store_machine_switch_before(&command);
         // A command that moves the sidebar's own state (collapse, Space, filters, hidden items,
         // selection) moves the Rust state here, and that IS its whole answer: nothing else has an
         // arm for any of them (gx_store/sidebar_ui_commands.rs).
@@ -509,10 +505,6 @@ impl GhostexGpuiApp {
         // to see (gx_store/space_switch.rs).
         if let Some(before) = space_switch {
             self.gx_store_restore_space_switch_focus(before, cx);
-        }
-        // The computer the picker switched to reopens the session it was last left on.
-        if let Some(before) = machine_switch {
-            self.gx_store_restore_machine_switch_focus(before, cx);
         }
     }
 }
