@@ -3,12 +3,12 @@
 //! CDXC:Settings 2026-12-27 DECISION there), each with Open. A page of an extension that is off has
 //! that extension's card on this page instead.
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, settings_button_sized, settings_icon, settings_list_item,
+    ButtonSize, ButtonVariant, explained, settings_button_sized, settings_icon, settings_list_item,
     settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, div};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, SharedString};
 
 const TITLE: &str = "More settings";
 const DESCRIPTION: &str = "Things you haven't turned on or set up yet. Once you do, their page joins the list on the left. Search finds them too.";
@@ -23,8 +23,7 @@ impl ExtensionsTab {
         let rows = pages
             .into_iter()
             .map(|tab| {
-                let intro = ghostex_settings_catalog::page_intro(tab.id())
-                    .map(|intro| div().child(ghostex_i18n::tr(intro)).into_any_element());
+                let intro = ghostex_settings_catalog::page_intro(tab.id()).unwrap_or_default();
                 let open = settings_button_sized(
                     p,
                     SharedString::from(format!("extensions-more-page-{}", tab.id())),
@@ -44,8 +43,13 @@ impl ExtensionsTab {
                     p,
                     None,
                     Some(settings_icon(tab.icon(), 18.0, p.muted).into_any_element()),
-                    ghostex_i18n::tr(tab.title()).to_string(),
-                    intro,
+                    explained(
+                        p,
+                        format!("extensions-more-page-{}", tab.id()),
+                        tab.title(),
+                        intro,
+                    ),
+                    None,
                     Some(open),
                 )
             })

@@ -3,14 +3,14 @@
 //! load (CDXC:Connectors 2026-12-21 in server/src/connectors/map/build.rs), so nothing here asks
 //! to remove one.
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_list_item_wrapped,
-    settings_list_item_wrapped_with_status, settings_note_row, settings_section,
+    ButtonVariant, ListItemStatus, OpenRow, explained, settings_button, settings_list_item,
+    settings_list_item_wrapped_with_status, settings_note_row, settings_open_row, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{flag, list, text};
 use super::look::{
-    agent_icon, agent_label, app_icon, audience, how, nav_row, source_name, trailing, view_header,
+    agent_icon, agent_label, app_icon, audience, how, source_name, trailing, view_header,
 };
 use super::view::View;
 use super::widgets::detail;
@@ -90,22 +90,32 @@ impl ConnectorsTab {
                 "",
                 None,
                 None,
-                vec![settings_list_item_wrapped(
+                vec![settings_list_item(
                     p,
-                    if service == "slack" {
-                        "Slack for this workspace".to_string()
-                    } else {
-                        ghostex_i18n::tr_args("Share {name} with all agents", &[("name", &name)])
-                    },
-                    detail(if service == "slack" {
-                        "Sign in your Claude accounts, or connect it for every agent through Composio."
-                            .to_string()
-                    } else {
-                        ghostex_i18n::tr_args(
-                            "Sign in once and every agent gets it. Agents that have their own {name} keep it too.",
-                            &[("name", &name)],
-                        )
-                    }),
+                    None,
+                    None,
+                    explained(
+                        p,
+                        "connectors-app-share",
+                        if service == "slack" {
+                            ghostex_i18n::tr("Slack for this workspace").to_string()
+                        } else {
+                            ghostex_i18n::tr_args(
+                                "Share {name} with all agents",
+                                &[("name", &name)],
+                            )
+                        },
+                        if service == "slack" {
+                            "Sign in your Claude accounts, or connect it for every agent through Composio."
+                                .to_string()
+                        } else {
+                            ghostex_i18n::tr_args(
+                                "Sign in once and every agent gets it. Agents that have their own {name} keep it too.",
+                                &[("name", &name)],
+                            )
+                        },
+                    ),
+                    None,
                     Some(share),
                 )],
             ) {
@@ -257,19 +267,28 @@ impl ConnectorsTab {
                         p,
                         Some(ListItemStatus::Success),
                         None,
-                        "Executor",
-                        Some(detail("Its accounts are managed in Executor.")),
+                        explained(
+                            p,
+                            "connectors-app-executor",
+                            "Executor",
+                            "Its accounts are managed in Executor.",
+                        ),
+                        None,
                         manage,
                     ));
                 }
-                "gh" | "gws" => rows.push(nav_row(
+                "gh" | "gws" => rows.push(settings_open_row(
                     p,
                     SharedString::from(format!("connectors-app-{source}")),
-                    None,
-                    source_name(source),
-                    Some("Agents here use this workspace's sign-in in their terminal.".to_string()),
-                    None,
-                    |page, _window, cx| page.set_view(View::SignIns, cx),
+                    OpenRow {
+                        title: source_name(source),
+                        named: true,
+                        about: Some(
+                            "Agents here use this workspace's sign-in in their terminal.".into(),
+                        ),
+                        ..OpenRow::default()
+                    },
+                    |page: &mut Self, _window, cx| page.set_view(View::SignIns, cx),
                     cx,
                 )),
                 _ => {}

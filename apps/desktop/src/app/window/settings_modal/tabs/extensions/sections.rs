@@ -4,7 +4,7 @@
 //! tabs/extensions/custom-view-cards.tsx (deleted 2026-10-01), sortable by drag).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonVariant, ReorderOptions, RoomSide, SizedButtonSize, SizedButtonVariant, icon,
+    ButtonVariant, InfoIcon, ReorderOptions, RoomSide, SizedButtonSize, SizedButtonVariant, icon,
     is_long_value, reorder_handle, reorder_options, reorder_order, reorder_row, room_for,
     settings_button, settings_list_item, settings_section, settings_sized_button,
     settings_square_button, short_version, small_switch_control, tooltip_text,
@@ -41,49 +41,71 @@ const GHOSTEX_EXTENSIONS_REPO_URL: &str = "https://github.com/maddada/ghostex-ex
 const REINSTALL_LABEL_FROM: f32 = 640.0;
 
 /// `SettingsSection plain` with `descriptionClassName='pb-2'`: the heading (and header actions)
-/// over content laid straight on the page. An empty `title` keeps only the description and actions:
+/// over content laid straight on the page. `about` is behind the (i) after the title, and `standing` (a list that
+/// couldn't be read) stands beside it. An empty `title` keeps only `standing` and the actions:
 /// a tab's own section, which the tab above it already names (CDXC:Settings 2026-11-11 at
 /// fields/row.rs `settings_section`).
 pub(crate) fn plain_section(
     p: &SettingsPalette,
     title: impl Into<SharedString>,
-    description: AnyElement,
+    about: impl Into<SharedString>,
+    standing: Option<AnyElement>,
     actions: Option<AnyElement>,
     body: AnyElement,
 ) -> AnyElement {
     let title = crate::app::window::native_modal_kit::tr_text(title);
+    let about: SharedString = about.into();
+    if title.is_empty() && standing.is_none() && actions.is_none() {
+        return v_flex().w_full().child(body).into_any_element();
+    }
     v_flex()
         .w_full()
         .gap(px(12.0))
         .child(
             h_flex()
                 .w_full()
-                .items_end()
+                .min_h(px(20.8))
+                .items_center()
                 .justify_between()
                 .gap(px(16.0))
                 .px(px(2.0))
                 .child(
-                    v_flex()
+                    h_flex()
+                        .flex_1()
                         .min_w_0()
+                        .items_center()
                         .gap(px(4.0))
                         .when(!title.is_empty(), |heading| {
-                            heading.child(
-                                div()
-                                    .text_size(px(16.0))
-                                    .line_height(px(20.8))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(hsla(p.foreground))
-                                    .child(title),
-                            )
+                            heading
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(16.0))
+                                        .line_height(px(20.8))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(hsla(p.foreground))
+                                        .child(title.clone()),
+                                )
+                                .when(!about.is_empty(), |heading| {
+                                    heading.child(
+                                        InfoIcon::new(
+                                            p,
+                                            SharedString::from(format!("{title}-about")),
+                                            about,
+                                        )
+                                        .label(title),
+                                    )
+                                })
                         })
-                        .child(
+                        .children(standing.map(|standing| {
                             div()
-                                .pb(px(8.0))
+                                .flex_1()
+                                .min_w_0()
                                 .text_size(px(13.0))
                                 .line_height(px(18.85))
                                 .text_color(hsla(p.muted))
-                                .child(description),
-                        ),
+                                .child(standing)
+                        })),
                 )
                 .children(actions.map(|actions| {
                     h_flex()
@@ -339,21 +361,15 @@ impl ExtensionsTab {
                     "Built-in views",
                     "Views Ghostex ships: project websites, code and files, and planning.",
                 ),
-                super::page_tabs::PageTab::PanelsMenus => (
-                    "",
-                    "Buttons in the work area header and entries in the sidebar's and the rail's menus.",
-                ),
-                super::page_tabs::PageTab::Experimental => {
-                    ("", "Early features. Most are off until you turn them on.")
-                }
-                // The tab above names a tab's only section, so it has no title of its own.
-                _ => ("", "Parts of Ghostex you can switch off."),
+                // The tab above names and explains a tab's only section (`PageTab::about`).
+                _ => ("", ""),
             }
         };
         plain_section(
             p,
             title,
-            div().child(description).into_any_element(),
+            description,
+            None,
             Some(refresh),
             v_flex().w_full().children(groups).into_any_element(),
         )
@@ -612,15 +628,12 @@ impl ExtensionsTab {
                 12.0,
                 muted_link,
             ));
-        let description = h_flex()
-            .flex_wrap()
-            .items_center()
-            .child(ghostex_i18n::tr("Extensions published to the\u{a0}"))
-            .child(link)
-            .child(ghostex_i18n::tr(
-                "\u{a0}repo. Reviewed and tested by @maddada.",
-            ))
-            .into_any_element();
+        let about = [
+            ghostex_i18n::tr("Extensions published to the\u{a0}"),
+            "ghostex-extensions",
+            ghostex_i18n::tr("\u{a0}repo. Reviewed and tested by @maddada."),
+        ]
+        .concat();
         let body = self.render_store_list(p, window, cx);
         let from_folder = self.install_from_folder_button(p, cx);
         // "Get more should be Community" (User, Q2041); on the Installed tab the section is
@@ -628,19 +641,17 @@ impl ExtensionsTab {
         let installed_tab = !self.store.read(cx).is_searching()
             && self.page_tab(cx) == super::page_tabs::PageTab::Installed;
         if installed_tab {
-            let description = div()
-                .child(ghostex_i18n::tr("Extensions you installed, and Collab, which Ghostex downloads when you turn it on."))
-                .into_any_element();
-            let description = self.said_or_unread(p, description, cx);
-            return plain_section(p, "", description, Some(from_folder), body);
+            let unread = self.render_unread_line(p, cx);
+            return plain_section(p, "", "", unread, Some(from_folder), body);
         }
         let title = if self.store.read(cx).is_searching() {
             "Installed and Community"
         } else {
             ""
         };
-        let description = self.said_or_unread(p, description, cx);
-        plain_section(p, title, description, None, body)
+        let unread = self.render_unread_line(p, cx);
+        let link = div().text_size(px(13.0)).child(link).into_any_element();
+        plain_section(p, title, about, unread, Some(link), body)
     }
 
     fn try_again_button(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
@@ -1120,9 +1131,8 @@ impl ExtensionsTab {
         plain_section(
             p,
             "Your views",
-            div()
-                .child(ghostex_i18n::tr("Websites, project dev servers, and HTML reports. Add from a template or configure your own."))
-                .into_any_element(),
+            "Websites, project dev servers, and HTML reports. Add from a template or configure your own.",
+            None,
             None,
             v_flex().w_full().children(body).into_any_element(),
         )

@@ -214,7 +214,7 @@ pub(crate) fn settings_log_dialog<V: 'static>(
         id,
         &handle.focus,
         title,
-        description.map(|text| div().child(text).into_any_element()),
+        description,
         720.0,
         Some(max_height),
         24.0,

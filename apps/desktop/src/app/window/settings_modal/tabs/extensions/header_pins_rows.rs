@@ -10,7 +10,7 @@ use gpui::{AnyElement, Context, IntoElement as _};
 use super::super::super::fields::{RowSpec, settings_section, toggle_field_with};
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
-use super::cards::card_group;
+use super::cards::card_group_about;
 
 /// As the header's own menu calls them (`HeaderSlot::label`).
 fn label(pin: &str) -> &'static str {
@@ -82,8 +82,14 @@ impl ExtensionsTab {
             )
         });
         let about = "What you turn off here moves to the three dots.";
-        let rows = settings_section(p, "", Some(about.into()), None, rows.collect())?;
+        let rows = settings_section(p, "", None, None, rows.collect())?;
         let title = "Pinned at the top of a chat";
-        Some(card_group(p, title, None, first, rows.into_any_element()))
+        Some(card_group_about(
+            p,
+            title,
+            about,
+            first,
+            rows.into_any_element(),
+        ))
     }
 }

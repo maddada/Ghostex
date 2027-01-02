@@ -210,18 +210,14 @@ impl AccountsTab {
             ]),
         ];
         let max_height = f32::from(window.viewport_size().height) * 0.9;
-        let description = div()
-            .text_size(px(12.0))
-            .line_height(px(19.2))
-            .child(ghostex_i18n::tr("Add an account for usage stats on the computer where your sessions run. This is optional, even for a single account."))
-            .into_any_element();
+        let about = "Add an account for usage stats on the computer where your sessions run. This is optional, even for a single account.";
         let focus = self.guide_focus.clone();
         Some(settings_dialog_sheet(
             p,
             "account-connection-guide",
             &focus,
             "Connect your accounts",
-            Some(description),
+            Some(about.into()),
             680.0,
             Some(max_height),
             24.0,

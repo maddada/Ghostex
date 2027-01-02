@@ -1,7 +1,7 @@
 //! One agent account in one workspace: the connectors it has on claude.ai, the servers in its own
 //! settings, and the shared apps it gets (Q2120 "Grouped by agent", CDXC:Connectors 2026-12-21 in
 //! view.rs).
-use super::super::super::fields::{settings_note_row, settings_section};
+use super::super::super::fields::{settings_note_row, settings_section, settings_section_standing};
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{flag, list, text};
@@ -109,16 +109,12 @@ impl ConnectorsTab {
             cx,
         );
         let settings_path = text(&agent, "settingsPath");
-        if let Some(section) = settings_section(
+        if let Some(section) = settings_section_standing(
             p,
             "In its own settings",
-            (!settings_path.is_empty()).then(|| {
-                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_args(
-                    "From {path}. Ghostex never edits it.",
-                    &[("path", &settings_path)],
-                ))
-                .into()
-            }),
+            Some("Ghostex never edits an agent's settings.".into()),
+            (!settings_path.is_empty())
+                .then(|| crate::app::screenshot_mode::masked_string(settings_path).into()),
             None,
             copies,
         ) {

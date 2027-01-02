@@ -17,10 +17,10 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::{module, settings_catalog};
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, Off, RowCardTone, RowSpec, SettingsPage, Wait,
-    card_inset, hold_link, keep_answer, last_answer, reset_key, row_card, say_unread,
-    segmented_field, setting_row, settings_button, settings_list_item, settings_note_row,
-    settings_section, settings_section_unread, settings_text_input, skeleton, skeleton_item,
-    switch_control, unread_line, waiting_bar, with_row_card,
+    card_inset, explained, heading_standing, hold_link, keep_answer, last_answer, reset_key,
+    row_card, say_unread, segmented_field, setting_row, settings_button, settings_list_item,
+    settings_note_row, settings_section, settings_section_unread, settings_text_input, skeleton,
+    skeleton_item, switch_control, unread_line, waiting_bar, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -935,8 +935,13 @@ impl GrokBotTab {
             p,
             Some(ListItemStatus::Neutral),
             None,
-            "4. Check the test note",
-            Self::detail("Ghostex sends the bot a test note when it connects."),
+            explained(
+                p,
+                "grok-bot-test-note",
+                "4. Check the test note",
+                "Ghostex sends the bot a test note when it connects.",
+            ),
+            None,
             None,
         ));
         rows
@@ -982,8 +987,13 @@ impl GrokBotTab {
                 p,
                 Some(ListItemStatus::Warning),
                 None,
-                "4. Check the test note",
-                Self::detail("Ghostex sends the bot a test note when it connects."),
+                explained(
+                    p,
+                    "grok-bot-test-note",
+                    "4. Check the test note",
+                    "Ghostex sends the bot a test note when it connects.",
+                ),
+                None,
                 None,
             );
             let (title, body) = if failed {
@@ -1074,10 +1084,13 @@ impl GrokBotTab {
             p,
             None,
             None,
-            "Wrong address or key?",
-            Self::detail(
+            explained(
+                p,
+                "grok-bot-wrong-key",
+                "Wrong address or key?",
                 "Paste the routine's POST to and key again, or disconnect and start over.",
             ),
+            None,
             (!self.changing).then(|| {
                 h_flex()
                     .gap(px(8.0))
@@ -1212,10 +1225,13 @@ impl GrokBotTab {
             p,
             None,
             None,
-            "Bot instructions",
-            Self::detail(
+            explained(
+                p,
+                "grok-bot-instructions",
+                "Bot instructions",
                 "Paste these into the Ghostex bot again when a Ghostex update changes them.",
             ),
+            None,
             Some(settings_button(
                 p,
                 "grok-bot-copy",
@@ -1329,10 +1345,14 @@ impl Render for GrokBotTab {
             hold_link(&tracker, &mut self.linked, known);
             let mut rows = Vec::new();
             let mut title = "Set up";
-            let mut description: Option<SharedString> = None;
-            let mut coming_line = None;
-            let step_line = |step: usize| -> SharedString {
-                ghostex_i18n::tr_args("Control your agents from Grok Bot on your phone, and get their notes there. Step {step} of 4.", &[("step", &step.to_string())]).into()
+            let mut about: Option<SharedString> = None;
+            let mut beside = None;
+            const ABOUT: &str =
+                "Control your agents from Grok Bot on your phone, and get their notes there.";
+            let step_line = |step: usize| {
+                let step = step.to_string();
+                let words = [("n", step.as_str()), ("total", "4")];
+                heading_standing(&p, ghostex_i18n::tr_args("Step {n} of {total}", &words))
             };
             match &setup {
                 None => {
@@ -1341,16 +1361,16 @@ impl Render for GrokBotTab {
                     if connected {
                         title = "Connection";
                     } else if !p.narrow {
+                        about = Some(ABOUT.into());
                         // Which step it is comes with the answer.
-                        description = Some(step_line(1));
-                        coming_line = Some(waiting_bar(&p, 400.0, 18.85).into_any_element());
+                        beside = Some(waiting_bar(&p, 70.0, 18.85).into_any_element());
                     }
                 }
                 Some(setup)
                     if setup.connected
                         && (self.asking_test || setup.test_arrived == Some(false)) =>
                 {
-                    description = Some("Step 4 of 4".into());
+                    beside = Some(step_line(4));
                     rows = self.test_question(&p, cx);
                     if self.changing {
                         rows.push(card_inset(self.webhook_form(&p, window, cx)));
@@ -1369,7 +1389,8 @@ impl Render for GrokBotTab {
                     } else {
                         3
                     };
-                    description = Some(step_line(step));
+                    about = Some(ABOUT.into());
+                    beside = Some(step_line(step));
                     rows = self.checklist(&p, setup, window, cx);
                     self.remember_rows(0, rows.len(), cx);
                 }
@@ -1392,8 +1413,7 @@ impl Render for GrokBotTab {
                 .iter()
                 .any(|key| search.row_visible("setup", key));
             if shown
-                && let Some(section) =
-                    settings_section_unread(&p, title, description, coming_line, None, rows)
+                && let Some(section) = settings_section_unread(&p, title, about, beside, None, rows)
             {
                 blocks.push(PageBlock::section(section_id, section));
             }

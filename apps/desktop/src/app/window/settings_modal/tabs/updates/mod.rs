@@ -1022,17 +1022,6 @@ impl Render for UpdatesTab {
         {
             blocks.push(PageBlock::section("thisVersion", section));
         }
-        blocks.push(PageBlock::plain(
-            div()
-                .w_full()
-                .px(px(2.0))
-                .text_size(px(12.0))
-                .line_height(px(17.14))
-                .text_color(hsla(p.muted))
-                .child(ghostex_i18n::tr(
-                    "Kept current with Ghostex, not listed here: agent hooks and plugins, bundled skills and connectors.",
-                )),
-        ));
         settings_page(&self.store, SettingsTabId::Updates, &p, blocks, cx)
     }
 }

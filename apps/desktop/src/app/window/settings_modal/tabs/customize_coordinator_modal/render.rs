@@ -976,10 +976,9 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
         .as_deref()
         .is_some_and(preview_opens_customize);
     let title = "Customize coordinator";
-    let description = Some(
-        div()
-            .child(ghostex_i18n::tr("Use Ghostex Coordinator v2 with section overrides, or switch to a Custom Coordinator. Changes apply per project or across all projects."))
-            .into_any_element(),
+    let about = Some(
+        "Use Ghostex Coordinator v2 with section overrides, or switch to a Custom Coordinator. Changes apply per project or across all projects."
+            .into(),
     );
     let on_close = |page: &mut V, _window: &mut Window, cx: &mut Context<V>| close_sheet(page, cx);
     Some(if close_shown {
@@ -988,7 +987,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
             "customize-coordinator-modal",
             &focus,
             title,
-            description,
+            about,
             960.0,
             Some(max_height),
             20.0,
@@ -1005,7 +1004,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
             "customize-coordinator-modal",
             &focus,
             title,
-            description,
+            about,
             960.0,
             Some(max_height),
             20.0,

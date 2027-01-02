@@ -5,8 +5,8 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::{
-    ButtonVariant, FieldStates, SettingsDialogSpec, SettingsPage, settings_button, settings_dialog,
-    settings_icon, settings_icon_button, switch_control,
+    ButtonVariant, FieldStates, InfoIcon, SettingsDialogSpec, SettingsPage, settings_button,
+    settings_dialog, settings_icon, settings_icon_button, switch_control,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, page_separator, settings_page};
@@ -878,10 +878,9 @@ impl Render for AboutTab {
         if !search.tab.is_searching {
             blocks.push(PageBlock::plain(page_separator(&p)));
             blocks.push(PageBlock::plain(
-                v_flex()
+                h_flex()
                     .w_full()
-                    .items_start()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
                     .child(settings_button(
                         &p,
                         "settings-reset-to-defaults",
@@ -894,13 +893,12 @@ impl Render for AboutTab {
                         cx,
                     ))
                     .child(
-                        div()
-                            .text_size(px(12.5))
-                            .line_height(px(18.0))
-                            .text_color(hsla(p.muted))
-                            .child(ghostex_i18n::tr(
-                                "Keeps your saved remote machines and your analytics choice.",
-                            )),
+                        InfoIcon::new(
+                            &p,
+                            "settings-reset-to-defaults-about",
+                            "Keeps your saved remote machines and your analytics choice.",
+                        )
+                        .label(ghostex_i18n::tr("Reset all settings to defaults")),
                     ),
             ));
         }

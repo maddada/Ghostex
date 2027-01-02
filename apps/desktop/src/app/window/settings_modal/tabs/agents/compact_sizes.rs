@@ -123,11 +123,8 @@ impl AgentsTab {
             &self.confirm_focus.clone(),
             tr_text("When Ghostex offers to compact"),
             Some(
-                div()
-                    .child(tr_text(
-                        "After a long break (an hour for Claude, 30 minutes for the other agents) the agent reads the whole chat again. In a big chat, Ghostex first asks if you want to compact it.",
-                    ))
-                    .into_any_element(),
+                "After a long break (an hour for Claude, 30 minutes for the other agents) the agent reads the whole chat again. In a big chat, Ghostex first asks if you want to compact it."
+                    .into(),
             ),
             WIDTH,
             Some(max_height),

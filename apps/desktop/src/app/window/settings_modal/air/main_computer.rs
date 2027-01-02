@@ -220,7 +220,7 @@ impl MainComputerView {
             p,
             "air-main",
             None,
-            title.line("Best is one that is always on, with at least 32 GB of memory"),
+            title.about("Best is one that is always on, with at least 32 GB of memory"),
             Some(change),
         )
     }
@@ -273,7 +273,7 @@ impl MainComputerView {
             "air-main-stay",
             None,
             RowText::new("Pick your main computer")
-                .line("Best is one that is always on, with at least 32 GB of memory"),
+                .about("Best is one that is always on, with at least 32 GB of memory"),
             Some(
                 h_flex()
                     .gap(px(8.0))

@@ -223,11 +223,17 @@ impl ExtensionsTab {
         plain_section(
             p,
             ghostex_i18n::tr_args("Built-in on {computer}", &[("computer", &machine)]),
-            div()
-                .child(ghostex_i18n::tr_args("Features Ghostex on {computer} runs itself. Turning one on here turns it on there; this computer's own switches stay as they are.", &[("computer", &machine)]))
-                .into_any_element(),
+            ghostex_i18n::tr_args(
+                "Features Ghostex on {computer} runs itself. Turning one on here turns it on there; this computer's own switches stay as they are.",
+                &[("computer", &machine)],
+            ),
             None,
-            v_flex().w_full().gap(px(12.0)).children(body).into_any_element(),
+            None,
+            v_flex()
+                .w_full()
+                .gap(px(12.0))
+                .children(body)
+                .into_any_element(),
         )
     }
 

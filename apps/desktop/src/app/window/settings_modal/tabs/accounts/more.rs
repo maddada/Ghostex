@@ -17,7 +17,7 @@ impl AccountsTab {
         let mut rows = Vec::new();
         for view in self.offered_views(cx) {
             // What an answer still brings, in its likely size.
-            let (detail, value, coming) = match view {
+            let (about, value, coming) = match view {
                 // Rules are a row of Which account gets used.
                 AccountsView::Overview | AccountsView::Rules => continue,
                 AccountsView::Privacy => (
@@ -48,7 +48,7 @@ impl AccountsTab {
                 SharedString::from(format!("accounts-more-{view:?}")),
                 OpenRow {
                     title: view.title().into(),
-                    detail: Some(detail.into()),
+                    about: Some(about.into()),
                     value: Some(value),
                     coming,
                     ..OpenRow::default()
@@ -63,7 +63,7 @@ impl AccountsTab {
                 "accounts-more-guide",
                 OpenRow {
                     title: "How accounts work".into(),
-                    detail: Some("Several logins side by side, step by step".into()),
+                    about: Some("Several logins side by side, step by step".into()),
                     ..OpenRow::default()
                 },
                 |page: &mut Self, window, cx| page.open_guide("claude".into(), window, cx),

@@ -2,7 +2,7 @@
 //! rail's open page leads there (CDXC:Settings 2026-12-27 DECISION in page_listing.rs): that it is
 //! off, and Turn on, which opens the page in its place.
 use super::fields::{
-    ButtonVariant, FieldStates, SettingsPage, settings_button, settings_list_item_wrapped,
+    ButtonVariant, FieldStates, SettingsPage, explained, settings_button, settings_list_item,
     settings_section,
 };
 use super::model::SettingsTabId;
@@ -75,14 +75,19 @@ impl Render for OffPage {
             },
             cx,
         );
-        let row = settings_list_item_wrapped(
+        let title =
+            ghostex_i18n::tr_args("{page} is off", &[("page", &ghostex_i18n::tr(tab.title()))]);
+        let row = settings_list_item(
             &p,
-            ghostex_i18n::tr_args("{page} is off", &[("page", &ghostex_i18n::tr(tab.title()))]),
-            div()
-                .child(ghostex_i18n::tr(
-                    "Turn it on to use it and change its settings.",
-                ))
-                .into_any_element(),
+            None,
+            None,
+            explained(
+                &p,
+                "settings-page-off",
+                title,
+                "Turn it on to use it and change its settings.",
+            ),
+            None,
             Some(turn_on),
         );
         let blocks = settings_section(&p, "", None, None, vec![row])

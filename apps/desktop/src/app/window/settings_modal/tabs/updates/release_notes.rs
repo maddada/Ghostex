@@ -6,12 +6,13 @@
 //! same Release notes on GitHub row, opening the releases page; Go back keeps its Older versions row.
 //! SEE-ALSO: apps/mobile/app/src/screens/settings/UpdatesPage.tsx (the phone's row).
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, settings_button_sized, settings_list_item_wrapped, settings_section,
+    ButtonSize, ButtonVariant, explained, settings_button_sized, settings_list_item,
+    settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::UpdatesTab;
-use super::this_version::{RELEASES_URL, muted};
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, div};
+use super::this_version::RELEASES_URL;
+use gpui::{AnyElement, Context, IntoElement, ParentElement as _};
 
 impl UpdatesTab {
     pub(super) fn release_notes_section(
@@ -19,10 +20,17 @@ impl UpdatesTab {
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let row = settings_list_item_wrapped(
+        let row = settings_list_item(
             p,
-            div().child(ghostex_i18n::tr("Release notes on GitHub")),
-            muted(p, "What changed in each version of Ghostex."),
+            None,
+            None,
+            explained(
+                p,
+                "updates-release-notes",
+                "Release notes on GitHub",
+                "What changed in each version of Ghostex.",
+            ),
+            None,
             Some(settings_button_sized(
                 p,
                 "updates-release-notes",

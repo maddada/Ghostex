@@ -378,6 +378,7 @@ impl ProjectsTab {
         let fold = settings_fold_row(
             p,
             FoldRow {
+                about: None,
                 id: "settings-projects-shared-fold".into(),
                 label: ghostex_i18n::tr("For every project").to_string().into(),
                 open: self.shared_open,

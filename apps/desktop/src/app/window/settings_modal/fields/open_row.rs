@@ -1,12 +1,13 @@
-//! A row that opens another page of Settings: its icon and name with a quiet line under it, then a
-//! short value and a chevron at the right edge. The whole row is the button.
+//! A row that opens another page of Settings: its icon and name, a quiet line under it only when that
+//! says how things stand, then a short value and a chevron at the right edge. The whole row is the button.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
+use super::info::{ITEM_GROUP, InfoIcon};
 use super::row::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, SMALL_ICON_ROOM, settings_icon};
 use super::steady::skeleton;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -16,6 +17,9 @@ pub(crate) struct OpenRow {
     pub(crate) title: String,
     /// The title is an app's or an agent's own name, or translated already: it stays as it is.
     pub(crate) named: bool,
+    /// What the page is for, behind the (i) after the title.
+    pub(crate) about: Option<String>,
+    /// How things stand there.
     pub(crate) detail: Option<String>,
     /// How it stands, in one or two words.
     pub(crate) value: Option<String>,
@@ -47,8 +51,14 @@ fn open_row_bound(
         true => row.title,
         false => tr_text(row.title).to_string(),
     };
+    let about = row.about.filter(|about| !about.is_empty()).map(|about| {
+        InfoIcon::new(p, ElementId::Name(format!("{id}-about").into()), about)
+            .label(title.clone())
+            .in_group(ITEM_GROUP)
+    });
     h_flex()
         .id(id)
+        .group(ITEM_GROUP)
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
         .px(px(ROW_PADDING_X))
@@ -75,11 +85,19 @@ fn open_row_bound(
                 .min_w_0()
                 .gap(px(4.0))
                 .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(18.9))
-                        .text_color(hsla(p.foreground))
-                        .child(crate::app::screenshot_mode::masked_string(title)),
+                    h_flex()
+                        .min_w_0()
+                        .gap(px(4.0))
+                        .items_center()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(14.0))
+                                .line_height(px(18.9))
+                                .text_color(hsla(p.foreground))
+                                .child(crate::app::screenshot_mode::masked_string(title)),
+                        )
+                        .children(about),
                 )
                 .children(
                     row.detail

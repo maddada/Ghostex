@@ -20,19 +20,14 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
 /// The card's line under its title: whether Easy Connect is on, and what that means.
-fn reach_line(tab: &RemoteTab) -> &'static str {
-    let Some(status) = shown_status(tab) else {
-        // Only its size counts then.
-        return WORKS_FROM_ANYWHERE;
-    };
+fn reach_line(tab: &RemoteTab) -> Option<&'static str> {
+    let status = shown_status(tab)?;
     if status.installing || tab.install_pending {
-        "Installing the Easy Connect helper…"
+        Some("Installing the Easy Connect helper…")
     } else if !status.binary_found {
-        "The Easy Connect helper isn't installed yet."
-    } else if status.enabled {
-        WORKS_FROM_ANYWHERE
+        Some("The Easy Connect helper isn't installed yet.")
     } else {
-        "Phones on Tailscale or your own network can still connect."
+        None
     }
 }
 
@@ -316,11 +311,13 @@ fn easy_connect_rows(
         },
         cx,
     );
-    let spec = RowSpec::new("Easy Connect");
-    let spec = match status {
-        Some(_) => spec.hint(reach_line(tab)),
-        None => spec.hint_coming(reach_line(tab)).coming(true),
-    };
+    let mut spec = RowSpec::new("Easy Connect")
+        .description(WORKS_FROM_ANYWHERE)
+        .subtitle("Phones on Tailscale or your own network can still connect.")
+        .coming(status.is_none());
+    if let Some(line) = reach_line(tab) {
+        spec = spec.hint(line);
+    }
     let mut rows = vec![editor_switch_row(&t.p, "easyConnectEnabled", spec, switch)];
     rows.extend(helper_missing_block(tab, t, rpc, cx).map(card_inset));
     // Without the helper, the block above says what is wrong and what to do.
@@ -366,17 +363,15 @@ fn fallback_row(
         },
         cx,
     );
-    let hint = if fallback.on {
+    let now = if fallback.on {
         "Your computers then reach each other through Easy Connect."
     } else {
         "While this is off, your computers need Tailscale to reach each other."
     };
-    let spec = RowSpec::new(EASY_FALLBACK).description(EASY_FALLBACK_INFO);
-    let spec = if coming {
-        spec.hint_coming(hint).coming(true)
-    } else {
-        spec.hint(hint)
-    };
+    let spec = RowSpec::new(EASY_FALLBACK)
+        .description(EASY_FALLBACK_INFO)
+        .subtitle(now)
+        .coming(coming);
     let row = editor_switch_row(&t.p, "easyConnectFallback", spec, switch);
     if fallback.error.is_empty() {
         return Some(row);

@@ -382,7 +382,7 @@ impl CloudBoxesTab {
             p,
             "air-cloud-limit",
             None,
-            RowText::new("Most it may cost in a day").line("Work there stops when it gets to it"),
+            RowText::new("Most it may cost in a day").about("Work there stops when it gets to it"),
             Some(end.into_any_element()),
         ))
     }
@@ -418,7 +418,7 @@ impl CloudBoxesTab {
             p,
             "air-cloud-sleep",
             None,
-            RowText::new("Go to sleep when idle").line("A sleeping box costs almost nothing"),
+            RowText::new("Go to sleep when idle").about("A sleeping box costs almost nothing"),
             Some(select),
         )
     }

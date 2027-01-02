@@ -256,9 +256,8 @@ fn pick_main_section<V: SettingsPage>(
     let row = setting_row(
         p,
         "followMainPick",
-        RowSpec::new("No main computer").hint(ghostex_i18n::tr(
-            "Pick one in Settings > Sync to set this once for all your computers.",
-        )),
+        RowSpec::new("No main computer")
+            .description("Pick one in Settings > Sync to set this once for all your computers."),
         None,
         open,
         cx,

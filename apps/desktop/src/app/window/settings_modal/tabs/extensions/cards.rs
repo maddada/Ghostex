@@ -5,7 +5,8 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::RowControl;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, icon, settings_icon, settings_sized_button, tooltip_text,
+    InfoIcon, SizedButtonSize, SizedButtonVariant, icon, settings_icon, settings_sized_button,
+    tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use gpui::prelude::FluentBuilder as _;
@@ -181,6 +182,36 @@ pub(crate) fn card_group(
     )
 }
 
+/// [`card_group`] with what the group is for behind an (i) after its label.
+pub(crate) fn card_group_about(
+    p: &SettingsPalette,
+    label: &'static str,
+    about: &'static str,
+    first: bool,
+    grid: AnyElement,
+) -> AnyElement {
+    v_flex()
+        .w_full()
+        .when(!first, |this| this.mt(px(16.0)))
+        .child(
+            h_flex()
+                .mx(px(2.0))
+                .mb(px(8.0))
+                .items_center()
+                .gap(px(4.0))
+                .text_size(px(13.0))
+                .line_height(px(18.57))
+                .text_color(hsla(p.muted))
+                .child(crate::app::window::native_modal_kit::tr_text(label))
+                .child(
+                    InfoIcon::new(p, SharedString::from(format!("{label}-about")), about)
+                        .label(crate::app::window::native_modal_kit::tr_text(label)),
+                ),
+        )
+        .child(grid)
+        .into_any_element()
+}
+
 /// [`card_group`] with any short note after the label (the On tab's "7 on").
 pub(crate) fn card_group_with_note(
     p: &SettingsPalette,
@@ -282,8 +313,7 @@ pub(crate) struct GridCardSpec {
     pub(crate) scope_summary: Option<SharedString>,
     /// The type or author ("View", "by Ghostex"): the end of the (i) tooltip.
     pub(crate) meta: SharedString,
-    /// What the reader must know now (for example, a runtime's state): shown in
-    /// place of the description line.
+    /// What the reader must know now (for example, a runtime's state): the line under the title.
     pub(crate) status: Option<SharedString>,
     pub(crate) actions: Vec<AnyElement>,
     pub(crate) editing: bool,
@@ -342,6 +372,7 @@ fn keep_press<E: gpui::InteractiveElement>(element: E, guard: bool) -> E {
 /// User, of the one-card-per-row page and its On tab: "all extensions rows have to be same height pls. don t wrap text" (for 11.4.0). Every card's main row is `CARD_ROW_HEIGHT` tall: the name on one line (with its badge and scope label) and the description on ONE line, cut with an ellipsis, never wrapped; hovering that line shows the whole description (and the type or author) in a tooltip, like the (i). A card with a row of its own (Collab's status) shows it under a hairline as a second row of `CARD_SUB_ROW_HEIGHT`, also one line, so the list reads as an even grid. Supersedes "wraps to a second line" in the next decision.
 /// CDXC:Extensions 2026-11-11 DECISION:
 /// User, of the Built-in tiles two to a row: "also i dont like the 2 in a row look", with "it's super hard to tell which are disabled and which enabled" (for 11.4.0). Every card list on the Extensions page now has one card to a row (`EXTENSION_LIST_COLUMNS`), so the description gets the page's width and wraps to a second line before it is cut. A card that is off draws its title in the muted grey and its icon fainter, so on and off read at a glance with the switch. Supersedes "two to a row" in the first 2026-11-09 decision above; the rest of that tile stands.
+/// CDXC:Extensions 2027-01-02 SEE-ALSO: the description is only behind the (i) again, like every explanation in Settings (the decision in fields/info.rs); the line under the title is for `status`.
 /// CDXC:Extensions 2026-11-19 DECISION:
 /// User: "allow me to click on the card to toggle something on and off in settings (for example on extension card to toggle it on and off)". A card with one switch (Built-in, Experimental, the user's views, an Installed extension) flips that switch from a click anywhere on it but its buttons, its (i), its GitHub mark and its grip, and from Space or Enter once focused; a screen reader reads the card as the switch. An Installed card whose body opened its page now opens it from its name (underlined on hover) and an always-shown Details chevron beside the switch. A Store card has no switch and still opens its page from its body. Supersedes "opens that page when clicked anywhere but its switch" in the 2026-11-09 decision above for cards with one switch.
 pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
@@ -378,11 +409,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
     .filter(|text| !text.trim().is_empty())
     .collect::<Vec<_>>()
     .join("\n\n");
-    let line = spec
-        .status
-        .clone()
-        .or_else(|| (!spec.description.is_empty()).then(|| spec.description.clone()));
-    let line_tooltip = tooltip.clone();
+    let line = spec.status.clone();
     let line_id = SharedString::from(format!("extension-card-line-{}", spec.id));
     let one_line = |text: SharedString, color: gpui::Rgba| {
         div()
@@ -391,9 +418,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .when(!line_tooltip.is_empty(), |this| {
-                this.tooltip(tooltip_text(line_tooltip))
-            })
+            .tooltip(tooltip_text(text.clone()))
             .text_size(px(12.5))
             .line_height(px(17.0))
             .text_color(hsla(color))
@@ -477,23 +502,15 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
         }))
         .when(!tooltip.is_empty(), |this| {
             this.child(
-                keep_press(div(), opens)
-                    .id(SharedString::from(format!(
-                        "extension-card-description-{}",
-                        spec.id
-                    )))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .opacity(0.0)
-                    .group_hover(group.clone(), |this| this.opacity(1.0))
-                    .tooltip_stays_on_press()
-                    .tooltip(tooltip_text(tooltip))
-                    .child(settings_icon(
-                        "modals/settings/info-circle.svg",
-                        14.0,
-                        p.muted,
-                    )),
+                keep_press(div(), opens).flex_shrink_0().child(
+                    InfoIcon::new(
+                        p,
+                        SharedString::from(format!("extension-card-description-{}", spec.id)),
+                        tooltip,
+                    )
+                    .label(spec.title.clone())
+                    .in_group(group.clone()),
+                ),
             )
         });
     v_flex()

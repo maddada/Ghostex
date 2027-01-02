@@ -844,7 +844,7 @@ impl PermissionsTab {
         let mut rows = vec![setting_row(
             p,
             "permissionsHomeFolders",
-            RowSpec::new("Folders agents can't read").hint("In your home folder"),
+            RowSpec::new("Folders agents can't read").description("In your home folder"),
             None,
             open_home,
             cx,
@@ -868,7 +868,7 @@ impl PermissionsTab {
             rows.push(setting_row(
                 p,
                 "permissionsConnectors",
-                RowSpec::new("Connected apps").hint("What agents may do through Connectors"),
+                RowSpec::new("Connected apps").description("What agents may do through Connectors"),
                 None,
                 open_connectors,
                 cx,

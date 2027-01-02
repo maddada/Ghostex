@@ -46,8 +46,8 @@ use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::{
     ButtonVariant, DropdownState, FieldStates, RowSpec, SettingsPage, SliderSaver,
     bool_segmented_key, open_tint_picker, reset_key, searchable_select_field, segmented_field,
-    select_field, setting_row, settings_icon_button, settings_section, toggle_field,
-    toggle_field_with, trigger_tint_picker,
+    select_field, setting_row, settings_icon_button, settings_section, settings_section_standing,
+    toggle_field, toggle_field_with, trigger_tint_picker,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -706,13 +706,18 @@ impl ThemeTab {
         &mut self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
-    ) -> (String, Option<SharedString>, Option<AnyElement>) {
+    ) -> (
+        String,
+        Option<SharedString>,
+        Option<SharedString>,
+        Option<AnyElement>,
+    ) {
         let store = self.store.read(cx);
         let light = store.setup_light();
         let auto = store.appearance_is_auto();
         let previewing = auto && light != crate::app::helpers::real_system_uses_light_appearance();
         let title = if light { "Light setup" } else { "Dark setup" };
-        let description = if previewing {
+        let about = if previewing {
             ghostex_i18n::tr(if light { "Showing your light look while you change it. Ghostex goes back to your computer’s dark mode when you flip back or leave Themes." } else { "Showing your dark look while you change it. Ghostex goes back to your computer’s light mode when you flip back or leave Themes." }).to_string()
         } else if auto {
             ghostex_i18n::tr(if light { "Everything on this page is your light look. Fonts and sizes are shared by both setups." } else { "Everything on this page is your dark look. Fonts and sizes are shared by both setups." }).to_string()
@@ -744,7 +749,12 @@ impl ThemeTab {
             .children(editor)
             .children(flip)
             .into_any_element();
-        (title.to_string(), Some(description.into()), Some(buttons))
+        (
+            title.to_string(),
+            Some(about.into()),
+            previewing.then(|| "Preview".into()),
+            Some(buttons),
+        )
     }
 
     /// The round sun or moon button that flips to the other setup (Auto only).
@@ -1057,8 +1067,9 @@ impl ThemeTab {
             .theme_library(&p, &t.values, t.searching, window, cx)
             .into_iter()
             .collect();
-        let (title, description, buttons) = self.setup_heading(&p, cx);
-        settings_section(&p, title, description, buttons, rows).map(IntoElement::into_any_element)
+        let (title, about, preview, buttons) = self.setup_heading(&p, cx);
+        settings_section_standing(&p, title, about, preview, buttons, rows)
+            .map(IntoElement::into_any_element)
     }
 
     /// The AI card at the top of Themes (ai_card.rs), in a card of its own; not while searching.
@@ -1251,7 +1262,7 @@ impl Render for ThemeTab {
                     super::super::fields::settings_section(
                         &p,
                         "Fine-tune colours",
-                        body.note,
+                        body.about,
                         None,
                         body.rows,
                     )

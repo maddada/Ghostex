@@ -20,12 +20,18 @@ pub(crate) const DIALOG_WIDTH: f32 = 512.0;
 /// `bg-black/30` resolved by the Settings host CSS to `rgba(0, 0, 0, 0.65)`.
 const BACKDROP_ALPHA: f32 = 0.65;
 
+/// How wide the text behind a dialog's (i) gets.
+pub(super) const DIALOG_INFO_WIDTH: f32 = 380.0;
+
 /// What the dialog shows around its body.
 pub(crate) struct SettingsDialogSpec {
     pub(crate) id: SharedString,
     pub(crate) width: f32,
     pub(crate) title: SharedString,
-    /// The `DialogDescription` (any element, so copy with emphasis can be built by the page).
+    /// What the dialog is for, behind the (i) after its title.
+    pub(crate) about: Option<SharedString>,
+    /// What the user has to know before they answer: what goes away, what starts. In view under the
+    /// title; an explanation is `about`.
     pub(crate) description: Option<AnyElement>,
     /// A control on the title's line (the QR preview's close button).
     pub(crate) header_trailing: Option<AnyElement>,
@@ -45,6 +51,7 @@ impl SettingsDialogSpec {
             id: id.into(),
             width: DIALOG_WIDTH,
             title: title.into(),
+            about: None,
             description: None,
             header_trailing: None,
             backdrop: true,
@@ -61,6 +68,11 @@ impl SettingsDialogSpec {
 
     pub(crate) fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    pub(crate) fn about(mut self, about: impl Into<SharedString>) -> Self {
+        self.about = Some(about.into());
         self
     }
 
@@ -164,13 +176,24 @@ pub(crate) fn settings_dialog<V: 'static>(
         .justify_between()
         .gap(px(12.0))
         .child(
-            div()
+            h_flex()
                 .min_w_0()
-                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
-                .line_height(px(16.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(hsla(p.foreground))
-                .child(spec.title.clone()),
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
+                        .line_height(px(18.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(hsla(p.foreground))
+                        .child(spec.title.clone()),
+                )
+                .children(spec.about.map(|about| {
+                    InfoIcon::new(p, SharedString::from(format!("{}-about", spec.id)), about)
+                        .label(spec.title.clone())
+                        .below(DIALOG_INFO_WIDTH)
+                })),
         )
         .children(spec.header_trailing);
     let header = v_flex()

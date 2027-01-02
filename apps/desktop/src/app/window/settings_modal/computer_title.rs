@@ -287,6 +287,7 @@ pub(crate) fn title_line(
     tab: SettingsTabId,
     word: &'static str,
     computer: AnyElement,
+    info: Option<AnyElement>,
     right: Option<AnyElement>,
 ) -> gpui::Div {
     let text = || {
@@ -312,6 +313,7 @@ pub(crate) fn title_line(
         .when_some(tab.badge(), |line, badge| line.child(title_badge(badge, p)))
         .child(text().text_color(hsla(p.muted)).child(title_word(word)))
         .child(div().min_w_0().child(computer))
+        .children(info)
         .child(div().flex_1())
         .children(right)
 }
@@ -436,7 +438,8 @@ impl GpuiSettingsModalWindow {
         };
         let back = (reach == Reach::Picked && picked.is_some())
             .then(|| back_to_this_computer(p, &store, cx));
-        let line = title_line(p, tab, word, computer, back);
+        let info = super::page::catalog_page_info(p, tab);
+        let line = title_line(p, tab, word, computer, info, back);
         Some(self.title_column(line.mt(px(TITLE_TOP)).into_any_element()))
     }
 

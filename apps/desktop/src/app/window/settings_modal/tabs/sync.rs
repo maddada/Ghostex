@@ -11,7 +11,8 @@ use super::super::fields::primary_line::remember_followed_settings;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, Off, RowSpec, SettingsPage, Wait, keep_answer,
     last_answer, reset_key, setting_row, settings_button, settings_list_item, settings_section,
-    short_id, static_note, switch_control, toggle_field_with, tooltip_text,
+    settings_section_standing, short_id, static_note, switch_control, toggle_field_with,
+    tooltip_text,
 };
 use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::model::SettingsTabId;
@@ -39,6 +40,9 @@ pub(crate) mod turn_on;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+/// What the main computer is for.
+const MAIN_ABOUT: &str = "Your GBots live and run there, and your other computers and phones use its settings. Picking it here picks it on all your computers and phones. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer.";
+
 const PAGE: &str = "sync";
 const READ_PATH: &str = "/api/readSettingsSync";
 
@@ -426,13 +430,14 @@ impl SyncTab {
             cx,
         );
         let this_name = text(&status, "name");
-        let description = match primary {
+        let mut offline: Option<SharedString> = None;
+        let about: SharedString = match primary {
             None => {
-                "Pick the computer your GBots live and run on. Your other computers and phones use its settings too.".to_string()
+                "Pick the computer your GBots live and run on. Your other computers and phones use its settings too.".into()
             }
             Some(primary) if flag(primary, "thisComputer") => {
                 "Your GBots live and run on this computer, and your other computers and phones use its settings for what is on below."
-                    .to_string()
+                    .into()
             }
             Some(primary) => {
                 let name = text(primary, "name");
@@ -441,30 +446,26 @@ impl SyncTab {
                     sync_dot(flag(primary, "connected"), last_sync, now),
                     ListItemStatus::Success
                 );
+                let mut offline_words = |words: String| {
+                    offline = Some(words.into());
+                    MAIN_ABOUT.into()
+                };
                 match (in_touch, last_sync) {
-                    (true, _) => ghostex_i18n::tr_args("Your GBots live and run on {name}, and this computer uses its settings for what is on below. A change here changes it on {name} too.", &[("name", &name)]),
-                    (false, Some(at)) => ghostex_i18n::tr_args("{name} is offline. {computer} keeps the settings it got from {name} {ago}.", &[("name", &name), ("computer", &this_name), ("ago", &ago(now, at))]),
-                    (false, None) => ghostex_i18n::tr_args("{name} is offline. {computer} uses {name}'s settings once they meet.", &[("name", &name), ("computer", &this_name)]),
+                    (true, _) => ghostex_i18n::tr_args("Your GBots live and run on {name}, and this computer uses its settings for what is on below. A change here changes it on {name} too.", &[("name", &name)]).into(),
+                    (false, Some(at)) => offline_words(ghostex_i18n::tr_args("{name} is offline. {computer} keeps the settings it got from {name} {ago}.", &[("name", &name), ("computer", &this_name), ("ago", &ago(now, at))])),
+                    (false, None) => offline_words(ghostex_i18n::tr_args("{name} is offline. {computer} uses {name}'s settings once they meet.", &[("name", &name), ("computer", &this_name)])),
                 }
             }
         };
         let row = setting_row(
             p,
             "syncPrimaryComputer",
-            RowSpec::new("Main computer").description(
-                "Your GBots live and run there, and your other computers and phones use its settings. Picking it here picks it on all your computers and phones. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer.",
-            ),
+            RowSpec::new("Main computer").description(MAIN_ABOUT),
             None,
             select,
             cx,
         );
-        settings_section(
-            p,
-            "Main computer",
-            Some(description.into()),
-            None,
-            vec![row],
-        )
+        settings_section_standing(p, "Main computer", Some(about), offline, None, vec![row])
     }
 
     fn computers(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {

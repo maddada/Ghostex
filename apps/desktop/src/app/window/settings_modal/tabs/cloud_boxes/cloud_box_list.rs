@@ -4,9 +4,9 @@
 //! are in run_boxes.rs.
 use super::super::super::fields::{
     ButtonVariant, FoldFrame, FoldRow, ListItemStatus, MenuRow, MoreMenu, ROW_PADDING_X,
-    card_inset, settings_button, settings_fold_row, settings_more_menu, settings_note_row,
-    settings_section, settings_section_heading, settings_section_unread, skeleton, skeleton_row,
-    static_note, unread_line, unseen, waiting_bar,
+    card_inset, heading_standing, settings_button, settings_fold_row, settings_more_menu,
+    settings_note_row, settings_section_unread, skeleton, skeleton_row, static_note, unread_line,
+    unseen, waiting_bar,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
@@ -24,7 +24,7 @@ use ghostex_gx_protocol::cloud_box::{
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 use serde_json::json;
 use std::time::Duration;
 
@@ -295,7 +295,7 @@ impl CloudBoxesTab {
             .collect();
         // The awake ones keep their order, so a row stays where it is from one read to the next.
         boxes.sort_by_key(|row| (!row.awake(), if row.awake() { 0 } else { -row.last_used() }));
-        let description = (!boxes.is_empty()).then(|| SharedString::from(awake_words(&boxes)));
+        let standing = (!boxes.is_empty()).then(|| SharedString::from(awake_words(&boxes)));
         // Why the rows are old stands in the room of the line over them.
         let unread = failed.filter(|_| !boxes.is_empty()).map(|failed| {
             unread_line(
@@ -326,6 +326,7 @@ impl CloudBoxesTab {
                     rows.push(settings_fold_row(
                         p,
                         FoldRow {
+                            about: None,
                             id: "cloud-boxes-asleep-fold".into(),
                             label: ghostex_i18n::tr_args(
                                 "Asleep ({count})",
@@ -360,7 +361,8 @@ impl CloudBoxesTab {
                 }
             }
         }
-        settings_section_unread(p, "Your boxes", description, unread, Some(refresh), rows)
+        let beside = unread.or(standing.map(|standing| heading_standing(p, standing)));
+        settings_section_unread(p, "Your boxes", None, beside, Some(refresh), rows)
             .map(IntoElement::into_any_element)
     }
 
@@ -390,6 +392,7 @@ impl CloudBoxesTab {
             let fold = settings_fold_row(
                 p,
                 FoldRow {
+                    about: None,
                     id: "cloud-boxes-asleep-to-come".into(),
                     label: ghostex_i18n::tr("Asleep").into(),
                     open: false,
@@ -413,22 +416,11 @@ impl CloudBoxesTab {
             let none_yet = skeleton(p, static_note(p, NONE_YET, false));
             rows.push(card_inset(h_flex().w_full().child(none_yet)));
         }
-        // The line under the heading, which says how many are awake, is there when there is a box.
-        let line = some.then(|| SharedString::from("\u{a0}"));
-        let bar = (some && !p.narrow).then(|| {
-            div()
-                .absolute()
-                .left(px(2.0))
-                .bottom_0()
-                .child(waiting_bar(p, 220.0, 18.85))
-        });
-        let heading = settings_section_heading(p, "Your boxes", line, Some(refresh));
-        v_flex()
-            .w_full()
-            .gap(px(12.0))
-            .child(div().relative().w_full().child(heading).children(bar))
-            .children(settings_section(p, "", None, None, rows))
-            .into_any_element()
+        // How many are awake stands beside the title when there is a box.
+        let bar = (some && !p.narrow).then(|| waiting_bar(p, 160.0, 18.85).into_any_element());
+        settings_section_unread(p, "Your boxes", None, bar, Some(refresh), rows)
+            .map(IntoElement::into_any_element)
+            .unwrap_or_else(|| div().into_any_element())
     }
 
     /// A row with its likely content, which gives its skeleton the right size.

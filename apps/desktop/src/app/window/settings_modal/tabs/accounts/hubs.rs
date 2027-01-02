@@ -10,9 +10,9 @@
 //! CDXC:AgentProviders 2026-11-18 SEE-ALSO: the user's decision on the `cliProxyApi` entry in packages/settings-catalog/src/data/official_extensions.rs and in server/src/accounts/hub/mod.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, Off, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row, settings_icon,
-    settings_sized_button, settings_text_input, skeleton, switch_control, waiting_bar,
-    waiting_name,
+    FieldStates, InfoIcon, Off, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
+    settings_icon, settings_sized_button, settings_text_input, skeleton, switch_control,
+    waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_copy_to_clipboard, store_host_message};
@@ -558,7 +558,7 @@ impl AccountsTab {
                     .child(settings_icon("modals/settings/server.svg", 20.0, p.foreground))
                     .child(
                         div()
-                            .flex_1()
+                            .min_w_0()
                             .text_size(px(16.0))
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
@@ -569,13 +569,15 @@ impl AccountsTab {
                                 "Add a CLIProxyAPI hub"
                             })),
                     )
+                    .child(InfoIcon::new(p, "accounts-hub-add-about", "Point Ghostex at a CLIProxyAPI instance running on your always-on machine. With a management key, Ghostex enables session affinity by default (for prompt caching) and lets you sign in, check status/cooldowns, and remove Claude and Codex accounts here."))
+                    .child(div().flex_1())
                     .when(step_two, |row| {
                         row.child(super::hub_wizard::step_label(p, "Step 2 of 2"))
                     })
                     .when(!step_two, |row| row.child(set_up_btn))
                     .child(guide_btn),
             )
-            .child(muted(p, "Point Ghostex at a CLIProxyAPI instance running on your always-on machine. With a management key, Ghostex enables session affinity by default (for prompt caching) and lets you sign in, check status/cooldowns, and remove Claude and Codex accounts here."))
+            // It can cost someone their account, so it stays in view.
             .child(muted(p, "Only add a hub you run yourself. Do not add Antigravity to CLIProxyAPI (account bans): Ghostex won't start sessions on a hub that holds a Google login. Using 2 accounts of the same provider on the same PC is not recommended."))
             .child(v_flex().w_full().children(rows))
             .child(h_flex().child(add))
@@ -710,15 +712,23 @@ impl AccountsTab {
                         .flex_1()
                         .min_w_0()
                         .child(
-                            div()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(16.0))
-                                .line_height(px(22.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(hsla(p.foreground))
-                                .child(hub.label()),
+                            h_flex()
+                                .min_w_0()
+                                .gap(px(4.0))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .text_size(px(16.0))
+                                        .line_height(px(22.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(hsla(p.foreground))
+                                        .child(hub.label()),
+                                )
+                                .child(InfoIcon::new(p, SharedString::from(format!("accounts-hub-{id}-about")), "Start a session On the hub from a project header's chat menu (or pick it next to New chats start on). Claude hub sessions share ~/.claude/CLAUDE.md, skills/, projects/, and history.jsonl.")),
                         )
                         .child(
                             div()
@@ -758,12 +768,6 @@ impl AccountsTab {
                     .into_any_element(),
             );
         }
-        blocks.push(
-            div()
-                .px(px(DETAIL_INSET))
-                .child(muted(p, "Start a session On the hub from a project header's chat menu (or pick it next to New chats start on). Claude hub sessions share ~/.claude/CLAUDE.md, skills/, projects/, and history.jsonl."))
-                .into_any_element(),
-        );
         let rows = vec![
             self.hub_field(p, &id, "label", "Name", "Shown in the account list and when a session starts.", "The hub's address", false, window, cx),
             self.hub_field(p, &id, "url", "Address", "Where the hub answers.", "http://127.0.0.1:8317", false, window, cx),

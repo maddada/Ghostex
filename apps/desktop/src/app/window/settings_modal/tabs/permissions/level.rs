@@ -257,6 +257,7 @@ impl PermissionsTab {
         let mut rows = vec![settings_fold_row(
             p,
             FoldRow {
+                about: None,
                 id: "permissions-fine-tune".into(),
                 label: ghostex_i18n::tr("Fine-tune this level").to_string().into(),
                 open,
@@ -312,7 +313,7 @@ impl PermissionsTab {
         }
         // An older gxserver may not send it; the row then stays hidden.
         let read_only = RowSpec::new("Let read-only helper threads leave plan mode")
-            .hint("Counts while Autopilot answers for you")
+            .subtitle("Counts while Autopilot answers for you")
             .description(
                 "Approve a read-only helper's request to stop planning and start changing files.",
             );
@@ -336,7 +337,7 @@ impl PermissionsTab {
             p,
             DELETE_CHECK_SETTING,
             RowSpec::new("Check delete commands with the supervisor")
-                .hint("Counts for Native chats on Skip permissions")
+                .subtitle("Counts for Native chats on Skip permissions")
                 .description(
                     "On Skip permissions, commands that delete files or data go to the supervisor model first, even while Autopilot is off. If it doesn't approve, the command is blocked and the agent tries another way. Removing your home, system or project folder is always blocked. This doesn't cover Terminal-based chats.",
                 ),
@@ -356,7 +357,7 @@ impl PermissionsTab {
             p,
             PLAN_EXIT_SETTING,
             RowSpec::new("Switch from plan mode to edit mode")
-                .hint("Counts for Native chats on Skip permissions")
+                .subtitle("Counts for Native chats on Skip permissions")
                 .description(
                     "Approve an agent's \"Ready to code?\" at once in Native chats on Skip permissions.",
                 ),

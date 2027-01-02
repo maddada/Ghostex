@@ -497,13 +497,7 @@ impl AutopilotTab {
     ) -> Option<Div> {
         let held = self.holds(cx);
         let config = view["config"].clone();
-        let mut rows = vec![padded_text(
-            p,
-            &[(
-                "Stuck sessions: it carries on, interrupts a hung command, reloads, switches account and restarts an ended terminal. Always.",
-                false,
-            )],
-        )];
+        let mut rows = Vec::new();
         let question = question_choice(&config);
         rows.push(segmented_field(
             p,
@@ -582,7 +576,13 @@ impl AutopilotTab {
             |page: &mut Self, checked, _, cx| page.set(json!({ "useLimitResets": checked }), cx),
             cx,
         ));
-        settings_section(p, "While you are away", None, None, rows)
+        settings_section(
+            p,
+            "While you are away",
+            Some("Stuck sessions: it carries on, interrupts a hung command, reloads, switches account and restarts an ended terminal. Always.".into()),
+            None,
+            rows,
+        )
     }
 
     fn supervisor_section(

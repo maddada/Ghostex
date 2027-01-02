@@ -138,7 +138,7 @@ impl AccountsTab {
     ) -> Stateful<Div> {
         if self.never_read(cx) {
             let text = RowText::new("Go on with the next account")
-                .line("When one runs out, work does not stop");
+                .about("When one runs out, work does not stop");
             let switch = skeleton(p, settings_switch(p, false, false)).into_any_element();
             return air_row(p, "air-next-account", None, text, Some(switch));
         }
@@ -148,7 +148,7 @@ impl AccountsTab {
             p,
             "air-next-account",
             RowText::new("Go on with the next account")
-                .line("When one runs out, work does not stop"),
+                .about("When one runs out, work does not stop"),
             goes_on(data),
             |page: &mut Self, on, _, cx| {
                 let client = page.client.read(cx);

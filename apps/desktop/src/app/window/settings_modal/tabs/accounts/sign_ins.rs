@@ -6,8 +6,8 @@
 //! User, of the long Sign-ins card with Advanced and Remove under it: "i dont like this area in managing an account too please live page make this way better". Picked "One line until something needs you" (Q4166): one line with Manage, and when a sign-in ended or is about to, that same line says so and has the button. While it asks, it stands right under the account's name. It stays a neutral card with muted words, only its small icon is amber: of an amber box with amber text the user said "i dont like this alert here" (2026-11-18, Q3990 C). Supersedes that card's words and its Reconnect button (Q3991).
 use super::super::super::super::native_modal_kit::{modal_rgba, tr_text};
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_icon, settings_section, settings_sized_button,
-    settings_small_icon_item, tooltip_text,
+    SizedButtonSize, SizedButtonVariant, explained, settings_icon, settings_section,
+    settings_sized_button, settings_small_icon_item, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
@@ -359,12 +359,13 @@ impl AccountsTab {
             return Some(settings_small_icon_item(
                 p,
                 website_icon(p),
-                tr("ChatGPT website"),
-                Some(
-                    div()
-                        .child(tr("Its own sign-in, separate from this one"))
-                        .into_any_element(),
+                explained(
+                    p,
+                    "account-chatgpt-website",
+                    "ChatGPT website",
+                    "Its own sign-in, separate from this one",
                 ),
+                None,
                 Some(open),
             ));
         }
@@ -448,14 +449,13 @@ impl AccountsTab {
         settings_small_icon_item(
             p,
             website_icon(p),
-            tr("claude.ai website"),
-            Some(
-                div()
-                    .child(tr(
-                        "Only for this account's cloud chats. Your computers don't need it.",
-                    ))
-                    .into_any_element(),
+            explained(
+                p,
+                "account-claude-ai-website",
+                tr("claude.ai website"),
+                "Only for this account's cloud chats. Your computers don't need it.",
             ),
+            None,
             Some(
                 h_flex()
                     .gap(px(12.0))

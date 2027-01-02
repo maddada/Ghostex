@@ -208,7 +208,7 @@ impl ThemeTab {
             // A size Scale gives is nobody's change to undo.
             .modified(separately && t.values.is_modified(key));
         if !separately {
-            spec = spec.hint(
+            spec = spec.subtitle(
                 "Follows Scale in General until you change it. The sidebar, chat and Files keep their size.",
             );
         }

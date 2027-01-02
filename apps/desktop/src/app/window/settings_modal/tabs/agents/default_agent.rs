@@ -164,7 +164,7 @@ impl AgentsTab {
             })
             .collect();
         let spec = RowSpec::new("New chats start with")
-            .hint("In every project where you haven't picked another agent.");
+            .description("In every project where you haven't picked another agent.");
         let unknown = self.agents_unknown(cx);
         if options.is_empty() && !unknown {
             return vec![setting_row(

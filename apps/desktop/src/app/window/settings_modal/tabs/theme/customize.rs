@@ -11,14 +11,16 @@
 //! User, on the Themes page redesign, picked Folded groups for the settings under the themes (Q700): "Each group is one row with a summary that opens in place", under a "Customize this look" heading. The groups start closed and stay as they were left for the rest of the app run (like More colour options, CDXC:Settings 2026-11-25 in mod.rs); a search opens the one that matches.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::{module, settings_catalog};
-use super::super::super::fields::{icon_tile, settings_icon, settings_section_heading};
+use super::super::super::fields::{
+    ITEM_GROUP, explained, icon_tile, settings_icon, settings_section_heading,
+};
 use super::super::super::page::PageBlock;
 use super::super::super::palette::SettingsPalette;
 use super::artwork;
 use super::colours::{colourfulness_name, colourfulness_step_index, preset_label};
 use super::controls::{
-    CARD_INSET_X, ICON_CHAT, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_COLOURFULNESS, ICON_MORE,
-    ICON_TERMINAL, ICON_TRANSPARENCY, card_inset_x,
+    ICON_CHAT, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_COLOURFULNESS, ICON_MORE, ICON_TERMINAL,
+    ICON_TRANSPARENCY, card_inset_x,
 };
 use super::{ThemeCx, ThemeTab};
 use ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING;
@@ -107,16 +109,16 @@ thread_local! {
         const { Cell::new([false; FOLD_COUNT]) };
 }
 
-/// What an open group shows: an optional line about it, then its rows.
+/// What an open group shows: its rows, and what they are for behind the (i) after its title.
 pub(super) struct GroupBody {
-    pub(super) note: Option<SharedString>,
+    pub(super) about: Option<SharedString>,
     pub(super) rows: Vec<AnyElement>,
 }
 
 impl GroupBody {
-    /// `rows` with `note` over them, or nothing when no row is left (a search hid them all).
-    pub(super) fn of(note: Option<SharedString>, rows: Vec<AnyElement>) -> Option<Self> {
-        (!rows.is_empty()).then_some(Self { note, rows })
+    /// `rows` with what they are for, or nothing when no row is left (a search hid them all).
+    pub(super) fn of(about: Option<SharedString>, rows: Vec<AnyElement>) -> Option<Self> {
+        (!rows.is_empty()).then_some(Self { about, rows })
     }
 }
 
@@ -282,32 +284,20 @@ impl ThemeTab {
         let last = groups.len() - 1;
         for (index, (fold, open, body)) in groups.into_iter().enumerate() {
             let summary = self.fold_summary(fold, t, cx);
-            let header = fold_header(&p, fold, &summary, open, !t.searching, cx);
+            let about = body.as_ref().and_then(|body| body.about.clone());
+            let header = fold_header(&p, fold, &summary, about, open, !t.searching, cx);
             let hairline = hsla(p.hairline);
             let body_rows: Vec<AnyElement> = body
                 .map(|body| {
-                    let note = body.note.filter(|_| !p.narrow).map(|note| {
-                        div()
-                            .px(px(CARD_INSET_X))
-                            .pb(px(10.0))
-                            .text_size(px(13.0))
-                            .line_height(px(18.57))
-                            .text_color(hsla(p.muted))
-                            .child(note)
-                            .into_any_element()
-                    });
-                    let has_note = note.is_some();
-                    note.into_iter()
-                        .chain(body.rows.into_iter().enumerate().map(|(row, element)| {
+                    (body.rows.into_iter().enumerate())
+                        .map(|(row, element)| {
                             div()
                                 .w_full()
                                 .when(!p.narrow, |this| this.pl(px(BODY_INDENT)))
-                                .when(row > 0 || has_note, |this| {
-                                    this.border_t_1().border_color(hairline)
-                                })
+                                .when(row > 0, |this| this.border_t_1().border_color(hairline))
                                 .child(element)
                                 .into_any_element()
-                        }))
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -352,6 +342,7 @@ fn fold_header(
     p: &SettingsPalette,
     fold: Fold,
     summary: &str,
+    about: Option<SharedString>,
     open: bool,
     toggles: bool,
     cx: &mut Context<ThemeTab>,
@@ -359,6 +350,7 @@ fn fold_header(
     let hover = p.foreground_alpha(0.04);
     h_flex()
         .id(SharedString::from(format!("theme-fold-{}", fold.anchor())))
+        .group(ITEM_GROUP)
         .role(gpui::Role::Button)
         .aria_label(crate::app::window::native_modal_kit::tr_text(fold.title()))
         .aria_expanded(open)
@@ -385,7 +377,12 @@ fn fold_header(
                         .text_size(px(14.0))
                         .line_height(px(18.9))
                         .text_color(hsla(p.foreground))
-                        .child(ghostex_i18n::tr(fold.title())),
+                        .child(explained(
+                            p,
+                            format!("theme-fold-{}", fold.anchor()),
+                            fold.title(),
+                            about.unwrap_or_default(),
+                        )),
                 )
                 .child(
                     div()

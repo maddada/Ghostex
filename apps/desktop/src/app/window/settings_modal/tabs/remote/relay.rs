@@ -113,8 +113,14 @@ fn host_input(
     input
 }
 
+/// What the Relay row has to say: what the picked relay does, or how it stands.
+enum RelayDetail {
+    About(String),
+    Now(String),
+}
+
 /// What the row says about how phones and the user's other computers reach this one.
-fn relay_detail(relay: &TailcatRelay, custom_open: bool) -> String {
+fn relay_detail(relay: &TailcatRelay, custom_open: bool) -> RelayDetail {
     let name = |host: &str| {
         if relay.mode == "ghostex" {
             ghostex_i18n::tr("Ghostex's relay").to_string()
@@ -126,21 +132,23 @@ fn relay_detail(relay: &TailcatRelay, custom_open: bool) -> String {
         }
     };
     if custom_open {
-        return "Enter the hostname of a relay you run (Tailscale's derper). Tailscale's public relays are used when it doesn't answer.".to_string();
+        return RelayDetail::About("Enter the hostname of a relay you run (Tailscale's derper). Tailscale's public relays are used when it doesn't answer.".to_string());
     }
     match (relay.mode.as_str(), relay.host.as_deref()) {
-        ("public", _) | (_, None) => {
+        ("public", _) | (_, None) => RelayDetail::About(
             "Phones and your other computers reach this one through Tailscale's public relays only."
-                .to_string()
-        }
-        (_, Some(host)) if relay.reachable == Some(false) => ghostex_i18n::tr_args(
-            "{relay} isn't answering, so Tailscale's public relays are used for now.",
-            &[("relay", &name(host))],
+                .to_string(),
         ),
-        (_, Some(host)) => ghostex_i18n::tr_args(
+        (_, Some(host)) if relay.reachable == Some(false) => {
+            RelayDetail::Now(ghostex_i18n::tr_args(
+                "{relay} isn't answering, so Tailscale's public relays are used for now.",
+                &[("relay", &name(host))],
+            ))
+        }
+        (_, Some(host)) => RelayDetail::About(ghostex_i18n::tr_args(
             "Phones and your other computers reach this one through {relay} first, then Tailscale's public relays. Phones paired earlier keep working.",
             &[("relay", &name(host))],
-        ),
+        )),
     }
 }
 
@@ -210,10 +218,9 @@ pub(super) fn relay_rows(
     let row = editor_row(
         &t.p,
         "easyConnectRelay",
-        if coming {
-            RowSpec::new("Relay").hint_coming(relay_detail(&relay, false))
-        } else {
-            RowSpec::new("Relay").hint(on_screen(relay_detail(&relay, custom_open)))
+        match relay_detail(&relay, custom_open && !coming) {
+            RelayDetail::About(about) => RowSpec::new("Relay").description(on_screen(about)),
+            RelayDetail::Now(now) => RowSpec::new("Relay").hint(on_screen(now)),
         }
         .coming(coming)
         .wide(),

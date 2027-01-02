@@ -1,13 +1,13 @@
-//! The one line under every Settings page's title that says what the page is for, by the page's
+//! What every Settings page is for, behind the (i) after its title, by the page's
 //! rail id (the desktop's `SettingsTabId::id`, the catalog's page ids, `theme` for Themes).
 //!
 //! CDXC:Settings 2026-11-08 DECISION:
-//! User (Q1712 "Page title and line", Q1713 skipped so the proposed lines stand as written): every Settings page shows its title with a one-line intro under it, kept here per page so a new page can't ship without one (`every_rail_page_has_an_intro` in the desktop's settings_modal/model.rs and this crate's tests).
+//! User (Q1712 "Page title and line", Q1713 skipped so the proposed lines stand as written): every Settings page shows its title with a one-line intro under it, kept here per page so a new page can't ship without one (`every_rail_page_has_an_intro` in the desktop's settings_modal/model.rs and this crate's tests). Since 2027-01-02 the line is behind an (i) after the title (the decision in the desktop's settings_modal/fields/info.rs).
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/page.rs (the header), apps/mobile/app/src/screens/settings/pages.ts (the phone's lines).
 
 /// `(page id, intro)`, in rail order.
 pub const PAGE_INTROS: &[(&str, &str)] = &[
-    ("updates", "Your Ghostex version, newer releases, and the tools Ghostex installs for you, such as Hex."),
+    ("updates", "Your Ghostex version, newer releases, and the tools Ghostex installs for you, such as Hex. Kept current with Ghostex, not listed here: agent hooks and plugins, bundled skills and connectors."),
     ("experience", "Language, text and size, and what happens when your computer starts."),
     ("chat", "What chats do: the default view, tips on new chats, question cards, Live pages, the Inbox and Read aloud."),
     ("chatBox", "The chat box: its buttons, how it sends, queues and interrupts, and the cards above it, with a preview of every change."),
@@ -53,7 +53,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("projects", "How each project is set up, and what they all share."),
     ("about", "Your version, links and privacy."),
     ("extensions", "Turn built-in features and extensions on or off."),
-    ("workspaces", "Separate setups for work and personal projects, each with its colour, Claude and Codex accounts and keys."),
+    ("workspaces", "Each workspace has its own projects, Spaces, Linear key, agent instructions, Claude and Codex accounts and browser sign-ins. Switch workspaces with the button left of your Spaces; each window shows one workspace."),
     ("cloudBoxes", "Let heavy work run on computers in the cloud, and see what it costs."),
     ("connectors", "Let agents use your other apps' accounts, with your say on anything that changes something."),
     ("actions", "Buttons that run a command or open a page, for every project or just one."),

@@ -77,7 +77,7 @@ impl CloudBoxesTab {
         let services = self.cloud.prices.clone();
         let first = services.first().filter(|_| self.prices_open)?;
         let p = &p.nested_dialog();
-        let description = ghostex_i18n::tr_args(
+        let about = ghostex_i18n::tr_args(
             "What a box costs for every hour it is awake, as each service lists it on {day}.",
             &[("day", &plain_day(&first.as_of))],
         );
@@ -91,7 +91,7 @@ impl CloudBoxesTab {
             "cloud-prices-dialog",
             &self.prices_focus.clone(),
             ghostex_i18n::tr("All prices").to_string(),
-            Some(div().child(description).into_any_element()),
+            Some(about.into()),
             WIDTH,
             Some(max_height),
             20.0,

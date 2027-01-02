@@ -7,8 +7,8 @@
 //! SEE-ALSO: server/src/ghostex_cli/accounts_hub_setup.rs, apps/desktop/src/app/remote_conn/settings_rpc.rs (`/api/cliproxyHubSetup`).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ComputerDropdownLook, SizedButtonSize, SizedButtonVariant, computer_dropdown, settings_icon,
-    settings_sized_button,
+    ComputerDropdownLook, InfoIcon, SizedButtonSize, SizedButtonVariant, computer_dropdown,
+    settings_icon, settings_sized_button,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_machine_gxserver_rpc;
@@ -374,7 +374,7 @@ impl AccountsTab {
                     .child(settings_icon("modals/settings/server.svg", 20.0, p.foreground))
                     .child(
                         div()
-                            .flex_1()
+                            .min_w_0()
                             .text_size(px(16.0))
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
@@ -385,20 +385,21 @@ impl AccountsTab {
                                 "Set up a CLIProxyAPI hub"
                             })),
                     )
+                    .child(InfoIcon::new(
+                        p,
+                        "accounts-hub-setup-about",
+                        [
+                            "Ghostex installs CLIProxyAPI on the computer you pick and keeps it running in the background, or takes over the hub already running there (it keeps a copy of the old config and gives the hub new keys; old client keys keep working). Then it adds the hub on that computer and on this one. Linux and macOS only.",
+                            "Pick the computer that stays on. The hub listens on its Tailscale address, so your other computers reach it.",
+                        ]
+                        .map(ghostex_i18n::tr)
+                        .join("\n\n"),
+                    ))
+                    .child(div().flex_1())
                     .when(self.hub_wizard_step_two, |row| {
                         row.child(super::hub_wizard::step_label(p, "Step 2 of 2"))
                     }),
-            )
-            .child(text(
-                p,
-                "Ghostex installs CLIProxyAPI on the computer you pick and keeps it running in the background, or takes over the hub already running there (it keeps a copy of the old config and gives the hub new keys; old client keys keep working). Then it adds the hub on that computer and on this one. Linux and macOS only.",
-                true,
-            ))
-            .child(text(
-                p,
-                "Pick the computer that stays on. The hub listens on its Tailscale address, so your other computers reach it.",
-                true,
-            ));
+            );
 
         if choices.len() > 1 {
             let names: Vec<(Option<String>, String)> = choices.clone();

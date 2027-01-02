@@ -202,6 +202,7 @@ impl SecurityTab {
             let more = settings_fold_row(
                 p,
                 FoldRow {
+                    about: None,
                     id: "agent-changes-more".into(),
                     label: label.into(),
                     open: false,
@@ -262,6 +263,7 @@ impl SecurityTab {
         rows.push(settings_fold_row(
             p,
             FoldRow {
+                about: None,
                 id: "agent-changes-more".into(),
                 label: label.into(),
                 open: all,

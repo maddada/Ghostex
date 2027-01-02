@@ -87,6 +87,7 @@ impl PermissionsTab {
             rows.push(settings_fold_row(
                 p,
                 FoldRow {
+                    about: None,
                     id: "permissions-steps".into(),
                     label: ghostex_i18n::tr("Steps you allow").to_string().into(),
                     open,
@@ -129,7 +130,7 @@ impl PermissionsTab {
                 "autopilotGhCommands",
                 RowSpec::new("GitHub commands")
                     .coming(waits)
-                    .hint("The rest of GitHub, besides the steps above")
+                    .subtitle("The rest of GitHub, besides the steps above")
                     .description(match held {
                         "checkSupervisor" => "The supervisor checks each gh command that changes something on GitHub, and approves it or tells the agent what to do instead.",
                         "holdRisky" => "Commands that are hard to undo or touch access (deleting, repository settings, secrets, keys) are declined; the rest are approved.",

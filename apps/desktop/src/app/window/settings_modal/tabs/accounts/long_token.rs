@@ -13,8 +13,8 @@
 //! tabs/cloud_boxes/cloud_logins.rs (the same token for boxes).
 use super::super::super::super::native_modal_kit::{hsla, modal_rgba, tr_text};
 use super::super::super::fields::{
-    ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, keep_answer,
-    last_answer, setting_row, settings_icon, settings_list_item, settings_open_row,
+    InfoIcon, ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, explained,
+    keep_answer, last_answer, setting_row, settings_icon, settings_list_item, settings_open_row,
     settings_section, settings_sized_button, settings_small_icon_item, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
@@ -38,11 +38,12 @@ use std::time::Duration;
 use web_time::Instant;
 
 const DESCRIPTION: &str = "One approval a year. It can stand in when the sign-in here ends, and run this account on your computers without a screen. claude.ai connectors and Remote Control don't work with it.";
-const NIGHT_COVER_HINT: &str =
+const NIGHT_COVER_ABOUT: &str =
     "When no other account can take its chats, they carry on with it until you sign in again.";
 const TITLE: &str = "One-year sign-in";
 /// What it is for, on the account's Manage page.
 const SPARE: &str = "A spare. It takes over when a computer's own sign-in ends, so chats go on.";
+const FOR_NO_SCREEN: &str = "For your computers without a screen.";
 const TOKENS: &str = "tokens";
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 /// While an approval or a computer's answer is awaited.
@@ -304,10 +305,19 @@ impl AccountsTab {
         }
         let id = account.id();
         let key = || settings_icon("modals/settings/key.svg", 16.0, p.muted).into_any_element();
-        let row = |detail: String, value: Option<String>| OpenRow {
+        // What it is for stands behind the (i), what it does now under the title.
+        let row = |detail: &str, value: Option<String>| OpenRow {
             icon: Some(key()),
             title: TITLE.into(),
-            detail: Some(detail),
+            about: Some(
+                if FOR_NO_SCREEN == detail {
+                    FOR_NO_SCREEN
+                } else {
+                    SPARE
+                }
+                .into(),
+            ),
+            detail: (![SPARE, FOR_NO_SCREEN].contains(&detail)).then(|| detail.into()),
             value,
             ..OpenRow::default()
         };
@@ -323,7 +333,7 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("account-{id}-year")),
                 row(
-                    detail.into(),
+                    detail,
                     day(year["endsAt"].as_str())
                         .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)])),
                 ),
@@ -367,7 +377,7 @@ impl AccountsTab {
             .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)]));
         let (detail, value) = match &token.state {
             LongTokenState::Ready if token.night_cover => (SPARE, ends),
-            LongTokenState::Ready => ("For your computers without a screen.", ends),
+            LongTokenState::Ready => (FOR_NO_SCREEN, ends),
             LongTokenState::Waiting => ("Approve it in your browser.", None),
             LongTokenState::Ended => ("It ended.", None),
             LongTokenState::Error => ("It didn't work.", None),
@@ -377,7 +387,7 @@ impl AccountsTab {
         Some(settings_open_row(
             p,
             SharedString::from(format!("account-{id}-token")),
-            row(detail.into(), value),
+            row(detail, value),
             move |page: &mut Self, _window, cx| page.select_pane(open.clone(), cx),
             cx,
         ))
@@ -399,19 +409,27 @@ impl AccountsTab {
             .px(px(2.0))
             .gap(px(4.0))
             .child(
-                div()
-                    .text_size(px(20.0))
-                    .line_height(px(26.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(hsla(p.foreground))
-                    .child(tr_text(TITLE)),
+                h_flex()
+                    .gap(px(8.0))
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(20.0))
+                            .line_height(px(26.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(hsla(p.foreground))
+                            .child(tr_text(TITLE)),
+                    )
+                    .child(
+                        InfoIcon::new(p, "account-token-about", DESCRIPTION).label(tr_text(TITLE)),
+                    ),
             )
             .child(
                 div()
                     .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.muted))
-                    .child(format!("{name}. {}", tr_text(DESCRIPTION))),
+                    .child(name),
             );
         let mut rows = Vec::new();
         if let Some(token) = self.long_token(account, cx) {
@@ -645,7 +663,7 @@ impl AccountsTab {
         setting_row(
             p,
             row.clone(),
-            RowSpec::new(LABEL).hint(NIGHT_COVER_HINT),
+            RowSpec::new(LABEL).description(NIGHT_COVER_ABOUT),
             None,
             switch_control(
                 p,
@@ -737,14 +755,15 @@ fn held_token_row(p: &SettingsPalette, held: &Value) -> AnyElement {
     settings_small_icon_item(
         p,
         settings_icon("modals/settings/key.svg", 16.0, color).into_any_element(),
-        TITLE,
+        explained(
+            p,
+            "account-held-year-sign-in",
+            TITLE,
+            ghostex_i18n::tr("claude.ai connectors and Remote Control don't work with it."),
+        ),
         Some(
             div()
-                .child(format!(
-                    "{} {}",
-                    ghostex_i18n::tr(&detail),
-                    ghostex_i18n::tr("claude.ai connectors and Remote Control don't work with it.")
-                ))
+                .child(ghostex_i18n::tr(&detail).to_string())
                 .into_any_element(),
         ),
         None,

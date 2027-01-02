@@ -409,8 +409,6 @@ impl MediaGenTab {
             SharedString::from(format!("media-gen-about-{}", service.id)),
             ghostex_i18n::tr_args("About {name}", &[("name", service.name)]),
             service.about.iter().map(|line| (*line).into()).collect(),
-            window,
-            cx,
         );
         let (status, line) = if known.unreadable {
             (

@@ -32,7 +32,7 @@ use super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, RowSpec, SettingsPage,
     coming_rows, computer_dropdown, hold_link, rows_are_coming, say_unread, setting_row,
     settings_button, settings_icon, settings_section, settings_section_named, settings_segmented,
-    settings_text_input, skeleton, static_note, switch_control, unread_line,
+    settings_text_input, skeleton, switch_control, unread_line,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -764,8 +764,8 @@ impl WorkspacesTab {
         }
 
         if rows_are_coming() {
-            let blank = || SharedString::from("\u{a0}");
-            let section = settings_section(p, blank(), Some(blank()), None, rows)?;
+            let blank = SharedString::from("\u{a0}");
+            let section = settings_section(p, blank, None, None, rows)?;
             return Some(coming::heading_comes(p, at, section.into_any_element()));
         }
         settings_section_named(p, title, Some(what.into()), None, rows)
@@ -1278,11 +1278,6 @@ impl Render for WorkspacesTab {
             )));
             return settings_page(&self.store, SettingsTabId::Workspaces, &p, blocks, cx);
         }
-        let intro = static_note(
-            &p,
-            "Each workspace has its own projects, Spaces, Linear key, agent instructions, Claude and Codex accounts and browser sign-ins. Switch workspaces with the button left of your Spaces; each window shows one workspace.",
-            false,
-        );
         let new_button = settings_button(
             &p,
             "workspace-new",
@@ -1295,14 +1290,7 @@ impl Render for WorkspacesTab {
             cx,
         );
         blocks.push(PageBlock::plain(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(12.0))
-                .items_center()
-                .child(div().flex_1().flex_basis(px(200.0)).min_w_0().child(intro))
-                .child(new_button),
+            h_flex().w_full().justify_end().child(new_button),
         ));
         let unreachable = self.error.as_deref().is_some_and(is_service_unreachable);
         if unreachable {

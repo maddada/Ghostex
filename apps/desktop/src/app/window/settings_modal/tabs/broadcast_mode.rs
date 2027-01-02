@@ -7,7 +7,8 @@
 //! covered until shown), packages/settings-catalog/src/pages/broadcast_mode.rs (the search rows),
 //! server/src/ghostex_cli/guide/features.md (the same facts in the guide).
 use super::super::fields::{
-    FieldStates, RowSpec, SettingsPage, settings_list_item_wrapped, settings_section, toggle_field,
+    FieldStates, RowSpec, SettingsPage, explained, settings_list_item, settings_section,
+    toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -17,13 +18,13 @@ use super::super::search::{should_show_section, should_show_setting};
 use super::super::store::SettingsStore;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Window, div,
+    Render, Window,
 };
 
 const TAB: SettingsTabId = SettingsTabId::BroadcastMode;
 const SECTION: &str = "broadcastMode";
 
-/// The switches: key, label and the line under it.
+/// The switches: key, label and what it does.
 const SWITCHES: [(&str, &str, &str); 4] = [
     (
         "screenshotMode",
@@ -167,10 +168,12 @@ fn info_section(p: &SettingsPalette, group: &InfoGroup) -> Option<PageBlock> {
         .rows
         .iter()
         .map(|(title, detail)| {
-            settings_list_item_wrapped(
+            settings_list_item(
                 p,
-                ghostex_i18n::tr(title),
-                div().child(ghostex_i18n::tr(detail)).into_any_element(),
+                None,
+                None,
+                explained(p, *title, *title, *detail),
+                None,
                 None,
             )
         })
@@ -215,13 +218,13 @@ impl Render for BroadcastModeTab {
         let rows: Vec<AnyElement> = SWITCHES
             .into_iter()
             .filter(|(key, _, _)| should_show_setting(&result, key, None))
-            .map(|(key, label, hint)| {
+            .map(|(key, label, about)| {
                 let on = self.store.read(cx).bool(key);
                 toggle_field(
                     self,
                     &p,
                     key,
-                    RowSpec::new(label).hint(hint).keyed(&values, key),
+                    RowSpec::new(label).description(about).keyed(&values, key),
                     on,
                     cx,
                 )

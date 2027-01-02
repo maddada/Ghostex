@@ -10,7 +10,7 @@
 //! SEE-ALSO: long_token.rs (one account's token), server/src/accounts/long_token/wizard.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ComputerDropdownLook, ComputerOption, ListItemStatus, ROW_PADDING_X, SizedButtonSize,
+    ComputerDropdownLook, ComputerOption, InfoIcon, ListItemStatus, ROW_PADDING_X, SizedButtonSize,
     SizedButtonVariant, computer_dropdown, settings_checkbox, settings_icon, settings_list_item,
     settings_list_item_wrapped, settings_list_item_wrapped_with_status, settings_section,
     settings_sized_button, settings_square_button, skeleton, waiting_words,
@@ -500,36 +500,28 @@ impl AccountsTab {
         p: &SettingsPalette,
         title: impl Into<SharedString>,
         step: Option<&str>,
-        detail: impl Into<SharedString>,
+        about: impl Into<SharedString>,
     ) -> AnyElement {
-        v_flex()
+        let title = tr_text(title);
+        h_flex()
             .w_full()
             .px(px(4.0))
-            .gap(px(6.0))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(10.0))
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(18.0))
-                            .line_height(px(24.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(p.foreground))
-                            .child(tr_text(title)),
-                    )
-                    .children(step.map(|step| step_label(p, step))),
-            )
+            .gap(px(8.0))
+            .items_center()
             .child(
                 div()
-                    .text_size(px(13.0))
-                    .line_height(px(18.5))
-                    .text_color(hsla(p.muted))
-                    .child(tr_text(detail)),
+                    .min_w_0()
+                    .text_size(px(18.0))
+                    .line_height(px(24.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(p.foreground))
+                    .child(title.clone()),
             )
+            .child(
+                InfoIcon::new(p, SharedString::from(format!("{title}-about")), about).label(title),
+            )
+            .child(div().flex_1())
+            .children(step.map(|step| step_label(p, step)))
             .into_any_element()
     }
 

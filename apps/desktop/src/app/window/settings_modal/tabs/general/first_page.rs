@@ -86,7 +86,7 @@ fn agents_in_terminal_row(
         )
         .icon("titlebar/terminal-2.svg");
     if shown == Answer::Sometimes {
-        spec = spec.hint(tr_text(agents_in_terminal::SOMETIMES_NOTE));
+        spec = spec.subtitle(agents_in_terminal::SOMETIMES_NOTE);
     }
     let row = segmented_field(
         &g.p,

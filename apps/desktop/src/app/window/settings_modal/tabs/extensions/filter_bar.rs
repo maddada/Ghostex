@@ -6,7 +6,7 @@
 //! User, of the Extensions page showing Settings' "Search settings" over the bar's own "Search extensions" on a black sticky bar: "i dont like seeing 2 searches there, and the bg for search of black". The Settings search filters the cards (the bar's substring match, plus the Settings search's own fuzzy match of a built-in's catalog row) and the bar has no search field. The bar is drawn outside the scroll area on the window's own surface with no fill: the old sticky copy floated over the scrolling cards and needed an opaque fill, near-black under glass (memory: no black on the glass design).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
-use super::super::super::fields::settings_segmented;
+use super::super::super::fields::{InfoIcon, settings_segmented};
 use super::super::super::model::SettingsTabId;
 use super::super::super::page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH};
 use super::super::super::palette::SettingsPalette;
@@ -21,6 +21,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
 };
+use gpui_component::h_flex;
 
 /// What every group of the page shows under the current search and filter.
 pub(crate) struct ExtensionCounts {
@@ -42,6 +43,9 @@ pub(crate) struct ExtensionCounts {
 
 /// The Settings window's width from which the tabs across the page have room for their names.
 const TABS_BESIDE_FROM: f32 = 1000.0;
+
+/// How wide the open tab's explanation gets.
+const TAB_ABOUT_WIDTH: f32 = 320.0;
 
 impl ExtensionsTab {
     /// The page's filter: its source, type and category, and the Settings search as its text.
@@ -257,6 +261,8 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let searching = self.store.read(cx).is_searching();
+        let tab = self.page_tab(cx);
+        let about = tab.about().filter(|_| !searching);
         let selected = super::page_tabs::PageTab::ALL
             .iter()
             .position(|tab| *tab == self.page_tab(cx))
@@ -334,7 +340,21 @@ impl ExtensionsTab {
                     .max_w(px(CONTENT_MAX_WIDTH))
                     .pt(px(8.0))
                     .pb(px(10.0))
-                    .child(strip),
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(div().flex_1().min_w_0().child(strip))
+                            // Its place stays, so the strip is as wide on every tab.
+                            .child(div().flex_shrink_0().w(px(18.0)).children(about.map(
+                                |about| {
+                                    InfoIcon::new(p, "extensions-page-tab-about", about)
+                                        .label(tab.label())
+                                        .below(TAB_ABOUT_WIDTH)
+                                },
+                            ))),
+                    ),
             )
             .into_any_element()
     }

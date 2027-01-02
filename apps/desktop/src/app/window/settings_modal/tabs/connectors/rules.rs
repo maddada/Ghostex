@@ -7,8 +7,9 @@
 //! SEE-ALSO: server/src/connectors/agent/whole_app.rs, phone ConnectorsPage.tsx.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, settings_button, settings_icon_button, settings_list_item, settings_note_row,
-    settings_section, settings_section_named, settings_segmented, switch_control, toggle_from_row,
+    ButtonVariant, explained, settings_button, settings_icon_button, settings_list_item,
+    settings_note_row, settings_section, settings_section_named, settings_section_named_standing,
+    settings_segmented, switch_control, toggle_from_row,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
@@ -103,8 +104,13 @@ impl ConnectorsTab {
             p,
             None,
             None,
-            label,
-            Some(detail(explain(&default))),
+            explained(
+                p,
+                format!("connectors-{workspace}-rule-all"),
+                label,
+                explain(&default),
+            ),
+            None,
             Some(settings_segmented(
                 p,
                 &format!("connectors-{workspace}-rule-all"),
@@ -227,10 +233,13 @@ impl ConnectorsTab {
                 p,
                 None,
                 None,
-                label,
-                Some(detail(
+                explained(
+                    p,
+                    format!("connectors-{workspace}-app-{key}"),
+                    label,
                     "Still asks before it deletes, shares, sends, posts or spends money.",
-                )),
+                ),
+                None,
                 Some(control),
             );
             rows.push(toggle_from_row(
@@ -260,13 +269,10 @@ impl ConnectorsTab {
                 cx,
             )
         });
-        settings_section_named(
+        settings_section_named_standing(
             p,
             title,
-            Some(
-                ghostex_i18n::tr_args("Through {source}", &[("source", &text(app, "through"))])
-                    .into(),
-            ),
+            ghostex_i18n::tr_args("Through {source}", &[("source", &text(app, "through"))]),
             take_back,
             rows,
         )

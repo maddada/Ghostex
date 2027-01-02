@@ -13664,5 +13664,9 @@
   "{first} and {last}": "{first}と{last}",
   "{limit} ({used}% used)": "{limit} ({used}% 使用済み)",
   "{model}'s week": "{model} の1週間",
-  "{used}, on {computer}": "{used}、{computer}"
+  "{used}, on {computer}": "{used}、{computer}",
+  "Your Ghostex version, newer releases, and the tools Ghostex installs for you, such as Hex. Kept current with Ghostex, not listed here: agent hooks and plugins, bundled skills and connectors.": "Ghostex のバージョン、新しいリリース、Hex など Ghostex がインストールするツール。Ghostex と最新の状態に保たれる、ここに表示されないもの: エージェントのフックとプラグイン、同梱のスキルとコネクター。",
+  "More information": "詳細情報",
+  "Reviewed and tested by @maddada.": "@maddada がレビューとテストを行っています。",
+  "Control your agents from Grok Bot on your phone, and get their notes there.": "スマートフォンの Grok Bot からエージェントを操作し、そこで通知ノートを受け取れます。"
 }

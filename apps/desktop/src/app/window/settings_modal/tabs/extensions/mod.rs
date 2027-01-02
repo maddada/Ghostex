@@ -747,11 +747,15 @@ impl Render for ExtensionsTab {
         }
         // The installed cards here are locked while the list can't be read. There is no line above
         // them that could say so, so it stands at the end, where it moves nothing (`say_unread`).
-        // Before the first answer it stands in the first Community card.
-        if tab == page_tabs::PageTab::StaffPicks
+        // On Staff picks it stands in the first Community card before the first answer.
+        let says_at_the_end = match tab {
+            page_tabs::PageTab::StaffPicks => self.cards_coming(still::CardList::Featured, cx) == 0,
+            page_tabs::PageTab::On => true,
+            _ => false,
+        };
+        if says_at_the_end
             && !searching
             && (self.browser.outdated() || self.browser.unread())
-            && self.cards_coming(still::CardList::Featured, cx) == 0
             && let Some(unread) = self.render_unread_line(&p, cx)
         {
             let line = div().w_full().text_size(px(13.0)).line_height(px(18.85));

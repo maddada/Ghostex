@@ -6,7 +6,7 @@
 //! computer and on the phone (apps/mobile/app/src/accounts/AgentReadsSection.tsx).
 use super::super::super::super::native_modal_kit::hsla;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_list_item_wrapped,
+    SizedButtonSize, SizedButtonVariant, explained, settings_list_item,
     settings_list_item_wrapped_with_icon, settings_section, settings_sized_button, switch_control,
     toggle_from_row,
 };
@@ -26,7 +26,6 @@ const OUTSIDE_CHATS: &str = "readChatsOutsideGhostex";
 const SIGN_INS_TITLE: &str = "Claude and Codex sign-ins";
 const ASK_LINE: &str = "Ghostex reads them to show your usage and limits, switch accounts when one hits its limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice.";
 const DETAILS_LINE: &str = "It reads the sign-in files Claude Code and Codex keep, the copies Claude Swap and Codex Swap save and, on a Mac, their Keychain items. They go to Anthropic or OpenAI, and your Codex sign-in also to your cloud boxes.";
-const ALLOWED_LINE: &str = "Allowed for usage, switching, resets, cloud chats and ChatGPT voice.";
 const DENIED_LINE: &str = "Not allowed. Usage and limits, account switching and badges, limit resets, Claude cloud sessions and ChatGPT voice are off, and Allow turns them back on. Cloud boxes already running keep their copy of your Codex sign-in.";
 const OUTSIDE_CHATS_LINE: &str = "Include these chats in search, import and usage history.";
 
@@ -157,18 +156,16 @@ impl AccountsTab {
             Some(true) if !changing => settings_list_item_wrapped_with_icon(
                 p,
                 icon,
-                ghostex_i18n::tr(SIGN_INS_TITLE),
-                div()
-                    .child(ghostex_i18n::tr(ALLOWED_LINE))
-                    .into_any_element(),
+                explained(p, "agent-sign-ins", SIGN_INS_TITLE, ASK_LINE),
+                div().child(ghostex_i18n::tr("Allowed")).into_any_element(),
                 Some(change(cx)),
             ),
             Some(false) if !changing => settings_list_item_wrapped_with_icon(
                 p,
                 icon,
-                ghostex_i18n::tr(SIGN_INS_TITLE),
+                explained(p, "agent-sign-ins", SIGN_INS_TITLE, DENIED_LINE),
                 div()
-                    .child(ghostex_i18n::tr(DENIED_LINE))
+                    .child(ghostex_i18n::tr("Not allowed"))
                     .into_any_element(),
                 Some(change(cx)),
             ),
@@ -249,12 +246,12 @@ impl AccountsTab {
         toggle_from_row(
             p,
             "readChatsOutsideGhostex-row",
-            settings_list_item_wrapped(
+            settings_list_item(
                 p,
-                title,
-                div()
-                    .child(ghostex_i18n::tr(OUTSIDE_CHATS_LINE))
-                    .into_any_element(),
+                None,
+                None,
+                explained(p, "readChatsOutsideGhostex", title, OUTSIDE_CHATS_LINE),
+                None,
                 Some(switch.into_any_element()),
             ),
             press,

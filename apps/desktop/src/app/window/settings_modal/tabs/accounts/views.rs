@@ -3,8 +3,8 @@
 //! focused pane are in overview.rs (CDXC:Settings 2026-12-28 there).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ROW_PADDING_X, SizedButtonSize, SizedButtonVariant, settings_section, settings_sized_button,
-    tooltip_text, waiting_bar,
+    ITEM_GROUP, InfoIcon, ROW_PADDING_X, SizedButtonSize, SizedButtonVariant, explained,
+    settings_section, settings_sized_button, tooltip_text, waiting_bar,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -30,10 +30,24 @@ impl AccountsTab {
         }
         sections.push((
             "accounts-privacy-note".to_string(),
-            v_flex().w_full().rounded(px(MODAL_RADIUS_CONTROL)).border_1().border_color(hsla(p.hairline)).bg(hsla(p.raised)).px(px(ROW_PADDING_X)).py(px(14.0)).gap(px(7.))
-                .child(div().text_size(px(14.)).text_color(hsla(p.foreground)).child(ghostex_i18n::tr("Each computer keeps its logins")))
-                .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr("Settings sync can carry names, numbers and preferences. A new computer still needs a sign-in."))).into_any_element(),
+            div()
+                .group(ITEM_GROUP)
+                .w_full()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.raised))
+                .px(px(ROW_PADDING_X))
+                .py(px(14.0))
+                .text_size(px(14.0))
+                .text_color(hsla(p.foreground))
+                .child(explained(
+                    p,
+                    "accounts-privacy-note",
+                    "Each computer keeps its logins",
+                    "Settings sync can carry names, numbers and preferences. A new computer still needs a sign-in.",
+                ))
+                .into_any_element(),
         ));
         sections.push((
             "accounts-broadcast-mode".to_string(),
@@ -72,19 +86,20 @@ impl AccountsTab {
                         p,
                         None,
                         None,
-                        ghostex_i18n::tr("Setup needed"),
-                        Some(
-                            div()
-                                .child(ghostex_i18n::tr_args(
-                                    "Ghostex needs {helper} on {computer} to save and switch {agent} accounts. Your logins stay there.",
-                                    &[
-                                        ("helper", name),
-                                        ("computer", &place),
-                                        ("agent", provider_label(provider)),
-                                    ],
-                                ))
-                                .into_any_element(),
+                        explained(
+                            p,
+                            format!("tools-{provider}-setup"),
+                            "Setup needed",
+                            ghostex_i18n::tr_args(
+                                "Ghostex needs {helper} on {computer} to save and switch {agent} accounts. Your logins stay there.",
+                                &[
+                                    ("helper", name),
+                                    ("computer", &place),
+                                    ("agent", provider_label(provider)),
+                                ],
+                            ),
                         ),
+                        None,
                         install,
                     ));
                 }
@@ -189,14 +204,13 @@ impl AccountsTab {
                         p,
                         None,
                         None,
-                        ghostex_i18n::tr("Maintenance"),
-                        Some(
-                            div()
-                                .child(ghostex_i18n::tr(
-                                    "Uninstalling keeps saved logins and shared chat history.",
-                                ))
-                                .into_any_element(),
+                        explained(
+                            p,
+                            format!("tools-{provider}-maintenance"),
+                            "Maintenance",
+                            "Uninstalling keeps saved logins and shared chat history.",
                         ),
+                        None,
                         Some(
                             h_flex()
                                 .gap(px(6.0))
@@ -382,17 +396,18 @@ impl AccountsTab {
                 .w_full()
                 .gap(px(12.0))
                 .child(
-                    v_flex()
+                    h_flex()
                         .gap(px(8.0))
                         .px(px(2.0))
+                        .child(div().max_w(px(260.0)).child(picker))
                         .child(
-                            div()
-                                .text_size(px(13.0))
-                                .line_height(px(18.0))
-                                .text_color(hsla(p.muted))
-                                .child(ghostex_i18n::tr_args("For every {label} account. Chats already open keep their accounts.", &[("label", &label)])),
-                        )
-                        .child(div().max_w(px(260.0)).child(picker)),
+                            InfoIcon::new(
+                                p,
+                                "accounts-rules-about",
+                                ghostex_i18n::tr_args("For every {label} account. Chats already open keep their accounts.", &[("label", &label)]),
+                            )
+                            .label(label),
+                        ),
                 )
                 .child(pane)
                 .into_any_element(),

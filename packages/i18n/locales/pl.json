@@ -13661,5 +13661,9 @@
   "{first} and {last}": "{first} i {last}",
   "{limit} ({used}% used)": "{limit} (wykorzystano {used}%)",
   "{model}'s week": "tydzień {model}",
-  "{used}, on {computer}": "{used}, na {computer}"
+  "{used}, on {computer}": "{used}, na {computer}",
+  "Your Ghostex version, newer releases, and the tools Ghostex installs for you, such as Hex. Kept current with Ghostex, not listed here: agent hooks and plugins, bundled skills and connectors.": "Wersja Ghostex, nowsze wydania i narzędzia instalowane przez Ghostex, takie jak Hex. Aktualizowane razem z Ghostex, niewymienione tutaj: haki i wtyczki agentów, dołączone umiejętności i konektory.",
+  "More information": "Więcej informacji",
+  "Reviewed and tested by @maddada.": "Sprawdzone i przetestowane przez @maddada.",
+  "Control your agents from Grok Bot on your phone, and get their notes there.": "Steruj agentami z telefonu przez Grok Bot i dostawaj tam ich notatki."
 }

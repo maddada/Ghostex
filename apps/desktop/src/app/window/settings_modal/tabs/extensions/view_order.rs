@@ -251,9 +251,8 @@ impl ExtensionsTab {
             &self.arrange_focus.clone(),
             "Arrange views",
             Some(
-                div()
-                    .child(ghostex_i18n::tr("Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. You can also drag any view there, Ghostex's own too. Hidden views keep their place for when you enable them."))
-                    .into_any_element(),
+                "Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. You can also drag any view there, Ghostex's own too. Hidden views keep their place for when you enable them."
+                    .into(),
             ),
             544.0,
             Some(max_height),

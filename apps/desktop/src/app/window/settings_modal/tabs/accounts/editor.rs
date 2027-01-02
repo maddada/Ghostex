@@ -15,8 +15,8 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    FieldStates, Off, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
-    settings_list_item, settings_section, settings_select, settings_sized_button,
+    FieldStates, Off, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant, explained,
+    setting_row, settings_list_item, settings_section, settings_select, settings_sized_button,
     settings_text_input, settings_text_input_with_disabled, switch_control, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
@@ -614,7 +614,7 @@ impl AccountsTab {
         setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-use-row")),
-            RowSpec::new("Use this account").hint(description),
+            RowSpec::new("Use this account").description(description),
             None,
             select,
             cx,
@@ -717,17 +717,17 @@ impl AccountsTab {
             "grok" => "Always start new Grok Build chats here",
             _ => "Always start new Codex chats here",
         };
-        let hint = if on {
-            "Chats already open stay on their accounts.".to_string()
-        } else {
+        let now = (!on).then(|| {
             let now = self.new_chats_label(data, provider, hide);
             ghostex_i18n::tr_args("Now: {account}", &[("account", &now)])
-        };
-        let row = RowSpec::new(label);
-        let row = match unread {
-            true => row.hint_coming(hint).coming(true),
-            false => row.hint(hint),
-        };
+        });
+        let row = RowSpec::new(label).description("Chats already open stay on their accounts.");
+        let row = match (now, unread) {
+            (Some(now), true) => row.hint_coming(now),
+            (Some(now), false) => row.hint(now),
+            (None, _) => row,
+        }
+        .coming(unread);
         Some(setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-always")),
@@ -847,19 +847,20 @@ impl AccountsTab {
                 p,
                 None,
                 None,
-                ghostex_i18n::tr("Remove from Ghostex"),
-                Some(
-                    div()
-                        .child(if account.provider() == "grok" && account.selector() != "1" {
-                            ghostex_i18n::tr("Its sign-in is deleted, so a chat still running on it stops answering. The history stays.").to_string()
-                        } else {
-                            ghostex_i18n::tr_args(
-                                "The saved login stays in {helper}.",
-                                &[("helper", helper_label(&account.provider()))],
-                            )
-                        })
-                        .into_any_element(),
+                explained(
+                    p,
+                    format!("account-{}-remove", account.id()),
+                    "Remove from Ghostex",
+                    if account.provider() == "grok" && account.selector() != "1" {
+                        ghostex_i18n::tr("Its sign-in is deleted, so a chat still running on it stops answering. The history stays.").to_string()
+                    } else {
+                        ghostex_i18n::tr_args(
+                            "The saved login stays in {helper}.",
+                            &[("helper", helper_label(&account.provider()))],
+                        )
+                    },
                 ),
+                None,
                 Some(remove),
             ));
             blocks.extend(

@@ -8,6 +8,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::SettingsPage;
 use super::icon;
+use super::info::InfoIcon;
 use super::row::{LIST_ITEM_ICON, ROW_GAP, ROW_MIN_HEIGHT, ROW_PADDING_X, settings_icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -108,6 +109,7 @@ pub(crate) fn advanced_fold_header<V: SettingsPage>(
     settings_fold_row(
         p,
         FoldRow {
+            about: None,
             id: "settings-advanced-fold".into(),
             label: "Advanced".into(),
             open,
@@ -142,6 +144,8 @@ const FOLD_CHEVRON: f32 = 16.0;
 pub(crate) struct FoldRow {
     pub(crate) id: SharedString,
     pub(crate) label: SharedString,
+    /// What it holds, behind the (i) after the label.
+    pub(crate) about: Option<&'static str>,
     pub(crate) open: bool,
     pub(crate) frame: FoldFrame,
     /// Muted content at the row's right end, such as a summary of what the fold holds.
@@ -161,6 +165,7 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
     let FoldRow {
         id,
         label,
+        about,
         open,
         frame,
         trailing,
@@ -251,8 +256,13 @@ pub(crate) fn settings_fold_row<V: SettingsPage>(
                 .text_size(px(14.0))
                 .line_height(px(18.9))
                 .text_color(hsla(p.foreground))
-                .child(label),
+                .child(label.clone()),
         )
+        .children(about.map(|about| {
+            div().ml(px(-6.0)).child(
+                InfoIcon::new(p, SharedString::from(format!("{label}-about")), about).label(label),
+            )
+        }))
         .child(
             div()
                 .flex_1()

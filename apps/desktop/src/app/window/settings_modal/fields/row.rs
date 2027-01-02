@@ -5,9 +5,9 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SettingsValues;
 use super::controls::RowControl;
+use super::info::{ITEM_GROUP, InfoIcon};
 use super::steady::{
-    Off, RoomSide, locked_cover, room_for, skeleton, unseen, waiting_bar, waiting_name,
-    waiting_words,
+    Off, locked_cover, skeleton, unseen, waiting_bar, waiting_name, waiting_words,
 };
 use super::{SettingsPage, icon};
 use gpui::prelude::FluentBuilder as _;
@@ -374,7 +374,7 @@ const HELP_MAX_LINES: usize = 16;
 /// DECISION in helpers/titlebar/tooltips_and_popup_geometry.rs), replacing the near-black React
 /// `TooltipContent` port. `center` centres its text, `max_width` caps its width, and the
 /// placement's offset (`sideOffset`) is the bubble's margin toward its trigger.
-fn settings_tooltip_bubble(
+pub(super) fn settings_tooltip_bubble(
     text: SharedString,
     placement: Option<(ManagedTooltipPlacement, f32)>,
     max_width: Option<f32>,
@@ -515,45 +515,6 @@ fn modified_reset_button(
         .into_any_element()
 }
 
-/// `.settings-row-info-button`: 18px, revealed with the row.
-fn label_action_button(
-    p: &SettingsPalette,
-    id: ElementId,
-    group: SharedString,
-    icon_path: &'static str,
-    color: gpui::Rgba,
-    tooltip: SharedString,
-    always_visible: bool,
-) -> AnyElement {
-    let _ = p;
-    let button = div()
-        .id(id)
-        .flex_shrink_0()
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .opacity(if always_visible { 0.75 } else { 0.0 })
-        .group_hover(group, |this| this.opacity(1.0))
-        .child(settings_icon(icon_path, 15.0, color));
-    // `SettingDescriptionTooltip`: `side='right' sideOffset={8}`, at most 350px wide.
-    let tip = placed_tooltip(
-        button,
-        tooltip,
-        ManagedTooltipPlacement::Right,
-        8.0,
-        Some(350.0),
-        false,
-        true,
-    );
-    if always_visible {
-        click_shield(tip)
-    } else {
-        tip.into_any_element()
-    }
-}
-
 /// `SettingDescriptionTooltip` for a row built outside `setting_row` (a management list item):
 /// the info icon that appears while the row's `group` is hovered, with `tooltip` behind it.
 pub(crate) fn description_info_button(
@@ -562,91 +523,31 @@ pub(crate) fn description_info_button(
     group: SharedString,
     tooltip: impl Into<SharedString>,
 ) -> AnyElement {
-    label_action_button(
-        p,
-        id.into(),
-        group,
-        icon::INFO_CIRCLE,
-        p.muted,
-        tr_text(tooltip),
-        false,
-    )
+    InfoIcon::new(p, id, tooltip)
+        .in_group(group)
+        .into_any_element()
 }
 
 /// The widest [`info_button`]'s text gets.
 const INFO_WIDTH: f32 = 380.0;
 
 /// An info icon that always shows, for something the reader is meant to find: `lines` open one below
-/// the other while the pointer is on it, or while Tab has brought the focus to it. They open below
-/// it: beside it, a narrow window pushes them over the name they explain.
+/// the other. They open below it: beside it, a narrow window pushes them over the name they explain.
 pub(crate) fn info_button(
     p: &SettingsPalette,
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     lines: Vec<SharedString>,
-    window: &mut Window,
-    cx: &mut gpui::App,
 ) -> AnyElement {
-    let id = id.into();
     let lines: Vec<SharedString> = lines.into_iter().map(tr_text).collect();
-    let focus = window
-        .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
-        .read(cx)
-        .clone();
-    let shown = focus.is_focused(window) && window.last_input_was_keyboard();
-    let ring = ui_focus_ring_inset(p.ring);
-    let button = div()
-        .id(id)
-        .track_focus(&focus)
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .aria_description(lines.join(" "))
-        .flex_shrink_0()
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .opacity(0.75)
-        .hover(|this| this.opacity(1.0))
-        .focus_visible(move |this| this.opacity(1.0).shadow(ring))
-        .child(settings_icon(icon::INFO_CIRCLE, 15.0, p.muted));
-    let bubble = move |window: &mut Window, cx: &mut gpui::App| {
-        let lines = lines.clone();
-        gpui_component::tooltip::Tooltip::element(move |_, _| {
-            v_flex().gap(px(6.0)).children(lines.iter().cloned())
-        })
-        .max_w(px(INFO_WIDTH))
-        .my(px(6.0))
-        .build(window, cx)
-    };
-    let tip = shown.then(|| bubble(window, cx));
-    // Its press does nothing: see `placed_tooltip`'s decision.
-    let button = button.managed_tooltip_staying_on_press(
-        ManagedTooltipPlacement::Below,
-        Some(TOOLTIP_DELAY),
-        None,
-        bubble,
-    );
-    div()
-        .flex_shrink_0()
-        .flex()
-        .child(button)
-        .children(tip.map(|tip| {
-            gpui::deferred(
-                gpui::anchored()
-                    .anchor(gpui::Anchor::TopCenter)
-                    .offset(gpui::point(px(-9.0), px(18.0)))
-                    .snap_to_window_with_margin(px(8.0))
-                    .child(tip),
-            )
-            .with_priority(2)
-        }))
+    InfoIcon::new(p, id, lines.join("\n\n"))
+        .label(label)
+        .below(INFO_WIDTH)
         .into_any_element()
 }
 
 /// CDXC:Settings 2026-09-09 DECISION:
-/// User: rows show no subtitle text. The description (and any subtitle) lives only in the tooltip behind the hover-revealed info icon next to the label.
+/// User: rows show no subtitle text. The description (and any subtitle) lives only in the tooltip behind the hover-revealed info icon next to the label. Since 2027-01-02 that holds for everything in Settings (fields/info.rs).
 /// The small outlined label beside a title ("Beta", "Not recommended"): a Settings row's badge,
 /// also drawn beside a page's title and its search result.
 pub(crate) fn title_badge(badge: impl Into<SharedString>, p: &SettingsPalette) -> Div {
@@ -880,15 +781,13 @@ fn setting_row_bound(
         ));
     }
     if let Some(tooltip) = tooltip {
-        let info = label_action_button(
-            p,
-            ElementId::Name(format!("{id}-info").into()),
-            group.clone(),
-            icon::INFO_CIRCLE,
-            p.muted,
-            tooltip,
-            spec.always_show_info,
-        );
+        let icon = InfoIcon::new(p, ElementId::Name(format!("{id}-info").into()), tooltip)
+            .label(words.clone());
+        let info = if spec.always_show_info {
+            click_shield(icon)
+        } else {
+            icon.in_group(group.clone()).into_any_element()
+        };
         label_line = label_line.child(if spec.coming.is_some() {
             unseen(info)
         } else {
@@ -1107,21 +1006,22 @@ pub(crate) fn card_inset(content: impl IntoElement) -> AnyElement {
 
 /// CDXC:Settings 2026-09-09 DECISION:
 /// User: every Settings page and section shares one style, the grouped-list prototype: a plain group heading above a raised card, one setting per row with its label on the left and its control on the right, rows separated by hairlines, no floating title pill and no visible subtitle text.
-/// `SettingsSection`: a plain heading (16px, optional 13px description and right-side actions)
-/// above a raised card whose children divide with hairlines. `None` when every row is hidden,
-/// the `:has(> .settings-list-card:empty)` rule. An empty `title` draws no title line, and with
-/// no description or actions either, no heading at all: the card sits where the heading was.
+/// `SettingsSection`: a plain heading (16px, with `about`, its explanation, behind an (i), and
+/// right-side actions) above a raised card whose children divide with hairlines. `None` when every
+/// row is hidden, the `:has(> .settings-list-card:empty)` rule. An empty `title` draws no title
+/// line, and without actions no heading at all: the card sits where the heading was. What an
+/// untitled section has to explain belongs to the page's own (i).
 ///
 /// CDXC:Settings 2026-11-11 DECISION:
 /// User, of Settings > Chat showing "Chat" as the page title and again as its first group's heading: "fix this duplication. check all settings pages for same". A page's first or only group that would carry the page's own name (Chat, Terminal, Debugging, Autopilot, Collab, Open In), and an Extensions tab's group named after the tab, passes an empty title. Its catalog section keeps its title, so the Settings search still matches it and the Help still lists it.
 pub(crate) fn settings_section(
     p: &SettingsPalette,
     title: impl Into<SharedString>,
-    description: Option<SharedString>,
+    about: Option<SharedString>,
     actions: Option<AnyElement>,
     rows: Vec<AnyElement>,
 ) -> Option<Div> {
-    settings_section_unread(p, title, description, None, actions, rows)
+    settings_section_unread(p, title, about, None, actions, rows)
 }
 
 /// [`settings_section`] that carries a name (a workspace, an app), which stays as it is in every
@@ -1129,36 +1029,103 @@ pub(crate) fn settings_section(
 pub(crate) fn settings_section_named(
     p: &SettingsPalette,
     name: impl Into<SharedString>,
-    description: Option<SharedString>,
+    about: Option<SharedString>,
     actions: Option<AnyElement>,
     rows: Vec<AnyElement>,
 ) -> Option<Div> {
-    section_card(p, name.into(), description, None, actions, rows)
+    section_card(p, Heading::new(name.into(), about).actions(actions), rows)
 }
 
-/// [`settings_section`] with something else in the room of its description (fields/steady.rs): an
-/// `unread_line` while what its rows show couldn't be read, or a `waiting_bar` while the
-/// description is still to come.
+/// [`settings_section_named`] with how it stands beside the name.
+pub(crate) fn settings_section_named_standing(
+    p: &SettingsPalette,
+    name: impl Into<SharedString>,
+    standing: impl Into<SharedString>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Option<Div> {
+    let mut heading = Heading::new(name.into(), None).actions(actions);
+    heading.beside = Some(heading_standing(p, standing));
+    section_card(p, heading, rows)
+}
+
+/// [`settings_section`] with an `unread_line` beside its title while what its rows show couldn't be
+/// read (fields/steady.rs), or a [`heading_standing`].
 pub(crate) fn settings_section_unread(
     p: &SettingsPalette,
     title: impl Into<SharedString>,
-    description: Option<SharedString>,
+    about: Option<SharedString>,
     unread: Option<AnyElement>,
     actions: Option<AnyElement>,
     rows: Vec<AnyElement>,
 ) -> Option<Div> {
-    section_card(p, tr_text(title), description, unread, actions, rows)
+    let mut heading = Heading::new(tr_text(title), about).actions(actions);
+    heading.beside = unread;
+    section_card(p, heading, rows)
 }
 
-/// The section itself; `title` is in the app's language already.
-fn section_card(
+/// [`settings_section`] with a few words in view beside its title that say how things stand ("3
+/// awake", "Step 1 of 4"). Never an explanation: that is `about`.
+pub(crate) fn settings_section_standing(
     p: &SettingsPalette,
-    title: SharedString,
-    description: Option<SharedString>,
-    unread: Option<AnyElement>,
+    title: impl Into<SharedString>,
+    about: Option<SharedString>,
+    standing: Option<SharedString>,
     actions: Option<AnyElement>,
     rows: Vec<AnyElement>,
 ) -> Option<Div> {
+    let mut heading = Heading::new(tr_text(title), about).actions(actions);
+    heading.beside = standing.map(|standing| heading_standing(p, standing));
+    section_card(p, heading, rows)
+}
+
+/// How things stand, for the place beside a section's title.
+pub(crate) fn heading_standing(
+    p: &SettingsPalette,
+    standing: impl Into<SharedString>,
+) -> AnyElement {
+    let standing = tr_text(standing);
+    div()
+        .text_size(px(13.0))
+        .line_height(px(18.85))
+        .text_color(hsla(p.muted))
+        // A path opens in Files (CDXC:PathLinks 2026-11-08).
+        .child(linkified_text(&format!("standing-{standing}"), &standing))
+        .into_any_element()
+}
+
+/// What stands above a section's card.
+struct Heading {
+    /// In the app's language already.
+    title: SharedString,
+    about: Option<SharedString>,
+    /// How things stand, or why they couldn't be read.
+    beside: Option<AnyElement>,
+    actions: Option<AnyElement>,
+}
+
+impl Heading {
+    fn new(title: SharedString, about: Option<SharedString>) -> Self {
+        Self {
+            title,
+            about,
+            beside: None,
+            actions: None,
+        }
+    }
+
+    fn actions(mut self, actions: Option<AnyElement>) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    fn is_empty(&self) -> bool {
+        self.title.is_empty() && self.beside.is_none() && self.actions.is_none()
+    }
+}
+
+/// The section itself.
+fn section_card(p: &SettingsPalette, heading: Heading, rows: Vec<AnyElement>) -> Option<Div> {
     if rows.is_empty() {
         return None;
     }
@@ -1169,9 +1136,7 @@ fn section_card(
             .when(index > 0, |this| this.border_t_1().border_color(hairline))
             .child(row)
     });
-    let headed =
-        !title.is_empty() || description.is_some() || unread.is_some() || actions.is_some();
-    let heading = headed.then(|| section_heading(p, title, description, unread, actions));
+    let heading = (!heading.is_empty()).then(|| section_heading(p, heading));
     Some(
         v_flex().w_full().gap(px(12.0)).children(heading).child(
             v_flex()
@@ -1186,48 +1151,38 @@ fn section_card(
     )
 }
 
-/// The heading of a `SettingsSection`: the 16px title, its optional 13px description and the
+/// The heading of a `SettingsSection`: the 16px title with its explanation behind an (i), and the
 /// right-side actions. Sections that are not a raised card of rows (the theme presets' sideways
-/// row) put their own content under it. An empty `title` draws only the description and actions.
+/// row) put their own content under it.
 pub(crate) fn settings_section_heading(
     p: &SettingsPalette,
     title: impl Into<SharedString>,
-    description: Option<SharedString>,
+    about: Option<SharedString>,
     actions: Option<AnyElement>,
 ) -> Div {
-    section_heading(p, tr_text(title), description, None, actions)
+    section_heading(p, Heading::new(tr_text(title), about).actions(actions))
 }
 
-/// `title` is in the app's language already.
-fn section_heading(
-    p: &SettingsPalette,
-    title: SharedString,
-    description: Option<SharedString>,
-    unread: Option<AnyElement>,
-    actions: Option<AnyElement>,
-) -> Div {
-    let description = tr_text_opt(description.filter(|_| !p.narrow));
-    // The links' element ids: the title, or the description itself when there is no title.
-    let link_key = match (&title, &description) {
-        (title, Some(description)) if title.is_empty() => description.to_string(),
-        (title, _) => title.to_string(),
-    };
-    let description = description.map(|description| {
-        div()
-            .text_size(px(13.0))
-            .line_height(px(18.85))
-            .text_color(hsla(p.muted))
-            // A path in the text opens in Files (CDXC:PathLinks 2026-11-08).
-            .child(linkified_text(&link_key, &description))
-            .into_any_element()
+fn section_heading(p: &SettingsPalette, heading: Heading) -> Div {
+    let Heading {
+        title,
+        about,
+        beside,
+        actions,
+    } = heading;
+    debug_assert!(
+        about.is_none() || !title.is_empty(),
+        "an explanation needs a title to stand beside"
+    );
+    let about = about.filter(|about| !about.is_empty() && !title.is_empty());
+    let info = about.map(|about| {
+        InfoIcon::new(
+            p,
+            ElementId::Name(format!("{title}-section-about").into()),
+            about,
+        )
+        .label(title.clone())
     });
-    let line = match (unread, description) {
-        (Some(unread), Some(description)) => {
-            let room = room_for(RoomSide::Start, Some(unread), vec![description]);
-            Some(room.into_any_element())
-        }
-        (unread, description) => unread.or(description),
-    };
     h_flex()
         .w_full()
         .items_end()
@@ -1237,14 +1192,16 @@ fn section_heading(
         .gap_y(px(8.0))
         .px(px(2.0))
         .child(
-            v_flex()
+            h_flex()
                 .flex_1()
                 .flex_basis(px(LIST_ITEM_TEXT_ROOM))
                 .min_w_0()
+                .items_center()
                 .gap(px(4.0))
-                .when(!title.is_empty(), |heading| {
-                    heading.child(
+                .when(!title.is_empty(), |line| {
+                    line.child(
                         div()
+                            .min_w_0()
                             .text_size(px(16.0))
                             .line_height(px(20.8))
                             .font_weight(FontWeight::MEDIUM)
@@ -1254,7 +1211,9 @@ fn section_heading(
                             )),
                     )
                 })
-                .children(line),
+                .children(info)
+                // On the title's line, so what comes late moves nothing.
+                .children(beside.map(|beside| div().flex_1().min_w_0().ml(px(8.0)).child(beside))),
         )
         .children(actions.map(|actions| {
             h_flex()
@@ -1294,6 +1253,7 @@ impl ListItemStatus {
 /// `SettingsListItem`: a management row (agents, actions, open targets) on the setting rows'
 /// geometry: optional status dot and 32px icon, title and one-line detail, trailing controls,
 /// which take a line of their own when the text would get less than [`LIST_ITEM_TEXT_ROOM`].
+/// The detail says how the item stands; what explains it goes into the title ([`explained`]).
 pub(crate) fn settings_list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
@@ -1306,8 +1266,8 @@ pub(crate) fn settings_list_item(
 }
 
 /// [`settings_list_item`] whose detail wraps onto as many lines as it needs instead of one
-/// ellipsized line: a setting whose explanation sits in the card, not in a tooltip (Settings >
-/// Security's approvals switch, CDXC:Security 2026-11-10 in tabs/security.rs).
+/// ellipsized line: a state with its next step. An explanation goes behind the title's (i)
+/// ([`explained`]).
 pub(crate) fn settings_list_item_wrapped(
     p: &SettingsPalette,
     title: impl IntoElement + 'static,
@@ -1397,7 +1357,7 @@ pub(crate) fn settings_small_icon_item(
 /// A title written in the code is Ghostex's own and asks for its translation here. A `String` or a
 /// `SharedString` may be a person's or an agent's name, which never changes (words.rs in the modal
 /// kit), so its caller translates what is ours in it.
-fn list_item_title(title: impl IntoElement + 'static) -> AnyElement {
+pub(super) fn list_item_title(title: impl IntoElement + 'static) -> AnyElement {
     match (&title as &dyn std::any::Any).downcast_ref::<&'static str>() {
         Some(own) => tr_text(*own).into_any_element(),
         None => title.into_any_element(),
@@ -1419,6 +1379,7 @@ fn list_item(
     let leading = status.map_or(0.0, |_| LIST_ITEM_DOT + ROW_GAP)
         + icon.as_ref().map_or(0.0, |_| icon_width + icon_gap);
     h_flex()
+        .group(ITEM_GROUP)
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
         .px(px(ROW_PADDING_X))

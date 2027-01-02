@@ -251,7 +251,7 @@ impl Render for AirGeneral {
         rows.push(air_switch_row(
             p,
             NOTIFICATIONS,
-            RowText::new("Notifications").line("When a project needs you or is done"),
+            RowText::new("Notifications").about("When a project needs you or is done"),
             values.bool(NOTIFICATIONS),
             |page: &mut Self, on, _, cx| {
                 page.set(NOTIFICATIONS, json!(on), cx);
@@ -285,14 +285,14 @@ impl Render for AirGeneral {
         ));
         if let Some((key, voices)) = voice_choice(&values) {
             let allowed: Vec<String> = voices.iter().map(|voice| voice.value.clone()).collect();
-            let text = RowText::new("Voice").line("The one you hear when you press Talk");
+            let text = RowText::new("Voice").about("The one you hear when you press Talk");
             let voice = values.choice(key, &allowed);
             rows.push(self.list(p, key, text, &voices, &voice, window, cx));
         }
         rows.push(air_switch_row(
             p,
             OPEN_APP,
-            RowText::new("Open when the computer starts").line("So work goes on by itself"),
+            RowText::new("Open when the computer starts").about("So work goes on by itself"),
             values.bool(START_SERVER) && values.bool(OPEN_APP),
             |page: &mut Self, on, _, cx| {
                 let mut next = patch([(START_SERVER, json!(on)), (OPEN_APP, json!(on))]);
@@ -308,13 +308,13 @@ impl Render for AirGeneral {
         rows.push(air_switch_row(
             p,
             "agentPermissionLevel",
-            RowText::new("Ask me before anything big").line("Deleting, sending or spending"),
+            RowText::new("Ask me before anything big").about("Deleting, sending or spending"),
             asks,
             move |page: &mut Self, ask, _, cx| page.set_ask(ask, &now, cx),
             cx,
         ));
         let text =
-            RowText::new("Archive quiet projects").line("They come back when you write to them");
+            RowText::new("Archive quiet projects").about("They come back when you write to them");
         rows.push(self.list(
             p,
             ARCHIVE,
@@ -327,7 +327,7 @@ impl Render for AirGeneral {
         rows.push(self.sides(
             p,
             BIG,
-            RowText::new("Big picture").line("Each project has a ghost and an icon"),
+            RowText::new("Big picture").about("Each project has a ghost and an icon"),
             &[("Ghost", "ghost"), ("Icon", "icon")],
             &values.string(BIG),
             cx,
@@ -335,7 +335,7 @@ impl Render for AirGeneral {
         rows.push(self.sides(
             p,
             PAGES,
-            RowText::new("Open Live pages").line("A button on a page moves it to the other"),
+            RowText::new("Open Live pages").about("A button on a page moves it to the other"),
             &[("Popup", "popup"), ("Beside the chat", "beside")],
             &values.string(PAGES),
             cx,

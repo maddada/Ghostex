@@ -6,7 +6,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    FoldFrame, FoldRow, ROW_PADDING_X, RowSpec, reset_key, select_field, settings_fold_row,
+    FoldFrame, FoldRow, RowSpec, reset_key, select_field, settings_fold_row,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -111,6 +111,9 @@ impl UpdatesTab {
         let header = settings_fold_row(
             p,
             FoldRow {
+                about: Some(
+                    "Agents turned off in Settings > Agents are never checked. Check now always checks everything.",
+                ),
                 id: "settings-updates-checks-fold".into(),
                 label: ghostex_i18n::tr("Checking for updates").into(),
                 open,
@@ -173,20 +176,6 @@ impl UpdatesTab {
                         .child(row),
                 );
             }
-            panel = panel.child(
-                div()
-                    .w_full()
-                    .border_t_1()
-                    .border_color(hairline)
-                    .px(px(ROW_PADDING_X))
-                    .py(px(12.0))
-                    .text_size(px(12.0))
-                    .line_height(px(17.0))
-                    .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr(
-                        "Agents turned off in Settings > Agents are never checked. Check now always checks everything.",
-                    )),
-            );
         }
         Some(panel.into_any_element())
     }

@@ -7,8 +7,8 @@
 //! Slack's page is claude_slack.rs, with Composio under it (CDXC:Connectors 2026-12-28 DECISION in
 //! server/src/connectors/claude_slack/mod.rs).
 use super::super::super::fields::{
-    ButtonVariant, SettingsDialogSpec, dialog_footer, settings_button, settings_dialog,
-    settings_list_item_wrapped_with_icon, settings_text_input,
+    ButtonVariant, ITEM_GROUP, SettingsDialogSpec, dialog_footer, explained, settings_button,
+    settings_dialog, settings_list_item, settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
@@ -243,11 +243,18 @@ impl ConnectorsTab {
                         cx,
                     )
                 };
-                settings_list_item_wrapped_with_icon(
+                let why = text(service, "why");
+                settings_list_item(
                     p,
-                    super::look::app_icon(&id, 18.0, p),
-                    text(service, "name"),
-                    detail(text(service, "why")),
+                    None,
+                    Some(super::look::app_icon(&id, 18.0, p)),
+                    explained(
+                        p,
+                        format!("connectors-connect-{id}"),
+                        text(service, "name"),
+                        why,
+                    ),
+                    None,
                     Some(control),
                 )
             })
@@ -266,9 +273,8 @@ impl ConnectorsTab {
         (
             SettingsDialogSpec::new("connectors-connect-dialog", "Connect an app")
                 .width(560.0)
-                .description(
-                    "Pick an app. Ghostex shows the best way to connect it and shares it with every agent."
-                        .into_any_element(),
+                .about(
+                    "Pick an app. Ghostex shows the best way to connect it and shares it with every agent.",
                 ),
             vec![v_flex().w_full().gap(px(2.0)).children(rows).into_any_element()],
             vec![cancel],
@@ -307,17 +313,21 @@ impl ConnectorsTab {
             |page: &mut Self, _window, cx| page.pick_service(None, cx),
             cx,
         );
-        let field = |label: &str, input: AnyElement| {
+        let field = |label: &'static str, about: Option<String>, input: AnyElement| {
             v_flex()
                 .w_full()
+                .group(ITEM_GROUP)
                 .gap(px(6.0))
                 .child(
                     div()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child(crate::app::window::native_modal_kit::tr_text(
-                            label.to_string(),
+                        .child(explained(
+                            p,
+                            format!("connectors-connect-{label}"),
+                            label,
+                            about.unwrap_or_default(),
                         )),
                 )
                 .child(input)
@@ -334,24 +344,19 @@ impl ConnectorsTab {
                 if path == "custom" {
                     body.push(field(
                         "Server address",
+                        None,
                         settings_text_input(p, &url_input, None, true, window, cx),
                     ));
                 }
                 body.push(field(
                     "Name this connection",
+                    Some(if path == "custom" {
+                        "A name tells your connections apart, like acme or clients.".to_string()
+                    } else {
+                        ghostex_i18n::tr_args("A name tells two {name} connections apart, like {name} · acme and {name} · clients.", &[("name", &name)])
+                    }),
                     settings_text_input(p, &name_input, None, false, window, cx),
                 ));
-                body.push(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(hsla(p.muted))
-                        .child(if path == "custom" {
-                            "A name tells your connections apart, like acme or clients.".to_string()
-                        } else {
-                            ghostex_i18n::tr_args("A name tells two {name} connections apart, like {name} · acme and {name} · clients.", &[("name", &name)])
-                        })
-                        .into_any_element(),
-                );
                 let service = service.clone();
                 let custom = path == "custom";
                 footer.push(settings_button(
@@ -454,7 +459,7 @@ impl ConnectorsTab {
         (
             SettingsDialogSpec::new("connectors-connect-dialog", title)
                 .width(520.0)
-                .description(text(service, "why").into_any_element()),
+                .about(text(service, "why")),
             body,
             footer,
         )

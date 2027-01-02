@@ -709,11 +709,8 @@ impl AccountsTab {
             .into_any_element();
 
         let max_height = f32::from(window.viewport_size().height) * 0.9;
-        let description = div()
-            .text_size(px(12.0))
-            .line_height(px(18.5))
-            .child(ghostex_i18n::tr("Set up CLIProxyAPI on one always-on machine and connect your Ghostex machines to it."))
-            .into_any_element();
+        let about =
+            "Set up CLIProxyAPI on one always-on machine and connect your Ghostex machines to it.";
         let focus = self.cliproxy_guide_focus.clone();
 
         Some(settings_dialog_sheet(
@@ -721,7 +718,7 @@ impl AccountsTab {
             "cliproxy-setup-guide",
             &focus,
             "Set up CLIProxyAPI",
-            Some(description),
+            Some(about.into()),
             700.0,
             Some(max_height),
             24.0,

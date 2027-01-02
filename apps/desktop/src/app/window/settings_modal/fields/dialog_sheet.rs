@@ -76,7 +76,7 @@ pub(crate) fn settings_dialog_layer<V: 'static>(
 }
 
 /// The nested dialog. `focus` is tracked on the sheet (focus it when the dialog opens) so Escape
-/// closes it. `scroll_all` scrolls the whole sheet (the account guide); otherwise the body is a
+/// closes it. `about` explains it behind the (i) after its title. `scroll_all` scrolls the whole sheet (the account guide); otherwise the body is a
 /// flexible column whose own children scroll (the view order list).
 ///
 /// CDXC:AppModal 2026-10-19 DECISION:
@@ -88,7 +88,7 @@ pub(crate) fn settings_dialog_sheet<V: 'static>(
     id: impl Into<SharedString>,
     focus: &FocusHandle,
     title: impl Into<SharedString>,
-    description: Option<AnyElement>,
+    about: Option<SharedString>,
     width: f32,
     max_height: Option<f32>,
     padding: f32,
@@ -101,22 +101,8 @@ pub(crate) fn settings_dialog_sheet<V: 'static>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     dialog_sheet(
-        p,
-        id,
-        focus,
-        title,
-        description,
-        width,
-        max_height,
-        padding,
-        gap,
-        scroll_all,
-        body,
-        footer,
-        on_close,
-        false,
-        window,
-        cx,
+        p, id, focus, title, about, width, max_height, padding, gap, scroll_all, body, footer,
+        on_close, false, window, cx,
     )
 }
 
@@ -128,7 +114,7 @@ pub(crate) fn settings_dialog_sheet_close_shown<V: 'static>(
     id: impl Into<SharedString>,
     focus: &FocusHandle,
     title: impl Into<SharedString>,
-    description: Option<AnyElement>,
+    about: Option<SharedString>,
     width: f32,
     max_height: Option<f32>,
     padding: f32,
@@ -140,22 +126,8 @@ pub(crate) fn settings_dialog_sheet_close_shown<V: 'static>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     dialog_sheet(
-        p,
-        id,
-        focus,
-        title,
-        description,
-        width,
-        max_height,
-        padding,
-        gap,
-        false,
-        body,
-        footer,
-        on_close,
-        true,
-        window,
-        cx,
+        p, id, focus, title, about, width, max_height, padding, gap, false, body, footer, on_close,
+        true, window, cx,
     )
 }
 
@@ -219,7 +191,7 @@ fn dialog_sheet<V: 'static>(
     id: impl Into<SharedString>,
     focus: &FocusHandle,
     title: impl Into<SharedString>,
-    description: Option<AnyElement>,
+    about: Option<SharedString>,
     width: f32,
     max_height: Option<f32>,
     padding: f32,
@@ -269,24 +241,24 @@ fn dialog_sheet<V: 'static>(
         // on mouse-down instead of on the button's own click.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     };
-    let header = v_flex()
+    let title = crate::app::window::native_modal_kit::tr_text(title);
+    let header = h_flex()
         .w_full()
-        .gap(px(6.0))
+        .items_center()
+        .gap(px(4.0))
         .child(
             div()
+                .min_w_0()
                 .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
-                .line_height(px(16.0))
+                .line_height(px(18.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(p.foreground))
-                .child(crate::app::window::native_modal_kit::tr_text(title)),
+                .child(title.clone()),
         )
-        .children(description.map(|description| {
-            div()
-                .w_full()
-                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_BODY))
-                .line_height(px(20.0))
-                .text_color(hsla(p.muted))
-                .child(description)
+        .children(about.map(|about| {
+            InfoIcon::new(p, SharedString::from(format!("{id}-about")), about)
+                .label(title)
+                .below(DIALOG_INFO_WIDTH)
         }));
     let focus_for_keys = focus.clone();
     let on_escape = on_close.clone();

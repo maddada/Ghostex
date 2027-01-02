@@ -473,7 +473,7 @@ impl CloudBoxesTab {
                 (
                     ICON_CLOUD,
                     homepage_link(p, id, label, url, cx),
-                    self.service_info(p, id, label, lines, window, cx),
+                    self.service_info(p, id, label, lines),
                 )
             }
             None => {

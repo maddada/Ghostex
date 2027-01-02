@@ -715,6 +715,7 @@ impl GhostexGpuiApp {
         // What needs the user, then the map with the computers under it.
         let mut top = vec![
             controls::page_head(
+                &SettingsPalette::resolve(&self.gpui_native_panel_palette()),
                 SettingsTabId::Remote,
                 Some(self.devices_actions(cx)),
                 unread,

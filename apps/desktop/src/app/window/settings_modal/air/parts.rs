@@ -1,8 +1,11 @@
 //! The pieces of the simple pages: a card of rows, a row with its small line, a switch row, a round
-//! button. Unlike Gx Max's rows, a row says its small line under the name instead of in a tooltip.
+//! button. A row's small line says how it stands; what explains the row is behind the (i) after its
+//! name, as everywhere in Settings (fields/info.rs).
 
 use super::super::super::native_modal_kit::*;
-use super::super::fields::{settings_icon, settings_switch, skeleton, waiting_bar, waiting_name};
+use super::super::fields::{
+    ITEM_GROUP, explained, settings_icon, settings_switch, skeleton, waiting_bar, waiting_name,
+};
 use super::super::palette::SettingsPalette;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -36,9 +39,10 @@ pub(crate) fn air_card(p: &SettingsPalette, rows: Vec<Stateful<Div>>) -> Div {
         }))
 }
 
-/// A row's name with its small line under it.
+/// A row's name, with what it is for behind an (i) and its small line under it.
 pub(crate) struct RowText {
     title: SharedString,
+    about: Option<SharedString>,
     line: Option<SharedString>,
 }
 
@@ -52,10 +56,18 @@ impl RowText {
     pub(crate) fn plain(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
+            about: None,
             line: None,
         }
     }
 
+    /// What explains the row.
+    pub(crate) fn about(mut self, about: impl Into<SharedString>) -> Self {
+        self.about = Some(about.into());
+        self
+    }
+
+    /// How the row stands.
     pub(crate) fn line(mut self, line: impl Into<SharedString>) -> Self {
         self.line = Some(tr_text(line));
         self
@@ -69,6 +81,11 @@ pub(crate) fn air_row(
     text: RowText,
     end: Option<AnyElement>,
 ) -> Stateful<Div> {
+    let id = id.into();
+    let title = match text.about {
+        Some(about) => explained(p, id.clone(), text.title, about),
+        None => text.title.into_any_element(),
+    };
     let text = v_flex()
         .flex_1()
         .min_w_0()
@@ -78,7 +95,7 @@ pub(crate) fn air_row(
                 .text_size(px(14.5))
                 .line_height(px(20.0))
                 .text_color(hsla(p.foreground))
-                .child(text.title),
+                .child(title),
         )
         .children(text.line.map(|line| air_small(p, line)));
     air_row_with(id, lead, text, end)
@@ -92,6 +109,7 @@ fn air_row_with(
 ) -> Stateful<Div> {
     h_flex()
         .id(id.into())
+        .group(ITEM_GROUP)
         .w_full()
         .min_h(px(ROW_HEIGHT))
         .px(px(ROW_PADDING))

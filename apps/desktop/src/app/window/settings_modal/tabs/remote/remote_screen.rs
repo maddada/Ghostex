@@ -349,16 +349,17 @@ pub(super) fn screen_switch(
     t: &RemoteTokens,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    let line = match in_use_line(tab) {
-        _ if !tab.remote_screen_switch(ENABLED, cx) => {
-            "Once it’s on, its settings get a page of their own at the left.".into()
-        }
-        Some(line) => on_screen(line),
-        None => "Its settings are under Remote screen at the left.".into(),
-    };
-    let spec = RowSpec::new(SCREEN_SWITCH)
+    let on = tab.remote_screen_switch(ENABLED, cx);
+    let mut spec = RowSpec::new(SCREEN_SWITCH)
         .description(SCREEN_SWITCH_INFO)
-        .hint(line);
+        .subtitle(if on {
+            "Its settings are under Remote screen at the left."
+        } else {
+            "Once it’s on, its settings get a page of their own at the left."
+        });
+    if let Some(line) = in_use_line(tab).filter(|_| on) {
+        spec = spec.hint(on_screen(line));
+    }
     switch_row(tab, t, ENABLED, spec, cx)
 }
 

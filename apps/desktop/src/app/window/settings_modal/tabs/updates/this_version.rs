@@ -6,15 +6,13 @@
 //! SEE-ALSO: app/whats_new_lifecycle.rs, app/downgrade_lifecycle.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, settings_button_sized, settings_list_item_wrapped, settings_section,
-    skeleton, waiting_words,
+    ButtonSize, ButtonVariant, explained, settings_button_sized, settings_list_item,
+    settings_section, skeleton, waiting_words,
 };
 use super::super::super::palette::SettingsPalette;
 use super::UpdatesTab;
 use super::still::DOWNGRADES;
-use gpui::{
-    AnyElement, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 use serde_json::{Value, json};
 
 /// Where every older version can be downloaded.
@@ -32,30 +30,38 @@ impl UpdatesTab {
         let older_versions = match payload {
             Some(payload) => {
                 let downgrades = payload["thisApp"]["canDowngrade"].as_bool()?;
-                let (name, says, button) = older_versions(p, downgrades, cx);
-                settings_list_item_wrapped(p, name, says, Some(button))
+                let (name, about, button) = older_versions(p, downgrades, cx);
+                let name = explained(p, "updates-older-versions", name, about);
+                settings_list_item(p, None, None, name, None, Some(button))
             }
             None => {
                 let downgrades = self.store.read(cx).skeleton_rows(DOWNGRADES, 1) > 0;
-                let (name, says, button) = older_versions(p, downgrades, cx);
-                settings_list_item_wrapped(
+                let (name, about, button) = older_versions(p, downgrades, cx);
+                let name = explained(p, "updates-older-versions", name, about);
+                settings_list_item(
                     p,
-                    waiting_words(p, name, 84.0, 18.9),
-                    waiting_words(p, says, 380.0, 18.2).into_any_element(),
+                    None,
+                    None,
+                    waiting_words(p, div().child(name), 84.0, 18.9),
+                    None,
                     Some(skeleton(p, button).into_any_element()),
                 )
             }
         };
-        let whats_new = settings_list_item_wrapped(
+        let whats_new = settings_list_item(
             p,
-            div().child(ghostex_i18n::tr("What's New")),
-            muted(
+            None,
+            None,
+            explained(
                 p,
+                "updates-whats-new",
+                "What's New",
                 ghostex_i18n::tr_args(
                     "What {version} brought, with pictures and the full changelog.",
                     &[("version", &THIS_VERSION)],
                 ),
             ),
+            None,
             Some(op_button(p, "updates-whats-new", "Open", "whatsNew", cx)),
         );
         let rows = vec![whats_new, older_versions];
@@ -68,14 +74,11 @@ fn older_versions(
     p: &SettingsPalette,
     downgrades: bool,
     cx: &mut Context<UpdatesTab>,
-) -> (Div, AnyElement, AnyElement) {
+) -> (&'static str, &'static str, AnyElement) {
     if downgrades {
         return (
-            div().child(ghostex_i18n::tr("Downgrade")),
-            muted(
-                p,
-                "Go back to an older version when this one isn't working right. Your chats and projects stay.",
-            ),
+            "Downgrade",
+            "Go back to an older version when this one isn't working right. Your chats and projects stay.",
             op_button(p, "updates-downgrade", "Downgrade…", "downgrade", cx),
         );
     }
@@ -92,11 +95,8 @@ fn older_versions(
         cx,
     );
     (
-        div().child(ghostex_i18n::tr("Older versions")),
-        muted(
-            p,
-            "Every earlier version of Ghostex can be downloaded from GitHub.",
-        ),
+        "Older versions",
+        "Every earlier version of Ghostex can be downloaded from GitHub.",
         button,
     )
 }

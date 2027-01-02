@@ -700,7 +700,7 @@ impl CloudBoxesTab {
             lines.truncate(2);
             lines.push(full.into());
         }
-        let info = self.service_info(p, "agentbox", "AgentBox", lines, window, cx);
+        let info = self.service_info(p, "agentbox", "AgentBox", lines);
         Row {
             id: "agentbox",
             icon: RowIcon::Plain(ICON_BOX),
@@ -730,8 +730,6 @@ impl CloudBoxesTab {
         id: &str,
         name: &str,
         lines: Vec<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         (!lines.is_empty()).then(|| {
             info_button(
@@ -739,8 +737,6 @@ impl CloudBoxesTab {
                 ElementId::Name(format!("cloud-boxes-about-{id}").into()),
                 ghostex_i18n::tr_args("About {name}", &[("name", &name)]),
                 lines,
-                window,
-                cx,
             )
         })
     }

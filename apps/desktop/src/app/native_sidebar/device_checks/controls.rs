@@ -5,8 +5,8 @@ use super::*;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::window::settings_modal::{
     DevicesPage, GpuiSettingsModalWindow, SettingsOpenRequest,
-    fields::steady::{RoomSide, room_for},
     model::SettingsTabId,
+    page::catalog_page_info,
     palette::SettingsPalette,
     store::SettingsStore,
     tabs::remote::{OpenSettingsPage, RemoteTab, YOUR_COMPUTERS},
@@ -294,10 +294,11 @@ impl GhostexGpuiApp {
             Some(_) => self.native_sidebar.checks.search_flash.0 = None,
             None => self.native_sidebar.checks.search_flash.0 = None,
         }
+        let p = SettingsPalette::resolve(&self.gpui_native_panel_palette());
         // A page draws its own title. What a search found stands under its page's, or as results.
         let head = searching.then(|| {
             let title = match only {
-                Some(page) => page_head(page, None, None),
+                Some(page) => page_head(&p, page, None, None),
                 None => head_line("Search results", None, None, None),
             };
             // In the same column as what stands under it (settings_modal/page.rs).
@@ -350,38 +351,27 @@ pub(super) fn search_flash(count: u64) -> impl IntoElement {
         )
 }
 
-/// The top of a page the app draws: its title and one-line intro (packages/settings-catalog/src/
-/// intros.rs), and the page's main actions.
+/// The top of a page the app draws: its title, what it is for behind the (i)
+/// (packages/settings-catalog/src/intros.rs), and the page's main actions.
 ///
 /// CDXC:RemoteMachines 2026-12-24 DECISION: User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top". The pages are the Settings list's rows, and the title names the open one. Since 2026-12-28 (CDXC:Settings in the catalog's pages/remote.rs) it stands on the page itself like every other page's title, no card around it.
 ///
-/// `unread`: why the page couldn't be read, in the room of the intro.
+/// `unread`: why the page couldn't be read, under the title.
 pub(super) fn page_head(
+    p: &SettingsPalette,
     page: SettingsTabId,
     actions: Option<AnyElement>,
     unread: Option<AnyElement>,
 ) -> gpui::Div {
-    head_line(
-        page.title(),
-        ghostex_settings_catalog::page_intro(page.id()),
-        actions,
-        unread,
-    )
+    head_line(page.title(), catalog_page_info(p, page), actions, unread)
 }
 
 fn head_line(
     title: &'static str,
-    intro: Option<&'static str>,
+    info: Option<AnyElement>,
     actions: Option<AnyElement>,
     unread: Option<AnyElement>,
 ) -> gpui::Div {
-    let intro = intro.map(|intro| muted(ghostex_i18n::tr(intro).to_string()).into_any_element());
-    let line = match (unread, intro) {
-        (Some(unread), Some(intro)) => {
-            Some(room_for(RoomSide::Start, Some(unread), vec![intro]).into_any_element())
-        }
-        (unread, intro) => unread.or(intro),
-    };
     h_flex()
         .w_full()
         .flex_none()
@@ -395,13 +385,20 @@ fn head_line(
                 .min_w(px(220.))
                 .gap(px(8.))
                 .child(
-                    div()
-                        .text_size(px(20.))
-                        .line_height(px(26.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(ghostex_i18n::tr(title)),
+                    h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .text_size(px(20.))
+                                .line_height(px(26.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(ghostex_i18n::tr(title)),
+                        )
+                        .children(info),
                 )
-                .children(line),
+                .children(unread),
         )
         .children(actions)
 }

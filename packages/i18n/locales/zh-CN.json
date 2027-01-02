@@ -13666,5 +13666,9 @@
   "{first} and {last}": "{first}和{last}",
   "{limit} ({used}% used)": "{limit}（已用 {used}%）",
   "{model}'s week": "{model} 的一周",
-  "{used}, on {computer}": "{used}，在 {computer} 上"
+  "{used}, on {computer}": "{used}，在 {computer} 上",
+  "Your Ghostex version, newer releases, and the tools Ghostex installs for you, such as Hex. Kept current with Ghostex, not listed here: agent hooks and plugins, bundled skills and connectors.": "你的 Ghostex 版本、更新的发布版本，以及 Ghostex 为你安装的工具，例如 Hex。与 Ghostex 保持同步，不在此列出：智能体钩子和插件、内置技能和连接器。",
+  "More information": "更多信息",
+  "Reviewed and tested by @maddada.": "由 @maddada 审核和测试。",
+  "Control your agents from Grok Bot on your phone, and get their notes there.": "通过手机上的 Grok Bot 控制你的智能体，并在那里接收它们的消息。"
 }

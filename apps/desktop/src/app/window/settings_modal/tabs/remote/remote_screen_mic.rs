@@ -543,10 +543,10 @@ fn driver_sub_row(
                     RemoteTab::install_remote_screen_mic,
                     cx,
                 ));
-                DriverLine::ToDo(match fallback {
-                    Some(device) => ghostex_i18n::tr_args("Using {device} for now. Install Ghostex Microphone to use its own.", &[("device", &device)]),
-                    None => "macOS needs a small sound driver for this. It asks for your password and stops sound for a moment.".to_string(),
-                })
+                match fallback {
+                    Some(device) => DriverLine::ToDo(ghostex_i18n::tr_args("Using {device} for now. Install Ghostex Microphone to use its own.", &[("device", &device)])),
+                    None => DriverLine::Help("macOS needs a small sound driver for this. It asks for your password and stops sound for a moment.".to_string()),
+                }
             })
         }
     };

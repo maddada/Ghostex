@@ -16,10 +16,10 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, settings_catalog};
 use super::super::fields::{
-    ButtonVariant, FieldStates, RoomSide, RowCardTone, RowSpec, SettingsPage, Wait,
-    bool_segmented_key, keep_answer, last_answer, reset_key, room_for, row_card, say_unread,
-    select_field, setting_row, settings_button, settings_section, settings_text_input,
-    settings_text_input_with_disabled, skeleton, unread_line, with_row_card,
+    ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, Wait, bool_segmented_key,
+    keep_answer, last_answer, reset_key, row_card, say_unread, select_field, setting_row,
+    settings_button, settings_section, settings_text_input, settings_text_input_with_disabled,
+    skeleton, unread_line, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -142,8 +142,6 @@ impl Provider {
 #[derive(Clone, Copy)]
 pub(super) struct KeyHint<'a> {
     pub(super) text: &'a str,
-    /// The longer one that an answer may bring: its room is kept.
-    pub(super) longer: Option<&'a str>,
     /// Which provider's key it is isn't known yet either: the whole row is only its room.
     pub(super) likely: bool,
 }
@@ -900,24 +898,6 @@ impl VoiceAgentTab {
         } else {
             key_input
         };
-        let hint_line = |text: &str| {
-            div()
-                .text_size(px(12.5))
-                .text_color(hsla(p.muted))
-                .child(crate::app::window::native_modal_kit::tr_text(
-                    text.to_string(),
-                ))
-                .into_any_element()
-        };
-        let hint_block = if hint.likely {
-            skeleton(p, hint_line(hint.text))
-        } else {
-            room_for(
-                RoomSide::Start,
-                Some(hint_line(hint.text)),
-                hint.longer.map(hint_line).into_iter().collect(),
-            )
-        };
         let control = v_flex()
             .w_full()
             .gap(px(6.0))
@@ -992,9 +972,6 @@ impl VoiceAgentTab {
                         this.child(or_skeleton(p, coming, remove))
                     }),
             )
-            // Where to get one, and that the other page uses the same key (Q1711), in full: rows
-            // show no description text.
-            .child(hint_block)
             .when(!status.is_empty() || note.is_some(), |this| {
                 let line = div()
                     .text_size(px(12.5))
@@ -1252,12 +1229,8 @@ impl VoiceAgentTab {
                         "Get one at platform.openai.com under API keys. Dictation uses this key too when its engine is OpenAI. Each provider bills your account while a conversation is open."
                     }
                 };
-                let may_sign_in = key_provider == Provider::OpenAi
-                    && self.unread()
-                    && self.store.read(cx).skeleton_rows(SIGN_IN_BUTTON, 0) > 0;
                 let hint = KeyHint {
                     text: description,
-                    longer: may_sign_in.then_some(with_sign_in),
                     likely: false,
                 };
                 if let Some(row) =

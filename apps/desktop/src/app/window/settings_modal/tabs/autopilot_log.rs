@@ -2,8 +2,8 @@
 //! newest first, in a dialog from the Log row's Open log), from the same `/api/autopilot` answer as the rest of the page (autopilot.rs).
 use super::super::fields::{
     ButtonVariant, ListItemStatus, open_log_dialog, settings_button, settings_list_item,
-    settings_log_dialog, settings_log_row, settings_log_row_coming, settings_section, skeleton,
-    skeleton_item, waiting_words,
+    settings_log_dialog, settings_log_row, settings_log_row_coming, settings_section,
+    settings_section_standing, skeleton, skeleton_item, waiting_words,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -147,20 +147,21 @@ impl AutopilotTab {
             ));
         }
         let since = view["config"]["enabledAt"].as_str();
-        settings_section(
+        settings_section_standing(
             p,
             "Summary",
-            Some(if coming {
-                // Only the line's room: since when comes with the answer.
-                "\u{a0}".into()
-            } else if on {
-                ghostex_i18n::tr_args(
-                    "Since Autopilot went on, {time}.",
-                    &[("time", &when_in_words(since))],
-                )
-                .into()
-            } else {
-                "The last 24 hours.".into()
+            None,
+            // Since when comes with the answer.
+            (!coming).then(|| {
+                if on {
+                    ghostex_i18n::tr_args(
+                        "Since Autopilot went on, {time}.",
+                        &[("time", &when_in_words(since))],
+                    )
+                    .into()
+                } else {
+                    "The last 24 hours.".into()
+                }
             }),
             None,
             rows,

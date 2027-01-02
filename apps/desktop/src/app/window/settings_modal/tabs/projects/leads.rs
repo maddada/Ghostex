@@ -204,7 +204,7 @@ impl ProjectsTab {
             ROW,
             RowSpec::new(LABEL)
                 .description("Any chat in this project and its worktrees may start leads, without you asking for it in each chat. A lead works with you and starts other chats that report back to it.")
-                .hint("Off at first, because leads use far more tokens than coordinators.")
+                .subtitle("Off at first, because leads use far more tokens than coordinators.")
                 .coming(coming),
             self.leads_on(&project.project_id),
             None,

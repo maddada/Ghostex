@@ -15,10 +15,10 @@
 use super::super::catalog::SettingOption;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, LogDialogHandle, RowCardTone, SettingsPage,
-    SizedButtonSize, SizedButtonVariant, icon, info_button, keep_answer, last_answer,
+    SizedButtonSize, SizedButtonVariant, explained, icon, info_button, keep_answer, last_answer,
     open_log_dialog, open_page, row_card, settings_button, settings_icon, settings_list_item,
-    settings_list_item_wrapped, settings_log_dialog, settings_log_row, settings_log_row_coming,
-    settings_note_row, settings_section, settings_segmented, settings_sized_button, tooltip_text,
+    settings_log_dialog, settings_log_row, settings_log_row_coming, settings_note_row,
+    settings_section, settings_segmented, settings_sized_button, tooltip_text,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::PageBlock;
@@ -242,7 +242,7 @@ impl SecurityTab {
     /// approving device checks it before it sends the plain approval (`owner_security`).
     ///
     /// CDXC:Security 2026-12-28 DECISION:
-    /// User (Q5 of the page of layouts for Agent Permissions): "short", and "have an i next to approve wit that gives the text as today but in 2 paragraphs and bit cleaned up". The row says in one line what the picked choice does; the i, which always shows, has the whole text: one paragraph for each choice. Supersedes 2026-11-10, which put the whole text in the card "so the page doesn't look so empty".
+    /// User (Q5 of the page of layouts for Agent Permissions): "short", and "have an i next to approve wit that gives the text as today but in 2 paragraphs and bit cleaned up". The row says in one line what the picked choice does; the i, which always shows, has the whole text: one paragraph for each choice. Since 2027-01-02 that line is gone too (CDXC:Settings in fields/info.rs): the i says it. Supersedes 2026-11-10, which put the whole text in the card "so the page doesn't look so empty".
     fn approve_with_row(
         &mut self,
         p: &SettingsPalette,
@@ -251,22 +251,19 @@ impl SecurityTab {
     ) -> AnyElement {
         // CDXC:Settings 2026-11-26 SEE-ALSO: two named choices instead of a switch (Q5019) is on
         // `bool_segmented_field` in fields/segmented.rs.
-        let (secure, asks_line, asks_text) = if cfg!(target_os = "macos") {
+        let (secure, asks_text) = if cfg!(target_os = "macos") {
             (
                 "Touch ID or password",
-                "Your Mac asks for Touch ID or your password, your phone for Face ID or your fingerprint",
                 "Touch ID or password: when you press Approve, Ghostex asks for Touch ID or your Mac password first, and your phone for Face ID or your fingerprint. This counts for every device that approves for this computer.",
             )
         } else if cfg!(target_os = "windows") {
             (
                 "Windows Hello or password",
-                "Windows asks for Hello or your password, your phone for Face ID or your fingerprint",
                 "Windows Hello or password: when you press Approve, Ghostex asks for Windows Hello or your Windows password first, and your phone for Face ID or your fingerprint. This counts for every device that approves for this computer.",
             )
         } else {
             (
                 "Password",
-                "This computer asks for your password, your phone for Face ID or your fingerprint",
                 "Password: when you press Approve, Ghostex asks for your password first, and your phone for Face ID or your fingerprint. This counts for every device that approves for this computer.",
             )
         };
@@ -303,25 +300,13 @@ impl SecurityTab {
                 "One click: Approve on a card goes through at once. The card can be about a new phone or computer, a guest's message in Collab, or an agent that wants to turn on Easy Connect.".into(),
                 asks_text.into(),
             ],
-            window,
-            cx,
         );
         let title = h_flex()
             .items_center()
             .gap(px(4.0))
             .child(tr_text("Approve with"))
             .child(info);
-        let line = if checked {
-            asks_line
-        } else {
-            "Approve goes through at once, here and on your phone"
-        };
-        settings_list_item_wrapped(
-            p,
-            title,
-            div().child(tr_text(line)).into_any_element(),
-            Some(control),
-        )
+        settings_list_item(p, None, None, title, None, Some(control))
     }
 
     /*
@@ -603,7 +588,7 @@ pub(super) fn helper_names_section<V: SettingsPage>(
         return None;
     };
     let row = |name: &'static str, line: &'static str| {
-        settings_list_item_wrapped(p, name, div().child(tr_text(line)).into_any_element(), None)
+        settings_list_item(p, None, None, explained(p, name, name, line), None, None)
     };
     let rows = vec![
         row("Ghostex Server", server),

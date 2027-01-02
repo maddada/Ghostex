@@ -61,6 +61,26 @@ impl PageTab {
         }
     }
 
+    /// What the tab is for, behind the (i) at the end of the strip. Staff picks' groups and Views'
+    /// sections have titles with an (i) of their own.
+    pub(crate) fn about(self) -> Option<&'static str> {
+        match self {
+            PageTab::StaffPicks | PageTab::Views => None,
+            PageTab::On => Some(
+                "Everything you have turned on, from every tab. Something you turn off here stays until you leave the tab.",
+            ),
+            PageTab::BuiltIn => Some("Parts of Ghostex you can switch off."),
+            PageTab::PanelsMenus => Some(
+                "Buttons in the work area header and entries in the sidebar's and the rail's menus.",
+            ),
+            PageTab::Installed => Some(
+                "Extensions you installed, and Collab, which Ghostex downloads when you turn it on.",
+            ),
+            PageTab::Community => Some("Reviewed and tested by @maddada."),
+            PageTab::Experimental => Some("Early features. Most are off until you turn them on."),
+        }
+    }
+
     /// The built-in categories (the catalog's `GHOSTEX_OFFICIAL_EXTENSION_CATEGORIES` ids) it shows.
     pub(crate) fn categories(self) -> &'static [&'static str] {
         match self {

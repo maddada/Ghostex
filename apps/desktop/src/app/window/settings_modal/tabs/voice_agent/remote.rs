@@ -79,7 +79,6 @@ impl VoiceAgentTab {
             };
             let hint = KeyHint {
                 text: &description,
-                longer: None,
                 likely: coming,
             };
             if let Some(row) =

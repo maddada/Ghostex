@@ -583,7 +583,7 @@ impl AccountsTab {
             "accounts-more-rules",
             OpenRow {
                 title: AccountsView::Rules.title().into(),
-                detail: Some("Which one to try first, retries and saved resets".into()),
+                about: Some("Which one to try first, retries and saved resets".into()),
                 ..OpenRow::default()
             },
             |page: &mut Self, _window, cx| page.show_view(AccountsView::Rules, cx),

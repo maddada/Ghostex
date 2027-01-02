@@ -7,9 +7,9 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     CONTROL_LANE_WIDTH, FieldStates, RowCardTone, RowSpec, SizedButtonSize, SizedButtonVariant,
-    checkbox_control, icon, row_card, select_field, setting_row, settings_icon, settings_list_item,
-    settings_segmented, settings_sized_button, settings_square_button, settings_text_input,
-    settings_textarea, switch_control, with_row_card,
+    checkbox_control, explained, icon, row_card, select_field, setting_row, settings_icon,
+    settings_list_item, settings_segmented, settings_sized_button, settings_square_button,
+    settings_text_input, settings_textarea, switch_control, with_row_card,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
@@ -1021,14 +1021,13 @@ impl ExtensionsTab {
                             settings_icon("modals/settings/world.svg", 16.0, p.muted)
                                 .into_any_element(),
                         ),
-                        template.name(),
-                        Some(
-                            div()
-                                .child(crate::app::window::native_modal_kit::tr_text(
-                                    template.description(),
-                                ))
-                                .into_any_element(),
+                        explained(
+                            p,
+                            format!("view-template-{}", template.name()),
+                            template.name(),
+                            template.description(),
                         ),
+                        None,
                         Some(controls),
                     ))
                     .into_any_element()

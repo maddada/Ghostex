@@ -4,7 +4,7 @@
 //!
 //! CDXC:AgentProviders 2026-12-13 DECISION: User: "for the hub setting page we need a nice card at the top explaining what is CLIProxyAPI and what is a hub and why the user might configure one, and say it's advanced, and explain it needs a machine always on, and it's useful when you have multiple machines and many Codex and Claude accounts and don't want to keep logging in on those multiple machines". It sits above the CLIProxyAPI card, explains only, and has no button of its own (the card below holds Set up). Of the first, plain version: "this design is bland, i want something nicer". They picked "Good for and needs" (Q1499) with the hub picture ("i like this graphic ... we need one like it exactly but when not using hub"), and the two pictures in a row above the columns (Q1500).
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::settings_icon;
+use super::super::super::fields::{InfoIcon, settings_icon};
 use super::super::super::palette::SettingsPalette;
 use super::super::agents::logos::agent_logo;
 use super::widgets::{TagTone, status_tag};
@@ -262,7 +262,6 @@ pub(crate) fn render_hubs_intro(p: &SettingsPalette) -> AnyElement {
         ))
         .child(
             div()
-                .flex_1()
                 .min_w_0()
                 .text_size(px(14.0))
                 .line_height(px(20.0))
@@ -270,12 +269,9 @@ pub(crate) fn render_hubs_intro(p: &SettingsPalette) -> AnyElement {
                 .text_color(hsla(p.foreground))
                 .child(ghostex_i18n::tr("Sign in once for all your computers")),
         )
+        .child(InfoIcon::new(p, "accounts-hubs-about", "A hub is one computer running CLIProxyAPI, a small program that holds your Claude and Codex sign-ins. Your other computers use them instead of signing in themselves."))
+        .child(div().flex_1())
         .child(status_tag(p, "Advanced", TagTone::Plain));
-    let lede = div()
-        .text_size(px(12.5))
-        .line_height(px(18.5))
-        .text_color(hsla(p.muted))
-        .child(ghostex_i18n::tr("A hub is one computer running CLIProxyAPI, a small program that holds your Claude and Codex sign-ins. Your other computers use them instead of signing in themselves."));
     let pictures = h_flex()
         .w_full()
         .items_stretch()
@@ -310,7 +306,7 @@ pub(crate) fn render_hubs_intro(p: &SettingsPalette) -> AnyElement {
         .border_1()
         .border_color(hsla(p.hairline))
         .bg(hsla(p.raised))
-        .child(v_flex().w_full().gap(px(6.0)).child(header).child(lede))
+        .child(header)
         .child(pictures)
         .child(columns)
         .into_any_element()

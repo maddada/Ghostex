@@ -586,11 +586,6 @@ impl BoostsTab {
             window,
             cx,
         ));
-        body.push(label_text(if builtin {
-            "Saved on this computer for every chat and every device that uses it. Reset goes back to Ghostex's prompt."
-        } else {
-            "Saved on this computer for every chat and every device that uses it."
-        }));
         if let Some(error) = error {
             body.push(
                 div()
@@ -695,13 +690,19 @@ impl BoostsTab {
             &focus,
             title,
             Some(
-                div()
-                    .child(crate::app::window::native_modal_kit::tr_text(if builtin {
-                        "What the agent is told when this Boost is in a message."
-                    } else {
-                        "Your Boost shows in the Boost menu's Custom tab and in the * picker."
-                    }))
-                    .into_any_element(),
+                if builtin {
+                    [
+                        ghostex_i18n::tr("What the agent is told when this Boost is in a message."),
+                        ghostex_i18n::tr("Saved on this computer for every chat and every device that uses it. Reset goes back to Ghostex's prompt."),
+                    ]
+                } else {
+                    [
+                        ghostex_i18n::tr("Your Boost shows in the Boost menu's Custom tab and in the * picker."),
+                        ghostex_i18n::tr("Saved on this computer for every chat and every device that uses it."),
+                    ]
+                }
+                .join("\n\n")
+                .into(),
             ),
             560.0,
             Some(max_height),

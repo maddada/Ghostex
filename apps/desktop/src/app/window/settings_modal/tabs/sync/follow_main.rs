@@ -128,6 +128,14 @@ impl SyncTab {
             .flatten()
             .filter_map(|label| label.as_str().map(str::to_string))
             .collect();
+        let also_off = (!switches.is_empty()).then(|| {
+            let switches: Vec<String> = switches.iter().map(|label| tr_sent(label)).collect();
+            tr_args(
+                "It also turns these off for all your computers: {switches}.",
+                &[("switches", &switches.join(", "))],
+            )
+            .to_string()
+        });
         let changes = super::list(backup, "changes");
         let show = self.show_replaced;
         let list_button = settings_button(
@@ -171,11 +179,17 @@ impl SyncTab {
                 )
                 .to_string(),
             )
-            .hint(format!(
-                "{} · {}",
-                super::turn_on::count_settings(count as usize),
-                tr_sent(&ago(now, at))
-            )),
+            // Going back reaches the user's other computers too, so that stays in view.
+            .hint(
+                std::iter::once(format!(
+                    "{} · {}",
+                    super::turn_on::count_settings(count as usize),
+                    tr_sent(&ago(now, at))
+                ))
+                .chain(also_off)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            ),
             None,
             h_flex()
                 .gap(px(8.0))
@@ -195,19 +209,11 @@ impl SyncTab {
                     .into_any_element(),
             );
         }
-        let mut description = tr_args(
+        let about = tr_args(
             "This computer uses {computer}'s settings and kept a copy of its own. Go back puts them back here.",
             &[("computer", &main)],
         )
         .to_string();
-        if !switches.is_empty() {
-            let switches: Vec<String> = switches.iter().map(|label| tr_sent(label)).collect();
-            description.push(' ');
-            description.push_str(&tr_args(
-                "It also turns these off for all your computers: {switches}.",
-                &[("switches", &switches.join(", "))],
-            ));
-        }
-        settings_section(p, "Go back", Some(description.into()), None, rows)
+        settings_section(p, "Go back", Some(about.into()), None, rows)
     }
 }

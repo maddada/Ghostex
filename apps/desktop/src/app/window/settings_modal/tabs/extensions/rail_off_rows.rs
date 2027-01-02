@@ -11,7 +11,7 @@ use serde_json::json;
 use super::super::super::fields::{RowSpec, settings_section, toggle_field_with};
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
-use super::cards::card_group;
+use super::cards::card_group_about;
 
 impl ExtensionsTab {
     /// None while nothing is off, and in the browser, whose rail has no x. A row turned on here
@@ -83,8 +83,14 @@ impl ExtensionsTab {
             ));
         }
         let about = "Not on the rail or in its three dots. Turn one on to bring it back.";
-        let rows = settings_section(p, "", Some(about.into()), None, rows)?;
+        let rows = settings_section(p, "", None, None, rows)?;
         let title = "Off on the rail";
-        Some(card_group(p, title, None, true, rows.into_any_element()))
+        Some(card_group_about(
+            p,
+            title,
+            about,
+            true,
+            rows.into_any_element(),
+        ))
     }
 }

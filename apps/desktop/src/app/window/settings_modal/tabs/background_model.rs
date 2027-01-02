@@ -20,7 +20,8 @@ use super::super::fields::model_picker::{ModelPickerConfig, ModelPickerEvent, Mo
 use super::super::fields::{
     ButtonVariant, CONTROL_HEIGHT, FieldStates, PageAction, RowSpec, SettingsPage, custom_note,
     keep_answer, last_answer, push_power_user_flags, reset_key, segmented_field, setting_row,
-    settings_button, settings_section, skeleton, text_field, toggle_field, toggle_field_with,
+    settings_button, settings_section, settings_section_standing, skeleton, text_field,
+    toggle_field, toggle_field_with,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -971,7 +972,7 @@ impl BackgroundModelTab {
                 "Background model is off above. Turn it back on for automatic naming, board item names and GBot memory reflection to run.",
             )
         });
-        settings_section(p, "What it runs", note, None, rows)
+        settings_section_standing(p, "What it runs", None, note, None, rows)
     }
 
     fn render_custom_flags_card(

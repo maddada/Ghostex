@@ -3,7 +3,7 @@
 //! 12px above each section and 24px between them, 80px below the last one, and the scroll
 //! anchors the rail and deep links use.
 use super::super::native_modal_kit::*;
-use super::fields::{RoomSide, room_for};
+use super::fields::InfoIcon;
 use super::model::SettingsTabId;
 use super::palette::SettingsPalette;
 use super::shell::BODY_PADDING;
@@ -52,15 +52,12 @@ impl PageBlock {
 /// Height of every page's title row, with or without a computer to pick in it, so the title and
 /// the line under it stand in the same place on every page.
 pub(crate) const TITLE_ROW_HEIGHT: f32 = 34.0;
-/// Space between the title row and the line under it.
-///
-/// CDXC:Settings 2026-12-28 DECISION:
-/// User: "pls bit more space here", about the line right under "Agents on [Mac16 ⌄]". The same on every page, also where the title has no computer to pick.
+/// Space between the title row and a line under it.
 pub(crate) const INTRO_GAP: f32 = 8.0;
 /// Space above the page's own title row, below the search field.
 const HEADER_TOP: f32 = 16.0;
 
-/// The page's intro: the catalog's line.
+/// What the page is for: the catalog's line.
 fn page_intro(tab: SettingsTabId) -> Option<String> {
     ghostex_settings_catalog::page_intro(tab.id()).map(str::to_string)
 }
@@ -78,89 +75,103 @@ pub(crate) enum PinnedPreview {
 /// The gap between a pinned preview and the rows.
 const PINNED_GAP: f32 = 16.0;
 
-/// The page's title with its one-line intro under it (`ghostex_settings_catalog::page_intro`).
-///
-/// CDXC:Settings 2026-11-08 DECISION:
-/// User (Q1712 "Page title and line"): every Settings page shows its title with a one-line intro under it, no card; the lines are the catalog's (packages/settings-catalog/src/intros.rs).
+/// The (i) after a page's title, with what the page is for (`ghostex_settings_catalog::page_intro`).
+/// It opens under the title: a page's title stands at the left edge, with the rows below it.
+pub(crate) fn page_info(
+    p: &SettingsPalette,
+    tab: SettingsTabId,
+    intro: impl Into<SharedString>,
+) -> AnyElement {
+    InfoIcon::new(
+        p,
+        SharedString::from(format!("settings-page-about-{}", tab.id())),
+        intro,
+    )
+    .label(ghostex_i18n::tr(tab.title()))
+    .below(PAGE_INFO_WIDTH)
+    .into_any_element()
+}
+
+const PAGE_INFO_WIDTH: f32 = 380.0;
+
+/// [`page_info`] with the catalog's line about the page.
+pub(crate) fn catalog_page_info(p: &SettingsPalette, tab: SettingsTabId) -> Option<AnyElement> {
+    page_intro(tab).map(|intro| page_info(p, tab, intro))
+}
+
+/// The page's title with what it is for behind the (i).
 pub(crate) fn page_header(
     tab: SettingsTabId,
     p: &SettingsPalette,
     intro: Option<String>,
 ) -> gpui::Div {
-    page_head(
-        tab,
-        p,
-        intro.map(|intro| intro_line(p, &intro).into_any_element()),
+    gpui_component::h_flex()
+        .w_full()
+        .px(px(2.0))
+        .min_h(px(TITLE_ROW_HEIGHT))
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_size(px(20.0))
+                .line_height(px(26.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(hsla(p.foreground))
+                .child(ghostex_i18n::tr(tab.title())),
+        )
+        .when_some(tab.badge(), |line, badge| {
+            line.child(super::fields::title_badge(badge, p))
+        })
+        .children(intro.map(|intro| page_info(p, tab, intro)))
+}
+
+/// Why a page couldn't be read (`say_unread` in fields/steady.rs), in the free space under its
+/// title. It takes no height, so a read that fails late moves nothing.
+pub(crate) fn under_title(unread: AnyElement) -> gpui::Div {
+    div().relative().w_full().h(px(0.0)).child(
+        div()
+            .absolute()
+            .top(px(UNREAD_TOP))
+            .left_0()
+            .w_full()
+            .child(unread),
     )
 }
 
-/// [`page_header`] with the line under the title already drawn ([`head_line`]).
-fn page_head(tab: SettingsTabId, p: &SettingsPalette, line: Option<AnyElement>) -> gpui::Div {
-    v_flex()
-        .w_full()
-        .px(px(2.0))
-        .gap(px(INTRO_GAP))
-        .child(
-            gpui_component::h_flex()
-                .min_h(px(TITLE_ROW_HEIGHT))
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(20.0))
-                        .line_height(px(26.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(hsla(p.foreground))
-                        .child(ghostex_i18n::tr(tab.title())),
-                )
-                .when_some(tab.badge(), |line, badge| {
-                    line.child(super::fields::title_badge(badge, p))
-                }),
-        )
-        .children(line)
-}
+/// From the title row to the 19px line in the 36px above the first section.
+const UNREAD_TOP: f32 = 6.0;
 
-pub(crate) fn intro_line(p: &SettingsPalette, intro: &str) -> gpui::Div {
-    div()
-        .text_size(px(13.5))
-        .line_height(px(19.0))
-        .text_color(hsla(p.muted))
-        .child(ghostex_i18n::tr(intro).to_string())
-}
-
-/// The line under a page's title: its intro, or in the intro's room why the page couldn't be read
-/// (`say_unread` in fields/steady.rs).
-fn head_line(
-    p: &SettingsPalette,
-    intro: Option<String>,
-    unread: Option<AnyElement>,
-) -> Option<AnyElement> {
-    let intro = intro.map(|intro| intro_line(p, &intro).into_any_element());
-    match (unread, intro) {
-        (Some(unread), Some(intro)) => {
-            Some(room_for(RoomSide::Start, Some(unread), vec![intro]).into_any_element())
-        }
-        (unread, intro) => unread.or(intro),
-    }
-}
-
-/// The page's own header: its title and the line under it, or that line alone while the window keeps the
+/// The page's own header: its title, or nothing but the place under it while the window keeps the
 /// title and its computer above the page (computer_title.rs).
 fn own_header(
     tab: SettingsTabId,
     p: &SettingsPalette,
-    line: Option<AnyElement>,
+    unread: Option<AnyElement>,
     titled: bool,
-) -> Option<gpui::Div> {
-    if !titled {
-        return Some(page_head(tab, p, line));
-    }
-    line.map(|line| div().w_full().px(px(2.0)).child(line))
+) -> gpui::Div {
+    v_flex()
+        .w_full()
+        .when(!titled, |head| {
+            head.child(page_header(tab, p, page_intro(tab)))
+        })
+        .children(unread.map(under_title))
+}
+
+/// [`own_header`] over a pinned preview, which stands too close for a line in between.
+fn pinned_header(
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    unread: Option<AnyElement>,
+    titled: bool,
+) -> gpui::Div {
+    own_header(tab, p, None, titled)
+        .gap(px(INTRO_GAP))
+        .children(unread)
 }
 
 /// Space above [`own_header`]: under the window's title row, or under the search field.
 fn header_top(titled: bool) -> f32 {
-    if titled { INTRO_GAP } else { HEADER_TOP }
+    if titled { 0.0 } else { HEADER_TOP }
 }
 
 /// The header as the page's first block, above the first section, whose own extra top space it
@@ -168,13 +179,11 @@ fn header_top(titled: bool) -> f32 {
 fn with_page_header(
     tab: SettingsTabId,
     p: &SettingsPalette,
-    line: Option<AnyElement>,
+    unread: Option<AnyElement>,
     titled: bool,
     blocks: Vec<PageBlock>,
 ) -> Vec<PageBlock> {
-    let Some(header) = own_header(tab, p, line, titled) else {
-        return blocks;
-    };
+    let header = own_header(tab, p, unread, titled);
     let mut blocks = blocks;
     // Pages add 20px over their first section's own 12px; the header takes that place now.
     if let Some(first) = blocks.first_mut() {
@@ -270,7 +279,6 @@ fn settings_page_with(
     blocks: Vec<PageBlock>,
     cx: &mut App,
 ) -> AnyElement {
-    let intro = page_intro(tab);
     let titled = super::computer_title::draws_title(store.read(cx), tab);
     let mut blocks = blocks;
     if let Some((text, offline)) = super::fields::primary_line::take_followed_banner(cx) {
@@ -284,21 +292,20 @@ fn settings_page_with(
                 SettingsTabId::Accounts | SettingsTabId::MacPermissions | SettingsTabId::Remote
             ));
     if own_title && let Some(line) = unread.take() {
-        // The page draws its title itself, so there is no grey line whose room this can take.
+        // The page draws its title itself.
         blocks.insert(blocks.len().min(1), PageBlock::plain(line));
     }
-    let line = head_line(p, intro, unread);
     let (blocks, header) = if sub_page {
         let mut blocks = blocks;
         if let Some(first) = blocks.first_mut() {
-            first.margin_top = header_top(titled);
+            first.margin_top = if titled { INTRO_GAP } else { HEADER_TOP };
         }
         if let Some(second) = blocks.get_mut(1) {
             second.margin_top = 0.0;
         }
         (blocks, None)
     } else if pinned.is_some() {
-        (blocks, own_header(tab, p, line, titled))
+        (blocks, Some(pinned_header(tab, p, unread, titled)))
     } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
         // Outside a preview the app draws Your devices and its title, and the title over what a
         // search of Devices found (native_sidebar/device_checks/controls.rs).
@@ -321,7 +328,7 @@ fn settings_page_with(
         };
         (blocks, None)
     } else {
-        (with_page_header(tab, p, line, titled, blocks), None)
+        (with_page_header(tab, p, unread, titled, blocks), None)
     };
     let left = matches!(pinned, Some(PinnedPreview::Left(_)));
     let (handle, tracker, store_epoch) = store.update(cx, |store, _| {
@@ -652,18 +659,14 @@ fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElem
 mod tests {
     use super::*;
 
-    /// Why something couldn't be read, on one line, where a text of two or more lines stood: under the
-    /// page's title and under a section's.
+    /// Why something couldn't be read, under a page's title and beside a section's.
     #[gpui::test]
-    fn an_error_keeps_the_room_of_the_text_it_replaces(cx: &mut gpui::TestAppContext) {
+    fn an_error_that_comes_late_moves_nothing(cx: &mut gpui::TestAppContext) {
         use super::super::fields::settings_section_unread;
         let (store, _host) = super::super::tabs::sync::tests::settings(cx);
         let p = store.read_with(cx, |store, _| store.palette());
         let cx = cx.add_empty_window();
-        let text =
-            "Words that need more than one line in a window as small as this one is. ".repeat(3);
         let mut ends = |unread: bool| {
-            let text = text.clone();
             cx.draw(
                 gpui::Point::default(),
                 gpui::size(px(500.0), px(600.0)),
@@ -673,25 +676,25 @@ mod tests {
                     let section = settings_section_unread(
                         &p,
                         "Tools",
-                        Some(text.clone().into()),
+                        Some("What they are for.".into()),
                         error(),
                         None,
                         vec![div().h(px(40.0)).into_any_element()],
                     );
                     v_flex()
                         .w_full()
-                        .child(part("head").children(head_line(&p, Some(text), error())))
+                        .child(part("head").child(own_header(
+                            SettingsTabId::Agents,
+                            &p,
+                            error(),
+                            false,
+                        )))
                         .child(part("section").children(section))
                 },
             );
             ["head", "section"].map(|name| cx.debug_bounds(name).expect("drawn").size.height)
         };
-        let words = ends(false);
-        assert!(
-            words[0] >= px(2.0 * 19.0),
-            "the text has more than one line"
-        );
-        assert_eq!(ends(true), words);
+        assert_eq!(ends(true), ends(false));
     }
 
     /// Where the preview, the line under it and the rows end in a page `height` high.

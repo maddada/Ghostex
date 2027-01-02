@@ -3,7 +3,7 @@
 //! from a likely answer (`coming_rows` in fields/row.rs). It is there under a stand-in id and for
 //! that call only, so nothing of it is saved, kept or read. How many rows each part had the last
 //! time comes from the store, which keeps only the numbers.
-use super::super::super::fields::{coming_rows, textarea_height, waiting_bar, waiting_name};
+use super::super::super::fields::{coming_rows, textarea_height, waiting_name};
 use super::claude_accounts::{AccountsOf, WorkspaceAccountInfo, parse_accounts};
 use super::flow_steps::FlowStepsState;
 use super::slack_flow::SlackFlowState;
@@ -58,15 +58,11 @@ pub(super) fn team_rows_of(team: &TeamConnectionState) -> Option<usize> {
 
 /// `section` with a skeleton for its heading too, whose words it leaves blank.
 pub(super) fn heading_comes(p: &SettingsPalette, at: usize, section: AnyElement) -> AnyElement {
-    let heading = v_flex()
+    let heading = div()
         .absolute()
         .top_0()
         .left(px(2.0))
-        .gap(px(4.0))
-        .child(waiting_name(p, at, 20.8))
-        .when(!p.narrow, |heading| {
-            heading.child(waiting_bar(p, 112.0, 18.85))
-        });
+        .child(waiting_name(p, at, 20.8));
     div()
         .relative()
         .w_full()

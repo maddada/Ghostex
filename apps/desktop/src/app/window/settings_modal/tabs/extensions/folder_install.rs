@@ -515,24 +515,20 @@ pub(super) fn skill_choice(
     cx: &mut Context<ExtensionsTab>,
 ) -> AnyElement {
     let m = p.modal;
-    let label = v_flex()
+    let label = div()
         .min_w_0()
-        .child(
-            div()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(hsla(m.foreground))
-                .child(ghostex_i18n::tr("Also install its skill for your agents")),
-        )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(20.0))
-                .text_color(hsla(m.muted))
-                .child(ghostex_i18n::tr_args("Adds the {skill} skill to your coding agents. Uninstalling the extension removes it.", &[("skill", &skill)])),
-        )
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(m.foreground))
+        .child(super::super::super::fields::explained(
+            p,
+            format!("{id}"),
+            "Also install its skill for your agents",
+            ghostex_i18n::tr_args("Adds the {skill} skill to your coding agents. Uninstalling the extension removes it.", &[("skill", &skill)]),
+        ))
         .into_any_element();
     div()
+        .group(super::super::super::fields::ITEM_GROUP)
         .w_full()
         .p(px(12.0))
         .rounded(px(MODAL_RADIUS_SECTION))

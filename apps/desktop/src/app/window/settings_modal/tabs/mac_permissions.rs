@@ -13,7 +13,7 @@ use super::super::fields::{
     settings_button, settings_fold_row, settings_icon, settings_note_row, settings_section,
 };
 use super::super::model::SettingsTabId;
-use super::super::page::{INTRO_GAP, PageBlock, intro_line, page_header, settings_page};
+use super::super::page::{PageBlock, page_header, page_info, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::TabSearch;
@@ -366,18 +366,16 @@ impl MacPermissionsTab {
             let back = (mac.machine_id.is_some()
                 && macs.iter().any(|mac| mac.machine_id.is_none()))
             .then(|| back_to_this_computer(p, &self.store, cx));
-            return v_flex()
-                .w_full()
-                .gap(px(INTRO_GAP))
-                .child(title_line(
-                    p,
-                    SettingsTabId::MacPermissions,
-                    "on",
-                    picker,
-                    back,
-                ))
-                .child(intro_line(p, &intro).px(px(2.0)))
-                .into_any_element();
+            let info = page_info(p, SettingsTabId::MacPermissions, intro);
+            return title_line(
+                p,
+                SettingsTabId::MacPermissions,
+                "on",
+                picker,
+                Some(info),
+                back,
+            )
+            .into_any_element();
         }
         page_header(SettingsTabId::MacPermissions, p, Some(intro)).into_any_element()
     }
@@ -803,6 +801,7 @@ impl MacPermissionsTab {
         let fold = settings_fold_row(
             p,
             FoldRow {
+                about: None,
                 id: "mac-permissions-later".into(),
                 label: "macOS asks for these when they come up".into(),
                 open,
@@ -1064,8 +1063,21 @@ impl Render for MacPermissionsTab {
             blocks.push(PageBlock::plain(page_header(
                 SettingsTabId::MacPermissions,
                 &p,
-                Some("Connect a Mac to see what macOS lets Ghostex do there.".to_string()),
+                None,
             )));
+            blocks.extend(
+                settings_section(
+                    &p,
+                    "",
+                    None,
+                    None,
+                    vec![settings_note_row(
+                        &p,
+                        "Connect a Mac to see what macOS lets Ghostex do there.",
+                    )],
+                )
+                .map(PageBlock::plain),
+            );
             return settings_page(&self.store, SettingsTabId::MacPermissions, &p, blocks, cx);
         };
         let shown = self.shown(&mac, cx);

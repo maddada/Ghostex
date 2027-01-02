@@ -19,9 +19,10 @@ use super::super::catalog::settings_catalog;
 use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, Off, RowSpec, SettingsPage, Wait, card_inset,
-    keep_answer, last_answer, say_unread, setting_row, settings_button, settings_icon_button,
-    settings_list_item, settings_note_row, settings_section, settings_section_heading,
-    settings_text_input, skeleton, unread_line, waiting_bar, waiting_card, waiting_name,
+    explained, keep_answer, last_answer, say_unread, setting_row, settings_button,
+    settings_icon_button, settings_list_item, settings_note_row, settings_section,
+    settings_section_heading, settings_text_input, skeleton, unread_line, waiting_bar,
+    waiting_card, waiting_name,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -314,14 +315,15 @@ impl SecretsTab {
                 }
             }
         }
-        rows.push(settings_note_row(
-            p,
+        let about = [
+            ghostex_i18n::tr(ONE_PASSWORD_SUBTITLE).to_string(),
             ghostex_i18n::tr_args("Add, remove and check accounts in Settings on {name}: 1Password may ask to unlock there. Secret values never leave a computer.", &[("name", &name)]),
-        ));
+        ]
+        .join("\n\n");
         settings_section(
             p,
             ghostex_i18n::tr_args("1Password on {name}", &[("name", &name)]),
-            Some(ONE_PASSWORD_SUBTITLE.into()),
+            Some(about.into()),
             None,
             rows,
         )
@@ -970,8 +972,20 @@ impl Render for SecretsTab {
         }
         if search.row_visible("requests", REQUESTS)
             && let Some((title, subtitle)) = Self::catalog_row(REQUESTS)
-            && let Some(section) =
-                settings_section(&p, title, None, None, vec![settings_note_row(&p, subtitle)])
+            && let Some(section) = settings_section(
+                &p,
+                "",
+                None,
+                None,
+                vec![settings_list_item(
+                    &p,
+                    None,
+                    None,
+                    explained(&p, "secret-requests", title, subtitle),
+                    None,
+                    None,
+                )],
+            )
         {
             let mut block = PageBlock::section("requests", section);
             if blocks.is_empty() {

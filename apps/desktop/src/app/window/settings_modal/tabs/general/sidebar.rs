@@ -5,8 +5,7 @@
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
     HoverStripKind, card_inset, hover_actions_field, hover_buttons_are_default,
-    normalize_hover_buttons, reset_key, settings_note_row, settings_section, tag_list_field,
-    toggle_field_with,
+    normalize_hover_buttons, reset_key, settings_section, tag_list_field, toggle_field_with,
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
@@ -347,23 +346,20 @@ fn sidebar_tags_section(
     if !g.search.subsection_visible("sidebarTags") {
         return None;
     }
+    let mut about: Option<SharedString> = None;
     let mut rows: Vec<AnyElement> = Vec::new();
     if g.visible("sidebarTags", "sidebarSessionTagListItems") {
         let value = g.values.value("sidebarSessionTagListItems");
         let grouping =
             g.values.string("sidebarView") == "unified" && g.values.bool("groupSessionsByTags");
-        // The approved Session Tags screen explains the handle, and while grouping is on the status
-        // entries, in visible lines above the list (note rows, as under the Working section).
-        rows.push(settings_note_row(
-            &g.p,
+        // The handle, and while grouping is on the status entries.
+        let mut lines = vec![ghostex_i18n::tr(
             "Drag a handle to reorder, or tap it for Move Up and Move Down.",
-        ));
+        )];
         if grouping {
-            rows.push(settings_note_row(
-                &g.p,
-                "Status follows the agent. These entries are never offered in Tag As. The first enabled entry that applies sets the group.",
-            ));
+            lines.push(ghostex_i18n::tr("Status follows the agent. These entries are never offered in Tag As. The first enabled entry that applies sets the group."));
         }
+        about = Some(lines.join("\n\n").into());
         rows.push(card_inset(tag_list_field(
             page,
             &g.p,
@@ -379,7 +375,7 @@ fn sidebar_tags_section(
     settings_section(
         &g.p,
         g.section_title("sidebarTags", "Session Tags"),
-        None,
+        about,
         None,
         rows,
     )

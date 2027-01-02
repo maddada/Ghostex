@@ -13659,5 +13659,9 @@
   "{first} and {last}": "{first} dan {last}",
   "{limit} ({used}% used)": "{limit} ({used}% terpakai)",
   "{model}'s week": "minggu {model}",
-  "{used}, on {computer}": "{used}, di {computer}"
+  "{used}, on {computer}": "{used}, di {computer}",
+  "Your Ghostex version, newer releases, and the tools Ghostex installs for you, such as Hex. Kept current with Ghostex, not listed here: agent hooks and plugins, bundled skills and connectors.": "Versi Ghostex Anda, rilis yang lebih baru, dan alat yang dipasang Ghostex untuk Anda, seperti Hex. Terus mutakhir bersama Ghostex, tidak dicantumkan di sini: hook dan plugin agen, skill bawaan, dan konektor.",
+  "More information": "Informasi selengkapnya",
+  "Reviewed and tested by @maddada.": "Ditinjau dan diuji oleh @maddada.",
+  "Control your agents from Grok Bot on your phone, and get their notes there.": "Kendalikan agen Anda dari Grok Bot di ponsel Anda, dan terima catatannya di sana."
 }
