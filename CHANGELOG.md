@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Windows: what you write in Notepad after Ctrl+G reaches the agent.** The agent took its text back as soon as Notepad opened, so your changes were lost. It now waits until you close Notepad or its tab, and asks you first when your text there isn't saved.
+- **Windows: Ctrl+G brings Notepad to the front** when a terminal uses this computer's own editor. It opened behind Ghostex before.
+- **Windows: Ctrl+G in a WSL terminal no longer downloads Ghostex's prompt editor,** which can't open there.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.
