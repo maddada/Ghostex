@@ -183,10 +183,11 @@ impl GhostexGpuiApp {
     ) -> bool {
         if self.native_docs.focus.is_none() {
             self.native_docs.focus = Some(cx.focus_handle());
-            super::storage::import_browser_state_once();
-            self.native_docs.sidebar_pinned = super::storage::read_sidebar_pinned();
-            self.native_docs.format_bar_collapsed = super::storage::read_format_bar_collapsed();
-            self.native_docs.word_wrap = super::storage::read_word_wrap();
+            // Start with defaults on the render thread and load persisted preferences + legacy
+            // browser-era LevelDB state on the background executor inside the deferred block below.
+            self.native_docs.sidebar_pinned = true;
+            self.native_docs.format_bar_collapsed = false;
+            self.native_docs.word_wrap = false;
             self.native_docs.line_numbers = true;
             self.native_docs.git_changes = true;
             // Docs starts with the full content width, as the former React Docs page did.
@@ -195,6 +196,10 @@ impl GhostexGpuiApp {
         self.native_docs_ensure_search(window, cx);
         if self.native_docs.project.as_ref() == Some(project) {
             return false;
+        }
+        // Switching projects can drop a pending debounce timer before its draft reaches disk.
+        if self.native_docs.draft_write.take().is_some() {
+            self.native_docs_write_drafts(cx);
         }
         let parked = self
             .native_docs
@@ -226,13 +231,15 @@ impl GhostexGpuiApp {
         }
         let generation = self.native_docs.generation;
         cx.defer_in(window, move |this, _window, cx| {
+            if !this.native_docs.prefs_loaded {
+                this.native_docs_load_preferences(cx);
+            }
             if this.native_docs.generation != generation {
                 return;
             }
             if restored {
                 this.native_docs_resume_parked(cx);
             } else {
-                this.native_docs_restore_open_files(cx);
                 this.native_docs_load_notes(cx);
             }
             if let Some(path) = this.native_docs.pending_open.take() {
@@ -296,6 +303,10 @@ impl GhostexGpuiApp {
     /// Re-lists the project's top level and every open folder. The rows already drawn stay until
     /// the answers replace them; a folder whose listing did not change is left as it is.
     pub(crate) fn native_docs_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.native_docs.open_files_restored {
+            self.native_docs_restore_open_files(cx);
+            return;
+        }
         if self.native_docs.entries.is_empty() {
             self.native_docs.load_state = Some(DocsLoadState::Loading);
         }
@@ -317,6 +328,13 @@ impl GhostexGpuiApp {
     /// CDXC:Docs 2026-09-27 DECISION:
     /// User: the Files view lists the whole project, so it loads one folder at a time when it is opened ("to keep the file list more performant") instead of walking the project up front.
     pub(crate) fn native_docs_list_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        if !self
+            .native_docs
+            .folders_in_flight
+            .insert(folder.to_string())
+        {
+            return;
+        }
         let generation = self.native_docs.generation;
         let revision = self
             .native_docs
@@ -337,6 +355,7 @@ impl GhostexGpuiApp {
             if this.native_docs.generation != generation {
                 return;
             }
+            this.native_docs.folders_in_flight.remove(&folder);
             let was_loading = this.native_docs.folders_loading.remove(&folder);
             if let Some(error) = response["error"].as_str() {
                 if folder.is_empty() {
@@ -426,6 +445,7 @@ impl GhostexGpuiApp {
         state.folder_revisions.retain(|path, _| !under(path));
         state.folder_errors.retain(|path, _| !under(path));
         state.folders_loading.retain(|path| !under(path));
+        state.folders_in_flight.retain(|path| !under(path));
     }
 
     /// Runs the project-wide search for the search box's text a moment after typing stops.

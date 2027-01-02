@@ -13,6 +13,11 @@ use crate::app::helpers::os_cli::process_and_constants::*;
 /// Windows has no fixed place for Git, so the one on PATH is asked.
 const GIT_PROGRAM: &str = if cfg!(windows) { "git" } else { "/usr/bin/git" };
 
+/// Bound `git` helper invocations so a locked or stalled repository never leaks a
+/// `background_executor` thread indefinitely.
+const MANAGE_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const MAX_MANAGE_GIT_STDOUT_BYTES: usize = 16 * 1024 * 1024;
+
 pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec<u8>)> {
     let mut command = git_command(AskedBy::Ghostex, GIT_PROGRAM, cwd, arguments);
     #[cfg(windows)]
@@ -20,11 +25,14 @@ pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = command
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
+    // A descendant can hold an output pipe open even after Git exits.
+    let output = crate::bounded_command::timed(
+        &mut command,
+        None,
+        MANAGE_GIT_TIMEOUT,
+        MAX_MANAGE_GIT_STDOUT_BYTES,
+    )
+    .ok()?;
     Some((output.status.code().unwrap_or(-1), output.stdout))
 }
 

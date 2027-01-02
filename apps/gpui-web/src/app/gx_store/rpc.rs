@@ -25,13 +25,17 @@ pub(crate) async fn gx_rpc_with_timeout(
     gx_rpc_inner(remote, path, params, Some(timeout)).await
 }
 
+/// Matches desktop `GX_RPC_TIMEOUT` (`apps/desktop/src/app/gx_store/rpc.rs`) so web/Collab
+/// fetches never hang indefinitely on a dropped proxy or tunnel.
+const GX_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[allow(dead_code)] // the first callers arrive with the runtime port's family commits
 pub(crate) async fn gx_rpc(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     path: &str,
     params: Value,
 ) -> Result<Value, GxRpcError> {
-    gx_rpc_inner(remote, path, params, None).await
+    gx_rpc_inner(remote, path, params, Some(GX_RPC_TIMEOUT)).await
 }
 
 async fn gx_rpc_inner(
@@ -104,11 +108,11 @@ pub(crate) fn gxserver_rpc_result_task(
     background: &gpui::BackgroundExecutor,
     path: &str,
     params: Value,
-    _timeout: std::time::Duration,
+    timeout: std::time::Duration,
 ) -> gpui::Task<Result<Value, String>> {
     let path = path.to_string();
     background.spawn(async move {
-        gx_rpc(None, &path, params)
+        gx_rpc_with_timeout(None, &path, params, timeout)
             .await
             .map_err(|error| error.message)
     })
@@ -118,10 +122,10 @@ pub(crate) fn gxserver_rpc_result_task(
 pub(crate) fn agent_accounts_local_task(
     background: &gpui::BackgroundExecutor,
     params: Value,
-    _timeout: std::time::Duration,
+    timeout: std::time::Duration,
 ) -> gpui::Task<Result<Value, String>> {
     background.spawn(async move {
-        gx_rpc(None, ghostex_gx_core::AGENT_ACCOUNTS_PATH, params)
+        gx_rpc_with_timeout(None, ghostex_gx_core::AGENT_ACCOUNTS_PATH, params, timeout)
             .await
             .map_err(|error| error.message)
     })

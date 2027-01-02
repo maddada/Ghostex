@@ -183,8 +183,18 @@ fn open_passed_on_ports(machine_id: &str, tunnel: &Arc<RemoteBrowserTunnel>, cx:
 /// Lets go of this window's hold on a computer's tunnel: it stops only when no other window holds
 /// it, or now when it already died.
 pub(crate) fn release_remote_browser_tunnel(tunnel: Arc<RemoteBrowserTunnel>) {
-    if !tunnel.is_alive() || Arc::strong_count(&tunnel) == 1 {
-        tunnel.stop();
+    // A reconnect can upgrade the registry's weak reference until the last owner
+    // releases it. Take ownership before scheduling teardown so it cannot be reused.
+    if tunnel.is_alive() {
+        if let Some(last) = Arc::into_inner(tunnel) {
+            let _ = std::thread::Builder::new()
+                .name("ghostex-browser-tunnel-stop".into())
+                .spawn(move || drop(last));
+        }
+    } else {
+        let _ = std::thread::Builder::new()
+            .name("ghostex-browser-tunnel-stop".into())
+            .spawn(move || tunnel.stop());
     }
 }
 
