@@ -42,30 +42,32 @@ enum ParseMode {
     Full,
 }
 
-pub struct ScanOptions {
+pub struct ScanOptions<'a> {
+    pub allows_file: &'a dyn Fn(&Path) -> bool,
+    pub allows_id: &'a dyn Fn(&str) -> bool,
     pub home: PathBuf,
     pub agent_filter: Option<Agent>,
 }
 
-pub fn scan_sessions(options: &ScanOptions) -> Vec<Session> {
+pub fn scan_sessions(options: &ScanOptions<'_>) -> Vec<Session> {
     let mut sessions = Vec::new();
     if should_scan(options, Agent::Codex) {
-        sessions.extend(scan_codex(&options.home));
+        sessions.extend(scan_codex(options));
     }
     if should_scan(options, Agent::Claude) {
-        sessions.extend(scan_claude(&options.home));
+        sessions.extend(scan_claude(options));
     }
     if should_scan(options, Agent::Pi) {
-        sessions.extend(scan_pi(&options.home));
+        sessions.extend(scan_pi(options));
     }
     if should_scan(options, Agent::Cursor) {
-        sessions.extend(scan_cursor(&options.home));
+        sessions.extend(scan_cursor(options));
     }
     if should_scan(options, Agent::Grok) {
-        sessions.extend(scan_grok(&options.home));
+        sessions.extend(scan_grok(options));
     }
     sessions = dedup_sessions(sessions);
-    sessions.retain(|session| !session.blocks.is_empty());
+    sessions.retain(|session| !session.blocks.is_empty() && (options.allows_id)(&session.id));
     sessions.sort_by(|a, b| {
         b.updated_at
             .cmp(&a.updated_at)
@@ -101,11 +103,12 @@ pub fn load_transcript(session: &Session) -> io::Result<Vec<TranscriptBlock>> {
     Ok(parsed.blocks)
 }
 
-fn should_scan(options: &ScanOptions, agent: Agent) -> bool {
+fn should_scan(options: &ScanOptions<'_>, agent: Agent) -> bool {
     options.agent_filter.is_none_or(|filter| filter == agent)
 }
 
-fn scan_codex(home: &Path) -> Vec<Session> {
+fn scan_codex(options: &ScanOptions<'_>) -> Vec<Session> {
+    let home = &options.home;
     let mut titles = HashMap::new();
     load_codex_titles(
         &ghostex_paths::agent_homes::codex_default_home(home),
@@ -126,6 +129,7 @@ fn scan_codex(home: &Path) -> Vec<Session> {
 
     files
         .into_iter()
+        .filter(|path| (options.allows_file)(path))
         .filter_map(|path| parse_codex_file(&path, &titles, ParseMode::Summary))
         .collect()
 }
@@ -249,7 +253,8 @@ fn parse_codex_response_item(value: &Value, ts: Option<i64>, blocks: &mut Vec<Tr
     }
 }
 
-fn scan_claude(home: &Path) -> Vec<Session> {
+fn scan_claude(options: &ScanOptions<'_>) -> Vec<Session> {
+    let home = &options.home;
     let mut files = Vec::new();
     collect_jsonl_files(
         &ghostex_paths::agent_homes::claude_default_home(home).join("transcripts"),
@@ -269,6 +274,7 @@ fn scan_claude(home: &Path) -> Vec<Session> {
     }
     files
         .into_iter()
+        .filter(|path| (options.allows_file)(path))
         .filter_map(|path| parse_claude_file(&path, ParseMode::Summary))
         .collect()
 }
@@ -341,11 +347,13 @@ fn parse_claude_role_record(value: &Value, ts: Option<i64>, blocks: &mut Vec<Tra
     parse_role_message(Agent::Claude, role, content, ts, blocks);
 }
 
-fn scan_pi(home: &Path) -> Vec<Session> {
+fn scan_pi(options: &ScanOptions<'_>) -> Vec<Session> {
+    let home = &options.home;
     let mut files = Vec::new();
     collect_jsonl_files(&home.join(".pi/agent/sessions"), &mut files);
     files
         .into_iter()
+        .filter(|path| (options.allows_file)(path))
         .filter_map(|path| parse_pi_file(&path, ParseMode::Summary))
         .collect()
 }
@@ -412,7 +420,8 @@ fn parse_pi_file(path: &Path, mode: ParseMode) -> Option<Session> {
     })
 }
 
-fn scan_cursor(home: &Path) -> Vec<Session> {
+fn scan_cursor(options: &ScanOptions<'_>) -> Vec<Session> {
+    let home = &options.home;
     let mut files = Vec::new();
     let mut session_ids = HashSet::new();
     for project_dir in read_dirs(&home.join(".cursor/projects")) {
@@ -422,7 +431,7 @@ fn scan_cursor(home: &Path) -> Vec<Session> {
                 continue;
             };
             let path = session_dir.join(format!("{session_id}.jsonl"));
-            if path.is_file() {
+            if (options.allows_id)(session_id) && path.is_file() {
                 session_ids.insert(session_id.to_string());
                 files.push(path);
             }
@@ -502,7 +511,8 @@ fn parse_cursor_file(
     })
 }
 
-fn scan_grok(home: &Path) -> Vec<Session> {
+fn scan_grok(options: &ScanOptions<'_>) -> Vec<Session> {
+    let home = &options.home;
     let mut files = Vec::new();
     collect_named_files(
         &home.join(".grok/sessions"),
@@ -511,6 +521,8 @@ fn scan_grok(home: &Path) -> Vec<Session> {
     );
     files
         .into_iter()
+        // Grok names the directory after the session and every transcript chat_history.jsonl.
+        .filter(|path| path.parent().is_some_and(options.allows_file))
         .filter_map(|path| parse_grok_file(&path, ParseMode::Summary))
         .collect()
 }
