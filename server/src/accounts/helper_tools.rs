@@ -389,6 +389,13 @@ pub(crate) fn installed_helper_version(home: &Path, provider: Provider) -> Optio
         .value
 }
 
+/// Only the selected usage reader requires 0.3.10. Older helpers still list and launch accounts.
+pub(super) fn supports_codex_usage_batch(home: &Path) -> bool {
+    const MINIMUM: &str = "0.3.10";
+    installed_helper_version(home, Provider::Codex)
+        .is_some_and(|version| !managed_tools::tools::newer(MINIMUM, &version))
+}
+
 /// Codex Swap is installed but too old to add an account without asking for its email.
 pub(crate) fn codex_swap_needs_update_to_add(home: &Path) -> bool {
     installed_helper_version(home, Provider::Codex).is_some_and(|version| {

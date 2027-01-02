@@ -85,6 +85,11 @@ pub(super) async fn route_sidebar_http(
                                 &repository.list_global_sidebar_commands()?,
                             ),
                         );
+                        // For the phone's summary, which the CLI builds from this answer.
+                        let open_panes = state.client_presence.open_panes();
+                        if !open_panes.is_empty() {
+                            hud.insert("openPanes".to_string(), json!(open_panes));
+                        }
                         /*
                         CDXC:AgentLauncher 2026-10-06 WHY:
                         Settings › Agents asks for every agent, on and off, with when each was last used. That needs a sessions-table read, so it is opt-in and the launcher's frequent HUD reads stay a pure projection of project rows.

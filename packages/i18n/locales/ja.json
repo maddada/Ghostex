@@ -8917,6 +8917,7 @@
   "Sends when the dialog in Terminal view closes.": "ターミナルのダイアログが閉じると送信します。",
   "Sends when the model changes.": "モデルの変更後に送信します。",
   "Sends when this chat wakes up.": "チャットが復帰すると送信します。",
+  "Sends when you resume this chat.": "このチャットを再開すると送信されます。",
   "Sends when {computer} is back.": "{computer} が復帰すると送信します。",
   "Sensitive action": "重要な操作",
   "Sent": "送信済み",
@@ -12280,6 +12281,7 @@
   "Windows asks for nothing": "Windows は何も求めません",
   "Windows asks you first.": "先にWindowsが確認します。",
   "Windows cannot show the administrator prompt because Ghostex's background service is not running in your desktop session (it was started from an SSH or remote connection). Quit Ghostex together with its background service, open Ghostex from the Start menu, then try again.": "Ghostex のバックグラウンドサービスがデスクトップセッションで動作していないため(SSH またはリモート接続から起動されました)、Windows は管理者の確認画面を表示できません。Ghostex をバックグラウンドサービスごと終了し、スタートメニューから Ghostex を開いて、もう一度お試しください。",
+  "Windows 10's own blur makes windows lag behind the mouse, so Ghostex shows your blurred desktop picture instead. Acrylic and Plain blur look the same there. Off shows what is behind sharp.": "Windows 10 独自のぼかしではウィンドウがマウスに遅れて動くため、Ghostex は代わりにデスクトップの背景画像をぼかして表示します。そこではアクリルとプレーンぼかしの見た目は同じです。オフは背後をくっきり表示します。",
   "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.": "Windows はこのぼかしを自分で描画し、量を設定できません。Acrylic は Windows 独自のすりガラス風ぼかしです。プレーンぼかしは、Windows のグレーのすりガラスなしの同じぼかしで、色合いを完全に透明にできますが、描画の負荷は高くなります。オフは背後をくっきり表示し、最速です。",
   "Windows environment": "Windows 環境",
   "Windows key": "Windows キー",
@@ -12558,6 +12560,7 @@
   "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "データをコピーしました。ターミナルでこのコマンドを実行してください。そのあと Ghostex が自動で開き直します。",
   "Your desktop asks for screen sharing the first time a device connects.": "デバイスが初めて接続したとき、デスクトップが画面共有の許可を求めます。",
   "Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.": "お使いのデスクトップはウィンドウをぼかさないため、Ghostex はこのウィンドウを不透明のままにします。Omarchy では Glassy Windows をオンにするか(Omarchy メニュー > Appearance > Windows > Window Opacity)、ガラスの後ろに表示する画像や動画を選んでください。",
+  "Your desktop picture, blurred": "デスクトップの背景画像をぼかす",
   "Your desktop's screen sharing permission is saved. Reset it to be asked again.": "デスクトップの画面共有の権限は保存されています。もう一度確認されるようにするには、リセットしてください。",
   "Your device asks you to confirm before installing or signing in. This does not change the main computer for connectors.": "インストールやサインインの前に、お使いのデバイスで確認を求められます。コネクター用のメインコンピューターは変わりません。",
   "Your devices": "お使いのデバイス",
@@ -13706,5 +13709,10 @@
   "{first} and {last}": "{first}と{last}",
   "{limit} ({used}% used)": "{limit} ({used}% 使用済み)",
   "{model}'s week": "{model} の1週間",
-  "{used}, on {computer}": "{used}、{computer}"
+  "{used}, on {computer}": "{used}、{computer}",
+  "Compact coordinators and workers above": "コーディネーターとワーカーを圧縮するサイズ",
+  "The size at which Claude coordinators and their worker threads are compacted, while they work and, with Compact idle chats on, while they sit idle. Larger chats use up your limit faster.\n\nWith Never, Ghostex sets no size and Claude decides by itself, in a 1M chat at about 367K. 400K and 500K let a chat grow past that. Applies to Claude sessions started or resumed after you change it.": "Claude のコーディネーターとそのワーカーを圧縮するサイズです。作業中に適用され、「アイドル状態のチャットを圧縮」がオンならアイドル中にも適用されます。チャットが大きいほど、使用量の上限に早く達します。\n\n「しない」では Ghostex はサイズを指定せず、Claude が自分で判断します（1M のチャットでは約 367K）。400K と 500K では、チャットがそれより大きくなることがあります。変更後に開始または再開した Claude セッションに適用されます。",
+  "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly big workers are compacted: Claude's from the size in Compact coordinators and workers above, other agents' from Compact chats above under For every agent.": "ワーカーがしばらく何もしていないとき、コーディネーターが新しいことを送る前に Ghostex が圧縮します。使用量の節約になります。あなた自身のメッセージが待たされることはありません。\n\n圧縮されるのは大きいワーカーだけです。Claude のワーカーは「コーディネーターとワーカーを圧縮するサイズ」、ほかのエージェントのワーカーは「すべてのエージェント共通」にある「チャットを圧縮するサイズ」以上が対象です。",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.": "このサイズ以上のチャットを、すべてのエージェントで長いチャットとみなします。アイドル状態のチャットは圧縮され、Ghostex は再起動や使用量上限のリセット後にセッションを続行する前に圧縮します。エージェントの行でアイドル時の圧縮に独自のサイズを設定でき、そこでの「継承」はこのサイズに従います。",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction.": "このサイズ以上のチャットを、すべてのエージェントで長いチャットとみなします。アイドル状態のチャットは圧縮され、Ghostex は再起動や使用量上限のリセット後にセッションを続行する前に圧縮します。エージェントの行でアイドル時の圧縮に独自のサイズを設定できます。"
 }

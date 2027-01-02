@@ -147,6 +147,7 @@ const SENT: &[&str] = &[
     "Held back",
     "Input box hidden",
     "Sends when this chat wakes up.",
+    "Sends when you resume this chat.",
     "Open this chat again to send the message.",
     "Sends when the model changes.",
     "Sends when the agent’s account is ready.",

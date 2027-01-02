@@ -38,6 +38,12 @@
   let holding = null;
   /** The reader scrolled, clicked or typed, so their position wins over the remembered one. */
   let readerMoved = false;
+  /**
+   * Previous or Next brought this page (the app names it before this script): it shows from its top,
+   * not from where it was left. Loaded again it goes back to where the reader is, as ever.
+   */
+  const fromTop = !!window.__ghostexFromTop && pagePath.endsWith('/visual/' + window.__ghostexFromTop)
+    && (performance.getEntriesByType('navigation')[0] || {}).type !== 'reload';
 
   const saveScroll = (leaving) => {
     clearTimeout(saveTimer);
@@ -94,7 +100,7 @@
       .then((answer) => {
         const y = answer && Number.isFinite(answer.y) ? Math.max(0, answer.y) : 0;
         if (savedY === null) savedY = y;
-        if (y <= 0 || readerMoved) return;
+        if (y <= 0 || readerMoved || fromTop) return;
         const start = () => {
           if (holding) holding.y = y;
           else if (!readerMoved) scrollBack(y);
@@ -156,6 +162,13 @@
       },
       release,
       flush: flushScroll,
+      /** Previous or Next brought this page back: to its top, whatever it was going to. */
+      top() {
+        if (restoring) restoring();
+        readerMoved = true;
+        if (holding) holding.y = 0;
+        else scrollTo({ left: 0, top: 0, behavior: 'instant' });
+      },
     }),
   });
 

@@ -84,6 +84,11 @@ struct ViewedPresenceState {
     holder_id: Option<String>,
     /// Whether the periodic renewal loop has been started.
     renewing: bool,
+    /// The chats with a pane in Ghostex Flow, for the dot on the phone's rows
+    /// (CDXC:Mobile 2027-01-02 in server/src/client_presence.rs).
+    open_panes: BTreeSet<String>,
+    /// When gxserver was last told of them; `None` when it has yet to hear the present ones.
+    open_panes_reported_at: Option<Instant>,
 }
 
 /// What gxserver is told about this process's focused window.
@@ -104,6 +109,24 @@ impl ViewedPresenceState {
             })
             .map(|(reading, _)| reading);
         user_is_present(computer, last_user_interaction_elapsed())
+    }
+
+    /// The open panes to report now: new ones at once, the same ones again before they lapse.
+    fn take_open_panes(&mut self) -> Option<(String, BTreeSet<String>)> {
+        let now = Instant::now();
+        let due = match self.open_panes_reported_at {
+            None => true,
+            Some(at) => {
+                !self.open_panes.is_empty()
+                    && now.saturating_duration_since(at) >= VIEWED_RENEW_INTERVAL
+            }
+        };
+        if !due {
+            return None;
+        }
+        self.open_panes_reported_at = Some(now);
+        let holder_id = self.holder_id.get_or_insert_with(make_holder_id).clone();
+        Some((holder_id, self.open_panes.clone()))
     }
 
     /// The report to send now, when it differs from the last one or `renew_after` has passed.
@@ -255,6 +278,54 @@ pub(crate) fn update_window_viewed_sessions(
     }
 }
 
+/// Tells gxserver which chats have a pane in Ghostex Flow, each named by `flow_chat_ref`.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn update_open_panes(panes: BTreeSet<String>, cx: &gpui::App) {
+    let (start_renewal, report) = {
+        let mut state = viewed_state()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.open_panes == panes {
+            return;
+        }
+        state.open_panes = panes;
+        state.open_panes_reported_at = None;
+        let start_renewal = !std::mem::replace(&mut state.renewing, true);
+        (start_renewal, state.take_open_panes())
+    };
+    if start_renewal {
+        start_viewed_renewal_loop(cx);
+    }
+    if let Some((holder_id, panes)) = report {
+        cx.background_executor()
+            .spawn(send_open_panes(holder_id, panes))
+            .detach();
+    }
+}
+
+async fn send_open_panes(holder_id: String, panes: BTreeSet<String>) {
+    if gx_rpc(
+        None,
+        REPORT_CLIENT_ACTIVITY_ENDPOINT,
+        json!({
+            "source": source_label(),
+            "holderId": holder_id,
+            "interaction": false,
+            "openPanes": &panes,
+        }),
+    )
+    .await
+    .is_err()
+    {
+        let mut state = viewed_state()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.open_panes == panes {
+            state.open_panes_reported_at = None;
+        }
+    }
+}
+
 /// Clears `window_id` from the process's focused-window table (on blur or close).
 pub(crate) fn clear_window_viewed_sessions(window_id: WindowId, cx: &gpui::App) {
     update_window_viewed_sessions(window_id, false, BTreeSet::new(), cx);
@@ -324,7 +395,7 @@ fn start_viewed_renewal_loop(cx: &gpui::App) {
             } else {
                 None
             };
-            let report = cx.update(|cx| {
+            let (report, open_panes) = cx.update(|cx| {
                 let active_window_id = cx.active_window().map(|window| window.window_id());
                 let mut state = viewed_state()
                     .lock()
@@ -337,8 +408,14 @@ fn start_viewed_renewal_loop(cx: &gpui::App) {
                 } else if let Some(active_id) = active_window_id {
                     state.windows.retain(|id, _| *id == active_id);
                 }
-                state.take_report(Some(VIEWED_RENEW_INTERVAL))
+                (
+                    state.take_report(Some(VIEWED_RENEW_INTERVAL)),
+                    state.take_open_panes(),
+                )
             });
+            if let Some((holder_id, panes)) = open_panes {
+                send_open_panes(holder_id, panes).await;
+            }
             if let Some((holder_id, report)) = report {
                 send_viewed_report(holder_id, report).await;
             }

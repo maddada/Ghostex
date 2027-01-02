@@ -184,7 +184,7 @@ impl Chat {
         recovery::user_action(&self.state, &self.project, &self.session, stop).unwrap();
     }
 
-    pub(super) async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+    pub(super) async fn until(&self, what: &str, mut done: impl FnMut(&Self) -> bool) {
         for _ in 0..300 {
             if done(self) {
                 return;

@@ -65,6 +65,7 @@ impl InputBoxStep {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WaitReason {
     Asleep,
+    QuitAllAgents,
     Closed,
     ModelChange,
     AccountRecovery,
@@ -120,6 +121,7 @@ impl WaitReason {
     pub(super) fn text(&self) -> &'static str {
         match self {
             Self::Asleep => "Sends when this chat wakes up.",
+            Self::QuitAllAgents => "Sends when you resume this chat.",
             Self::Closed => "Open this chat again to send the message.",
             Self::ModelChange => "Sends when the model changes.",
             Self::AccountRecovery => "Sends when the agent’s account is ready.",
@@ -183,6 +185,7 @@ impl WaitReason {
     pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Asleep => "Asleep",
+            Self::QuitAllAgents => "Stopped",
             Self::Closed => "Closed",
             Self::ModelChange => "Changing model",
             Self::AccountRecovery => "Account not ready",
@@ -213,6 +216,7 @@ impl WaitReason {
     pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Asleep => "asleep",
+            Self::QuitAllAgents => "quitAllAgents",
             Self::Closed => "closed",
             Self::ModelChange => "modelChange",
             Self::AccountRecovery => "accountRecovery",
@@ -250,6 +254,7 @@ impl WaitReason {
                 | Self::AgentUpdating
                 | Self::AgentExited
                 | Self::TerminalDraft
+                | Self::QuitAllAgents
         )
     }
 
@@ -541,6 +546,7 @@ mod tests {
             WaitReason::Answer,
             WaitReason::Compacting,
             WaitReason::Asleep,
+            WaitReason::QuitAllAgents,
             WaitReason::Closed,
             WaitReason::Starting,
             WaitReason::MissingLogin,

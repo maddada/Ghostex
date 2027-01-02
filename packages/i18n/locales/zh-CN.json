@@ -8919,6 +8919,7 @@
   "Sends when the dialog in Terminal view closes.": "终端中的对话框关闭后发送。",
   "Sends when the model changes.": "切换模型后发送。",
   "Sends when this chat wakes up.": "聊天唤醒后发送。",
+  "Sends when you resume this chat.": "你恢复此聊天后会发送这条消息。",
   "Sends when {computer} is back.": "{computer} 恢复后发送。",
   "Sensitive action": "敏感操作",
   "Sent": "已发送",
@@ -12282,6 +12283,7 @@
   "Windows asks for nothing": "Windows 无需授权",
   "Windows asks you first.": "Windows 会先询问你。",
   "Windows cannot show the administrator prompt because Ghostex's background service is not running in your desktop session (it was started from an SSH or remote connection). Quit Ghostex together with its background service, open Ghostex from the Start menu, then try again.": "Windows 无法显示管理员提示，因为 Ghostex 的后台服务没有在你的桌面会话中运行（它是通过 SSH 或远程连接启动的）。请将 Ghostex 连同其后台服务一起退出，从“开始”菜单打开 Ghostex，然后重试。",
+  "Windows 10's own blur makes windows lag behind the mouse, so Ghostex shows your blurred desktop picture instead. Acrylic and Plain blur look the same there. Off shows what is behind sharp.": "Windows 10 自带的模糊会让窗口跟不上鼠标，因此 Ghostex 改为显示模糊后的桌面壁纸。“亚克力”和“普通模糊”在那里看起来相同。“关闭”会让后方内容保持清晰。",
   "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.": "Windows 自行绘制这种模糊，没有可设置的程度。“亚克力”是 Windows 自带的磨砂模糊。“普通模糊”是同样的模糊，但没有 Windows 的灰色磨砂，因此色调可以完全清透；绘制开销更大。“关闭”会让后方内容保持清晰，速度最快。",
   "Windows environment": "Windows 环境",
   "Windows key": "Windows 键",
@@ -12560,6 +12562,7 @@
   "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "你的数据已复制。在终端中运行此命令。之后 Ghostex 会自动重新打开。",
   "Your desktop asks for screen sharing the first time a device connects.": "设备首次连接时，你的桌面会请求屏幕共享权限。",
   "Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.": "你的桌面没有对窗口做模糊处理，因此 Ghostex 让此窗口保持不透明。在 Omarchy 上，请开启 Glassy Windows（Omarchy 菜单 > Appearance > Windows > Window Opacity），或选择一张图片或一段视频显示在玻璃后面。",
+  "Your desktop picture, blurred": "桌面壁纸，模糊",
   "Your desktop's screen sharing permission is saved. Reset it to be asked again.": "你桌面的屏幕共享权限已保存。重置后会再次询问。",
   "Your device asks you to confirm before installing or signing in. This does not change the main computer for connectors.": "在安装或登录之前，你的设备会要求你确认。这不会更改连接器的主电脑。",
   "Your devices": "你的设备",
@@ -13708,5 +13711,10 @@
   "{first} and {last}": "{first}和{last}",
   "{limit} ({used}% used)": "{limit}（已用 {used}%）",
   "{model}'s week": "{model} 的一周",
-  "{used}, on {computer}": "{used}，在 {computer} 上"
+  "{used}, on {computer}": "{used}，在 {computer} 上",
+  "Compact coordinators and workers above": "压缩超过此大小的协调器和工作智能体",
+  "The size at which Claude coordinators and their worker threads are compacted, while they work and, with Compact idle chats on, while they sit idle. Larger chats use up your limit faster.\n\nWith Never, Ghostex sets no size and Claude decides by itself, in a 1M chat at about 367K. 400K and 500K let a chat grow past that. Applies to Claude sessions started or resumed after you change it.": "Claude 协调器及其工作智能体达到此大小时会被压缩：工作时适用；开启“压缩空闲聊天”后，空闲时也适用。聊天越大，用量上限消耗得越快。\n\n选择“从不”时，Ghostex 不设定大小，由 Claude 自行决定，在 1M 聊天中约为 367K。选择 400K 和 500K 时，聊天可以超过这个大小。适用于更改后启动或恢复的 Claude 会话。",
+  "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly big workers are compacted: Claude's from the size in Compact coordinators and workers above, other agents' from Compact chats above under For every agent.": "当工作智能体空闲了一段时间后，Ghostex 会在协调器向它发送新内容之前先压缩它。这样可以节省用量。你自己的消息从不等待。\n\n只有较大的工作智能体才会被压缩：Claude 的按“压缩超过此大小的协调器和工作智能体”的大小，其他智能体的按“所有智能体通用”下“压缩超过此大小的聊天”的大小。",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.": "聊天被视为较长的大小阈值（达到及超过时），适用于每个智能体：空闲聊天会被压缩，Ghostex 会在重启或用量上限重置后继续会话之前先压缩。智能体的行可为其空闲压缩设置自己的大小；那里的“继承”跟随此项。",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction.": "聊天被视为较长的大小阈值（达到及超过时），适用于每个智能体：空闲聊天会被压缩，Ghostex 会在重启或用量上限重置后继续会话之前先压缩。智能体的行可为空闲压缩设置自己的大小。"
 }

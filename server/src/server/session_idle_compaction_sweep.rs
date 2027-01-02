@@ -458,8 +458,9 @@ fn chat_qualifies(
     {
         return None;
     }
+    let min_tokens = settings.min_tokens_of(db, session, agent)?;
     let tokens = context_tokens(&state.paths, repository, session, agent)
-        .filter(|tokens| *tokens >= settings.min_tokens(agent))?;
+        .filter(|tokens| *tokens >= min_tokens)?;
     // Claude compacts an idle chat only on a 1-hour cache: on the 5-minute one the cache is long
     // gone by then, so a compaction would re-read the whole chat at full price.
     if agent.needs_one_hour_cache()
@@ -559,8 +560,13 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Found {
             if sent_at(&session).is_some() {
                 if whole_pass
                     && !asleep
-                    && context_tokens(&state.paths, &repository, &session, agent)
-                        .is_some_and(|tokens| tokens < settings.min_tokens(agent))
+                    && context_tokens(&state.paths, &repository, &session, agent).is_some_and(
+                        |tokens| {
+                            settings
+                                .min_tokens_of(&db, &session, agent)
+                                .is_none_or(|min_tokens| tokens < min_tokens)
+                        },
+                    )
                 {
                     crate::session_chat_compacting::SessionChatCompactingPublisher::new(state)
                         .publish_marker(&project_id, &session_id, SENT_AT_KEY, None);
@@ -599,7 +605,9 @@ fn read_chats(state: &AppState, only: Option<&(String, String)>) -> Found {
                 session_id,
                 agent,
                 tokens,
-                threshold: settings.min_tokens(agent),
+                threshold: settings
+                    .min_tokens_of(&db, &session, agent)
+                    .unwrap_or_default(),
                 session,
                 turn_ended_ms: clock.turn_ended_ms(),
             });

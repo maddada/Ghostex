@@ -8915,6 +8915,7 @@
   "Sends when the dialog in Terminal view closes.": "Envio quando a janela do Terminal fechar o diálogo.",
   "Sends when the model changes.": "Envio após a troca de modelo.",
   "Sends when this chat wakes up.": "Envio quando o chat despertar.",
+  "Sends when you resume this chat.": "Será enviada quando você retomar este chat.",
   "Sends when {computer} is back.": "Envio quando {computer} voltar.",
   "Sensitive action": "Ação sensível",
   "Sent": "Enviado",
@@ -12277,6 +12278,7 @@
   "Windows asks for nothing": "O Windows não pede nada",
   "Windows asks you first.": "O Windows pergunta antes.",
   "Windows cannot show the administrator prompt because Ghostex's background service is not running in your desktop session (it was started from an SSH or remote connection). Quit Ghostex together with its background service, open Ghostex from the Start menu, then try again.": "O Windows não consegue mostrar o pedido de administrador porque o serviço em segundo plano do Ghostex não está em execução na sua sessão da área de trabalho (ele foi iniciado por uma conexão SSH ou remota). Saia do Ghostex e do serviço em segundo plano dele, abra o Ghostex pelo menu Iniciar e tente de novo.",
+  "Windows 10's own blur makes windows lag behind the mouse, so Ghostex shows your blurred desktop picture instead. Acrylic and Plain blur look the same there. Off shows what is behind sharp.": "O desfoque do próprio Windows 10 faz as janelas ficarem atrasadas em relação ao mouse, então o Ghostex mostra no lugar o seu papel de parede desfocado. Acrílico e Desfoque simples têm a mesma aparência ali. Desativado mostra nítido o que está atrás.",
   "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.": "O Windows desenha este desfoque por conta própria e não tem quantidade a definir. Acrílico é o desfoque fosco do próprio Windows. Desfoque simples é o mesmo desfoque sem o fosco cinza do Windows, para os matizes poderem ficar totalmente claros; dá mais trabalho para desenhar. Desativado mostra nítido o que está atrás e é o mais rápido.",
   "Windows environment": "Ambiente do Windows",
   "Windows key": "Tecla Windows",
@@ -12555,6 +12557,7 @@
   "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Seus dados foram copiados. Execute este comando em um terminal. Depois o Ghostex abre de novo sozinho.",
   "Your desktop asks for screen sharing the first time a device connects.": "O seu desktop pede o compartilhamento de tela na primeira vez que um dispositivo se conecta.",
   "Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.": "Sua área de trabalho não desfoca as janelas, então o Ghostex mantém esta janela opaca. No Omarchy, ative Glassy Windows (menu do Omarchy > Appearance > Windows > Window Opacity) ou escolha uma imagem ou um vídeo para mostrar atrás do vidro.",
+  "Your desktop picture, blurred": "Seu papel de parede, desfocado",
   "Your desktop's screen sharing permission is saved. Reset it to be asked again.": "A permissão de compartilhamento de tela do seu desktop está salva. Redefina-a para ser perguntado de novo.",
   "Your device asks you to confirm before installing or signing in. This does not change the main computer for connectors.": "O seu dispositivo pede que você confirme antes de instalar ou entrar. Isto não altera o computador principal para conectores.",
   "Your devices": "Seus dispositivos",
@@ -13703,5 +13706,10 @@
   "{first} and {last}": "{first} e {last}",
   "{limit} ({used}% used)": "{limit} ({used}% usado)",
   "{model}'s week": "a semana do {model}",
-  "{used}, on {computer}": "{used}, em {computer}"
+  "{used}, on {computer}": "{used}, em {computer}",
+  "Compact coordinators and workers above": "Compactar coordenadores e workers a partir de",
+  "The size at which Claude coordinators and their worker threads are compacted, while they work and, with Compact idle chats on, while they sit idle. Larger chats use up your limit faster.\n\nWith Never, Ghostex sets no size and Claude decides by itself, in a 1M chat at about 367K. 400K and 500K let a chat grow past that. Applies to Claude sessions started or resumed after you change it.": "O tamanho a partir do qual os coordenadores do Claude e seus workers são compactados, enquanto trabalham e, com \"Compactar chats ociosos\" ativado, também enquanto estão ociosos. Chats maiores gastam seu limite mais rápido.\n\nCom Nunca, o Ghostex não define um tamanho e o Claude decide sozinho, em um chat de 1M por volta de 367K. Com 400K e 500K, um chat pode crescer além disso. Vale para sessões do Claude iniciadas ou retomadas depois da mudança.",
+  "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly big workers are compacted: Claude's from the size in Compact coordinators and workers above, other agents' from Compact chats above under For every agent.": "Quando um worker está parado há algum tempo, o Ghostex o compacta antes que o coordenador envie algo novo. Isso economiza uso. Suas próprias mensagens nunca esperam.\n\nSó os workers grandes são compactados: os do Claude a partir do tamanho em \"Compactar coordenadores e workers a partir de\", os de outros agentes a partir de \"Compactar chats a partir de\", em Para todos os agentes.",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.": "O tamanho a partir do qual um chat conta como longo, para todos os agentes: um chat ocioso é compactado, e o Ghostex compacta antes de continuar uma sessão após uma reinicialização ou uma redefinição de limite de uso. A linha de um agente pode definir o próprio tamanho para a compactação ociosa dele; Herdar lá segue este.",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction.": "O tamanho a partir do qual um chat conta como longo, para todos os agentes: um chat ocioso é compactado, e o Ghostex compacta antes de continuar uma sessão após uma reinicialização ou uma redefinição de limite de uso. A linha de um agente pode definir o próprio tamanho para a compactação ociosa."
 }

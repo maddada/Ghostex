@@ -5,6 +5,7 @@ mod acp_channel_state_cache;
 mod acp_cpu_bench;
 mod agent_controls;
 mod agent_default_model_saves;
+mod agent_messages_in_order;
 mod answers_while_working;
 mod approval_cards;
 mod atomic_cascade_close;

@@ -8915,6 +8915,7 @@
   "Sends when the dialog in Terminal view closes.": "Terminaldeki iletişim kutusu kapanınca gönderilir.",
   "Sends when the model changes.": "Model değişince gönderilir.",
   "Sends when this chat wakes up.": "Sohbet uyanınca gönderilir.",
+  "Sends when you resume this chat.": "Bu sohbeti sürdürdüğünüzde gönderilir.",
   "Sends when {computer} is back.": "{computer} geri dönünce gönderilir.",
   "Sensitive action": "Hassas eylem",
   "Sent": "Gönderildi",
@@ -12277,6 +12278,7 @@
   "Windows asks for nothing": "Windows hiçbir şey istemez",
   "Windows asks you first.": "Önce Windows size sorar.",
   "Windows cannot show the administrator prompt because Ghostex's background service is not running in your desktop session (it was started from an SSH or remote connection). Quit Ghostex together with its background service, open Ghostex from the Start menu, then try again.": "Ghostex'in arka plan hizmeti masaüstü oturumunuzda çalışmadığı için Windows yönetici istemini gösteremiyor (hizmet bir SSH veya uzak bağlantıdan başlatılmış). Ghostex'ten arka plan hizmetiyle birlikte çıkın, Ghostex'i Başlat menüsünden açın, ardından tekrar deneyin.",
+  "Windows 10's own blur makes windows lag behind the mouse, so Ghostex shows your blurred desktop picture instead. Acrylic and Plain blur look the same there. Off shows what is behind sharp.": "Windows 10'un kendi bulanıklığı pencerelerin farenin gerisinde kalmasına neden olur, bu yüzden Ghostex onun yerine bulanıklaştırılmış masaüstü resminizi gösterir. Akrilik ve Düz bulanıklık orada aynı görünür. Kapalı, arkadakini keskin gösterir.",
   "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.": "Windows bu bulanıklığı kendisi çizer ve ayarlanacak bir miktarı yoktur. Akrilik, Windows'un kendi buzlu bulanıklığıdır. Düz bulanıklık, Windows'un gri buzlanması olmadan aynı bulanıklıktır, böylece tonlar tamamen berraklaşabilir; çizmesi daha fazla iş gerektirir. Kapalı, arkadakini keskin gösterir ve en hızlısıdır.",
   "Windows environment": "Windows ortamı",
   "Windows key": "Windows tuşu",
@@ -12555,6 +12557,7 @@
   "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Verileriniz kopyalandı. Bu komutu bir terminalde çalıştırın. Ardından Ghostex kendiliğinden yeniden açılır.",
   "Your desktop asks for screen sharing the first time a device connects.": "Bir cihaz ilk kez bağlandığında masaüstünüz ekran paylaşımı için sorar.",
   "Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.": "Masaüstünüz pencereleri bulanıklaştırmıyor, bu yüzden Ghostex bu pencereyi opak tutuyor. Omarchy'de Glassy Windows'u açın (Omarchy menüsü > Appearance > Windows > Window Opacity) ya da camın arkasında gösterilecek bir resim veya video seçin.",
+  "Your desktop picture, blurred": "Masaüstü resminiz, bulanık",
   "Your desktop's screen sharing permission is saved. Reset it to be asked again.": "Masaüstünüzün ekran paylaşımı izni kaydedildi. Yeniden sorulması için sıfırlayın.",
   "Your device asks you to confirm before installing or signing in. This does not change the main computer for connectors.": "Cihazınız, kurmadan veya oturum açmadan önce onaylamanızı ister. Bu, bağlayıcılar için ana bilgisayarı değiştirmez.",
   "Your devices": "Cihazlarınız",
@@ -13703,5 +13706,10 @@
   "{first} and {last}": "{first} ve {last}",
   "{limit} ({used}% used)": "{limit} (%{used} kullanıldı)",
   "{model}'s week": "{model} haftası",
-  "{used}, on {computer}": "{used}, {computer} üzerinde"
+  "{used}, on {computer}": "{used}, {computer} üzerinde",
+  "Compact coordinators and workers above": "Koordinatörleri ve çalışanları şu boyutun üzerinde sıkıştır",
+  "The size at which Claude coordinators and their worker threads are compacted, while they work and, with Compact idle chats on, while they sit idle. Larger chats use up your limit faster.\n\nWith Never, Ghostex sets no size and Claude decides by itself, in a 1M chat at about 367K. 400K and 500K let a chat grow past that. Applies to Claude sessions started or resumed after you change it.": "Claude koordinatörlerinin ve çalışanlarının sıkıştırıldığı boyut: çalışırken ve \"Boştaki sohbetleri sıkıştır\" açıksa boştayken de. Daha büyük sohbetler sınırınızı daha hızlı tüketir.\n\nAsla seçiliyken Ghostex bir boyut belirlemez ve Claude kendisi karar verir; 1M'lik bir sohbette bu yaklaşık 367K'dır. 400K ve 500K'da bir sohbet bunun ötesine büyüyebilir. Değişiklikten sonra başlatılan veya sürdürülen Claude oturumları için geçerlidir.",
+  "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly big workers are compacted: Claude's from the size in Compact coordinators and workers above, other agents' from Compact chats above under For every agent.": "Bir çalışan bir süredir boştaysa Ghostex, koordinatörü ona yeni bir şey göndermeden önce onu sıkıştırır. Bu, kullanımdan tasarruf sağlar. Kendi mesajlarınız asla beklemez.\n\nYalnızca büyük çalışanlar sıkıştırılır: Claude çalışanları \"Koordinatörleri ve çalışanları şu boyutun üzerinde sıkıştır\" boyutundan, diğer ajanların çalışanları Tüm ajanlar için altındaki \"Sohbetleri şu boyutun üzerinde sıkıştır\" boyutundan itibaren.",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for its idle compaction; Inherit there follows this one.": "Her ajan için bir sohbetin uzun sayılmaya başladığı boyut: boştaki bir sohbet sıkıştırılır ve Ghostex yeniden başlatma ya da kullanım sınırı sıfırlaması sonrasında bir oturumu sürdürmeden önce sıkıştırır. Bir ajanın satırı boşta sıkıştırma için kendi boyutunu ayarlayabilir; oradaki Devral bunu izler.",
+  "The size at and above which a chat counts as long, for every agent: an idle chat is compacted, and Ghostex compacts before carrying a session on after a restart or a usage-limit reset. An agent's row can set its own size for idle compaction.": "Her ajan için bir sohbetin uzun sayılmaya başladığı boyut: boştaki bir sohbet sıkıştırılır ve Ghostex yeniden başlatma ya da kullanım sınırı sıfırlaması sonrasında bir oturumu sürdürmeden önce sıkıştırır. Bir ajanın satırı boşta sıkıştırma için kendi boyutunu ayarlayabilir."
 }

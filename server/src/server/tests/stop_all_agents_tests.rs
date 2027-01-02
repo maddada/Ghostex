@@ -160,6 +160,13 @@ async fn stop_all_agents_keeps_a_sleeping_coordinator_asleep_through_restore_and
         "{receipt}"
     );
     let queue = chat.runs_queue();
+    chat.until("waiting for the user to resume", |chat| {
+        chat.waiting().first().is_some_and(|row| {
+            row.wait_reason.as_deref() == Some("Sends when you resume this chat.")
+                && row.wait_label.as_deref() == Some("Stopped")
+        })
+    })
+    .await;
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     assert_eq!(chat.waiting().len(), 1);
     assert!(held(&chat.stored()));
