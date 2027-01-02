@@ -17,7 +17,7 @@ use crate::util::stdout_if_ok;
 /// launchd's default soft limit, used when `launchctl limit maxfiles` can't be read.
 #[cfg(target_os = "macos")]
 const DEFAULT_FD_LIMIT: u64 = 256;
-/// The usual Linux soft limit, used when /proc/<pid>/limits can't be read.
+/// The usual soft limit, used when the OS limit can't be read.
 #[cfg(not(target_os = "macos"))]
 const DEFAULT_FD_LIMIT: u64 = 1024;
 #[cfg(target_os = "macos")]
@@ -25,10 +25,15 @@ const OS_LIMIT_SOURCE: (&str, &str) = (
     "launchctl (gxserver didn't report one)",
     "launchd's default (gxserver didn't report one)",
 );
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const OS_LIMIT_SOURCE: (&str, &str) = (
     "/proc/<pid>/limits (gxserver didn't report one)",
     "the usual Linux default (gxserver didn't report one)",
+);
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const OS_LIMIT_SOURCE: (&str, &str) = (
+    "the OS (gxserver didn't report one)",
+    "default (gxserver didn't report one)",
 );
 pub const SETTLE: Duration = Duration::from_secs(60);
 pub const SAMPLE_GAP: Duration = Duration::from_secs(15);
@@ -235,7 +240,9 @@ pub fn check(pid: Option<u64>, marks: &LogMarks, settle: Duration, gap: Duration
             .chain(scan_log(&marks.new_lines()))
             .collect::<Vec<_>>(),
     );
-    verdict.summary.push_str(&format!(", limit from {source}"));
+    if !cfg!(windows) || first.is_some() || second.is_some() {
+        verdict.summary.push_str(&format!(", limit from {source}"));
+    }
     verdict
 }
 
@@ -360,9 +367,14 @@ pub fn open_descriptors(pid: u64) -> Option<u64> {
 }
 
 /// Open descriptors of `pid`, from /proc/<pid>/fd.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 pub fn open_descriptors(pid: u64) -> Option<u64> {
     Some(fs::read_dir(format!("/proc/{pid}/fd")).ok()?.count() as u64)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn open_descriptors(_pid: u64) -> Option<u64> {
+    None
 }
 
 /// The soft descriptor limit launchd gives processes.
@@ -373,13 +385,18 @@ fn os_fd_limit(_pid: Option<u64>) -> Option<u64> {
 }
 
 /// gxserver's soft descriptor limit from /proc/<pid>/limits.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn os_fd_limit(pid: Option<u64>) -> Option<u64> {
     parse_proc_limits_soft(&fs::read_to_string(format!("/proc/{}/limits", pid?)).ok()?)
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn os_fd_limit(_pid: Option<u64>) -> Option<u64> {
+    None
+}
+
 /// The soft limit from /proc/<pid>/limits ("Max open files            1024                 524288               files").
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn parse_proc_limits_soft(text: &str) -> Option<u64> {
     text.lines()
         .find_map(|line| line.strip_prefix("Max open files"))?
