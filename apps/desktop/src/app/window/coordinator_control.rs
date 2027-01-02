@@ -993,7 +993,6 @@ impl ControlPanel {
         }
     }
 
-    /// Leaves the panel with `action` once everything is saved.
     /// Leaves once no kind of work is open: one whose picked model is still looked up stays until
     /// it has it, and closes by itself then.
     fn leave_after_kind(&mut self, cx: &mut Context<Self>) {
@@ -1007,6 +1006,7 @@ impl ControlPanel {
             });
         }
     }
+    /// Leaves the panel with `action` once everything is saved.
     fn leave(&mut self, action: PanelAction, cx: &mut Context<Self>) {
         if self.kinds.read(cx).is_editing() {
             // What is typed in a kind of work comes as an event of its rows, before this goes on.
