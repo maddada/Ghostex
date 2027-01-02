@@ -93,7 +93,7 @@ async fn setup_64_stand_in_chats(
         &shared_settings_path,
         serde_json::to_string(&json!({
             "claudeIdleCompaction": true,
-            "claudeCodeIdleCompactAbove": 200_000,
+            "claudeCoordinatorCompactAbove": "200000",
         }))
         .unwrap(),
     );
