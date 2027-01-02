@@ -194,6 +194,7 @@ struct StreamStamp {
     workspaces_enabled: bool,
     settings_stamp: Option<FileMetaStamp>,
     flow_client_storage_stamp: Option<DbFileStamp>,
+    open_panes: Vec<String>,
 }
 
 impl StreamStamp {
@@ -322,6 +323,7 @@ fn capture_stamp_blocking(state: &AppState, db_path: &str, shape: SummaryShape) 
             workspaces_enabled,
             settings_stamp,
             flow_client_storage_stamp,
+            open_panes: state.client_presence.open_panes(),
         },
         any_pooled_write_gen,
         db_stamp,
@@ -711,6 +713,10 @@ fn build_in_process_blocking(
                 projects,
                 Some(&settings),
             );
+            let open_panes = state.client_presence.open_panes();
+            if let Some(hud) = hud.as_object_mut().filter(|_| !open_panes.is_empty()) {
+                hud.insert("openPanes".to_string(), json!(open_panes));
+            }
             let (mobile_hud, hud_degraded) = if actions_on {
                 // Match legacy `fetch_mobile_sidebar_hud(...).ok()` resilience: if reading Global
                 // Actions fails, omit the optional HUD fields instead of failing the session list,
