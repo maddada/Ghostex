@@ -51,8 +51,6 @@ impl GhostexGpuiApp {
             if !open.rows.insert(row) {
                 continue;
             }
-            open.projects
-                .insert(key.project_key().to_sidebar_group_id());
             self.note_coordinators_above(key, |row| open.above.insert(row));
         }
         self.native_sidebar.open_in_flow = open;
