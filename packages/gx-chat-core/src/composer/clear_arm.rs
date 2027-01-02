@@ -106,6 +106,7 @@ pub fn intercept(
                     image_paths: image_paths.to_vec(),
                     version,
                     interrupt,
+                    pairing: crate::composer::send::written_under(state),
                 });
                 effects.push(taken(text));
             }
@@ -152,6 +153,15 @@ pub fn settle(
     let Some(then) = state.composer.clear_then.take() else {
         return Vec::new();
     };
+    if !crate::session::computer::is_its_computer(state, then.pairing.as_deref()) {
+        let computer = crate::session::computer::name(state);
+        let reason = crate::composer::delivery_words::set_up_again(&computer);
+        state.core.fail(reason, None);
+        return vec![crate::composer::send::submission_failed(
+            SubmissionMode::Send,
+            &then.text,
+        )];
+    }
     match outcome {
         RpcOutcome::Ok { .. } => crate::composer::send::begin_named(
             state,

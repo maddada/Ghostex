@@ -29,6 +29,7 @@ use crate::session_chat_successor::{
 use crate::storage::open_gxserver_database;
 
 mod drain;
+mod expected;
 mod frames;
 mod registry;
 mod run;
@@ -36,6 +37,7 @@ mod sleeping;
 mod successor;
 
 pub(crate) use drain::*;
+pub(crate) use expected::*;
 pub use frames::*;
 pub(crate) use registry::*;
 pub use run::*;

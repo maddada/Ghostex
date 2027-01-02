@@ -118,6 +118,7 @@ pub fn submit(
     if attaching.is_some() {
         phases.insert(0, SendPhase::AwaitAttachments);
     }
+    let pairing = crate::session::computer::pairing(state);
     start_or_wait(
         state,
         context,
@@ -146,9 +147,14 @@ pub fn submit(
             attaching,
             retry: None,
             slow: false,
+            unanswered_since: None,
+            sent_at_ms: context.now_millis(),
+            tried: false,
+            past_held: false,
             resend: false,
             unsend: None,
             start_paused: false,
+            pairing,
         },
     )
 }

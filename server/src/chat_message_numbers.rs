@@ -456,17 +456,45 @@ fn stamp_known_in_memory(
     Some(candidates)
 }
 
+/// How long a read waits while another thread gives this chat's new messages their numbers.
+const NUMBERS_LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// `chat` locked, or `None` when another thread still holds it after `wait`.
+fn lock_within(
+    chat: &Mutex<Known>,
+    wait: std::time::Duration,
+) -> Option<std::sync::MutexGuard<'_, Known>> {
+    let started = std::time::Instant::now();
+    loop {
+        match chat.try_lock() {
+            Ok(known) => return Some(known),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if started.elapsed() >= wait => return None,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+}
+
 /// Loads already-stored message numbers from SQLite (one indexed SELECT, never reading older
 /// transcript pages or writing to SQLite), stamps known rows immediately, and returns unnumbered
 /// candidates for background backfill.
+///
+/// A new message is numbered under the chat's lock, and that write waits up to 10 seconds for a
+/// busy database (storage/fair_busy.rs). Opening the chat does not wait with it: after
+/// `NUMBERS_LOCK_WAIT` it reads the stored numbers for itself.
 fn stamp_known_loading(messages: &mut [Value], key: &ChatKey, session_id: &str) -> Vec<Candidate> {
     let Some(paths) = PATHS.get() else {
         return Vec::new();
     };
     let chat_arc = chat(key);
-    let mut known = chat_arc
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut held = lock_within(&chat_arc, NUMBERS_LOCK_WAIT);
+    let mut own = Known::default();
+    let known: &mut Known = match held.as_mut() {
+        Some(held) => held,
+        None => &mut own,
+    };
     let since = if known.loaded {
         match SINCE.get().copied() {
             Some(since) => since,
@@ -480,11 +508,11 @@ fn stamp_known_loading(messages: &mut [Value], key: &ChatKey, session_id: &str) 
             return Vec::new();
         };
         let since = since_ms(&db);
-        load_known(&db, key, &mut known);
+        load_known(&db, key, known);
         since
     };
-    let (stamped, candidates) = classify(&mut known, messages, since);
-    drop(known);
+    let (stamped, candidates) = classify(known, messages, since);
+    drop(held);
     stamp(messages, &stamped, session_id);
     candidates
 }
@@ -731,7 +759,7 @@ pub(crate) async fn annotate_result_async(
     let worked = rows.clone();
     let task_key = key.clone();
     let session = session_id.to_string();
-    let candidates = tokio::task::spawn_blocking(move || {
+    let candidates = crate::server::reading(crate::server::ReadingLane::Rows, move || {
         let mut rows = worked
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1469,5 +1497,17 @@ mod tests {
         // The numbers go with their session.
         forget(&db, "P1", Some("G1e"));
         assert!(find(&db, Some("P1"), "G1e", 1).is_none());
+    }
+
+    #[test]
+    fn a_read_waits_only_shortly_for_a_chat_that_is_being_numbered() {
+        let chat = Mutex::new(Known::default());
+        let wait = std::time::Duration::from_millis(30);
+        let numbering = chat.lock().unwrap();
+        let started = std::time::Instant::now();
+        assert!(lock_within(&chat, wait).is_none());
+        assert!(started.elapsed() >= wait);
+        drop(numbering);
+        assert!(lock_within(&chat, wait).is_some());
     }
 }

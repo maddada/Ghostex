@@ -306,6 +306,11 @@ fn clear_sent_elsewhere(
         return None;
     }
     withdraw_and_handle(state, incoming);
+    Some(empty_box(state, context, local))
+}
+
+/// The draft in the chat box, under the revision `local`, was sent: the field is cleared.
+fn empty_box(state: &mut ChatState, context: &ChatContext, local: DraftVersion) -> Vec<Effect> {
     let record = crate::composer::storage::StoredDraftRecord {
         text: state.composer.text.clone(),
         updated_at: Some(context.now_millis() as f64),
@@ -315,7 +320,7 @@ fn clear_sent_elsewhere(
     };
     state.composer.text = String::new();
     state.composer.stored_draft = Some(record.clone());
-    Some(vec![
+    vec![
         Effect::WriteStorage {
             key: crate::composer::storage::draft_key(&state.identity.session_key),
             value: Some(crate::composer::storage::encode_stored_draft(&record)),
@@ -325,7 +330,24 @@ fn clear_sent_elsewhere(
             action: "draftSubmitted".to_string(),
             params: Box::new(json!({"method": "handoff", "version": local})),
         },
-    ])
+    ]
+}
+
+/// A message on this device's record left the chat box under `sent`, and the app closed before its
+/// draft was marked as sent (`composer/unsend.rs`, `record_first`): it is not in the box as well.
+pub(crate) fn sent_before_closing(
+    state: &mut ChatState,
+    context: &ChatContext,
+    sent: &DraftVersion,
+) -> Vec<Effect> {
+    let Some(local) = state.composer.version.clone() else {
+        return Vec::new();
+    };
+    let same = local.draft_id == sent.draft_id && local.revision <= sent.revision;
+    if !same || state.composer.text.trim().is_empty() {
+        return Vec::new();
+    }
+    empty_box(state, context, local)
 }
 
 /// A draft the voice agent wrote, a prompt Ghostex prepared, one that moved here with its chat, or the text a restored chat was closed with, goes into the field, under its identity, when that loses nothing

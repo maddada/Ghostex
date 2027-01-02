@@ -1559,7 +1559,7 @@ impl ClaimedDelivery {
         send: &SessionChatQueueSender,
     ) -> Result<(), DomainStateError> {
         use crate::session_chat_send_requests::{
-            begin, begin_again, interrupted_send_recorded, mark_sent, Begin, SendRequestKey,
+            begin_wait, interrupted_send_recorded, mark_sent, Begin, SendRequestKey,
             SEND_OUTCOME_UNKNOWN,
         };
         let (paths, server_id) = (&self.paths, self.server_id.as_str());
@@ -1575,7 +1575,7 @@ impl ClaimedDelivery {
             &crate::session_chat_queue_suggestions::delivery_request_id(prompt_id),
         );
         let needles = crate::coordinators::delivery_needles(&text);
-        let mut begun = begin(paths, &key, ENDPOINT, &needles)?;
+        let mut begun = begin_wait(paths, &key, ENDPOINT, &needles, None).await?;
         if let Begin::Interrupted { since_ms, needles } = &begun {
             let recorded =
                 interrupted_send_recorded(paths, server_id, &key, *since_ms, needles).await;
@@ -1584,10 +1584,12 @@ impl ClaimedDelivery {
                 return Ok(());
             }
             let cannot_tell = recorded.is_none() || text.trim_start().starts_with(['/', '!']);
-            begun = begin_again(paths, &key, ENDPOINT, needles)?;
+            begun = begin_wait(paths, &key, ENDPOINT, needles, Some(*since_ms)).await?;
             if after_restart && cannot_tell {
                 if let Begin::Send(attempt) = begun {
-                    attempt.settle(crate::session_chat_send_requests::Outcome::Refused);
+                    attempt
+                        .settle_wait(crate::session_chat_send_requests::Outcome::Refused)
+                        .await;
                 }
                 return Err(DomainStateError {
                     code: SEND_OUTCOME_UNKNOWN,
@@ -1605,7 +1607,9 @@ impl ClaimedDelivery {
                     rewind_failure_gen: self.rewind_failure_gen,
                 };
                 if !delivery_still_wanted(paths, &active) {
-                    attempt.settle(crate::session_chat_send_requests::Outcome::Refused);
+                    attempt
+                        .settle_wait(crate::session_chat_send_requests::Outcome::Refused)
+                        .await;
                     return Err(DomainStateError {
                         code: crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY,
                         message: "This message was paused or held before it was sent.".to_string(),
@@ -1618,18 +1622,21 @@ impl ClaimedDelivery {
                         crate::chat_compactions::with_cause(cause.as_deref(), send(text, images)),
                     )
                     .await;
-                attempt.settle(match &outcome {
-                    Ok(()) => crate::session_chat_send_requests::Outcome::Sent(json!({})),
-                    Err(error)
-                        if crate::session_chat_send_requests::submitted_nothing(error.code) =>
-                    {
-                        crate::session_chat_send_requests::Outcome::Refused
-                    }
-                    Err(_) => crate::session_chat_send_requests::Outcome::Uncertain,
-                });
+                attempt
+                    .settle_wait(match &outcome {
+                        Ok(()) => crate::session_chat_send_requests::Outcome::Sent(json!({})),
+                        Err(error)
+                            if crate::session_chat_send_requests::submitted_nothing(error.code) =>
+                        {
+                            crate::session_chat_send_requests::Outcome::Refused
+                        }
+                        Err(_) => crate::session_chat_send_requests::Outcome::Uncertain,
+                    })
+                    .await;
                 outcome
             }
             Begin::Sent(_) => Ok(()),
+            Begin::TakenBack => Err(crate::session_chat_send_requests::taken_back()),
             Begin::InFlight(_) | Begin::Interrupted { .. } => Err(DomainStateError::bad_request(
                 "This message is going to the agent now, so it can't be changed.",
             )),
