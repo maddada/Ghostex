@@ -15,6 +15,7 @@ use super::computers::{OnComputer, Standing};
 use super::data::{Account, sign_in_day};
 use super::menus::MenuRow;
 use super::{AccountsTab, Pane};
+use chrono::{DateTime, Utc};
 use ghostex_gx_protocol::long_token::LongTokenState;
 use ghostex_i18n::{tr, tr_args};
 use gpui::{
@@ -233,17 +234,29 @@ impl AccountsTab {
                 button: Some(("Sign in there", computer)),
             };
         }
-        Said::quiet(self.all_fine_words(account, &computers, cx))
+        let (until, words) = self.all_fine_words(account, &computers, cx);
+        // A month ahead: its day in the title, the new one is made under Manage.
+        let year_ends = until.filter(|until| {
+            account.year_ends_soon() && account.signed_in_until().is_some_and(|own| *until <= own)
+        });
+        match year_ends {
+            Some(day) => Said {
+                title: tr_args("Sign-in ends {day}", &[("day", &sign_in_day(day))]),
+                warn: true,
+                ..Said::quiet(words)
+            },
+            None => Said::quiet(words),
+        }
     }
 
-    /// "Signed in on 2 computers, nothing to do until 3 Nov 2027": until the first of them needs
-    /// the user.
+    /// "Signed in on 2 computers, nothing to do until 3 Nov 2027", and that day: until the first of
+    /// them needs the user.
     fn all_fine_words(
         &mut self,
         account: &Account,
         computers: &[OnComputer],
         cx: &mut Context<Self>,
-    ) -> String {
+    ) -> (Option<DateTime<Utc>>, String) {
         // A one-year sign-in that waits to take over on the shown computer.
         let spare = (account.provider() == "claude")
             .then(|| self.long_token(account, cx))
@@ -261,13 +274,12 @@ impl AccountsTab {
                 let own = computer.account.as_ref()?.signed_in_until();
                 if computer.here { spare.max(own) } else { own }
             })
-            .min()
-            .map(sign_in_day);
+            .min();
         let reading = computers
             .iter()
             .any(|computer| computer.standing == Standing::Reading);
         let count = signed_in().count().to_string();
-        match (until, count.as_str()) {
+        let words = match (until.map(sign_in_day), count.as_str()) {
             // How many isn't known yet.
             (Some(day), _) if reading => tr_args("Nothing to do until {day}", &[("day", &day)]),
             (None, _) if reading => tr("Signed in").to_string(),
@@ -281,7 +293,8 @@ impl AccountsTab {
             ),
             (None, "1") => tr("Signed in on 1 computer").to_string(),
             (None, count) => tr_args("Signed in on {count} computers", &[("count", count)]),
-        }
+        };
+        (until, words)
     }
 
     /// The page Manage opens.

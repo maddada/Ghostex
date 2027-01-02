@@ -415,6 +415,7 @@ impl AccountsTab {
         };
         if !matches!(&self.pane, Some(Pane::Account(shown)) if shown == id) {
             self.pending_reconnect = None;
+            self.pending_anyway = false;
             return;
         }
         let client = self.client.read(cx);
@@ -577,6 +578,10 @@ impl AccountsTab {
         self.client
             .update(cx, |client, cx| client.set_active(active, cx));
         if !active {
+            // A sign-in asked for that hasn't started yet doesn't start on the way back.
+            self.sign_in_there = None;
+            self.pending_reconnect = None;
+            self.pending_anyway = false;
             self.hand_off_sign_ins(cx);
             self.setup_poll = None;
             self.helpers.poll = None;

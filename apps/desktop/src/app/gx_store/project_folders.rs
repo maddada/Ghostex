@@ -131,14 +131,9 @@ impl GhostexGpuiApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            #[cfg(target_os = "windows")]
-            let folder =
-                match crate::windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
-                    Ok(path) => path,
-                    Err(_) => return,
-                };
-            #[cfg(not(target_os = "windows"))]
-            let folder = path.to_string_lossy().to_string();
+            let Some(folder) = Self::picked_project_path(&this, &path, cx).await else {
+                return;
+            };
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())

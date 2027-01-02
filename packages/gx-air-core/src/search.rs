@@ -1,10 +1,11 @@
 //! What the small search window finds: projects, GBots, the user's own chats and Live pages, by
 //! name.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use ghostex_gx_core::text_search::{Scorer, fold_into, folded_terms};
-use ghostex_gx_core::{MachineId, ProjectKey};
+use ghostex_gx_core::text_search::{Folded, Scorer, fold_into, folded_terms, raw_terms};
+use ghostex_gx_core::{MachineId, ProjectKey, SessionKey};
 use serde_json::Value;
 
 use crate::list::{AirChat, AirList, AirProject};
@@ -57,6 +58,7 @@ pub struct AirSearch {
     projects: Vec<Named>,
     bots: Vec<Named>,
     chats: Vec<Named>,
+    short_id_targets: HashSet<String>,
     /// With when each was made, as gxserver writes it.
     pages: Vec<(String, AirPage)>,
     page_names: Vec<Named>,
@@ -100,9 +102,66 @@ impl AirSearch {
             projects,
             bots,
             chats: found,
+            short_id_targets: HashSet::new(),
             pages: Vec::new(),
             page_names: Vec::new(),
         }
+    }
+
+    /// CDXC:GxAir 2026-12-29 WHY:
+    /// A chat can share its project's title. Only the original sidebar rows identify the user's own chats.
+    pub fn set_short_id_targets(&mut self, targets: HashSet<String>) -> bool {
+        if self.short_id_targets == targets {
+            return false;
+        }
+        self.short_id_targets = targets;
+        true
+    }
+
+    fn promote_ids(&self, query: &str, named: &mut Vec<AirFound>) {
+        if self.short_id_targets.is_empty() {
+            return;
+        }
+        let words = raw_terms(query);
+        if !words.iter().any(|w| SessionKey::short_id_word(w).is_some()) {
+            return;
+        }
+        let mut exact = Vec::new();
+        let mut add = |hit: AirFound, row: &AirChat| {
+            if !self.short_id_targets.contains(&row.row_id) {
+                return;
+            }
+            let Some(key) = SessionKey::parse_sidebar_session_id(&row.row_id) else {
+                return;
+            };
+            if !words.iter().any(|word| key.matches_short_id_word(word)) {
+                return;
+            }
+            let rest: Vec<_> = words
+                .iter()
+                .filter(|word| !key.matches_short_id_word(word))
+                .map(|word| Folded::new(&word.to_lowercase()).text)
+                .filter(|word| !word.is_empty())
+                .collect();
+            if Scorer::new(&rest)
+                .score(&Folded::new(&row.title).text)
+                .is_some()
+            {
+                exact.push((hit, named.iter().position(|f| *f == hit), row.last_at_ms));
+            }
+        };
+        let first_older = usize::from(self.list.ai.is_some());
+        for (at, row) in self.list.ai_chats().enumerate().skip(first_older) {
+            add(AirFound::AiChat(at), row);
+        }
+        for (project, group) in self.list.all().enumerate() {
+            for (chat, row) in chats(group).enumerate() {
+                add(AirFound::Chat { project, chat }, row);
+            }
+        }
+        exact.sort_by_key(|(_, rank, time)| (rank.unwrap_or(usize::MAX), std::cmp::Reverse(*time)));
+        named.retain(|hit| !exact.iter().any(|(id, _, _)| id == hit));
+        named.splice(..0, exact.into_iter().map(|(hit, _, _)| hit));
     }
 
     /// Takes one computer's answer of `/api/readSearchNames`, whose `pages` rows are id, title,
@@ -167,15 +226,22 @@ impl AirSearch {
                 .filter_map(|name| Some((scorer.score(&name.folded)?.0, name.found)))
                 .collect();
             scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-            scored.truncate(FOUND);
-            scored.into_iter().map(|(_, found)| found).collect()
+            scored
+                .into_iter()
+                .map(|(_, found)| found)
+                .collect::<Vec<_>>()
         };
-        [
+        let mut groups = [
             best(&self.projects),
             best(&self.bots),
             best(&self.chats),
             best(&self.page_names),
-        ]
+        ];
+        self.promote_ids(query, &mut groups[2]);
+        for group in &mut groups {
+            group.truncate(FOUND);
+        }
+        groups
     }
 
     pub fn project(&self, at: usize) -> Option<&AirProject> {

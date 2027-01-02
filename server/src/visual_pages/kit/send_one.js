@@ -80,7 +80,7 @@ function sendOne(questions,host){
     if(line.__gxSig===sig)return;
     var had=line.contains(document.activeElement)?document.activeElement.className:"",how=pages.state(p),what=whatOf(fold,"Live page"),side=el("div","gx-one-side"),shown=el("span","gx-one-state gx-one-"+how[0]),act=null;
     line.__gxSig=sig;line.__gxState="";line.textContent="";
-    shown.append(el("span",null,how[1]));shown.setAttribute("role","status");side.append(shown);
+    var words=el("span",null,how[1]+(how.length>2&&!how[2]?"the agent":""));if(how[2])words.append(window.ghostex.__chatChip(how[2]));shown.append(words);shown.setAttribute("role","status");side.append(shown);
     if(p.state==="ready"){var a=link(p.url,"Open");if(p.title)a.setAttribute("data-gx-tip",p.title);side.append(a);}
     if(p.state==="failed"||p.late){act=button("","Ask again",function(){pages.ask(fold);});act.disabled=pages.off();}
     else if(p.state==="asked"&&p.canUnsend)act=button("gx-one-go","Unsend",function(){pages.unsend(fold);});
@@ -139,7 +139,7 @@ function sendOne(questions,host){
       var n=unit.qs.length,offer=!!pages&&pages.here()&&!change&&!pages.at(fold),error=unit.error||(offer?pages.error(fold):""),said=error||(change?"Already sent. The agent will be told what changed.":blank?"These go together. Answer \u201c"+questionText(blank)+"\u201d too.":"");
       var acts=el("div","gx-one-acts");
       if(said){var say=el("span",error?"gx-one-said gx-one-error":"gx-one-said",said);say.setAttribute("role","status");foot.append(say);}
-      if(offer){var ask=button("gx-one-page","Live page",function(){pages.ask(fold);});ask.prepend(oneIcon("page"));ask.setAttribute("data-gx-tip",pages.tip());ask.__gxOff=pages.off();acts.append(ask);}
+      if(offer){var ask=button("gx-one-page","Live page",function(){pages.ask(fold);});ask.prepend(oneIcon("page"));ask.setAttribute("data-gx-tip",pages.tip());if(pages.named())ask.setAttribute("data-gx-tip-chat",pages.named());ask.__gxOff=pages.off();acts.append(ask);}
       if(change)acts.append(button("",n>1?"Keep both as sent":"Keep as sent",function(){keep(fold);}));
       var go=button("gx-one-go",change?"Send the change":n===1?"Send this one":n===2?"Send both":"Send all "+n,function(){if(whole&&!change){unit.sure=true;host.send();unit.sure=false;}else press(fold,change?"change":"send");});
       if(!change)go.setAttribute("data-gx-tip",whole?(n>1?"These go together. ":"")+"Nothing else is left on this page.":n===1?"Sends only this card. The rest stays open.":"These go together. The rest stays open.");
