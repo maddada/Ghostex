@@ -29,11 +29,21 @@ pub(super) struct Overtaken {
     pub(super) text: String,
 }
 
+/// Whether `there` is still what the user did that with. A time set elsewhere goes well with words
+/// typed here, but removing or moving the rule would undo it.
+fn as_it_was(old: &Value, there: &Value, edited: bool) -> bool {
+    edited || (there["when"] == old["when"] && there["confirmed"] == old["confirmed"])
+}
+
 /// Notes that the row at `from` in the draft is at `to` now, or is gone.
 pub(super) fn note(changes: &mut Vec<RowChange>, from: Place, to: Option<Place>) {
+    // By its id: another device's change of its time may have come in since.
+    let is_it = |now: &Place| {
+        now.list == from.list && place_of(std::slice::from_ref(&now.row), &from.row).is_some()
+    };
     if let Some(change) = changes
         .iter_mut()
-        .find(|change| change.to.as_ref() == Some(&from))
+        .find(|change| change.to.as_ref().is_some_and(is_it))
     {
         change.to = to;
         return;
@@ -139,6 +149,11 @@ pub(super) fn without_overtaken(
         let there = found_in(there, &change.from.row).map(|at| &there[at]);
         if let Some(there) = there
             && words_of(there) == words_of(&change.from.row)
+            && as_it_was(
+                old,
+                there,
+                change.to.as_ref().is_some_and(|to| to.list == list),
+            )
         {
             if let (Some(to), Some(at)) = (&mut change.to, at)
                 && to.list == list
@@ -261,6 +276,10 @@ mod tests {
     fn what_is_there_stays_and_the_user_is_asked() {
         let old = rule("r1", "Ask first");
         let newer = rule("r1", "Never ask");
+        let mut later = old.clone();
+        later["when"] = json!("after-approval");
+        let mut heard = old.clone();
+        heard["confirmed"] = json!(false);
         for (name, from, to, there, typed) in [
             (
                 "typed",
@@ -310,6 +329,34 @@ mod tests {
                 Some(own(rule("", "Ask first"))),
                 Some(shared(newer.clone())),
                 None,
+            ),
+            (
+                "removed, and its time changed there",
+                own(old.clone()),
+                None,
+                Some(own(later.clone())),
+                None,
+            ),
+            (
+                "moved, and its time changed there",
+                own(old.clone()),
+                Some(shared(rule("", "Ask first"))),
+                Some(own(later.clone())),
+                None,
+            ),
+            (
+                "moved, and kept there",
+                own(heard.clone()),
+                Some(shared(rule("", "Ask first"))),
+                Some(own(old.clone())),
+                None,
+            ),
+            (
+                "typed and moved, and its time changed there",
+                own(old.clone()),
+                Some(shared(rule("", "Ask twice"))),
+                Some(own(later.clone())),
+                Some("Ask twice"),
             ),
             (
                 "a note typed",
@@ -373,17 +420,48 @@ mod tests {
             assert!(mine.overtaken.is_empty() && !mine.withheld, "{to:?}");
         }
         // What nobody else touched is still to be saved.
-        let mut later = old.clone();
-        later.row["when"] = json!("before-done");
         for to in [
             None,
             Some(own(rule("r1", "Ask twice"))),
             Some(shared(rule("", "Ask first"))),
         ] {
-            let (theirs, mine, changes) = meet(&old, to.as_ref(), Some(&later));
+            let (theirs, mine, changes) = meet(&old, to.as_ref(), Some(&old));
             assert!(!theirs && changes.len() == 1, "{to:?}");
             assert!(mine.overtaken.is_empty() && !mine.withheld, "{to:?}");
         }
+    }
+
+    #[test]
+    fn words_typed_here_and_a_time_set_there_go_together() {
+        let old = own(rule("r1", "Ask first"));
+        let typed = own(rule("r1", "Ask twice"));
+        let mut later = old.clone();
+        later.row["when"] = json!("after-approval");
+        let latest = draft(&[Some(&later)]);
+        let mut changes = Vec::new();
+        note(&mut changes, old.clone(), Some(typed.clone()));
+        let mine = without_overtaken(
+            &mut changes,
+            &draft(&[Some(&old)]),
+            &draft(&[Some(&typed)]),
+            &latest,
+        );
+        let mut both = later.clone();
+        both.row["text"] = json!("Ask twice");
+        assert_eq!(
+            rebase(&mine.base, &mine.draft, &latest),
+            draft(&[Some(&both)])
+        );
+        assert!(mine.overtaken.is_empty() && !mine.withheld);
+        // Moved after that, it takes both along.
+        let mut moved = shared(both.row.clone());
+        moved.row["id"] = json!("");
+        note(&mut changes, both, Some(moved.clone()));
+        assert_eq!(changes.len(), 1);
+        let there = draft(&[Some(&moved)]);
+        let mine = without_overtaken(&mut changes, &latest, &there, &latest);
+        assert_eq!(rebase(&mine.base, &mine.draft, &latest), there);
+        assert!(!mine.withheld);
     }
 
     #[test]
