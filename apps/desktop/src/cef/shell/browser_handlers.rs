@@ -279,7 +279,7 @@ wrap_download_handler! {
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> c_int {
-            let Some(callback) = callback else {
+            let (Some(browser), Some(item), Some(callback)) = (browser, download_item, callback) else {
                 return 0;
             };
             /*
@@ -299,37 +299,22 @@ wrap_download_handler! {
                 .unwrap_or_else(|| PathBuf::from(&suggested_name));
             // A page that is not on screen asks where to save once it is shown
             // (hidden_page_dialogs.rs).
-            let download_id = download_item.as_ref().map(|item| item.id()).unwrap_or(0);
-            if let Some(browser) = browser {
-                if browser_is_closing_for_download(browser.identifier()) {
-                    return 0;
-                }
-                let address = download_item
-                    .map(|item| CefString::from(&item.original_url()).to_string())
-                    .unwrap_or_default();
-                let needs_press = !self.browser_pane
-                    || (!app_load_allows_download(browser, &address)
-                        && pane_download_needs_press(browser));
-                if needs_press && !press_allows_download(browser) {
-                    return 0;
-                }
-                match hold_hidden_page_download(browser, download_id, callback, &download_path) {
-                    HeldDownload::NotHidden => {}
-                    HeldDownload::Held => return 1,
-                    HeldDownload::Refused => return 0,
-                }
-                continue_download_with_dialog(
-                    browser.identifier(),
-                    download_id,
-                    callback,
-                    &download_path,
-                );
-                return 1;
+            if browser_is_closing_for_download(browser.identifier()) {
+                return 0;
             }
-            callback.cont(
-                Some(&CefString::from(download_path.to_string_lossy().as_ref())),
-                1,
-            );
+            let address = CefString::from(&item.original_url()).to_string();
+            let needs_press = !self.browser_pane
+                || (!app_load_allows_download(browser, &address)
+                    && pane_download_needs_press(browser));
+            if needs_press && !press_allows_download(browser) {
+                return 0;
+            }
+            match hold_hidden_page_download(browser, item.id(), callback, &download_path) {
+                HeldDownload::NotHidden => {}
+                HeldDownload::Held => return 1,
+                HeldDownload::Refused => return 0,
+            }
+            continue_download_with_dialog(browser.identifier(), item.id(), callback, &download_path);
             1
         }
 
@@ -342,11 +327,12 @@ wrap_download_handler! {
             let (Some(browser), Some(item)) = (browser, download_item) else {
                 return;
             };
-            if note_download_updated(
-                browser.identifier(),
-                item.id(),
-                item.is_in_progress() != 0,
-            ) && let Some(callback) = callback
+            let in_progress = item.is_in_progress() != 0;
+            if !in_progress {
+                forget_finished_held_download(browser, item.id());
+            }
+            if note_download_updated(browser.identifier(), item.id(), in_progress)
+                && let Some(callback) = callback
             {
                 callback.cancel();
             }

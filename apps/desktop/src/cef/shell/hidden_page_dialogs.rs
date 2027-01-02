@@ -12,7 +12,9 @@
 use super::*;
 use cef::{
     DialogHandler, FileDialogCallback, FileDialogMode, ImplDialogHandler,
-    ImplFileDialogCallback as _, WrapDialogHandler, wrap_dialog_handler,
+    ImplFileDialogCallback as _, ImplRunFileDialogCallback, RunFileDialogCallback,
+    WrapDialogHandler, WrapRunFileDialogCallback, wrap_dialog_handler,
+    wrap_run_file_dialog_callback,
 };
 
 /// How long after an agent's input a file chooser can still be its doing: a page's user
@@ -294,20 +296,89 @@ pub(crate) fn browser_is_off_screen(browser: &cef::Browser) -> bool {
             .is_some_and(|host| cef_native_view_is_hidden(host_view_key(&host)))
 }
 
-/// Continues a download with its native Save panel and registers it with `download_close_guard`
-/// so closing the tab during CEF's async `GenerateFilename` -> `ChooseDownloadPath` handoff cannot
-/// destroy `WebContents` under `CefBrowserHostBase::GetBrowserForContents`.
+/// CDXC:Browser 2027-01-02 WHY:
+/// In #3725 and #1836 CEF 158 crashed in ChooseDownloadPath. Asking the download to show its own Save dialog makes CEF look up the originating WebContents after a worker round trip. Even with the tab kept alive, Chromium returns null once the primary page changes. Ask the live browser for the same native dialog first, then continue only with the path the person chose. This still goes through GhostexHiddenPageDialogHandler.
 pub(crate) fn continue_download_with_dialog(
     browser_id: i32,
     download_id: u32,
     callback: &BeforeDownloadCallback,
     download_path: &std::path::Path,
 ) {
-    note_download_dialog_started(browser_id, download_id);
-    callback.cont(
-        Some(&CefString::from(download_path.to_string_lossy().as_ref())),
-        1,
+    // A held download can be released during layout. Open the chooser outside that borrow.
+    let mut task = GhostexShowDownloadDialog::new(
+        browser_id,
+        download_id,
+        callback.clone(),
+        download_path.to_path_buf(),
     );
+    note_download_dialog_started(browser_id, download_id);
+    if post_task(ThreadId::UI, Some(&mut task)) == 0 {
+        note_download_dialog_reached(browser_id, download_id);
+    } else {
+        platform::schedule_message_pump_work(0);
+    }
+}
+
+wrap_task! {
+    struct GhostexShowDownloadDialog {
+        browser_id: i32,
+        download_id: u32,
+        callback: BeforeDownloadCallback,
+        download_path: PathBuf,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if note_download_dialog_reached(self.browser_id, self.download_id) {
+                return;
+            }
+            let Some(browser) = cef::browser_host_get_browser_by_identifier(self.browser_id) else {
+                return;
+            };
+            if browser.is_valid() == 0 {
+                return;
+            }
+            let Some(host) = browser.host() else {
+                return;
+            };
+            let mut filters = cef::CefStringList::new();
+            if let Some(extension) = self.download_path.extension().and_then(|ext| ext.to_str())
+                && !extension.is_empty()
+            {
+                filters.append(&format!(".{extension}"));
+            }
+            let mut response = GhostexDownloadDestination::new(self.callback.clone());
+            host.run_file_dialog(
+                FileDialogMode::SAVE,
+                None,
+                Some(&CefString::from(self.download_path.to_string_lossy().as_ref())),
+                Some(&mut filters),
+                Some(&mut response),
+            );
+        }
+    }
+}
+
+wrap_run_file_dialog_callback! {
+    struct GhostexDownloadDestination {
+        callback: BeforeDownloadCallback,
+    }
+
+    impl RunFileDialogCallback {
+        fn on_file_dialog_dismissed(&self, file_paths: Option<&mut cef::CefStringList>) {
+            // Dropping the callback cancels. An empty path would save to a temporary file.
+            let Some(paths) = file_paths else {
+                return;
+            };
+            let mut paths = std::mem::take(paths).into_iter();
+            if let Some(path) = paths.next()
+                && paths.next().is_none()
+                && std::path::Path::new(&path).is_absolute()
+            {
+                self.callback.cont(Some(&CefString::from(path.as_str())), 0);
+            }
+        }
+    }
 }
 
 /// Holds a hidden page's download until the page is shown. Returns false when the page is on
@@ -364,6 +435,24 @@ pub(crate) fn release_held_download(native_view: *mut c_void) {
     continue_download_with_dialog(browser_id, download_id, &callback, &download_path);
 }
 
+/// A download may end while its page is hidden. Do not ask for a destination on return.
+/// Release the callback outside the borrow since cancellation can call back into the handler.
+pub(crate) fn forget_finished_held_download(browser: &cef::Browser, download_id: u32) {
+    let Some(host) = browser.host() else {
+        return;
+    };
+    let key = host_view_key(&host) as usize;
+    let browser_id = browser.identifier();
+    HELD_DOWNLOADS.with(|held| {
+        let mut held = held.borrow_mut();
+        if matches!(held.get(&key), Some((_, _, id, item)) if *id == browser_id && *item == download_id) {
+            held.remove(&key)
+        } else {
+            None
+        }
+    });
+}
+
 /// The page of `native_view` closed: its held download goes with it.
 pub(crate) fn forget_held_download(native_view: *mut c_void) {
     HELD_DOWNLOADS.with(|held| held.borrow_mut().remove(&(native_view as usize)));
@@ -387,7 +476,7 @@ wrap_dialog_handler! {
             let Some(browser) = browser else {
                 return 0;
             };
-            if mode == FileDialogMode::SAVE && note_download_dialog_reached(browser.identifier()) {
+            if mode == FileDialogMode::SAVE && browser_is_closing_for_download(browser.identifier()) {
                 if let Some(callback) = callback {
                     callback.cancel();
                 }
