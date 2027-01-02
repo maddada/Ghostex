@@ -132,6 +132,9 @@ pub(crate) async fn pass_on(
     });
     if let Some(id) = params.get("sendRequestId") {
         body["sendRequestId"] = id.clone();
+        if !crate::session_chat_send_requests::client_named_send() {
+            body[crate::session_chat_send_requests::GENERATED_ID_PARAM] = json!(true);
+        }
     }
     if to.server_id == state.metadata.server_id.as_str() {
         // It moved away and came back: its new row is on this computer.

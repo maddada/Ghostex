@@ -344,6 +344,7 @@ pub mod session_chat_question_liveness;
 pub mod session_chat_question_resend;
 pub mod session_chat_question_row_align;
 pub mod session_chat_queue;
+pub(crate) mod session_chat_queue_agents;
 pub mod session_chat_queue_attachments;
 pub(crate) mod session_chat_queue_early;
 pub(crate) mod session_chat_queue_hold;

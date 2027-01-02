@@ -235,6 +235,21 @@ impl HeldSender {
         }
     }
 
+    /// The sending session as a message's `Reply to` names it.
+    fn global_ref(&self, server_id: &str) -> Option<String> {
+        let (server, (project, session)) = match self {
+            Self::User => return None,
+            Self::Session(project, session) => (server_id, (project, session)),
+            Self::Peer {
+                server_id, session, ..
+            } => {
+                let (project, session) = session.as_ref()?;
+                (server_id.as_str(), (project, session))
+            }
+        };
+        Some(format!("{server}:{project}:{session}"))
+    }
+
     /// Whether `note` is this sender's to withdraw (the user's: every one) or list as its own.
     fn owns(&self, note: &Value) -> bool {
         let field = |key: &str| from_field(note, key);
@@ -1142,6 +1157,7 @@ fn held_with_next(
     db: &rusqlite::Connection,
     body: &Value,
     caller: &HeldSender,
+    server_id: &str,
 ) -> Result<Value, DomainStateError> {
     let recipient = param(body, "projectId")
         .zip(param(body, "sessionId"))
@@ -1170,7 +1186,20 @@ fn held_with_next(
                         .collect(),
                 }
             };
-            Ok(json!({ "held": held }))
+            use crate::session_chat_queue_agents as queued;
+            let queued = match &recipient {
+                Some(recipient) => {
+                    queued::waiting_agent_messages(db, &recipient.0, &recipient.1, None)
+                }
+                None => match caller.global_ref(server_id) {
+                    Some(sender) => queued::waiting_agent_messages_anywhere(db, Some(&sender)),
+                    None if *caller == HeldSender::User => {
+                        queued::waiting_agent_messages_anywhere(db, None)
+                    }
+                    None => Vec::new(),
+                },
+            };
+            Ok(json!({ "held": held, "queued": queued }))
         }
         "withdraw" => {
             let Some(recipient) = recipient else {
@@ -1235,7 +1264,8 @@ fn held_with_next(
 
 /// `/api/heldWithNext`: `{action: "list", projectId?, sessionId?, senderProjectId?,
 /// senderSessionId?}` lists what is held for a session (or, with no session, what the sending
-/// session holds anywhere); `{action: "withdraw", projectId, sessionId, sendRequestIds | all}`
+/// session holds anywhere), and in `queued` what agents sent that waits in its queue
+/// (session_chat_queue_agents.rs); `{action: "withdraw", projectId, sessionId, sendRequestIds | all}`
 /// withdraws the sender's own (the user's: any).
 pub(crate) fn handle_held_with_next_http(
     state: &AppState,
@@ -1247,7 +1277,7 @@ pub(crate) fn handle_held_with_next_http(
     let result = HeldSender::of(caller, body).and_then(|sender| {
         open_gxserver_database(&state.paths)
             .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
-            .and_then(|db| held_with_next(&db, body, &sender))
+            .and_then(|db| held_with_next(&db, body, &sender, state.metadata.server_id.as_str()))
     });
     match result {
         Ok(answer) => routed_json(
