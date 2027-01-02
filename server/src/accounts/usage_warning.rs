@@ -1292,6 +1292,7 @@ fn warning_card(
 ///
 /// CDXC:AgentProviders 2027-01-02 DECISION:
 /// User, picking the quiet mark for this warning: "keep the menu with multiple things there / 1 of them should be use a reset but only when the resets available for one of my claude accounts is relevant (like if fable isn't out then don't suggest a fable reset because it would be useless to use it, but if i have a non-fable reset u can suggest that one for example". Another account whose limits are out comes first, when the reset clears every limit that stops this model there (the shared rule, autopilot_reset.rs `fit` and `frees`); else the account that runs low, when a reset for all its usage clears the limit it runs into and can be used before it is out. Only the person's own press spends it (answer_http.rs `useReset`).
+#[allow(clippy::too_many_arguments)]
 fn useful_reset(
     registry: &Registry,
     snapshot: &Snapshot,
@@ -1347,13 +1348,12 @@ fn useful_reset(
             continue;
         }
         let helps = |credit: &&ResetCredit| {
-            let clears_all =
-                frees(credit, &stops) || credit.clears.is_none() && provider == Provider::Codex;
-            if is_current {
-                clears_all && credit.scope.is_none() && !credit.requires_limit
-            } else {
-                clears_all && fit(reading, credit) == ResetFit::Helps
-            }
+            frees(credit, &stops)
+                && if is_current {
+                    credit.scope.is_none() && !credit.requires_limit
+                } else {
+                    fit(reading, credit) == ResetFit::Helps
+                }
         };
         let Some(credit) = credits.iter().filter(usable).filter(helps).min_by(soonest) else {
             continue;
