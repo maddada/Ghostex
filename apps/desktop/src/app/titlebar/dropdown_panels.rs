@@ -37,6 +37,7 @@ use gpui_component::v_flex;
 use crate::app::actions::*;
 use crate::app::consts::*;
 use crate::app::helpers::*;
+use crate::app::titlebar::in_window_popup::IN_WINDOW_POPUP_PRIORITY;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -45,28 +46,11 @@ impl GhostexGpuiApp {
         window: &Window,
     ) -> Option<Bounds<Pixels>> {
         let state = self.titlebar_extension_popup.as_ref()?;
-        let horizontal_margin = 8.0;
-        let width = state
-            .size
-            .width
-            .min((window.viewport_size().width.as_f32() - horizontal_margin * 2.0).max(1.0));
-        let top = state.trigger_bounds.bottom().as_f32() + HEADER_MENU_TRIGGER_GAP;
-        let height = state
-            .size
-            .height
-            .min((window.viewport_size().height.as_f32() - top - horizontal_margin).max(1.0));
-        let min_right_edge = width + horizontal_margin;
-        let max_right_edge =
-            (window.viewport_size().width.as_f32() - horizontal_margin).max(min_right_edge);
-        let right_edge = state
-            .trigger_bounds
-            .top_right()
-            .x
-            .as_f32()
-            .clamp(min_right_edge, max_right_edge);
-        Some(Bounds::new(
-            point(px(right_edge - width), px(top)),
-            size(px(width), px(height)),
+        Some(extension_popup_frame(
+            window.viewport_size(),
+            state.trigger_bounds,
+            state.size.width,
+            state.size.height,
         ))
     }
 
@@ -74,8 +58,8 @@ impl GhostexGpuiApp {
         &self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let Some((id, trigger_bounds, panel, error, waiting_for_web_runtime)) =
+    ) -> Option<AnyElement> {
+        let (id, trigger_bounds, panel, error, waiting_for_web_runtime) =
             self.titlebar_extension_popup.as_ref().map(|state| {
                 (
                     state.id,
@@ -84,10 +68,7 @@ impl GhostexGpuiApp {
                     state.error.clone(),
                     state.waiting_for_web_runtime.is_some(),
                 )
-            })
-        else {
-            return div().size_0().into_any_element();
-        };
+            })?;
         let web_runtime_prompt = waiting_for_web_runtime
             .then(crate::app::helpers::web_runtime::web_runtime_install_prompt)
             .flatten()
@@ -99,12 +80,10 @@ impl GhostexGpuiApp {
                     cx,
                 )
             });
-        let Some(popup_bounds) = self.titlebar_extension_popup_bounds(window) else {
-            return div().size_0().into_any_element();
-        };
+        let popup_bounds = self.titlebar_extension_popup_bounds(window)?;
         let position = popup_bounds.top_right();
 
-        deferred(
+        let popup = deferred(
             anchored()
                 .anchor(Anchor::TopRight)
                 .position(position)
@@ -167,7 +146,47 @@ impl GhostexGpuiApp {
                         }),
                 ),
         )
-        .with_priority(1)
-        .into_any_element()
+        .with_priority(IN_WINDOW_POPUP_PRIORITY)
+        .into_any_element();
+        Some(popup)
     }
+}
+
+/// Where an extension's popup draws in the window: under its button with their right edges in
+/// line, or to the right from a button too far left for that (the sidebar's menu button, the
+/// rail's ⋯). A short window shortens it, but from a button in the lower half of the window it
+/// moves up instead: under the rail's ⋯ there is room for a few pixels only.
+fn extension_popup_frame(
+    window: gpui::Size<Pixels>,
+    trigger: Bounds<Pixels>,
+    width: f32,
+    height: f32,
+) -> Bounds<Pixels> {
+    let margin = 8.0;
+    let (window_width, window_height) = (window.width.as_f32(), window.height.as_f32());
+    let width = width.min((window_width - margin * 2.0).max(1.0));
+    let hung_left = trigger.right().as_f32() - width;
+    let left = if hung_left < margin {
+        trigger.left().as_f32()
+    } else {
+        hung_left
+    };
+    // The rail's ⋯ gives a place without a height, level with it.
+    let gap = if trigger.size.height > px(1.0) {
+        HEADER_MENU_TRIGGER_GAP
+    } else {
+        0.0
+    };
+    let top = trigger.bottom().as_f32() + gap;
+    let most_left = (window_width - margin - width).max(margin);
+    let (top, height) = if trigger.top().as_f32() < window_height / 2.0 {
+        (top, height.min((window_height - margin - top).max(1.0)))
+    } else {
+        let height = height.min((window_height - margin * 2.0).max(1.0));
+        (top.min(window_height - margin - height), height)
+    };
+    Bounds::new(
+        point(px(left.clamp(margin, most_left)), px(top)),
+        size(px(width), px(height)),
+    )
 }
