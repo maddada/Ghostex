@@ -2,7 +2,7 @@
 //! links with a file name still work for earlier readers.
 //!
 //! CDXC:SessionChat 2026-12-12 WHY:
-//! A page opens from gxserver's address, where a `file://` link is refused by the browser, and the file-link tokens (file_links/registry.rs) live in memory until gxserver restarts while a page lives 90 days. So `ghostex show` (or gxserver itself, when it prepares a page) records the file here on disk, named by a token made from the file's path, size and change time; the token in the page is the only grant, it reads that one file, and only while the file is unchanged. Records older than the pages that use them are deleted as new ones are written.
+//! A page opens from gxserver's address, where a `file://` link is refused by the browser, and a page lives 90 days; its video grant reads only the one file while it is unchanged. So `ghostex show` (or gxserver itself, when it prepares a page) records the file here on disk, named by a token made from the file's path, size and change time; the token in the page is the only grant, it reads that one file, and only while the file is unchanged. Records older than the pages that use them are deleted as new ones are written.
 
 use std::{
     fs,
