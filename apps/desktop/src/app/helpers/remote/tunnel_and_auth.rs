@@ -54,7 +54,7 @@ impl Drop for GpuiRemoteTunnelPortGuard {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-fn gpui_try_reserve_remote_tunnel_port(port: u16) -> Option<GpuiRemoteTunnelPortGuard> {
+pub(crate) fn gpui_try_reserve_remote_tunnel_port(port: u16) -> Option<GpuiRemoteTunnelPortGuard> {
     {
         let mut ports = GPUI_REMOTE_IN_USE_TUNNEL_PORTS
             .lock()
@@ -73,30 +73,153 @@ fn gpui_try_reserve_remote_tunnel_port(port: u16) -> Option<GpuiRemoteTunnelPort
     Some(guard)
 }
 
+/// A gxserver tunnel whose ssh may still be signing in. It ends when this is dropped.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) struct GpuiRemoteStartedTunnel {
+    /// Taken only by [`Self::into_connection`].
+    tunnel: Option<GpuiRemoteSpawnedTunnel>,
+    port_guard: Option<GpuiRemoteTunnelPortGuard>,
+    execution_target: GpuiRemoteExecutionTarget,
+    local_port: u16,
+    remote_port: u16,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+impl GpuiRemoteStartedTunnel {
+    /// A forward in the user's own SSH master has no ssh of its own, and counts as running.
+    pub(crate) fn is_running(&mut self) -> bool {
+        self.tunnel.as_mut().is_some_and(|tunnel| {
+            tunnel
+                .child
+                .as_mut()
+                .is_none_or(|child| matches!(child.try_wait(), Ok(None)))
+        })
+    }
+
+    pub(crate) fn into_connection(
+        mut self,
+        machine_id: &str,
+        token: &str,
+        code_server_component_platform: Option<String>,
+        capabilities: GpuiRemoteGxserverCapabilities,
+    ) -> GpuiRemoteGxserverConnection {
+        gpui_remote_gxserver_keep_port(machine_id, self.local_port);
+        let (child, forward) = self
+            .tunnel
+            .take()
+            .map_or((None, None), |tunnel| (tunnel.child, tunnel.forward));
+        GpuiRemoteGxserverConnection {
+            _base_url: format!("http://127.0.0.1:{}", self.local_port),
+            capabilities,
+            code_server_component_platform,
+            execution_target: self.execution_target.clone(),
+            holder_id: gpui_next_remote_connection_holder_id(),
+            local_port: self.local_port,
+            presentation_stream_cancel: None,
+            presentation_stream_generation: None,
+            token: token.to_string(),
+            machine_id: machine_id.to_string(),
+            child,
+            forward,
+            liveness: GpuiRemoteTunnelLiveness::default(),
+            this_computer: false,
+            reverse_tunnel: None,
+            silent: false,
+            kept_ports: None,
+            port_guard: self.port_guard.take(),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+impl Drop for GpuiRemoteStartedTunnel {
+    fn drop(&mut self) {
+        if let Some(child) = self
+            .tunnel
+            .as_mut()
+            .and_then(|tunnel| tunnel.child.as_mut())
+        {
+            gpui_forget_remote_tunnel(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// The ports a tunnel to the computer may listen on here, the ones it had before first.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_remote_gxserver_tunnel_ports(remote_machine_id: &str) -> Vec<u16> {
+    let mut candidates = gpui_remote_gxserver_kept_ports(remote_machine_id);
+    let others = gpui_remote_gxserver_candidate_ports();
+    candidates.extend(
+        others
+            .into_iter()
+            .filter(|port| !candidates.contains(port))
+            .collect::<Vec<_>>(),
+    );
+    candidates
+}
+
+/// `None` when `local_port` is taken or ssh doesn't start.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_start_remote_gxserver_tunnel_on(
+    config: &GpuiRemoteMachineConfig,
+    execution_target: &GpuiRemoteExecutionTarget,
+    local_port: u16,
+) -> Option<GpuiRemoteStartedTunnel> {
+    let port_guard = gpui_try_reserve_remote_tunnel_port(local_port)?;
+    let tunnel = gpui_spawn_remote_gxserver_tunnel(config, execution_target, local_port).ok()?;
+    Some(GpuiRemoteStartedTunnel {
+        tunnel: Some(tunnel),
+        port_guard: Some(port_guard),
+        execution_target: execution_target.clone(),
+        local_port,
+        remote_port: gpui_remote_gxserver_port(&config.remote_machine_id, execution_target),
+    })
+}
+
+/// Starts a tunnel to the computer's gxserver without waiting for its ssh to sign in.
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn gpui_start_remote_gxserver_tunnel(
+    config: &GpuiRemoteMachineConfig,
+    execution_target: &GpuiRemoteExecutionTarget,
+) -> Option<GpuiRemoteStartedTunnel> {
+    gpui_remote_gxserver_tunnel_ports(&config.remote_machine_id)
+        .into_iter()
+        .find_map(|port| gpui_start_remote_gxserver_tunnel_on(config, execution_target, port))
+}
+
+/// Opens the tunnel, or goes on with `started` when that one leads to the same gxserver.
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn gpui_open_remote_gxserver_tunnel(
     config: &GpuiRemoteMachineConfig,
     execution_target: &GpuiRemoteExecutionTarget,
     token: &str,
     code_server_component_platform: Option<String>,
+    started: Option<GpuiRemoteStartedTunnel>,
 ) -> Result<GpuiRemoteGxserverConnection, String> {
-    let mut candidates = gpui_remote_gxserver_candidate_ports();
-    if let Some(kept) = gpui_remote_gxserver_kept_port(&config.remote_machine_id) {
-        candidates.retain(|port| *port != kept);
-        candidates.insert(0, kept);
-    }
+    let remote_port = gpui_remote_gxserver_port(&config.remote_machine_id, execution_target);
+    let started = started.filter(|started| {
+        started.execution_target == *execution_target && started.remote_port == remote_port
+    });
     let mut other_copy = None;
-    for local_port in candidates {
-        let Some(port_guard) = gpui_try_reserve_remote_tunnel_port(local_port) else {
-            continue;
-        };
-        let mut tunnel =
-            match gpui_spawn_remote_gxserver_tunnel(config, execution_target, local_port) {
-                Ok(tunnel) => tunnel,
-                Err(_) => continue,
-            };
-        let health =
-            gpui_wait_for_remote_authenticated_health(local_port, token, tunnel.child.as_mut());
+    let tunnels = started.into_iter().chain(
+        gpui_remote_gxserver_tunnel_ports(&config.remote_machine_id)
+            .into_iter()
+            .filter_map(|port| {
+                gpui_start_remote_gxserver_tunnel_on(config, execution_target, port)
+            }),
+    );
+    for mut started in tunnels {
+        let local_port = started.local_port;
+        let health = gpui_wait_for_remote_authenticated_health(
+            local_port,
+            token,
+            started
+                .tunnel
+                .as_mut()
+                .and_then(|tunnel| tunnel.child.as_mut()),
+        );
         // Asked while the tunnel still runs.
         if matches!(health, Err(GpuiRemoteHealthWaitFailure::TokenRefused)) {
             other_copy = ghostex_paths::port_conflict::open_health(
@@ -104,49 +227,21 @@ pub(crate) fn gpui_open_remote_gxserver_tunnel(
                 GPUI_REMOTE_OTHER_COPY_TIMEOUT,
             );
         }
-        if let Ok(capabilities) = health
-            && tunnel
-                .child
-                .as_mut()
-                .is_none_or(|child| matches!(child.try_wait(), Ok(None)))
-        {
-            gpui_remote_gxserver_keep_port(&config.remote_machine_id, local_port);
-            return Ok(GpuiRemoteGxserverConnection {
-                _base_url: format!("http://127.0.0.1:{local_port}"),
-                capabilities,
-                code_server_component_platform,
-                execution_target: execution_target.clone(),
-                holder_id: gpui_next_remote_connection_holder_id(),
-                local_port,
-                presentation_stream_cancel: None,
-                presentation_stream_generation: None,
-                token: token.to_string(),
-                machine_id: config.remote_machine_id.clone(),
-                child: tunnel.child,
-                forward: tunnel.forward,
-                liveness: GpuiRemoteTunnelLiveness::default(),
-                this_computer: false,
-                reverse_tunnel: None,
-                port_guard: Some(port_guard),
-            });
-        }
         // A tunnel that is still running bound its port (ExitOnForwardFailure), so another port
         // would only be another SSH login over the same link (GitHub #361). A forward registered
         // in the user's master is listening on the port it was given, so the same holds there.
-        let tunnel_was_running = match tunnel.child.as_mut() {
-            Some(child) => matches!(child.try_wait(), Ok(None)),
-            None => true,
-        };
-        if let Some(child) = tunnel.child.as_mut() {
-            gpui_forget_remote_tunnel(child.id());
-            let _ = child.kill();
-            let _ = child.wait();
+        if !started.is_running() {
+            continue;
         }
-        drop(tunnel);
-        drop(port_guard);
-        if tunnel_was_running {
-            break;
+        if let Ok(capabilities) = health {
+            return Ok(started.into_connection(
+                &config.remote_machine_id,
+                token,
+                code_server_component_platform,
+                capabilities,
+            ));
         }
+        break;
     }
     // The token was just read from that computer's own Ghostex, so a gxserver there that refuses it
     // is another copy's (CDXC:ServerDaemon 2026-12-17 in packages/paths/src/port_conflict.rs).
@@ -285,28 +380,47 @@ pub(crate) fn gpui_spawn_remote_gxserver_tunnel(
     })
 }
 
-/// The local port each machine's gxserver tunnel last listened on, while this app runs.
+/// The local ports each machine's gxserver tunnels listened on, the last one first, while this app
+/// runs.
 ///
 /// CDXC:RemoteMachines 2026-11-14 WHY:
 /// A page from another computer is opened at this machine's tunnel address (`gpui_remote_machine_url`) and posts its drafts and answers back to the address it was loaded from. Each time the link dropped and came back (an Easy Connect helper that ended, a tunnel that exited) the rebuilt tunnel listened on a new random port, so every page window opened before it, shown or hidden, kept posting to a port nothing listened on and said "Not sent yet: Ghostex can't be reached. Trying again…" for good (seen on Omarchy with a page from the user's Mac). A rebuilt tunnel now asks for its previous port first, as the phone's forward keeps its port across reconnects (GhostexPortForward.kt), so the addresses already handed out work again once the link is back; a port something else took meanwhile falls back to a new one.
 static GPUI_REMOTE_GXSERVER_KEPT_PORTS: std::sync::Mutex<
-    Option<std::collections::HashMap<String, u16>>,
+    Option<std::collections::HashMap<String, Vec<u16>>>,
 > = std::sync::Mutex::new(None);
+/// How many of a computer's tunnel ports are remembered. Every window has tunnels of its own, and
+/// each one that replaces a silent one needs another port, so a page that stays open for days can
+/// be many ports behind.
+const GPUI_REMOTE_GXSERVER_KEPT_PORTS_MAX: usize = 64;
 
-fn gpui_remote_gxserver_kept_port(remote_machine_id: &str) -> Option<u16> {
+fn gpui_remote_gxserver_kept_ports(remote_machine_id: &str) -> Vec<u16> {
     GPUI_REMOTE_GXSERVER_KEPT_PORTS
         .lock()
-        .ok()?
-        .as_ref()?
-        .get(remote_machine_id)
-        .copied()
+        .ok()
+        .and_then(|ports| ports.as_ref()?.get(remote_machine_id).cloned())
+        .unwrap_or_default()
+}
+
+/// The other ports tunnels to the computer had, whose addresses may still be in use here
+/// (kept_port.rs).
+pub(crate) fn gpui_remote_gxserver_earlier_ports(
+    remote_machine_id: &str,
+    local_port: u16,
+) -> Vec<u16> {
+    let mut ports = gpui_remote_gxserver_kept_ports(remote_machine_id);
+    ports.retain(|port| *port != local_port);
+    ports
 }
 
 fn gpui_remote_gxserver_keep_port(remote_machine_id: &str, port: u16) {
     if let Ok(mut ports) = GPUI_REMOTE_GXSERVER_KEPT_PORTS.lock() {
-        ports
+        let kept = ports
             .get_or_insert_with(Default::default)
-            .insert(remote_machine_id.to_string(), port);
+            .entry(remote_machine_id.to_string())
+            .or_default();
+        kept.retain(|earlier| *earlier != port);
+        kept.insert(0, port);
+        kept.truncate(GPUI_REMOTE_GXSERVER_KEPT_PORTS_MAX);
     }
 }
 
