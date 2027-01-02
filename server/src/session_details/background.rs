@@ -6,7 +6,7 @@
 
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -321,17 +321,24 @@ struct OpenOutputsEntry {
     read_at: Instant,
     pid: Option<i64>,
     paths: HashMap<String, PathBuf>,
-    // Claude sometimes leaves ended commands listed. Only a new missing ID needs a fresh scan.
-    missing: HashSet<String>,
+    // A command may end without a transcript record. Only remember its absence
+    // for this launch, since a later command could have the same task ID.
+    missing: HashMap<String, String>,
 }
 
 impl OpenOutputsEntry {
-    fn covers(&self, tasks: &[SessionChatBackgroundTask]) -> bool {
-        tasks.iter().all(|task| {
-            task.kind == "monitor"
-                || self.paths.contains_key(&task.id)
-                || self.missing.contains(&task.id)
-        })
+    fn already_missing(&self, task: &SessionChatBackgroundTask) -> bool {
+        self.missing.get(&task.id) == Some(&task.started_at)
+    }
+
+    fn fresh_for(&self, tasks: &[SessionChatBackgroundTask]) -> bool {
+        self.read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR
+            && (!cfg!(target_os = "linux")
+                || tasks.iter().all(|task| {
+                    task.kind == "monitor"
+                        || self.paths.contains_key(&task.id)
+                        || self.already_missing(task)
+                }))
     }
 }
 
@@ -367,10 +374,7 @@ fn native_job_outputs(
             })
             .cloned()
     });
-    if let Some(entry) = previous.as_ref().filter(|entry| {
-        entry.read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR
-            && (!cfg!(target_os = "linux") || entry.covers(tasks))
-    }) {
+    if let Some(entry) = previous.as_ref().filter(|entry| entry.fresh_for(tasks)) {
         return Some(entry.paths.clone());
     }
     #[cfg(target_os = "linux")]
@@ -383,25 +387,36 @@ fn native_job_outputs(
         let _ = round;
         find_task_output_paths(pid)
     };
-    remember_task_folders(key, &paths);
+    cache_task_outputs(key, Some(pid), tasks, &paths);
+    Some(paths)
+}
+
+// Client polls and the background check use the same cache. Both must record
+// the tasks they checked so the next reader need not repeat the scan.
+fn cache_task_outputs(
+    key: &SessionKey,
+    pid: Option<i64>,
+    tasks: &[SessionChatBackgroundTask],
+    paths: &HashMap<String, PathBuf>,
+) {
+    remember_task_folders(key, paths);
     let missing = tasks
         .iter()
         .filter(|task| task.kind != "monitor" && !paths.contains_key(&task.id))
-        .map(|task| task.id.clone())
+        .map(|task| (task.id.clone(), task.started_at.clone()))
         .collect();
-    if let Ok(mut cache) = cache.lock() {
+    if let Ok(mut cache) = open_outputs_cache().lock() {
         cache.retain(|_, entry| entry.read_at.elapsed() < OPEN_OUTPUTS_RETAIN_FOR);
         cache.insert(
             key.clone(),
             OpenOutputsEntry {
                 read_at: Instant::now(),
-                pid: Some(pid),
+                pid,
                 paths: paths.clone(),
                 missing,
             },
         );
     }
-    Some(paths)
 }
 
 fn is_task_output(path: &Path, task_id: &str) -> bool {
@@ -460,7 +475,7 @@ fn find_task_output_paths_in_round(
         && tasks.iter().any(|task| {
             task.kind != "monitor"
                 && !paths.contains_key(&task.id)
-                && !previous.is_some_and(|entry| entry.missing.contains(&task.id))
+                && !previous.is_some_and(|entry| entry.already_missing(task))
         })
     {
         return Some(look(true)?.0);
@@ -484,29 +499,21 @@ fn open_task_outputs(
     project_id: &str,
     session_id: &str,
     session: &Value,
+    tasks: &[SessionChatBackgroundTask],
 ) -> HashMap<String, PathBuf> {
     let key = (project_id.to_string(), session_id.to_string());
-    let cache = open_outputs_cache();
-    if let Some(entry) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
-        if entry.read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR {
+    if let Some(entry) = open_outputs_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(&key).cloned())
+    {
+        if entry.fresh_for(tasks) {
             return entry.paths;
         }
     }
     let pid = agent_pid_for_session(home, project_id, session_id, session);
     let paths = pid.map(find_task_output_paths).unwrap_or_default();
-    remember_task_folders(&key, &paths);
-    if let Ok(mut cache) = cache.lock() {
-        cache.retain(|_, entry| entry.read_at.elapsed() < OPEN_OUTPUTS_RETAIN_FOR);
-        cache.insert(
-            key,
-            OpenOutputsEntry {
-                read_at: Instant::now(),
-                pid,
-                paths: paths.clone(),
-                missing: HashSet::new(),
-            },
-        );
-    }
+    cache_task_outputs(&key, pid, tasks, &paths);
     paths
 }
 
@@ -610,7 +617,7 @@ pub(crate) fn enrich_claude_tasks_latest_activity(
         if !missing(tasks) {
             return;
         }
-        let open_paths = open_task_outputs(home, project_id, session_id, session);
+        let open_paths = open_task_outputs(home, project_id, session_id, session, tasks);
         for task in tasks
             .iter_mut()
             .filter(|task| task.latest_activity.is_none())
@@ -734,7 +741,20 @@ mod native_job_tests {
         }
         assert_eq!(next.reads.get(), 1);
 
-        for job in [&mut second, &mut third] {
+        // A client poll saw the ended command. The next background check can
+        // reuse that result, but a new launch using the same ID needs a scan.
+        let poll = chat("poll");
+        cache_task_outputs(&poll, Some(own), &listed, &find_task_output_paths(own));
+        let after_poll = RoundProcessList::default();
+        assert!(!check("poll", &listed, &after_poll).contains_key("bround1"));
+        assert_eq!(after_poll.reads.get(), 0);
+        let mut restarted = start("bround1");
+        let mut relaunched = task("bround1");
+        relaunched.started_at = "2026-12-24T07:20:00.000Z".to_string();
+        assert!(check("poll", &[relaunched], &next).contains_key("bround1"));
+        assert_eq!(next.reads.get(), 2);
+
+        for job in [&mut second, &mut third, &mut restarted] {
             job.kill().expect("kill");
             job.wait().expect("wait");
         }
@@ -746,7 +766,10 @@ mod native_job_tests {
         let folder = tempfile::tempdir().expect("folder");
         let tasks = folder.path().join("tasks");
         std::fs::create_dir(&tasks).expect("tasks");
-        let output = tasks.join("bround4.output");
+        let output = tasks
+            .canonicalize()
+            .expect("real folder")
+            .join("bround4.output");
         // The pipe keeps cat alive after the shell exits, until this test drops it.
         let mut shell = std::process::Command::new("sh")
             .args(["-c", r#"cat > "$0"; :"#])
