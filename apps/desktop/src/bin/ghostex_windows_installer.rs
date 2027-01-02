@@ -197,6 +197,10 @@ fn update_existing_install(
 
     // Update.exe stops what runs from the install folder, but not an ssh tunnel that works in `current`.
     let app_folder = install_root.join("current");
+    // Terminals and agents stay, also when the installed version is from before Update.exe asked for it.
+    for line in ghostex_paths::windows_running_programs::keep_running(install_root) {
+        log.line(&line);
+    }
     stop_programs_using(install_root, &app_folder, log);
 
     // CDXC:PlatformSupport 2027-01-01 WHY:

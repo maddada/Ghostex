@@ -45,7 +45,15 @@ pub(super) fn print_send_receipt(result: &Value, full: bool, body_file: Option<&
     if result["reopenedThread"] == true {
         compact["reopenedThread"] = json!(true);
     }
-    if text(result, "status") == "queued" || text(result, "queuedReason") == "agentBusy" {
+    if let Some(until) = result["heldUntil"].as_str() {
+        compact["heldUntil"] = json!(until);
+    }
+    if text(result, "mode") == "queue"
+        || (text(result, "queuedReason") == crate::session_chat_queue::BEHIND_EARLIER
+            && text(result, "status") == "pending")
+    {
+        compact["note"] = result["note"].clone();
+    } else if text(result, "status") == "queued" || text(result, "queuedReason") == "agentBusy" {
         compact["note"] = json!("queued until its turn ends");
     } else if text(result, "queuedReason") == "waitingForAnswer" {
         compact["note"] = json!("queued until its pending question or approval is answered");
@@ -295,15 +303,21 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
                 .into(),
         ));
     }
-    let (status, note) = if args.delivery == Delivery::Queue {
-        (
-            "queued",
-            if duplicate {
-                "This request id was already queued; Ghostex did not queue it again."
-            } else {
-                "Queued until its turn ends. Ghostex delivers it as soon as the current reply finishes and its input is ready."
-            },
+    let held = (args.delivery == Delivery::Queue && !duplicate && sender.is_some())
+        .then(|| held_state(&recipient, &result, &flags))
+        .flatten();
+    let held_note = held.as_ref().map(|until| {
+        format!(
+            "{until} Check again with ghostex agents held {}.",
+            text(&recipient, "globalRef"),
         )
+    });
+    let (status, note) = if args.delivery == Delivery::Queue {
+        ("queued", held_note.as_deref().unwrap_or(if duplicate {
+            "This request was already queued. Ghostex did not queue it again."
+        } else {
+            "Ghostex queued the message. Delivery is unconfirmed. Check the recipient's chat before retrying."
+        }))
     } else if duplicate {
         if read_chat(&read_payload, DELIVERY_ROWS_BEFORE, &flags)
             .is_some_and(|chat| chat_shows(&chat, &body, &TranscriptRows::Known(HashSet::new())))
@@ -359,6 +373,10 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
                 "pending",
                 "Waiting for the recipient's account to be ready again. Do not send it again.",
             ),
+            Some(crate::session_chat_queue::BEHIND_EARLIER) => (
+                "pending",
+                "Waiting behind your earlier messages. Check ghostex agents held before retrying.",
+            ),
             _ => (
                 "pending",
                 "The recipient is still starting; Ghostex types the message as soon as its input box appears. Read its chat before sending it again.",
@@ -404,6 +422,9 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
         // The full receipt retains the message for older consumers and for scripts whose text is unavailable to the chat card.
         "message": body,
     });
+    if let Some(until) = &held {
+        out["heldUntil"] = json!(until);
+    }
     if let Some(reason) = queued_reason {
         out["queuedReason"] = json!(reason);
     }
@@ -425,6 +446,51 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
         out["handoffId"] = json!(hid);
     }
     Ok(out)
+}
+
+/// How long `--queue` waits to hear why its message is held: the queue looks once a second.
+const HELD_REASON_WINDOW: Duration = Duration::from_secs(4);
+
+/// Asks the recipient's Ghostex what holds the message just queued. `None` where it doesn't say: an
+/// older one, or no answer in time.
+fn held_state(recipient: &Value, result: &Value, flags: &Flags) -> Option<String> {
+    let prompt_id = result.pointer("/prompt/id")?.as_str()?;
+    let deadline = Instant::now() + HELD_REASON_WINDOW;
+    let mut diagnostic = flags.clone();
+    let limit = flags
+        .number("timeout")
+        .or_else(|| flags.number("timeoutMs"))
+        .unwrap_or(HELD_REASON_WINDOW.as_millis() as f64);
+    loop {
+        let remaining = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis();
+        if remaining == 0 {
+            return None;
+        }
+        diagnostic.insert_text("timeout", &limit.min(remaining as f64).to_string());
+        let listed = call_gxserver_rpc(
+            crate::session_chat_send::HELD_WITH_NEXT_ENDPOINT,
+            &json!({ "action": "list", "globalRef": recipient["globalRef"],
+                "projectId": recipient["projectId"], "sessionId": recipient["sessionId"] }),
+            &diagnostic,
+        )
+        .ok()?;
+        // A missing row can also mean failure or removal. Only a transcript proves delivery.
+        let row = listed["queued"]
+            .as_array()?
+            .iter()
+            .find(|row| row["promptId"] == prompt_id)?;
+        if let Some(until) = row["heldUntil"]
+            .as_str()
+            .filter(|_| row["heldBy"] != "sending")
+        {
+            return Some(until.to_string());
+        }
+        std::thread::sleep(
+            DELIVERY_CONFIRM_POLL.min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
 }
 
 /// `--with-next`: gxserver holds the message and types it right after the next message the
@@ -631,8 +697,9 @@ fn compacted_first_note(result: &Value) -> Option<String> {
     ))
 }
 
-/// `ghostex agents held [<session-ref>]`: what `--with-next` holds for that session, or, with no
-/// session, what the calling session holds for others (on this computer, or `--computer`).
+/// `ghostex agents held [<session-ref>]`: what `--with-next` holds for that session (`held`) and the
+/// agents' messages still waiting in its queue, with why (`queued`), or, with no session, what the
+/// calling session has waiting for others (on this computer, or `--computer`).
 pub(super) fn held(args: &Arguments) -> CliResult<Value> {
     let mut params = json!({ "action": "list" });
     let flags = match args.positional.first() {
@@ -662,7 +729,12 @@ pub(super) fn held(args: &Arguments) -> CliResult<Value> {
         &flags,
     )
     .map_err(|error| CliError::Other(format!("Could not read what is held: {error}")))?;
-    Ok(json!({ "ok": true, "held": result["held"] }))
+    let mut answer = json!({ "ok": true, "held": result["held"] });
+    // Absent from an older gxserver, which can't say.
+    if let Some(queued) = result.get("queued") {
+        answer["queued"] = queued.clone();
+    }
+    Ok(answer)
 }
 
 /// `ghostex agents unhold <session-ref> (<request-id>... | --all)`: withdraws messages

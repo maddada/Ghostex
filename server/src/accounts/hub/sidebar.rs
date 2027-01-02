@@ -47,8 +47,7 @@ pub(crate) fn titlebar_rows(paths: &GxserverPaths) -> Vec<Value> {
             .as_ref()
             .is_none_or(|c| c.fetched_at.elapsed() >= FRESH_FOR)
         {
-            let (paths, hub) = (paths.clone(), hub.clone());
-            std::thread::spawn(move || super::refresh(&paths, &hub));
+            super::usage_reads::poll_list(paths, hub);
         }
         let Some(cached) = cached else {
             continue;

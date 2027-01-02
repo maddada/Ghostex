@@ -53,6 +53,11 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.sync_terminal_model_picker_keyboard_scope();
         self.main_window_bounds = window.bounds();
+        #[cfg(target_os = "linux")]
+        {
+            self.main_window_edge =
+                crate::app::render::linux_window_edges::main_window_frame_left(window);
+        }
         // No chat has drawn in this frame yet (window/toast/placement.rs).
         crate::app::window::toast::begin_toast_frame(cx.entity_id());
         // Broadcast mode's private values, when settings or accounts changed (broadcast_known_values.rs).
@@ -174,7 +179,17 @@ impl Render for GhostexGpuiApp {
         let sidebar_in_column = !alone
             && self.sidebar_closes_to_column()
             && (sidebar_frame.animating || !sidebar_chrome_visible);
-        let rail = (!alone && !self.gx_air_on()).then(|| self.render_sidebar_rail(window, cx));
+        // Hidden it is not in the window at all: the floating panel has it
+        // (sidebar_rail/pinned_open.rs). On its way it goes and comes at the window's edge.
+        let rail_frame = self.panel_motion.rail.frame();
+        let rail = (!alone && !self.gx_air_on() && rail_frame.extent > 0.0).then(|| {
+            let rail = self.render_sidebar_rail(window, cx);
+            match rail_frame.animating {
+                true => crate::app::panel_motion::clip_panel_horizontally(rail_frame, true, rail)
+                    .into_any_element(),
+                false => rail,
+            }
+        });
         let card_left_gutter = self.work_area_gutter_now();
         // The card steps around the macOS lights while its edge is left of theirs.
         let card_notch = self.work_area_card_notch();
@@ -627,6 +642,8 @@ impl Render for GhostexGpuiApp {
                                     |this, event: &MouseMoveEvent, _window, _cx| {
                                         this.handle_floating_reveal_sidebar_edge_move(
                                             event.position.x.as_f32(),
+                                            event.position.y
+                                                < this.main_window_bounds.size.height / 2.0,
                                         );
                                     },
                                 ))

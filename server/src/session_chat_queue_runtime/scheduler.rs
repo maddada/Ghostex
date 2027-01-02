@@ -913,6 +913,18 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Skip;
         };
+        // CDXC:AgentMessaging 2027-01-02 WHY: a message held only for a moment (a startup send, the
+        // 2026-11-13 DECISION below) stood behind a row queued for the next stop, so it waited for the
+        // whole turn after all. While the turn runs the front is the first one that may go into it.
+        let acp_channel_live = crate::acp::channel::live(project_id, session_id, "send").is_some();
+        let head = if head.startup_send {
+            head
+        } else {
+            snapshot
+                .mid_turn_head()
+                .filter(|_| self.lead_turn_runs(key, &session, generated_at, acp_channel_live))
+                .unwrap_or(head)
+        };
         let stale_checked = match self.stale_report(db, repository, key, head, now, generated_at) {
             StaleReportCheck::Stale(reason) => {
                 return Assessment::DropStale {
@@ -952,7 +964,6 @@ impl SessionChatQueueRuntime {
         // first queued prompt starts the box (agents/draft_run_location.rs).
         let pending_box = crate::agentbox::pending_session_agentbox(&session).is_some();
         let awaiting_startup = (draft || head.startup_send) && !pending_box;
-        let acp_channel_live = crate::acp::channel::live(project_id, session_id, "send").is_some();
         let acp_mid_turn_ready =
             crate::acp::channel::live(project_id, session_id, "mid_turn_send").is_some();
         let acp_session = crate::acp::session_is_acp(&session) || acp_channel_live;
@@ -1377,6 +1388,22 @@ impl SessionChatQueueRuntime {
             return hold(head, WaitReason::InputBox(InputBoxStep::after(waited)));
         }
         deliver(head)
+    }
+
+    /// Whether the agent is in a turn of its own, which a row for the next stop waits out. Running
+    /// background work alone is none (the 2026-12-24 WHY in `assess`).
+    fn lead_turn_runs(
+        &self,
+        key: &str,
+        session: &Value,
+        generated_at: &str,
+        acp_channel_live: bool,
+    ) -> bool {
+        // Match the delivery gate. A live Native host can be idle after an approval
+        // even while the last transcript row still looks like a running turn.
+        !only_background_work_runs(session, generated_at)
+            && (presentation_activity(session, generated_at) == "working"
+                || (!acp_channel_live && self.transcript_lifecycle_is_working(key, session)))
     }
 
     /// The transcript read happens outside the `gates` lock, which deliveries also take.

@@ -77,7 +77,7 @@ pub struct ChatPill {
     /// approval dot), `question` (a thread waits on an answer: the sidebar's pink question dot), or
     /// "" for nothing.
     pub waiting: String,
-    /// A subagent or thread in the menu is working: the ? pill's amber corner dot, pulsing.
+    /// A subagent or thread in the menu is working.
     pub running: bool,
     /// The panel's muted detail ("2 active · 212 total"), the menu's header line.
     pub meta: String,
@@ -87,8 +87,7 @@ pub struct ChatPill {
     /// draw no corner dot on any pill (`extras::chat_pills::pill_dots`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dots: Vec<PillDot>,
-    /// A pill that is a switch (Autopilot, `extras::autopilot`): on or off, drawn with a green dot
-    /// after its label while on, its `ariaLabel` as its tooltip; its click opens `menu`.
+    /// A switch pill (Autopilot) has a foreground dot while on. Clicking opens `menu`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<bool>,
     /// The rows of a switch pill's small menu, in the chat menus' row shape (`label`, `iconPath`,

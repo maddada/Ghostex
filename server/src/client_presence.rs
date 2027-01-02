@@ -31,13 +31,19 @@
 //! counts as before. Being on screen alone still keeps a session from being parked
 //! (`is_session_in_use`).
 //!
+//! CDXC:Mobile 2027-01-02 DECISION:
+//! User: "in the desktop we now have a very tiny dot to the left of the agent icon that appears when
+//! that session is open basically. So we need the same thing on the Phone app". The desktop says
+//! which chats have a pane in Ghostex Flow (`openPanes`, chats of other computers too, each as
+//! `flow_chat_ref` names it) and the phone's summary passes it on. The phone draws the dot.
+//!
 //! SEE-ALSO: server/src/push/runtime.rs (the push gate), server/src/settings_sync/ (peer presence
 //! sharing over `/api/settingsSyncExchange`), server/src/agents/activity.rs and
 //! server/src/presentation/session_attributes.rs (`quietWhileViewing`),
 //! apps/desktop/src/app/gx_store/client_presence.rs (desktop and GPUI web presence reports).
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -72,6 +78,8 @@ const PEER_NUDGE_INTERVAL: Duration = Duration::from_secs(20);
 const MAX_VIEWED_SESSIONS_PER_HOLDER: usize = 32;
 /// Cap on distinct holders tracked simultaneously.
 const MAX_VIEWED_HOLDERS: usize = 32;
+/// Cap on the open panes accepted from one app.
+const MAX_OPEN_PANES_PER_HOLDER: usize = 512;
 /// Cap on sessions whose last use is remembered for the tidy pass (the oldest is forgotten first).
 const MAX_USED_SESSIONS: usize = 1_024;
 
@@ -95,6 +103,8 @@ struct PresenceState {
     last_peer_nudge_at: Option<Instant>,
     peers: HashMap<String, Instant>,
     viewed_by_holder: HashMap<String, ViewedEntry>,
+    /// The chats each app has a pane for, on any computer, and when it last said so.
+    open_panes_by_holder: HashMap<String, (BTreeSet<String>, Instant)>,
 }
 
 /// Tracks the last Ghostex interaction on this computer and on each connected computer, plus the
@@ -214,6 +224,31 @@ impl ClientPresence {
             .min_by_key(|entry| match entry {
                 ActivePresence::Local { age_ms } | ActivePresence::Peer { age_ms, .. } => *age_ms,
             })
+    }
+
+    /// Records which chats `holder_id` has open as panes; an empty list forgets it.
+    pub(crate) fn update_open_panes(&self, holder_id: &str, panes: BTreeSet<String>) {
+        let now = Instant::now();
+        let window = viewed_window();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let by_holder = &mut state.open_panes_by_holder;
+        by_holder.retain(|_, (_, at)| now.saturating_duration_since(*at) < window);
+        if panes.is_empty() {
+            by_holder.remove(holder_id);
+        } else if by_holder.contains_key(holder_id) || by_holder.len() < MAX_VIEWED_HOLDERS {
+            by_holder.insert(holder_id.to_string(), (panes, now));
+        }
+    }
+
+    /// The chats open as panes in this computer's apps, in a steady order.
+    pub(crate) fn open_panes(&self) -> Vec<String> {
+        let now = Instant::now();
+        let window = viewed_window();
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let fresh = state.open_panes_by_holder.values();
+        let fresh = fresh.filter(|(_, at)| now.saturating_duration_since(*at) < window);
+        let panes: BTreeSet<&String> = fresh.flat_map(|(panes, _)| panes).collect();
+        panes.into_iter().cloned().collect()
     }
 
     /// Updates the sessions currently visible in a focused window for `holder_id`.
@@ -444,23 +479,31 @@ pub(crate) fn handle_report_client_activity_http(
         "recorded": interaction,
         "activeWindowMs": active_window().as_millis() as u64,
     });
+    let text = |key: &str| {
+        params
+            .and_then(|p| p.get(key))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let holder_id = text("holderId")
+        .or_else(|| text("source"))
+        .unwrap_or("default");
+    if let Some(panes) = params
+        .and_then(|p| p.get("openPanes"))
+        .and_then(Value::as_array)
+    {
+        let panes = panes.iter().filter_map(Value::as_str).map(str::trim);
+        let panes = panes.filter(|pane| !pane.is_empty() && pane.len() <= 256);
+        let panes = panes.take(MAX_OPEN_PANES_PER_HOLDER);
+        state
+            .client_presence
+            .update_open_panes(holder_id, panes.map(str::to_string).collect());
+    }
     if let Some(window_focused) = params
         .and_then(|p| p.get("windowFocused"))
         .and_then(Value::as_bool)
     {
-        let holder_id = params
-            .and_then(|p| p.get("holderId"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .or_else(|| {
-                params
-                    .and_then(|p| p.get("source"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-            })
-            .unwrap_or("default");
         let sessions = if window_focused {
             params
                 .and_then(|p| p.get("viewedSessions"))
@@ -511,6 +554,17 @@ mod tests {
 
     fn chat() -> Vec<(String, String)> {
         vec![("P1".to_string(), "chat".to_string())]
+    }
+
+    #[test]
+    fn what_is_open_is_every_apps_panes_once_until_it_closes_them() {
+        let presence = ClientPresence::new();
+        let panes = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+        presence.update_open_panes("desktop", panes(&["S1:P1:b", "S2:P1:a"]));
+        presence.update_open_panes("web", panes(&["S1:P1:b"]));
+        assert_eq!(presence.open_panes(), ["S1:P1:b", "S2:P1:a"]);
+        presence.update_open_panes("desktop", panes(&[]));
+        assert_eq!(presence.open_panes(), ["S1:P1:b"]);
     }
 
     /// GitHub #1816: the chat stays on screen, but it is seen only while somebody is there.

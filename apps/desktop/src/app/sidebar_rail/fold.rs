@@ -41,7 +41,7 @@ pub(crate) struct RailFold {
     /// The rail is hovered, for the hidden sidebar's reveal (host.rs).
     pub(super) rail_hovered: bool,
     /// The pointer is on the rail or on the second column beside it.
-    pointer_on: bool,
+    pub(super) pointer_on: bool,
     /// Where the second column is drawn, while it is.
     pub(super) spill_frame: RailBounds,
     /// The panel or card opened last from one of the rail's icons, until it is closed.
@@ -191,6 +191,9 @@ impl GhostexGpuiApp {
             menu: self.sidebar_rail_has_menu(),
             card,
             drag: cx.has_active_drag(),
+            #[cfg(not(ghostex_web))]
+            window_active: window.is_window_active() || self.floating_rail_out(),
+            #[cfg(ghostex_web)]
             window_active: window.is_window_active(),
             pointer: self.sidebar_rail.fold.pointer_on,
             focus,

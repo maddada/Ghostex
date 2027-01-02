@@ -221,12 +221,10 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
                 ))
             }
             // updates/ends_sessions.rs
-            _ if available.is_some() && text(status, "platform") == Some("windows") => {
-                Some(format!(
-                    "Ghostex {} is available. Updating ends the terminals and agents running there.",
-                    available.unwrap_or_default()
-                ))
-            }
+            _ if available.is_some() && update_ends_sessions(status) => Some(format!(
+                "Ghostex {} is available. Updating ends the terminals and agents running there.",
+                available.unwrap_or_default()
+            )),
             _ if available.is_some() => Some(format!(
                 "Ghostex {} is available",
                 available.unwrap_or_default()
@@ -259,8 +257,13 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
         "progress": progress,
         "autoUpdate": supported.then(|| status.get("autoUpdate").and_then(Value::as_bool).unwrap_or(false)),
         "updateAvailable": available.is_some() && supported && !in_progress,
-        "platform": text(status, "platform"),
+        "endsSessions": update_ends_sessions(status),
     })
+}
+
+/// Whether an update of the computer that sent `status` ends its terminals and agents. `platform` is its gxserver's own system: in WSL the sessions run inside Linux. A Windows computer that keeps them says so (server/src/app_update/ends_sessions.rs).
+pub(crate) fn update_ends_sessions(status: &Value) -> bool {
+    status["platform"] == "windows" && status["updateKeepsSessions"] != true
 }
 
 /// Why a request brought no status, in words for the user.

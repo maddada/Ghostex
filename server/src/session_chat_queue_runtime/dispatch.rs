@@ -451,6 +451,7 @@ impl SessionChatQueueRuntime {
         let previous = gate.head_wait.as_ref().map(|wait| wait.prompt_id.clone());
         if let Some(previous) = previous.filter(|id| held.is_none_or(|(head, _)| head != id)) {
             noted.changed |= crate::session_chat_queue::set_queue_wait_reason(&previous, None);
+            crate::session_chat_queue_agents::forget_hold(&previous);
             gate.head_wait = None;
         }
         let Some((prompt_id, reason)) = held else {
@@ -469,6 +470,11 @@ impl SessionChatQueueRuntime {
         } else {
             reason
         };
+        crate::session_chat_queue_agents::note_hold(
+            prompt_id,
+            reason.kind(),
+            reason.naming().unwrap_or_else(|| reason.text().to_string()),
+        );
         let words = HeadWait::observe(&mut gate.head_wait, prompt_id, reason, now);
         let starting_for = gate
             .head_wait
@@ -641,6 +647,7 @@ impl SessionChatQueueRuntime {
             .filter_map(|gate| gate.head_wait.as_ref().map(|wait| wait.prompt_id.clone()))
             .collect();
         crate::session_chat_queue::retain_queue_wait_reasons(|id| heads.contains(id));
+        crate::session_chat_queue_agents::retain_holds(|id| heads.contains(id));
     }
 
     fn notify_sender(

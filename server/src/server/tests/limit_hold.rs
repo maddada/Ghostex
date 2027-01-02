@@ -10,7 +10,7 @@ const SETTLED: Duration = Duration::from_secs(4);
 
 impl Chat {
     /// A chat that waits for its own account's limit to reset, so no account is ever switched.
-    fn waiting_for_reset() -> Self {
+    pub(super) fn waiting_for_reset() -> Self {
         Self::new(
             "claude",
             json!({ "accountPolicyOverride": { "enabled": true, "atLimit": "wait",
@@ -19,7 +19,7 @@ impl Chat {
     }
 
     /// The account refused the agent's last call: its conversation and its card say so.
-    fn hits_limit(&self) {
+    pub(super) fn hits_limit(&self) {
         self.write_row(
             json!({ "type": "assistant", "isApiErrorMessage": true, "message": {
             "role": "assistant", "model": "<synthetic>",
@@ -52,7 +52,7 @@ impl Chat {
     }
 
     /// What a switch leaves behind: the old login's limit is over.
-    fn moves(&self) {
+    pub(super) fn moves(&self) {
         self.set(
             "accountSuppressedUsageNoticeAt",
             json!(chrono::Utc::now().to_rfc3339()),
@@ -73,7 +73,7 @@ impl Chat {
     }
 
     /// Another agent writes to the chat.
-    async fn agent_writes(&self, text: &str) -> Value {
+    pub(super) async fn agent_writes(&self, text: &str) -> Value {
         self.send(text, false).await
     }
 

@@ -151,6 +151,9 @@ pub(super) const THEME_STYLE: &str = concat!(
     // over (apps/desktop/src/app/window/visual_page_modal/glass.rs), dimmed under the page's cards.
     "html[data-gx-glass]:not([data-gx-thumbnail]){background-image:linear-gradient(var(--gx-glass-dim),var(--gx-glass-dim)),var(--gx-glass-picture);",
     "background-size:auto,var(--gx-glass-size,cover);background-position:0 0,var(--gx-glass-position,center);background-repeat:no-repeat;background-attachment:fixed}",
+    // More of the picture shows since 2027-01-01 (`live_page_tint` in apps/desktop/src/app/helpers/floating_glass.rs,
+    // which counts on these two), so the small grey text on it is a little stronger.
+    "html[data-gx-glass][data-gx-theme=dark]{--gx-muted:#b8bcc4}html[data-gx-glass][data-gx-theme=light]{--gx-muted:#42424b}",
     // A v2 page's own background on `html`, `:root` or `body` is ignored, so the backdrop above
     // always shows behind it (CDXC:SessionChat 2026-12-04 DECISION above).
     "html:has(meta[name=ghostex-page i][content~=v2 i]):not([data-gx-thumbnail],[data-gx-read-paint],[data-gx-app]){background-color:var(--background)!important;",

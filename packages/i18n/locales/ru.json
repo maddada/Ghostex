@@ -1,4 +1,7 @@
 {
+  "Keep the icon rail open": "Оставлять панель значков открытой",
+  "Hide the icon rail": "Скрыть панель значков",
+  "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.": "Столбец значков у левого края окна. Выключено: он скрыт и выезжает рядом с боковой панелью, когда вы касаетесь левого края, пока указатель не уйдёт. То же делает булавка вверху боковой панели.",
   "Send right away with a shortcut": "Отправлять сразу сочетанием клавиш",
   "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "Если включено, Cmd+Enter (Ctrl+Shift+Enter в Windows и Linux) в поле чата отправляет сообщение сразу, не дожидаясь времени на отмену отправки. Сообщения, которые ещё ждут, уходят первыми. Enter по-прежнему ждёт. По умолчанию выключено; видно, пока отмена отправки включена, а отправка — по Enter.",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Ghostex не смог открыть окно: видеокарта не готова.\n\nЗакройте другие программы, которым нужно много видеопамяти, или перезагрузите компьютер, а затем снова откройте Ghostex. Ваши чаты продолжают работать.",
@@ -12263,6 +12266,7 @@
   "Windows asks for nothing": "Windows ничего не запрашивает",
   "Windows asks you first.": "Сначала Windows спросит вас.",
   "Windows cannot show the administrator prompt because Ghostex's background service is not running in your desktop session (it was started from an SSH or remote connection). Quit Ghostex together with its background service, open Ghostex from the Start menu, then try again.": "Windows не может показать запрос прав администратора, потому что фоновая служба Ghostex работает не в вашем сеансе рабочего стола (её запустили через SSH или удалённое подключение). Выйдите из Ghostex вместе с фоновой службой, откройте Ghostex из меню «Пуск» и повторите попытку.",
+  "Windows 10's own blur makes windows lag behind the mouse, so Ghostex shows your blurred desktop picture instead. Acrylic and Plain blur look the same there. Off shows what is behind sharp.": "Из-за собственного размытия Windows 10 окна отстают от мыши, поэтому Ghostex показывает вместо него размытые обои рабочего стола. «Акрил» и «Простое размытие» там выглядят одинаково. «Выкл.» показывает то, что за окном, резко.",
   "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.": "Windows сама рисует это размытие, и степень задать нельзя. «Акрил» представляет собой собственное матовое размытие Windows. «Простое размытие» означает то же размытие без серого матового эффекта Windows, так что оттенки могут стать полностью прозрачными; рисуется дороже. «Выкл.» показывает то, что за окном, резко и работает быстрее всего.",
   "Windows environment": "Окружение Windows",
   "Windows key": "Клавиша Windows",
@@ -12541,6 +12545,7 @@
   "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Ваши данные скопированы. Выполните эту команду в терминале. Затем Ghostex откроется снова сам.",
   "Your desktop asks for screen sharing the first time a device connects.": "Ваш рабочий стол спрашивает о показе экрана при первом подключении устройства.",
   "Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.": "Ваш рабочий стол не размывает окна, поэтому Ghostex оставляет это окно непрозрачным. В Omarchy включите Glassy Windows (меню Omarchy > Appearance > Windows > Window Opacity) или выберите картинку или видео, которые будут видны за стеклом.",
+  "Your desktop picture, blurred": "Обои рабочего стола, размыто",
   "Your desktop's screen sharing permission is saved. Reset it to be asked again.": "Разрешение вашего рабочего стола на показ экрана сохранено. Сбросьте его, чтобы вас снова спросили.",
   "Your device asks you to confirm before installing or signing in. This does not change the main computer for connectors.": "Перед установкой или входом ваше устройство попросит подтверждения. Основной компьютер для коннекторов при этом не меняется.",
   "Your devices": "Ваши устройства",

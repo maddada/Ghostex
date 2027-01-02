@@ -1017,6 +1017,9 @@ pub struct GhostexGpuiApp {
     stack up the screen one toast at a time.
     */
     pub(crate) main_window_bounds: Bounds<Pixels>,
+    /// How far in the window's content starts from `main_window_bounds`: the frame the app draws
+    /// itself on Linux, 0 elsewhere.
+    pub(crate) main_window_edge: f32,
     pub(crate) main_window_display_id: Option<gpui::DisplayId>,
     /// The toast stack drawn inside the main window above the chat's controls
     /// (window/toast/placement.rs).

@@ -99,6 +99,14 @@ fn sides(edge: ResizeEdge) -> (bool, bool, bool, bool) {
     )
 }
 
+/// How wide the main window's own frame is at its left.
+pub(crate) fn main_window_frame_left(window: &Window) -> f32 {
+    match window.window_decorations() {
+        Decorations::Client { tiling } if !tiling.left => MAIN_WINDOW_FRAME_WIDTH.as_f32(),
+        _ => 0.0,
+    }
+}
+
 /// The main window's content inside its frame.
 pub(crate) fn main_window_frame(
     content: gpui::AnyElement,

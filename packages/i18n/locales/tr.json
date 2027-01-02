@@ -1,4 +1,7 @@
 {
+  "Keep the icon rail open": "Simge çubuğunu açık tut",
+  "Hide the icon rail": "Simge çubuğunu gizle",
+  "The column of icons at the window's left edge. Off: it hides, and touching the left edge slides it in beside the sidebar until the pointer leaves. Also the pin at the top of the sidebar.": "Pencerenin sol kenarındaki simge sütunu. Kapalıyken gizlenir; sol kenara dokununca, işaretçi ayrılana kadar kenar çubuğunun yanına kayar. Kenar çubuğunun üstündeki raptiyeyle de değişir.",
   "Send right away with a shortcut": "Kısayolla hemen gönder",
   "On, Cmd+Enter (Ctrl+Shift+Enter on Windows and Linux) in the chat box sends your message at once, without the Unsend wait. Messages that still wait go first. Enter still waits. Off by default, and shown while Unsend is on and Send with is Enter.": "Açıkken, sohbet kutusunda Cmd+Enter (Windows ve Linux'ta Ctrl+Shift+Enter) mesajınızı gönderimi geri alma süresini beklemeden hemen gönderir. Hâlâ bekleyen mesajlar önce gider. Enter yine bekler. Varsayılan olarak kapalıdır; gönderimi geri alma açıkken ve gönderme tuşu Enter iken görünür.",
   "Ghostex couldn't open its window because the graphics card isn't ready.\n\nClose other programs that use a lot of graphics memory, or restart the computer, then open Ghostex again. Your chats keep running.": "Grafik kartı hazır olmadığı için Ghostex penceresini açamadı.\n\nÇok grafik belleği kullanan diğer programları kapatın veya bilgisayarı yeniden başlatın, sonra Ghostex'i yeniden açın. Sohbetleriniz çalışmaya devam eder.",
@@ -12261,6 +12264,7 @@
   "Windows asks for nothing": "Windows hiçbir şey istemez",
   "Windows asks you first.": "Önce Windows size sorar.",
   "Windows cannot show the administrator prompt because Ghostex's background service is not running in your desktop session (it was started from an SSH or remote connection). Quit Ghostex together with its background service, open Ghostex from the Start menu, then try again.": "Ghostex'in arka plan hizmeti masaüstü oturumunuzda çalışmadığı için Windows yönetici istemini gösteremiyor (hizmet bir SSH veya uzak bağlantıdan başlatılmış). Ghostex'ten arka plan hizmetiyle birlikte çıkın, Ghostex'i Başlat menüsünden açın, ardından tekrar deneyin.",
+  "Windows 10's own blur makes windows lag behind the mouse, so Ghostex shows your blurred desktop picture instead. Acrylic and Plain blur look the same there. Off shows what is behind sharp.": "Windows 10'un kendi bulanıklığı pencerelerin farenin gerisinde kalmasına neden olur, bu yüzden Ghostex onun yerine bulanıklaştırılmış masaüstü resminizi gösterir. Akrilik ve Düz bulanıklık orada aynı görünür. Kapalı, arkadakini keskin gösterir.",
   "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.": "Windows bu bulanıklığı kendisi çizer ve ayarlanacak bir miktarı yoktur. Akrilik, Windows'un kendi buzlu bulanıklığıdır. Düz bulanıklık, Windows'un gri buzlanması olmadan aynı bulanıklıktır, böylece tonlar tamamen berraklaşabilir; çizmesi daha fazla iş gerektirir. Kapalı, arkadakini keskin gösterir ve en hızlısıdır.",
   "Windows environment": "Windows ortamı",
   "Windows key": "Windows tuşu",
@@ -12539,6 +12543,7 @@
   "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Verileriniz kopyalandı. Bu komutu bir terminalde çalıştırın. Ardından Ghostex kendiliğinden yeniden açılır.",
   "Your desktop asks for screen sharing the first time a device connects.": "Bir cihaz ilk kez bağlandığında masaüstünüz ekran paylaşımı için sorar.",
   "Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.": "Masaüstünüz pencereleri bulanıklaştırmıyor, bu yüzden Ghostex bu pencereyi opak tutuyor. Omarchy'de Glassy Windows'u açın (Omarchy menüsü > Appearance > Windows > Window Opacity) ya da camın arkasında gösterilecek bir resim veya video seçin.",
+  "Your desktop picture, blurred": "Masaüstü resminiz, bulanık",
   "Your desktop's screen sharing permission is saved. Reset it to be asked again.": "Masaüstünüzün ekran paylaşımı izni kaydedildi. Yeniden sorulması için sıfırlayın.",
   "Your device asks you to confirm before installing or signing in. This does not change the main computer for connectors.": "Cihazınız, kurmadan veya oturum açmadan önce onaylamanızı ister. Bu, bağlayıcılar için ana bilgisayarı değiştirmez.",
   "Your devices": "Cihazlarınız",

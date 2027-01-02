@@ -508,6 +508,7 @@ impl GhostexGpuiApp {
             return;
         }
         let step = serde_json::from_value::<PageStep>(message["step"].clone()).ok();
+        let replaced = step.and_then(|_| self.shown_resources_page(cx));
         let place = self.gx_air_page_place(message);
         if self.gx_air_page_already_beside(&url, &place, cx) {
             visual_page_modal::open_timing::finish("shownAgain");
@@ -527,15 +528,20 @@ impl GhostexGpuiApp {
                     cx,
                     |modal: &mut GpuiVisualPageModalWindow, _, cx| modal.set_step(step, cx),
                 );
-                self.close_stepped_visual_pages(cx);
+                if let Some(replaced) = replaced {
+                    self.close_hidden_visual_page(replaced, cx);
+                }
             }
             return;
         }
+        let shown_already =
+            (self.shown_visual_page_url(cx)).is_some_and(|shown| same_page(&shown, &url));
+        if replaced.is_some() && self.resources_page_there_already(&url, shown_already, step, cx) {
+            visual_page_modal::open_timing::finish("shownAgain");
+            return;
+        }
         // The page shown now is opened again in a new window, as before, not put aside twice.
-        if self
-            .shown_visual_page_url(cx)
-            .is_some_and(|shown| same_page(&shown, &url))
-        {
+        if shown_already {
             self.remove_native_app_modal_window(cx);
         }
         // A plain link to a page's address brings no title; the window takes the page's own.
@@ -588,11 +594,13 @@ impl GhostexGpuiApp {
         };
         if let Some(area) = beside {
             self.gx_air_show_page_beside(key, owner, area, build, cx);
+        } else if replaced.is_some() && web_runtime_ready {
+            self.load_next_resources_page(build, cx);
         } else {
             let (width, height) = self.chat_preview_modal_size(cx);
             self.open_native_app_modal(GpuiAppModalKind::VisualPage, width, height, build, cx);
-            if step.is_some() {
-                self.close_stepped_visual_pages(cx);
+            if let Some(replaced) = replaced {
+                self.close_hidden_visual_page(replaced, cx);
             }
         }
         visual_page_modal::open_timing::mark("windowOpened");
@@ -694,6 +702,10 @@ impl GhostexGpuiApp {
             self.picture_stale_opened_page(&url, remote, cx);
             return;
         }
+        if matches!(command, VisualPageModalCommand::Arrived) {
+            self.show_next_resources_page(key, cx);
+            return;
+        }
         // Also from a page window being hidden, so before the shown-page check below.
         if let VisualPageModalCommand::DismissContextMenu {
             window: page_window,
@@ -779,6 +791,7 @@ impl GhostexGpuiApp {
         let url = match command {
             VisualPageModalCommand::TabChanged
             | VisualPageModalCommand::Step { .. }
+            | VisualPageModalCommand::Arrived
             | VisualPageModalCommand::MovePlace
             | VisualPageModalCommand::KeepOpen { .. }
             | VisualPageModalCommand::Zoomed { .. }
