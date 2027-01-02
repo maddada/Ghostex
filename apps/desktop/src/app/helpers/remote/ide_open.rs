@@ -471,10 +471,6 @@ fn gpui_remote_gxserver_post_on_connection(
             );
         }
     }
-    if !response.is_empty() {
-        // Any answer through the tunnel proves it to the watchdog (tunnel_liveness.rs).
-        gpui_remote_tunnel_note_answer(target.local_port);
-    }
     let (status_code, body) = match gxserver_http_answer(&response) {
         GxserverHttpAnswer::Whole(status, body) => (status, body),
         GxserverHttpAnswer::CutOff if timed_out => {
@@ -492,6 +488,8 @@ fn gpui_remote_gxserver_post_on_connection(
                 .into());
         }
     };
+    // A partial reply may have sat in the buffer since before the link went silent.
+    gpui_remote_tunnel_note_answer(target.local_port);
     if status_code == 401
         || (is_pair_endpoint && status_code == 403 && body.contains("Only a signed-in owner"))
     {

@@ -152,13 +152,16 @@ pub(crate) fn gpui_remote_tunnel_note_answer(local_port: u16) {
     }
 }
 
-/// Whether a request through `local_port` got its whole answer within `window`.
-pub(crate) fn gpui_remote_tunnel_answered_within(local_port: u16, window: Duration) -> bool {
+pub(crate) fn gpui_remote_tunnel_last_answer(local_port: u16) -> Option<Instant> {
     TUNNEL_LAST_ANSWER
         .lock()
         .ok()
         .and_then(|answers| answers.get(&local_port).copied())
-        .is_some_and(|at| at.elapsed() <= window)
+}
+
+/// Whether a request through `local_port` got its whole answer within `window`.
+pub(crate) fn gpui_remote_tunnel_answered_within(local_port: u16, window: Duration) -> bool {
+    gpui_remote_tunnel_last_answer(local_port).is_some_and(|at| at.elapsed() <= window)
 }
 
 /// Authenticated remote-daemon probe that says how it failed. A healthy answer also carries that

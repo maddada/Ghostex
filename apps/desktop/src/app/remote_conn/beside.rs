@@ -22,7 +22,7 @@ use crate::app::core::*;
 use crate::app::helpers::remote::connect::*;
 use crate::app::helpers::remote::link_log::*;
 use crate::app::helpers::remote::network_change::{NetworkChange, NetworkWatch};
-use crate::app::helpers::remote::tunnel_liveness::gpui_remote_tunnel_answered_within;
+use crate::app::helpers::remote::tunnel_liveness::gpui_remote_tunnel_last_answer;
 use crate::app::helpers::*;
 use crate::shared_settings;
 
@@ -92,22 +92,26 @@ impl OldLink {
     /// asked yet, and for up to [`OLD_LINK_ANSWERED_WITHIN`] when it has answered but not lately.
     pub(crate) fn answered(self) -> bool {
         std::thread::sleep(OLD_LINK_ASKED_FOR.saturating_sub(self.started.elapsed()));
-        let last_answer = *self
+        let Some(last) = self.latest_answer() else {
+            return false;
+        };
+        if last.elapsed() < OLD_LINK_ANSWERED_WITHIN {
+            return true;
+        }
+        // Another request or the background probe can succeed while this last check waits.
+        ghostex_paths::port_conflict::open_health(self.local_port, OLD_LINK_ANSWERED_WITHIN)
+            .is_some()
+            || self.latest_answer().is_some_and(|at| at > last)
+    }
+
+    fn latest_answer(&self) -> Option<Instant> {
+        let probe = *self
             .last_answer
             .lock()
             .unwrap_or_else(|held| held.into_inner());
-        let asked_for = self.started.elapsed();
-        let answered_within = |window: Duration| {
-            last_answer.is_some_and(|last| last.elapsed() < window)
-                || gpui_remote_tunnel_answered_within(self.local_port, window)
-        };
-        answered_within(OLD_LINK_ANSWERED_WITHIN.min(asked_for))
-            || (answered_within(asked_for)
-                && ghostex_paths::port_conflict::open_health(
-                    self.local_port,
-                    OLD_LINK_ANSWERED_WITHIN,
-                )
-                .is_some())
+        probe
+            .max(gpui_remote_tunnel_last_answer(self.local_port))
+            .filter(|at| *at >= self.started)
     }
 }
 
@@ -302,10 +306,21 @@ mod tests {
     use super::*;
     use crate::app::helpers::remote::tunnel_liveness::gpui_remote_tunnel_note_answer;
 
+    // The OS may reuse a port whose last reply would count in a backdated attempt.
+    fn fresh_listener() -> std::net::TcpListener {
+        (0..16)
+            .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .find(|door| {
+                let port = door.local_addr().unwrap().port();
+                !matches!(port, 41_999 | 42_000) && gpui_remote_tunnel_last_answer(port).is_none()
+            })
+            .expect("unused tunnel port")
+    }
+
     /// A link that stopped asking, with its last answer `ago`, whose computer takes `thinks` for
     /// the next one.
     fn link(ago: Option<Duration>, thinks: Option<Duration>) -> OldLink {
-        let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let door = fresh_listener();
         let local_port = door.local_addr().unwrap().port();
         if let Some(thinks) = thinks {
             std::thread::spawn(move || {
@@ -334,6 +349,25 @@ mod tests {
         let slow = ANSWERS_WITHIN + Duration::from_millis(500);
         assert!(link(Some(stalled), Some(slow)).answered());
         assert!(!link(Some(stalled), None).answered());
+    }
+
+    #[test]
+    fn another_reply_during_the_final_failed_check_keeps_the_link() {
+        let door = fresh_listener();
+        let mut old = link(Some(OLD_LINK_ANSWERED_WITHIN), None);
+        let port = door.local_addr().unwrap().port();
+        old.local_port = port;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::Read as _;
+            let (mut probe, _) = door.accept().unwrap();
+            probe.read_exact(&mut [0]).unwrap();
+            gpui_remote_tunnel_note_answer(port);
+            tx.send(()).unwrap();
+            // Drop the probe without answering it.
+        });
+        assert!(old.answered());
+        rx.try_recv().expect("the final check reached the old link");
     }
 
     #[test]
