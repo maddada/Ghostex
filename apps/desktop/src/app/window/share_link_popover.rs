@@ -43,6 +43,9 @@ const POPOVER_INITIAL_HEIGHT: f32 = 420.0;
 
 const EXPIRY_VALUES: [&str; 4] = ["1h", "24h", "7d", "untilStopped"];
 
+/// What only the open page can do for this window: print itself, or read answers from a file.
+type PageStep = std::rc::Rc<dyn Fn(&mut App)>;
+
 /// A Live page to share.
 #[derive(Clone)]
 pub(crate) struct SharedPage {
@@ -51,8 +54,8 @@ pub(crate) struct SharedPage {
     /// Its address as this computer reaches it, also for a page on another computer.
     pub(crate) url: String,
     /// What only the open page can do: print itself, and load again after an import.
-    pub(crate) print: Option<std::rc::Rc<dyn Fn(&mut App)>>,
-    pub(crate) import: Option<std::rc::Rc<dyn Fn(&mut App)>>,
+    pub(crate) print: Option<PageStep>,
+    pub(crate) import: Option<PageStep>,
 }
 
 #[derive(Clone)]
@@ -929,8 +932,8 @@ impl Render for ShareLinkPopoverWindow {
         let frame = popup_menu_frame();
         let surface = ShareSurface {
             radius: frame.radius,
-            border: frame.border.into(),
-            fill: frame.fill.into(),
+            border: frame.border,
+            fill: frame.fill,
         };
         let card = share_card(&p, surface, &self.model(), cx)
             .id("ghostex-share-link-popover")
