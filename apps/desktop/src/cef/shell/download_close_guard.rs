@@ -1,36 +1,16 @@
-//! Keeps a closing browser's `WebContents` alive while CEF's `ChooseDownloadPath` is in flight.
-//!
-//! CDXC:Browser 2026-12-30 WHY:
-//! After `BeforeDownloadCallback::cont(path, 1)` returns, CEF 158 runs `GenerateFilename` on a
-//! thread pool and posts `CefBeforeDownloadCallbackImpl::ChooseDownloadPath` back to the UI
-//! thread. When `show_dialog` is true and the download is still `IN_PROGRESS`, `ChooseDownloadPath`
-//! calls `content::DownloadItemUtils::GetWebContents(download_item)` and passes the result straight
-//! to `CefBrowserHostBase::GetBrowserForContents(web_contents)` without checking for null
-//! (`libcef.so` `ChooseDownloadPath` + `GetBrowserForContents` -> `SupportsUserData::GetUserData`,
-//! SIGSEGV). If the tab closed in that window, `GetWebContents` is null and the whole app crashes
-//! (proven in the crash dump and in Build 9's `libcef.so`, so released versions share the bug).
-//!
-//! Fix: track each download whose `cont(..., 1)` is waiting for `ChooseDownloadPath` to reach
-//! `DialogHandler::on_file_dialog(SAVE)`. If `CefBrowser::drop` runs while any are in flight, hide
-//! the view right away and defer the native close until `on_file_dialog(SAVE)` cancels the prompt
-//! (or `on_download_updated` reports the download is no longer in progress, or a short fallback
-//! timer / shutdown fires). Once the user's Save dialog has opened, the download is no longer
-//! tracked here, so closing a tab while an accepted file saves to disk stays unaffected.
+//! Keep a closing browser alive until its queued Save requests have been cancelled.
+//! Once the panel opens, CEF owns its lifetime. Closing a tab after accepting a download
+//! must still let the file finish saving.
 
 use super::*;
 use cef::post_delayed_task;
-use std::collections::VecDeque;
 
-/// Upper bound for waiting on `GenerateFilename` -> `ChooseDownloadPath` so a closed browser can
-/// never stay held if CEF drops a download without invoking `on_file_dialog` or
-/// `on_download_updated`.
+/// Do not hold a closed browser indefinitely if a posted task never runs.
 const FALLBACK_DOWNLOAD_CLOSE_DELAY_MS: i64 = 2_000;
 
 struct DownloadCloseState<F> {
-    /// Downloads per `browser_id` that called `BeforeDownloadCallback::cont(_, 1)` and have not
-    /// yet reached `ChooseDownloadPath` -> `on_file_dialog(SAVE)`.
-    pending: HashMap<i32, VecDeque<u32>>,
-    /// Deferred browser teardowns waiting for their in-flight `ChooseDownloadPath` calls to pass.
+    /// Queued Save requests by browser and download, before the native dialog opens.
+    pending: HashMap<i32, HashSet<u32>>,
     deferred: HashMap<i32, F>,
 }
 
@@ -46,10 +26,9 @@ impl<F> Default for DownloadCloseState<F> {
 /// Outcome of an event on `DownloadCloseState`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct DialogReached {
-    /// The browser is already closing: cancel the Save dialog instead of showing it.
+    /// The browser is closing or this download is no longer pending.
     cancel_dialog: bool,
-    /// No more in-flight `ChooseDownloadPath` calls remain for this closing browser: run its
-    /// deferred close on the next UI turn.
+    /// The last queued Save request is gone. Finish closing on the next UI turn.
     ready_to_close: bool,
 }
 
@@ -58,8 +37,7 @@ struct DialogReached {
 struct DownloadUpdated {
     /// Cancel this in-progress download whose Save dialog has not opened yet on a closing browser.
     cancel_download: bool,
-    /// All in-flight `ChooseDownloadPath` calls for this closing browser are gone: run its
-    /// deferred close on the next UI turn.
+    /// The last queued Save request is gone. Finish closing on the next UI turn.
     ready_to_close: bool,
 }
 
@@ -68,30 +46,36 @@ impl<F> DownloadCloseState<F> {
         self.pending
             .entry(browser_id)
             .or_default()
-            .push_back(download_id);
+            .insert(download_id);
     }
 
     fn has_pending(&self, browser_id: i32) -> bool {
         self.pending
             .get(&browser_id)
-            .is_some_and(|queue| !queue.is_empty())
+            .is_some_and(|ids| !ids.is_empty())
     }
 
     fn is_closing(&self, browser_id: i32) -> bool {
         self.deferred.contains_key(&browser_id)
     }
 
-    fn dialog_reached(&mut self, browser_id: i32) -> DialogReached {
-        if let Some(queue) = self.pending.get_mut(&browser_id) {
-            queue.pop_front();
-            if queue.is_empty() {
-                self.pending.remove(&browser_id);
-            }
+    fn remove_pending(&mut self, browser_id: i32, download_id: u32) -> bool {
+        let Some(ids) = self.pending.get_mut(&browser_id) else {
+            return false;
+        };
+        let removed = ids.remove(&download_id);
+        if ids.is_empty() {
+            self.pending.remove(&browser_id);
         }
-        let closing = self.deferred.contains_key(&browser_id);
+        removed
+    }
+
+    fn dialog_reached(&mut self, browser_id: i32, download_id: u32) -> DialogReached {
+        let pending = self.remove_pending(browser_id, download_id);
+        let closing = self.is_closing(browser_id);
         DialogReached {
-            cancel_dialog: closing,
-            ready_to_close: closing && !self.has_pending(browser_id),
+            cancel_dialog: closing || !pending,
+            ready_to_close: pending && closing && !self.has_pending(browser_id),
         }
     }
 
@@ -106,23 +90,16 @@ impl<F> DownloadCloseState<F> {
             let still_pending = self
                 .pending
                 .get(&browser_id)
-                .is_some_and(|queue| queue.contains(&download_id));
+                .is_some_and(|ids| ids.contains(&download_id));
             return DownloadUpdated {
                 cancel_download: closing && still_pending,
                 ready_to_close: false,
             };
         }
-        if let Some(queue) = self.pending.get_mut(&browser_id) {
-            if let Some(index) = queue.iter().position(|id| *id == download_id) {
-                queue.remove(index);
-            }
-            if queue.is_empty() {
-                self.pending.remove(&browser_id);
-            }
-        }
+        let pending = self.remove_pending(browser_id, download_id);
         DownloadUpdated {
             cancel_download: false,
-            ready_to_close: closing && !self.has_pending(browser_id),
+            ready_to_close: pending && closing && !self.has_pending(browser_id),
         }
     }
 
@@ -161,7 +138,7 @@ thread_local! {
         RefCell::new(DownloadCloseState::default());
 }
 
-/// Cross-thread count of browsers waiting on an in-flight `ChooseDownloadPath` before closing, so
+/// Cross-thread count of browsers waiting on queued Save requests before closing, so
 /// the Windows and Linux external CEF pumps stay active until teardown finishes.
 static DEFERRED_DOWNLOAD_CLOSE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
@@ -199,16 +176,14 @@ fn schedule_deferred_download_close(browser_id: i32) {
     platform::schedule_message_pump_work(0);
 }
 
-/// Records that `browser_id` called `BeforeDownloadCallback::cont(_, 1)` for `download_id` and is
-/// now waiting for CEF's `GenerateFilename` -> `ChooseDownloadPath` round-trip.
+/// Register the download before posting its Save task.
 pub(crate) fn note_download_dialog_started(browser_id: i32, download_id: u32) {
     STATE.with(|state| state.borrow_mut().dialog_started(browser_id, download_id));
 }
 
-/// `ChooseDownloadPath` reached `DialogHandler::on_file_dialog(SAVE)` for `browser_id`. Returns
-/// `true` when the browser is already closing and the caller must cancel the Save dialog.
-pub(crate) fn note_download_dialog_reached(browser_id: i32) -> bool {
-    let outcome = STATE.with(|state| state.borrow_mut().dialog_reached(browser_id));
+/// Returns true when this task must discard its callback without opening the panel.
+pub(crate) fn note_download_dialog_reached(browser_id: i32, download_id: u32) -> bool {
+    let outcome = STATE.with(|state| state.borrow_mut().dialog_reached(browser_id, download_id));
     if outcome.ready_to_close {
         schedule_deferred_download_close(browser_id);
     }
@@ -229,18 +204,18 @@ pub(crate) fn note_download_updated(browser_id: i32, download_id: u32, in_progre
     outcome.cancel_download
 }
 
-/// Whether `browser_id` is currently holding off its teardown until `ChooseDownloadPath` finishes.
+/// Whether `browser_id` is currently holding off its teardown for queued Save requests.
 pub(crate) fn browser_is_closing_for_download(browser_id: i32) -> bool {
     STATE.with(|state| state.borrow().is_closing(browser_id))
 }
 
-/// Whether `browser_id` has an in-flight `ChooseDownloadPath` call that still needs `WebContents`.
+/// Whether `browser_id` has queued Save requests.
 pub(crate) fn browser_has_pending_download_dialog(browser_id: i32) -> bool {
     !CEF_SHUTDOWN_IN_PROGRESS.load(Ordering::Acquire)
         && STATE.with(|state| state.borrow().has_pending(browser_id))
 }
 
-/// Holds `finish` until `browser_id`'s in-flight `ChooseDownloadPath` calls pass, or runs it
+/// Holds `finish` until `browser_id`'s Save tasks finish, or runs it
 /// immediately if none are pending (or shutdown is under way).
 pub(crate) fn defer_close_for_pending_download(browser_id: i32, finish: DeferredCloseFn) {
     if CEF_SHUTDOWN_IN_PROGRESS.load(Ordering::Acquire) || !context_initialized() {
@@ -292,7 +267,7 @@ pub(crate) fn flush_pending_download_closes() {
     }
 }
 
-/// Whether any browser is waiting on an in-flight `ChooseDownloadPath` before closing.
+/// Whether any browser is waiting on queued Save requests before closing.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn has_pending_download_closes() -> bool {
     DEFERRED_DOWNLOAD_CLOSE_COUNT.load(Ordering::Acquire) > 0
@@ -303,14 +278,14 @@ mod download_close_guard_tests {
     use super::*;
 
     #[test]
-    fn closing_while_choose_download_path_is_in_flight_defers_and_cancels_dialog() {
+    fn closing_while_save_is_queued_defers_and_cancels_dialog() {
         let mut state = DownloadCloseState::<&'static str>::default();
         state.dialog_started(7, 101);
         assert!(state.has_pending(7));
         assert!(state.defer_close(7, "close-7").is_ok());
         assert!(state.is_closing(7));
 
-        let reached = state.dialog_reached(7);
+        let reached = state.dialog_reached(7, 101);
         assert_eq!(
             reached,
             DialogReached {
@@ -328,7 +303,7 @@ mod download_close_guard_tests {
         let mut state = DownloadCloseState::<&'static str>::default();
         state.dialog_started(7, 101);
         assert_eq!(
-            state.dialog_reached(7),
+            state.dialog_reached(7, 101),
             DialogReached {
                 cancel_dialog: false,
                 ready_to_close: false,
@@ -368,15 +343,31 @@ mod download_close_guard_tests {
                 ready_to_close: false,
             }
         );
-        // When 202 reaches on_file_dialog, it is cancelled and the tab can finally close.
+        // When the task for 202 runs, it is cancelled and the tab can finally close.
         assert_eq!(
-            state.dialog_reached(9),
+            state.dialog_reached(9, 202),
             DialogReached {
                 cancel_dialog: true,
                 ready_to_close: true,
             }
         );
         assert_eq!(state.take_deferred(9), Some("close-9"));
+    }
+
+    #[test]
+    fn a_late_save_task_cannot_open_a_dialog_or_consume_another_download() {
+        let mut state = DownloadCloseState::<()>::default();
+        state.dialog_started(7, 101);
+        state.dialog_started(7, 102);
+        state.download_updated(7, 101, false);
+        assert!(state.dialog_reached(7, 101).cancel_dialog);
+        assert!(state.has_pending(7));
+        assert!(!state.dialog_reached(7, 102).cancel_dialog);
+        assert!(!state.has_pending(7));
+
+        state.dialog_started(7, 103);
+        state.forget(7);
+        assert!(state.dialog_reached(7, 103).cancel_dialog);
     }
 
     #[test]

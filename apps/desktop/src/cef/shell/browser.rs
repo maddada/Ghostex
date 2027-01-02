@@ -1590,8 +1590,7 @@ impl Drop for CefBrowser {
         let retained_native_view = self.retained_native_view.replace(std::ptr::null_mut());
 
         if browser_has_pending_download_dialog(browser_id) {
-            // Hide the closed tab immediately while keeping `WebContents` alive until CEF's
-            // in-flight `ChooseDownloadPath` reaches `on_file_dialog` (download_close_guard.rs).
+            // Hide the tab now and let its queued Save requests cancel before native teardown.
             if windowless {
                 if let Some(key) = view_key {
                     forget_held_download(key);
