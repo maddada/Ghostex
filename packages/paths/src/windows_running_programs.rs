@@ -1,7 +1,7 @@
 //! Native Windows: an update of Ghostex leaves the running terminals and agents alone.
 //!
 //! CDXC:Updates 2027-01-01 WHY:
-//! Velopack's Update.exe (1.2.0, `force_stop_package`) ends every program whose file lies anywhere in the install folder, `Data` and `Runtime` included, and only then replaces `current`. Session hosts (`wmx.exe`) and what Ghostex runs under them (`ghostex.exe acp-host`, `connectors mcp`, `tools mcp`) start from there, so every terminal and agent ended with an update, which macOS and Linux never do. Windows lets a running program's file be moved within its drive, and Update.exe asks where that file is now. So right before Update.exe looks, the files that sessions run from move out of the install folder, and the same files go back under their old names as hard links: nothing is copied or started anew, the signatures stay, the install is whole at every moment an update can fail, and paths a session was given (`GHOSTEX_CLI_EXECUTABLE`, hooks, PATH) lead to the new version afterwards. Running the hosts from a copy outside the folder was the other way: about 225 MB more for each version, new programs started from a new place for virus scanners to judge, and old paths in every session.
+//! Velopack's Update.exe (1.2.0, `force_stop_package`) ends every program whose file lies anywhere in the install folder, `Data` and `Runtime` included, and only then replaces `current`. Session hosts (`wmx.exe`) and what Ghostex runs under them (`ghostex.exe acp-host`, `connectors mcp`, `tools mcp`) start from there, so every terminal and agent ended with an update, which macOS and Linux never do. Windows lets a running program's file be moved within its drive, and Update.exe asks where that file is now. So before handing off to Update.exe, the files that sessions run from move out of the install folder, and the same files go back under their old names as hard links: nothing is copied or started anew, the signatures stay, the install is whole at every moment an update can fail, and paths a session was given (`GHOSTEX_CLI_EXECUTABLE`, hooks, PATH) lead to the new version afterwards. Running the hosts from a copy outside the folder was the other way: about 225 MB more for each version, new programs started from a new place for virus scanners to judge, and old paths in every session.
 //! The moved files stay while a program runs from them. gxserver's sweep deletes them after that, and uninstalling ends and deletes them.
 //! SEE-ALSO: apps/desktop/src/windows_updater.rs (the hook Update.exe runs before it ends programs), apps/desktop/src/bin/ghostex_windows_installer.rs (Setup run over an install), server/src/server/storage_cleanup_sweep.rs (the clean-up), apps/desktop/src/go_back/swap.rs (Go back moves the whole folder aside instead).
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -108,9 +108,98 @@ fn session_programs<'a>(programs: &'a [Program], root: &str) -> Vec<&'a Program>
                     .rsplit_once('\\')
                     .is_some_and(|(folder, _)| folder != root)
                 && !program.ends_with_update()
-                && below_wmx(program)
+                && (below_wmx(program)
+                    || (matches!(program.image_name(), "ghostex.exe" | "gxserver.exe")
+                        && matches!(program.started_as().1, "acp-host" | "tools" | "connectors")))
         })
         .collect()
+}
+
+/// A host whose parent is gone can only be identified by its arguments. An unreadable CLI
+/// could be that host, including when Windows names the server side of its hard link.
+fn unidentified_host(programs: &[Program], root: &str) -> bool {
+    programs.iter().any(|p| {
+        is_inside(&p.image, root)
+            && p.command_line.trim().is_empty()
+            && (p.image.ends_with(r"\resources\native\ghostex.exe")
+                || p.image.ends_with(r"\resources\native\gxserver.exe"))
+    })
+}
+
+/// CDXC:Updates 2027-01-02 WHY:
+/// Windows reported an agent host under its installed name after 137 successful renames. Each pass moved the link put back by the preceding pass. Velopack ignores the result of the obsolete hook, so the caller must be able to decline the update before starting it. A rename is not proof: recheck the same live processes, including when their parent has exited.
+fn protect_sessions(
+    root: &str,
+    folder: &Path,
+    deadline: Instant,
+    mut snapshot: impl FnMut() -> Vec<Program>,
+    mut retain: impl FnMut(&Path, &Path, Instant) -> io::Result<PathBuf>,
+    mut verify: impl FnMut(&Program, &Path) -> bool,
+    log: &mut Vec<String>,
+) -> io::Result<()> {
+    let mut moved: Vec<(Program, PathBuf)> = Vec::new();
+    for round in 0.. {
+        let all = snapshot();
+        if all.is_empty() || unidentified_host(&all, root) {
+            return Err(io::Error::other("Could not verify running programs"));
+        }
+        for (program, destination) in &moved {
+            if !verify(program, destination) {
+                return Err(io::Error::other(format!(
+                    "Could not confirm the new path of process {}",
+                    program.pid
+                )));
+            }
+        }
+        let mut remaining = session_programs(&all, root);
+        remaining.retain(|program| program.pid != std::process::id());
+        if remaining.is_empty() {
+            return Ok(());
+        }
+        remaining.sort_unstable_by_key(|program| &program.image);
+        for (index, group) in remaining.chunk_by(|a, b| a.image == b.image).enumerate() {
+            let image = &group[0].path;
+            if Instant::now() >= deadline
+                || group.iter().any(|program| {
+                    program.created == 0
+                        || moved.iter().any(|(old, _)| {
+                            old.pid == program.pid && old.created == program.created
+                        })
+                })
+            {
+                return Err(io::Error::other(format!("Session still at risk: {image}")));
+            }
+            let destination = retain(
+                Path::new(image),
+                &folder.join(format!("{round}-{index}")),
+                deadline.min(Instant::now() + Duration::from_secs(2)),
+            )?;
+            log.push(format!(
+                "Sessions keep {image} as {}",
+                destination.display()
+            ));
+            moved.extend(group.iter().map(|p| ((*p).clone(), destination.clone())));
+        }
+    }
+    unreachable!()
+}
+
+/// A session launch holds a shared lock until its host exists. Setup and the desktop take the
+/// exclusive lock before inspecting any process. The lock is on this copy of current, so replacing
+/// it never leaves a stale lock on the new version.
+fn session_lock(app: &Path, updating: bool) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(app.join(".session-start.lock"))?;
+    if updating {
+        file.try_lock()?;
+    } else {
+        file.try_lock_shared()?;
+    }
+    Ok(file)
 }
 
 /// Putting a program back under its old name gets this long, whatever the moves before it took.
@@ -208,21 +297,21 @@ pub const KEEP: &str = "keep";
 pub const END: &str = "end";
 
 #[cfg(windows)]
-pub use windows::{delete_unused, keep_running, run_command, update_keeps_sessions};
+pub use windows::{
+    delete_unused, prepare_update, run_command, sessions_clear, starting_session,
+    update_keeps_sessions,
+};
 
 #[cfg(not(windows))]
-pub fn keep_running(_install_root: &Path) -> Vec<String> {
-    Vec::new()
+pub fn prepare_update(_app: &Path) -> io::Result<Option<fs::File>> {
+    Ok(None)
 }
 
 #[cfg(windows)]
 mod windows {
-    use super::{
-        comparable, delete_what_goes, install_name, is_inside, move_out, session_programs, Path,
-        Program,
-    };
+    use super::{comparable, delete_what_goes, install_name, is_inside, move_out, Path, Program};
     use std::{
-        fs,
+        fs, io,
         path::PathBuf,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
@@ -248,8 +337,6 @@ mod windows {
     /// Update.exe gives its hook 15 seconds in all: no program starts to move after this, which
     /// leaves time to put the last one back.
     const MOVE_TIME: Duration = Duration::from_secs(9);
-    /// A virus scanner can hold a file for a moment; the other files get their turn in between.
-    const FILE_TIME: Duration = Duration::from_secs(2);
     /// A folder this new may belong to an update that still runs.
     const UPDATE_GRACE: Duration = Duration::from_secs(10 * 60);
 
@@ -266,6 +353,22 @@ mod windows {
             .join(install_name(install_root));
         let outside = !is_inside(&comparable(&root), &comparable(install_root));
         (outside && volume(&root)? == volume(install_root)?).then_some(root)
+    }
+
+    // A failed drive lookup must not turn a promised check into permission to stop sessions.
+    fn supported_root(root: &Path) -> io::Result<Option<PathBuf>> {
+        if let Some(kept) = kept_root(root) {
+            return Ok(Some(kept));
+        }
+        if root.join(crate::portable::MARKER_FILE).is_file() {
+            return Ok(None);
+        }
+        if let Some(local) = crate::nonempty_env_path("LOCALAPPDATA") {
+            if matches!((volume(root), volume(&local)), (Some(a), Some(b)) if a != b) {
+                return Ok(None);
+            }
+        }
+        Err(io::Error::other("Could not verify the installation drive"))
     }
 
     fn volume(path: &Path) -> Option<String> {
@@ -288,14 +391,143 @@ mod windows {
             .is_some()
     }
 
-    /// Ends the app, its tray icon and gxserver, so nothing new starts, then moves the files that
-    /// sessions run from out of `install_root`. Returns one line per step for the caller's log.
-    pub fn keep_running(install_root: &Path) -> Vec<String> {
-        keep_running_for(install_root, false)
+    fn checked_lock(app: &Path, updating: bool) -> io::Result<fs::File> {
+        let file = super::session_lock(app, updating)?;
+        // After the desktop hands off, Update.exe is already running before the desktop drops
+        // its lock. Check it under the lock. Only a version that handed off needs this check.
+        if file.metadata()?.len() != 0 {
+            let updater = comparable(&app.parent().unwrap().join("Update.exe"));
+            let all = checked_programs();
+            if all.is_empty() || all.iter().any(|p| p.image == updater) {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Ghostex is updating",
+                ));
+            }
+        }
+        Ok(file)
     }
 
-    /// `hook_waits`: the parent is the hook of `Ghostex.exe`, and Update.exe goes on once it ends.
-    fn keep_running_for(install_root: &Path, hook_waits: bool) -> Vec<String> {
+    /// A native host starts from current/resources/native. A standalone or portable server has no
+    /// installed updater. Keep the lock until wmx start returns, or until the CLI host is visible.
+    pub fn starting_session() -> Result<Option<fs::File>, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let Some(app) = exe.ancestors().nth(3).filter(|app| {
+            app.parent().is_some_and(|root| {
+                root.join("Update.exe").is_file()
+                    && !root.join(crate::portable::MARKER_FILE).is_file()
+            })
+        }) else {
+            return Ok(None);
+        };
+        let deadline = Instant::now() + Duration::from_millis(1200);
+        loop {
+            match checked_lock(app, false) {
+                Ok(file) => return Ok(Some(file)),
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    return Err("Ghostex is updating. Start the session again after the update.".into())
+                }
+                Err(_) => return Err("Ghostex couldn’t check whether an update is running. Try starting the session again later.".into()),
+            }
+        }
+    }
+
+    /// Run before starting the updater, or before Setup ends any programs. Keep the returned
+    /// file open through the handoff. Another attempt always runs a fresh check.
+    pub fn prepare_update(app: &Path) -> io::Result<Option<fs::File>> {
+        let root = app
+            .parent()
+            .ok_or_else(|| io::Error::other("No installation folder"))?;
+        let Some(kept) = supported_root(root)? else {
+            return Ok(None);
+        };
+        let file = checked_lock(app, true)?;
+        let mut log = Vec::new();
+        let result = protect(
+            &comparable(root),
+            &kept,
+            Instant::now() + MOVE_TIME,
+            &mut log,
+        );
+        if let Err(error) = &result {
+            log.push(format!("Update paused: {error}"));
+        }
+        let _ = fs::write(
+            root.join("Logs").join("update-preflight.log"),
+            log.join("\r\n"),
+        );
+        result?;
+        file.set_len(1)?;
+        Ok(Some(file))
+    }
+
+    /// Setup may meet a server from before the launch lock. Check each stop list after it was
+    /// collected, and once again after the old server stops, before invoking Update.exe.
+    pub fn sessions_clear(root: &Path) -> bool {
+        let all = checked_programs();
+        let root = comparable(root);
+        !all.is_empty()
+            && !super::unidentified_host(&all, &root)
+            && super::session_programs(&all, &root).is_empty()
+    }
+
+    fn protect(
+        root: &str,
+        kept: &Path,
+        deadline: Instant,
+        log: &mut Vec<String>,
+    ) -> io::Result<()> {
+        let folder = kept.join(format!(
+            "{}-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
+            std::process::id()
+        ));
+        super::protect_sessions(
+            root,
+            &folder,
+            deadline,
+            checked_programs,
+            move_out,
+            verified,
+            log,
+        )
+    }
+
+    /// If the process has exited, Windows may already have reused its PID. A missing snapshot
+    /// entry alone is not enough: access to a live process may have failed.
+    fn verified(program: &Program, destination: &Path) -> bool {
+        use windows_sys::Win32::Foundation::{
+            GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0,
+        };
+        // SAFETY: only read the process named by this PID. Close the handle after the last query.
+        unsafe {
+            let handle = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                program.pid,
+            );
+            if handle.is_null() {
+                return GetLastError() == ERROR_INVALID_PARAMETER;
+            }
+            let birth = created(handle);
+            let safe = WaitForSingleObject(handle, 0) == WAIT_OBJECT_0
+                || (birth != 0
+                    && (birth != program.created
+                        || path(handle).is_some_and(|image| {
+                            comparable(Path::new(&image)) == comparable(destination)
+                        })));
+            CloseHandle(handle);
+            safe
+        }
+    }
+
+    fn keep_running_for(install_root: &Path) -> Vec<String> {
         let Some(kept_root) = kept_root(install_root) else {
             return vec!["Sessions end: their programs can't move from this folder".to_string()];
         };
@@ -306,7 +538,7 @@ mod windows {
         let programs_now = programs();
         let waiting = programs_now
             .iter()
-            .find(|program| hook_waits && program.pid == std::process::id())
+            .find(|program| program.pid == std::process::id())
             .map(|program| program.parent);
         for program in programs_now {
             // After an update that failed, a new gxserver can run as the file that moved out.
@@ -322,48 +554,8 @@ mod windows {
                 ));
             }
         }
-        let folder = kept_root.join(format!(
-            "{}-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |time| time.as_millis()),
-            std::process::id()
-        ));
-        // One program can start another while the files move, so it looks until none is left.
-        for round in 0.. {
-            let programs = programs();
-            let mut images: Vec<&str> = session_programs(&programs, &root)
-                .iter()
-                .filter(|program| program.pid != std::process::id())
-                .map(|program| program.path.as_str())
-                .collect();
-            images.sort_unstable();
-            images.dedup();
-            // An empty list of programs is one that couldn't be read.
-            if images.is_empty() && !programs.is_empty() {
-                break;
-            }
-            if Instant::now() >= deadline {
-                log.push(format!("No time left, these end: {}", images.join(", ")));
-                break;
-            }
-            for (index, image) in images.into_iter().enumerate() {
-                let now = Instant::now();
-                if now >= deadline {
-                    break;
-                }
-                let image = Path::new(image);
-                let moved = move_out(
-                    image,
-                    &folder.join(format!("{round}-{index}")),
-                    deadline.min(now + FILE_TIME),
-                );
-                log.push(match moved {
-                    Ok(to) => format!("Sessions keep {} as {}", image.display(), to.display()),
-                    Err(error) => format!("{} could not move: {error}", image.display()),
-                });
-            }
-            std::thread::sleep(Duration::from_millis(50));
+        if let Err(error) = protect(&root, &kept_root, deadline, &mut log) {
+            log.push(format!("Could not retain session programs: {error}"));
         }
         log
     }
@@ -465,7 +657,7 @@ mod windows {
             return 2;
         };
         if action == super::KEEP {
-            let log = keep_running_for(&install_root, true);
+            let log = keep_running_for(&install_root);
             let _ = fs::write(
                 install_root.join("Logs").join("update-sessions.log"),
                 log.join("\r\n"),
@@ -525,6 +717,16 @@ mod windows {
 
     /// Every running program this user may look at.
     fn programs() -> Vec<Program> {
+        snapshot(false)
+    }
+
+    fn checked_programs() -> Vec<Program> {
+        snapshot(true)
+    }
+
+    fn snapshot(strict: bool) -> Vec<Program> {
+        use windows_sys::Win32::Foundation::{GetLastError, ERROR_NO_MORE_FILES};
+        use windows_sys::Win32::System::Threading::GetExitCodeProcess;
         let mut found = Vec::new();
         // SAFETY: plain Win32 calls on handles this function opens and closes itself.
         unsafe {
@@ -548,10 +750,34 @@ mod windows {
                             path,
                             command_line: command_line(process).unwrap_or_default(),
                         });
+                    } else if strict {
+                        // A process we can query may still be starting. Do not silently drop a
+                        // live host whose path is temporarily unavailable. Other users' processes
+                        // that we cannot open are also inaccessible to the per-user updater.
+                        let n = entry
+                            .szExeFile
+                            .iter()
+                            .position(|&c| c == 0)
+                            .unwrap_or(entry.szExeFile.len());
+                        let name =
+                            String::from_utf16_lossy(&entry.szExeFile[..n]).to_ascii_lowercase();
+                        let mut status = 0;
+                        if matches!(
+                            name.as_str(),
+                            "wmx.exe" | "ghostex.exe" | "gxserver.exe" | "update.exe"
+                        ) && (GetExitCodeProcess(process, &mut status) == 0 || status == 259)
+                        {
+                            CloseHandle(process);
+                            CloseHandle(snapshot);
+                            return Vec::new();
+                        }
                     }
                     CloseHandle(process);
                 }
                 more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            if strict && GetLastError() != ERROR_NO_MORE_FILES {
+                found.clear();
             }
             CloseHandle(snapshot);
         }
@@ -684,20 +910,124 @@ mod tests {
             program(41, 40, CLI, "ghostex.exe tools mcp"),
             // Not below a session.
             program(50, 2, CLI, "ghostex.exe app-update"),
-            // Older than what now has its parent's pid.
+            // A known MCP host still needs protection if its old parent PID was reused.
             program(5, 30, CLI, "ghostex.exe tools mcp"),
         ];
         let kept: Vec<u32> = session_programs(&programs, ROOT)
             .iter()
             .map(|program| program.pid)
             .collect();
-        assert_eq!(kept, [30, 32, 34, 41]);
+        assert_eq!(kept, [30, 32, 34, 41, 5]);
         let ended: Vec<u32> = programs
             .iter()
             .filter(|program| program.ends_with_update())
             .map(|program| program.pid)
             .collect();
         assert_eq!(ended, [10, 20, 35, 36]);
+    }
+
+    #[test]
+    fn an_unidentified_native_host_cannot_be_ignored() {
+        let unknown = program(22, 1, r"ROOT\current\resources\native\ghostex.exe", "");
+        assert!(protect_sessions(
+            ROOT,
+            Path::new("kept"),
+            Instant::now(),
+            || vec![unknown.clone()],
+            |_, _, _| panic!(),
+            |_, _| panic!(),
+            &mut Vec::new()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_successful_rename_with_the_host_still_inside_pauses_after_one_move() {
+        let host = program(
+            5032,
+            1,
+            r"ROOT\current\resources\native\ghostex.exe",
+            "ghostex.exe acp-host",
+        );
+        let mut moves = 0;
+        let result = protect_sessions(
+            ROOT,
+            Path::new("kept"),
+            Instant::now() + Duration::from_secs(5),
+            || vec![host.clone()],
+            |_, to, _| {
+                moves += 1;
+                Ok(to.join("ghostex.exe"))
+            },
+            |_, _| false,
+            &mut Vec::new(),
+        );
+        assert!(result.is_err());
+        assert_eq!(moves, 1);
+    }
+
+    #[test]
+    fn a_late_host_is_checked_too_and_an_unreadable_snapshot_never_clears_the_update() {
+        let app = program(1000, 1, r"ROOT\current\ghostex.exe", "Ghostex.exe");
+        let first = program(
+            1001,
+            1,
+            r"ROOT\current\resources\native\wmx.exe",
+            "wmx.exe serve-encoded",
+        );
+        let late = program(
+            1002,
+            1,
+            r"ROOT\current\resources\native\ghostex.exe",
+            "ghostex.exe acp-host",
+        );
+        for (last, expected) in [(vec![app.clone()], true), (vec![], false)] {
+            let mut snapshots = [vec![first.clone()], vec![late.clone()], last].into_iter();
+            let mut checked = Vec::new();
+            let result = protect_sessions(
+                ROOT,
+                Path::new("kept"),
+                Instant::now() + Duration::from_secs(5),
+                || snapshots.next().unwrap(),
+                |_, to, _| Ok(to.to_owned()),
+                |p, _| {
+                    checked.push(p.pid);
+                    true
+                },
+                &mut Vec::new(),
+            );
+            assert_eq!(result.is_ok(), expected);
+            if expected {
+                assert_eq!(checked, [1001, 1001, 1002]);
+            }
+        }
+        let result = protect_sessions(
+            ROOT,
+            Path::new("kept"),
+            Instant::now(),
+            || vec![app.clone()],
+            |_, _, _| panic!(),
+            |_, _| panic!(),
+            &mut Vec::new(),
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn starts_and_updates_exclude_one_another_until_the_guard_drops() {
+        let folder =
+            std::env::temp_dir().join(format!("ghostex-launch-lock-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let start = session_lock(&folder, false).unwrap();
+        assert!(session_lock(&folder, false).is_ok());
+        assert!(session_lock(&folder, true).is_err());
+        drop(start);
+        let update = session_lock(&folder, true).unwrap();
+        assert!(session_lock(&folder, false).is_err());
+        assert!(session_lock(&folder, true).is_err());
+        drop(update);
+        assert!(session_lock(&folder, false).is_ok());
+        fs::remove_dir_all(folder).unwrap();
     }
 
     /// Without its program under the old name an update that then fails leaves a broken Ghostex.

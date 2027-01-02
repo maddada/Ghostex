@@ -728,6 +728,48 @@ impl GhostexGpuiApp {
     #[cfg(target_os = "windows")]
     pub(crate) fn restart_and_apply_windows_update(&mut self, cx: &mut gpui::Context<Self>) {
         super::app_update_remote_control::clear_auto_install_ready();
+        static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if self.windows_ready_update.is_none() || CHECKING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let guard = background.spawn(async {
+                let exe = std::env::current_exe()?;
+                let app = exe.parent().ok_or_else(|| std::io::Error::other("Missing app folder"))?;
+                ghostex_paths::windows_running_programs::prepare_update(app)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match guard {
+                    Ok(_session_guard) => this.apply_checked_windows_update(cx),
+                    Err(error) => {
+                        eprintln!("Update paused: {error}");
+                        const REASON: &str = "Ghostex couldn’t verify that your terminals and agents would stay open. Try again later.";
+                        super::app_update_remote_control::note_remote_install_failed(format!("Update paused. {REASON}"));
+                        this.upsert_gpui_app_toast(
+                            GpuiAppToast {
+                                copy_text: None,
+                                id: "gpui-windows-update-paused".to_string(),
+                                level: GpuiAppToastLevel::from_raw(Some("warning")),
+                                title: "Update paused".to_string(),
+                                description: Some(REASON.to_string()),
+                                loading: false,
+                                persistent: false,
+                                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                                action: None,
+                                epoch: 0,
+                            },
+                            cx,
+                        );
+                    }
+                }
+            });
+            CHECKING.store(false, Ordering::Release);
+        }).detach();
+    }
+
+    #[cfg(target_os = "windows")]
+    fn apply_checked_windows_update(&mut self, cx: &mut gpui::Context<Self>) {
         let (Some(updater), Some(asset)) = (
             self.windows_updater.as_ref(),
             self.windows_ready_update.as_ref(),

@@ -30,7 +30,13 @@ struct Plan {
 
 /// CDXC:PlatformSupport 2026-12-22 WHY:
 /// Ghostex's SSH tunnels run Windows' own `ssh.exe`, so stopping what runs from the install folder missed them. Five outlived the app holding `Ghostex\current` (their working folder) and `Cache\cef\chrome_debug.log` (a handle inherited from the app), Windows refused to rename the folder, and Setup failed with "Access is denied" until they were ended by hand (13.8.0 to 14.0.0). The app ends its tunnels with itself since the same day (`gpui_spawn_remote_process`), but Setup meets the versions before that. A program outside the folder is only ever stopped when it holds the folder and is Ghostex's: started by a program running from the folder, or Windows' ssh whose starter is gone. The user's own ssh, whose terminal is still there, is never stopped, and neither is a program with a window on screen (an editor opened from Ghostex may have unsaved work): those are named in the error window instead.
-fn plan(programs: &[Program], install_root: &str, system_ssh: &str, own_pid: u32) -> Plan {
+fn plan(
+    programs: &[Program],
+    install_root: &str,
+    system_ssh: &str,
+    own_pid: u32,
+    preserve: bool,
+) -> Plan {
     let by_pid: HashMap<u32, &Program> = programs
         .iter()
         .map(|program| (program.pid, program))
@@ -56,9 +62,25 @@ fn plan(programs: &[Program], install_root: &str, system_ssh: &str, own_pid: u32
         pids
     };
 
+    // Even a retained terminal may still have gxserver as a parent and current as a working
+    // folder. Only spare those outside the install: a server started from a terminal still
+    // needs to stop, especially an older one that can start sessions without the launch lock.
+    // sessions_clear has checked that no session program remains in the install.
+    let session = |program: &Program| {
+        preserve
+            && !program
+                .executable
+                .as_deref()
+                .is_some_and(|image| is_inside(image, install_root))
+            && line(program).iter().any(|pid| {
+                by_pid
+                    .get(pid)
+                    .is_some_and(|p| p.name.eq_ignore_ascii_case("wmx.exe"))
+            })
+    };
     let running_from: Vec<u32> = programs
         .iter()
-        .filter(|program| program.pid != own_pid)
+        .filter(|program| program.pid != own_pid && !session(program))
         .filter(|program| {
             program
                 .executable
@@ -82,7 +104,11 @@ fn plan(programs: &[Program], install_root: &str, system_ssh: &str, own_pid: u32
         .unwrap_or_default();
     let started_by_ghostex = programs
         .iter()
-        .filter(|program| !running_from.contains(&program.pid) && !own_line.contains(&program.pid))
+        .filter(|program| {
+            !session(program)
+                && !running_from.contains(&program.pid)
+                && !own_line.contains(&program.pid)
+        })
         .filter(|program| line(program).iter().any(|pid| ghostex.contains(pid)))
         .map(|program| (program.pid, program.started))
         .collect();
@@ -158,7 +184,12 @@ mod windows {
     const LOOK_TIME: Duration = Duration::from_secs(4);
 
     /// Stops every program started from `install_root` (the app, gxserver, wmx and their helpers), as Velopack's Setup and Update.exe do, and then what Ghostex started that still holds `replaced`, the folder Setup is about to move.
-    pub(crate) fn stop_programs_using(install_root: &Path, replaced: &Path, log: &dyn Fn(&str)) {
+    pub(crate) fn stop_programs_using(
+        install_root: &Path,
+        replaced: &Path,
+        log: &dyn Fn(&str),
+        preserve: bool,
+    ) -> bool {
         let root = comparable_path(install_root);
         let ssh = system_ssh();
         let deadline = Instant::now() + STOP_TIME;
@@ -178,7 +209,10 @@ mod windows {
         };
         loop {
             let programs = running_programs();
-            let plan = plan(&programs, &root, &ssh, std::process::id());
+            if preserve && !ghostex_paths::windows_running_programs::sessions_clear(install_root) {
+                return false;
+            }
+            let plan = plan(&programs, &root, &ssh, std::process::id(), preserve);
             ours.extend(&plan.started_by_ghostex);
             for program in &programs {
                 if plan.running_from.contains(&program.pid) {
@@ -201,7 +235,8 @@ mod windows {
             // A stopped program is gone a moment later, so the last round finds nothing to stop.
             if (plan.running_from.is_empty() && leftovers.is_empty()) || Instant::now() >= deadline
             {
-                return;
+                return !preserve
+                    || ghostex_paths::windows_running_programs::sessions_clear(install_root);
             }
             std::thread::sleep(Duration::from_millis(250));
         }
