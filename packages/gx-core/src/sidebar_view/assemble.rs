@@ -27,9 +27,8 @@ use super::spaces::{
     SpaceSelection, SpacesState, OTHER_SPACE_ICON, OTHER_SPACE_ID, OTHER_SPACE_LABEL,
 };
 use super::view::{
-    CollectionView, EmptyState, GroupSummary, GroupView, MachineSummary, MachineTabView, OrderItem,
-    OrderKind, SessionRow, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon,
-    SpaceView,
+    CollectionView, EmptyState, GroupSummary, GroupView, MachineSummary, OrderItem, OrderKind,
+    SessionRow, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon, SpaceView,
 };
 use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey};
 
@@ -65,8 +64,6 @@ pub(crate) struct AssembleInput<'a> {
     pub(crate) local_machine_loaded: bool,
     /// The ticked tag filters' names, for the empty list's hint.
     pub(crate) tag_filter_labels: Vec<String>,
-    /// The badge counts of every machine tab.
-    pub(crate) machine_summaries: &'a BTreeMap<MachineId, MachineSummary>,
     /// Whether ANY machine draws a project group. Asked only when the two cheaper inventory tests
     /// both say no, so it is a closure rather than a value.
     pub(crate) any_machine_draws_a_project: &'a dyn Fn() -> bool,
@@ -840,40 +837,6 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             machine_summary.count_row(session);
         }
     }
-    // The selected machine's tab draws the counts of the list just built; every other tab draws the
-    // ones counted off the store, which is the same number by another route. The one-list sidebar
-    // has no machine tabs (`merged.rs`).
-    let machines: Vec<MachineTabView> = input
-        .host
-        .machines
-        .iter()
-        // Separate by machine keeps its tabs while Active projects merges the list.
-        .filter(|_| !input.host.merge_machines || input.settings.separate_by_machine)
-        .map(|machine| {
-            let counts = if machine.machine_id == input.ui.selected_machine_id {
-                machine_summary
-            } else {
-                input
-                    .machine_summaries
-                    .get(&machine_key(&machine.machine_id))
-                    .copied()
-                    .unwrap_or_default()
-            };
-            MachineTabView {
-                id: machine.machine_id.clone(),
-                label: machine.label.clone(),
-                state: machine.state.clone(),
-                message: machine.message.clone(),
-                working_count: counts.working_count,
-                attention_count: counts.attention_count,
-                background_work_count: counts.background_work_count,
-                question_count: counts.question_count,
-                approval_count: counts.approval_count,
-                failed_count: counts.failed_count,
-            }
-        })
-        .collect();
-
     let view = SidebarView {
         // `state.hasReceivedSnapshot` is this computer's, whichever machine tab is selected, and
         // the host's unavailable clock stands in for it once it has been seen down.
@@ -882,7 +845,6 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         // the store. A tab this says `false` for keeps whatever the caller drew.
         supported: input.host.feeds(&input.ui.selected_machine_id),
         selected_machine_id: input.ui.selected_machine_id.clone(),
-        machines,
         scroll_scope: format!(
             "{}|{}",
             input.ui.selected_machine_id,

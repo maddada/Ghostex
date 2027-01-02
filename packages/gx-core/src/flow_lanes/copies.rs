@@ -17,24 +17,18 @@ pub enum FlowCopies {
     Together,
     /// The ones on different computers are one entry, two on one computer are two.
     OnePerComputer,
-    /// Each is an entry of its own.
-    Apart,
 }
 
 impl FlowCopies {
     pub fn listed_by(settings: &SidebarSettings) -> Self {
-        Self::of(
-            settings.separate_by_machine,
-            settings.merge_repository_copies,
-        )
+        Self::of(settings.merge_repository_copies)
     }
 
-    /// From Settings' Separate by machine and Merge copies of the same repository.
-    pub fn of(separate_by_machine: bool, merge_repository_copies: bool) -> Self {
-        match (separate_by_machine, merge_repository_copies) {
-            (true, _) => Self::Apart,
-            (false, true) => Self::Together,
-            (false, false) => Self::OnePerComputer,
+    /// From Settings' Merge copies of the same repository.
+    pub fn of(merge_repository_copies: bool) -> Self {
+        match merge_repository_copies {
+            true => Self::Together,
+            false => Self::OnePerComputer,
         }
     }
 }
@@ -69,7 +63,7 @@ pub fn flow_project_keys<'a>(
         let entries = entries.entry(key.clone()).or_default();
         let is_free = |entry: &Entry<'_>| {
             let taken = |copy: &&FlowProjectIdentity| copy.server_id == project.server_id;
-            copies == FlowCopies::OnePerComputer && !entry.copies.iter().any(taken)
+            !entry.copies.iter().any(taken)
         };
         let name = folder_name(&project.path);
         let is_named_so = |entry: &Entry<'_>| {
@@ -140,11 +134,5 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(b, c, "another computer's copy joins the folder of its name");
         assert_eq!(a, d);
-
-        let mut apart = strips(FlowCopies::Apart);
-        assert_eq!(apart[0], first);
-        apart.sort();
-        apart.dedup();
-        assert_eq!(apart.len(), 4);
     }
 }

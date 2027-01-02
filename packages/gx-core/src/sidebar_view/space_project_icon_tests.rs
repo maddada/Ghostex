@@ -110,7 +110,6 @@ impl List {
             project_settings_count: self.projects.len(),
             ..ProjectMeta::default()
         };
-        let summaries = BTreeMap::new();
         let any = || true;
         assemble(AssembleInput {
             placed: &Default::default(),
@@ -142,7 +141,6 @@ impl List {
             },
             local_machine_loaded: true,
             tag_filter_labels: Vec::new(),
-            machine_summaries: &summaries,
             any_machine_draws_a_project: &any,
             now_ms: 1,
         })

@@ -223,7 +223,6 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
         this_computer: false,
     };
     let mut inputs = SidebarInputs::default();
-    inputs.settings.separate_by_machine = false;
     inputs.settings.session_tags_enabled = true;
     inputs.host = SidebarHostInputs {
         merge_machines: true,
@@ -442,7 +441,6 @@ fn cached_snapshot_matches_uncached_after_every_change_kind() {
 
     inputs.settings.session_tags_enabled = false;
     inputs.settings.hide_keep_awake_titlebar_control = true;
-    inputs.settings.separate_by_machine = true;
     assert_parity(
         "settings",
         &core,

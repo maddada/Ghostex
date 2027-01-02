@@ -98,10 +98,9 @@ pub(super) fn refresh_inputs(
     if inputs.host.home_folder.is_none() {
         inputs.host.home_folder = this_computer_home_folder();
     }
-    // This is the Project sidebar's own list: one list for every machine unless Separate by
-    // machine (gx-core `sidebar_view/merged.rs`), and while Active projects is selected
-    // (`project_list_merges_machines`).
-    inputs.host.merge_machines = ghostex_gx_core::project_list_merges_machines(inputs);
+    // This is the Project sidebar's own list: one list for every machine (gx-core
+    // `sidebar_view/merged.rs`).
+    inputs.host.merge_machines = true;
 }
 
 /// This computer's home folder, which the project tooltip writes as `~`. The web build has its own

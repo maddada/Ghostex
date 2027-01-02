@@ -676,7 +676,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         super::session_card_hover_actions::DEFAULT_UNIFIED_SESSION_CARD_HOVER_BUTTONS,
     ),
     ("sidebarHideProjectsWithoutSessions", J::Bool(false)),
-    ("sidebarSeparateByMachine", J::Bool(false)),
     // CDXC:RemoteMachines 2026-11-09 DECISION in gx-core sidebar_view/merged.rs: on by default.
     ("sidebarMergeRepositoryCopies", J::Bool(true)),
     // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs: off by default.

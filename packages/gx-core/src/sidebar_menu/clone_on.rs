@@ -1,7 +1,7 @@
 //! A project's Clone on…: clone its git remote onto a connected machine that does not have it yet.
 //!
 //! CDXC:BackgroundJobs 2026-11-09 DECISION:
-//! User: "if there's a project that's only on another machine, please allow me to clone it on any machine i want from my connected machines (in the context menu)". The one-list Project sidebar knows which machines have each project (`GroupCore::machine_names`, `merged.rs`), so the project menu offers Clone on… with this computer and every saved machine that lacks it, a project here included; a machine that is not connected is listed greyed with "Not connected", and a project with no git remote gets the row greyed with "No git remote". The clone goes to that machine's usual projects folder and shows in the header's jobs button (apps/desktop/src/app/background_jobs/clone_on.rs). Separate by machine keeps each machine's projects apart, so it has no Clone on….
+//! User: "if there's a project that's only on another machine, please allow me to clone it on any machine i want from my connected machines (in the context menu)". The one-list Project sidebar knows which machines have each project (`GroupCore::machine_names`, `merged.rs`), so the project menu offers Clone on… with this computer and every saved machine that lacks it, a project here included; a machine that is not connected is listed greyed with "Not connected", and a project with no git remote gets the row greyed with "No git remote". The clone goes to that machine's usual projects folder and shows in the header's jobs button (apps/desktop/src/app/background_jobs/clone_on.rs).
 
 use serde_json::json;
 
@@ -17,9 +17,6 @@ pub const CLONE_PROJECT_ON_MACHINE: &str = "cloneProjectOnMachine";
 /// The Clone on… row for `group`, or `None` when every known machine has the project (or the list
 /// does not know which machines have it).
 pub(super) fn clone_on_menu(group: &GroupView, inputs: &SidebarInputs) -> Option<MenuItem> {
-    if inputs.settings.separate_by_machine {
-        return None;
-    }
     let project = group.core.project_context.as_ref()?;
     if project.worktree.is_some()
         || project.bot_profile.is_some()

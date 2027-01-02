@@ -704,10 +704,6 @@ pub struct SidebarSettings {
     /// The Spaces row leads with the Active projects star (`sidebarActiveProjects`, on by
     /// default; `active_projects.rs`).
     pub active_projects: bool,
-    /// Settings › Sidebar's Separate by machine (`sidebarSeparateByMachine`): machine tabs and one
-    /// machine's list at a time, as before. Off by default: one list for every machine
-    /// (`sidebar_view/merged.rs`).
-    pub separate_by_machine: bool,
     /// Settings › Sidebar's Merge copies of the same repository (`sidebarMergeRepositoryCopies`,
     /// on by default): two folders on one computer that are copies of one repository are one
     /// entry of the one list. Off, each is its own (`merged.rs`).
@@ -766,7 +762,6 @@ impl Default for SidebarSettings {
             hide_projects_without_sessions: false,
             chief_show_on_all_spaces: false,
             active_projects: true,
-            separate_by_machine: false,
             merge_repository_copies: true,
             hide_disconnected_machines: false,
             worktree_sessions_in_project: true,
@@ -894,7 +889,6 @@ impl SidebarSettings {
                 ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
                 defaults.active_projects,
             ),
-            separate_by_machine: boolean("sidebarSeparateByMachine", defaults.separate_by_machine),
             merge_repository_copies: boolean(
                 MERGE_REPOSITORY_COPIES_SETTING_KEY,
                 defaults.merge_repository_copies,
@@ -1060,8 +1054,7 @@ pub struct SidebarHostInputs {
     /// window). The workspace tile's one-click switch goes back to the first that still exists.
     pub window_recent_workspace_ids: Vec<String>,
     /// This list is the Project sidebar's own and draws every machine's projects in one list
-    /// (`sidebar_view/merged.rs`): set by the host for that list only, while
-    /// [`SidebarSettings::separate_by_machine`] is off. A list built for one machine (the status
+    /// (`sidebar_view/merged.rs`): set by the host for that list only. A list built for one machine (the status
     /// indicators, the Unified sidebar's lanes, Quick Access, capture targets) leaves it off, or
     /// it would list the other machines' sessions twice.
     pub merge_machines: bool,

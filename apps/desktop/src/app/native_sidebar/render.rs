@@ -149,7 +149,7 @@ impl GhostexGpuiApp {
         let gap = |height: f32| div().h(px(height * appearance.scale)).flex_shrink_0();
         let new_session_button = super::new_session_row::new_session_button_shown(&snapshot.hud);
         let unified_header = unified.as_ref().map(|unified| {
-            let space_row = self.render_native_sidebar_space_row(&snapshot, &appearance, false, cx);
+            let space_row = self.render_native_sidebar_space_row(&snapshot, &appearance, cx);
             v_flex()
                 .w_full()
                 .flex_shrink_0()

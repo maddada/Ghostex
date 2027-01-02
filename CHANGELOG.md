@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One list for every computer.** The older way with a tab for each computer (**Settings > Sidebar > Computers**, "A tab each") is gone, on the computer and on the phone. If you used it, you now see every computer's projects and Spaces in one list. Click a computer's icon on a project to hide or show its chats there.
+
 ## 15.2.0 - 2027-01-01
 
 **Ghostex 15.2.0 is out.** See at a glance which chats are open in Flow, bring back a browser tab you closed, queue a message you just sent, and let coordinators and their workers use fewer tokens.

@@ -18,8 +18,6 @@ use crate::unified_sidebar::repo::{folder_in_repository, owner_repo, project_rep
 /// Which projects the lists draw as one, from Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProjectJoining {
-    /// Separate by machine: every folder on every computer is a project of its own.
-    pub apart: bool,
     /// Merge copies of the same repository: two folders of one computer are one project too.
     pub copies_on_one_computer: bool,
     /// Worktree sessions show in their project.
@@ -37,7 +35,6 @@ impl Default for ProjectJoining {
 impl ProjectJoining {
     pub fn of(settings: &SidebarSettings) -> Self {
         Self {
-            apart: settings.separate_by_machine,
             copies_on_one_computer: settings.merge_repository_copies,
             worktrees_in_project: settings.worktree_sessions_in_project,
             away_left_out: settings.hide_disconnected_machines,
@@ -243,18 +240,16 @@ impl PresentationStore {
             machine: key.machine.clone(),
             project_id: project.project_id.clone(),
         };
-        Some(
-            match repository_folder(project).filter(|_| !self.joining.apart) {
-                None => Group::Own(own),
-                Some(folder) => {
-                    let entry = match self.joining.copies_on_one_computer {
-                        true => 0,
-                        false => self.entry_of(&own, &folder),
-                    };
-                    Group::Repository(folder, entry)
-                }
-            },
-        )
+        Some(match repository_folder(project) {
+            None => Group::Own(own),
+            Some(folder) => {
+                let entry = match self.joining.copies_on_one_computer {
+                    true => 0,
+                    false => self.entry_of(&own, &folder),
+                };
+                Group::Repository(folder, entry)
+            }
+        })
     }
 
     /// Which entry of `folder` a copy is in while each computer's copies are entries of their own:
