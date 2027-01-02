@@ -58,6 +58,7 @@ impl NativeChatView {
             return;
         }
         self.board.card = Some(anchor);
+        self.board.card_focus_pending = true;
         self.board.card_closed = None;
         self.board.inbox_hold = None;
         cx.notify();

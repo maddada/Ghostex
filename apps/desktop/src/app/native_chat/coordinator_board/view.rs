@@ -34,6 +34,7 @@ pub(crate) struct CoordinatorBoardView {
     /// The panel lies over the chat as a card, opened from here (over_chat.rs), and the press that
     /// closed it last.
     pub(super) card: Option<gpui::Bounds<gpui::Pixels>>,
+    pub(super) card_focus_pending: bool,
     pub(super) card_closed: Option<crate::app::window::menu_press::MenuClosed>,
     /// The card a board pill in the chat asked to see (`focus` in the core's board), ringed for a
     /// moment once its list has scrolled to it.

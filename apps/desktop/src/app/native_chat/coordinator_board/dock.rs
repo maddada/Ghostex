@@ -31,6 +31,14 @@ impl NativeChatView {
         {
             self.close_work_card(cx);
         }
+        // The header can open Work before anything in the chat has focus. Give Escape a
+        // route to the chat on that first frame, leaving any focused field in it alone.
+        if std::mem::take(&mut self.board.card_focus_pending)
+            && self.work_card_open()
+            && !self.surface_focus.contains_focused(window, cx)
+        {
+            self.surface_focus.focus(window, cx);
+        }
         // It stays while the chat box is maximized: the box would slide sideways into its room, away
         // from the pointer that pressed Maximize (maximized.rs).
         let docked = self.board.open
