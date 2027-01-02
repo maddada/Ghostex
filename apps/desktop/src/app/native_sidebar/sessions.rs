@@ -28,7 +28,74 @@ pub(crate) enum SessionRowPlace {
     UnifiedThread,
 }
 
+/// The name reserves the full first line so a wrapped ID cannot cover the controls, even with an empty title.
+pub(crate) fn name_with_id(
+    name: impl IntoElement,
+    id: Option<gpui::Div>,
+    gap: gpui::Pixels,
+) -> AnyElement {
+    let Some(id) = id else {
+        return name.into_any_element();
+    };
+    let slot = h_flex().flex_1().min_w_0().h_full().child(name);
+    h_flex()
+        .flex_1()
+        .flex_basis(px(0.0))
+        .min_w_0()
+        .h_full()
+        .flex_wrap()
+        .content_start()
+        .overflow_hidden()
+        .gap(gap)
+        .child(slot)
+        .child(id)
+        .into_any_element()
+}
+
 impl GhostexGpuiApp {
+    /// CDXC:Sessions 2026-12-29 WHY:
+    /// Spelling the ID first would break up the value that Broadcast mode needs to mask.
+    pub(crate) fn sidebar_short_id(
+        &self,
+        row_id: &str,
+        hidden: bool,
+        label: &mut String,
+        appearance: &SidebarAppearance,
+    ) -> Option<gpui::Div> {
+        let settings = &self.gx_store.sidebar_list.last_inputs.settings;
+        if hidden || !settings.show_short_session_ids {
+            return None;
+        }
+        let key = ghostex_gx_core::SessionKey::parse_sidebar_session_id(row_id)?;
+        let id = key.short_id()?;
+        let text = crate::app::screenshot_mode::mask_for_screen(id);
+        label.push(',');
+        if text == id {
+            for ch in text.chars() {
+                label.push(' ');
+                label.push(ch);
+            }
+        } else {
+            label.push(' ');
+            label.push_str(&text);
+        }
+        let scale = appearance.scale;
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .h(px(17.0 * scale))
+                .px(px(4.0 * scale))
+                .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
+                .border_1()
+                .border_color(appearance.muted.opacity(0.35))
+                .text_size(px(11.0 * scale))
+                .text_color(appearance.muted)
+                .child(text.into_owned()),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_native_sidebar_session(
         &self,
@@ -374,10 +441,16 @@ impl GhostexGpuiApp {
                 super::gbots_rows::bot_line(session).unwrap_or(session.title()),
             ),
         };
-        let row_aria_label = match &machine_fold_child {
+        let mut row_aria_label = match &machine_fold_child {
             Some((label, _)) => format!("{} on {label}", session.title()),
             None => session.title().to_owned(),
         };
+        let short_id = self.sidebar_short_id(
+            &session.session_id,
+            session.is_chief || buttons_shown,
+            &mut row_aria_label,
+            appearance,
+        );
         let timer = session.details.get("timerLabel").and_then(Value::as_str);
         let show_time = hud
             .get("settings")
@@ -549,6 +622,7 @@ impl GhostexGpuiApp {
             && !worker_working_dot
             && !news
             && elsewhere_dot.is_none()
+            && (short_id.is_none() || !time.is_empty())
             && (timer.is_some()
                 || (show_time
                     && session.activity != "working"
@@ -594,6 +668,11 @@ impl GhostexGpuiApp {
             },
             if approval { "waiting for approval" } else { "" },
             if question { "needs an answer" } else { "" },
+            if self.row_waiting_for_its_computer() == Some(session_id.as_str()) {
+                "opens once its computer is connected"
+            } else {
+                ""
+            },
             elsewhere_dot.map_or("", super::status::elsewhere_words),
             time.as_str(),
         ]
@@ -634,7 +713,8 @@ impl GhostexGpuiApp {
                 .child(h_flex().h(px(SESSION_HEIGHT * scale)).flex_shrink_0().w_full().min_w_0().pl(px(indent * scale)).pr(px(6.0 * scale)).gap(px(if session.is_chief { 10.0 } else { 6.0 } * scale))
                 .child(self.render_native_session_identity(session, icon, hovered, appearance, cx))
                 .children(super::threads::thread_apart_mark(session, appearance))
-                .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx))))
+                .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx)))
+                    .map(|name| name_with_id(name, short_id, px(6.0 * scale))))
                 // CDXC:Sidebar 2026-10-29 DECISION: User: "please swap the order of these 2 things (the threads one for orchestrator with the link tag)". The links badge comes before a coordinator's workers badge; the phone's SessionRow.tsx follows.
                 // A computer's icon that shows on hover leads the badges, so the badges after it never
                 // move (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace
@@ -682,11 +762,12 @@ impl GhostexGpuiApp {
                         app.dispatch_native_sidebar_ui(json!({"type": "sessionAction", "sessionId": session_id, "action": "rename"}), cx);
                         return;
                     }
-                    if stale { return; }
                     let modifiers = event.modifiers();
                     // Shift and Cmd/Ctrl select along the Project list's order, which a Unified thread is not drawn in; a Unified card ignores them too.
                     if unified && (modifiers.shift || modifiers.platform || modifiers.control) { return; }
                     let mode = if modifiers.shift { "range" } else if modifiers.platform || modifiers.control { "additive" } else { "focus" };
+                    // A chat opens with its saved messages, a terminal once its computer is there (app/row_wait.rs).
+                    if stale && !(mode == "focus" && app.row_opens_while_away(&session_id)) { return; }
                     // A coordinator's thread nested from another computer this app has not connected to yet: connect, then open it.
                     if mode == "focus" { app.note_row_click(&session_id, modifiers.alt); }
                     if mode == "focus" && borrowed_thread && app.open_borrowed_thread_row_when_connected(&session_id, cx) { return; }
@@ -705,7 +786,7 @@ impl GhostexGpuiApp {
                         }
                         if pending.is_none() {
                             let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
-                            app.reveal_floating_sessions(cx);
+                            app.reveal_opened_session(&session_id, cx);
                         }
                     }
                 }))

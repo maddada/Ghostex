@@ -10,12 +10,12 @@ Store listing to paste from this folder:
 - Short description: the `shortDescription` in `listing.json`
 - Full description: `description.en-US.txt`
 - Release notes: `release-notes.en-US.txt`
-- Icon, feature graphic, and the seven phone screenshots in `graphics/`
+- Keep the current icon, feature graphic and screenshots. The pictures in `graphics/` predate the ones on Google Play.
 - Privacy policy: `https://ghostex.dev/privacy-policy`
 - Website: `https://ghostex.dev`
 - Email and phone: the support contact already used for the App Store
 
-App access: the app shows an empty setup screen until it is paired with a computer running Ghostex. Give the reviewer a computer that stays online, the same way the App Store review notes do (`tooling/release-mobile/app-store/README.md`), and tell them to use **Use Tailscale → Or type the details** with the SSH address, username, and password. Easy Connect codes expire.
+For app review, tap **Try demo experience** on the first screen to open sample chats without a computer or sign-in.
 
 Pricing: Free. Countries: the same set as the rest of Ghostex, including whatever you decided about France and encryption for the iOS app. The phone uses its own SSH and WireGuard, not only the platform's TLS.
 

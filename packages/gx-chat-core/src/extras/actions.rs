@@ -554,6 +554,9 @@ pub fn handle_with_ids(
         ActionKind::StopNeedsYouCommand => {
             crate::extras::needs_you_command::handle_stop(state, action, next_request_id())
         }
+        ActionKind::OpenConnectStep => {
+            crate::extras::connect_card::handle_open(state, action, next_request_id())
+        }
         // A dock row's "Show in chat": scrolls to the reply of the turn that asked or changed it,
         // only because the reader pressed it (work_cards/questions.rs `show_in_chat`).
         ActionKind::ShowInChat => {

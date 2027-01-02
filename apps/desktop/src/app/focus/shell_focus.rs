@@ -412,6 +412,13 @@ impl GhostexGpuiApp {
         {
             return false;
         }
+        // The keyboard leaves that field for a terminal that wakes up, with the next frame.
+        if self.keyboard_moves_next()
+            && self.waking_island_terminal().is_some()
+            && !self.main_window_text_field_owns_focus(window, cx)
+        {
+            return false;
+        }
         cx.propagate();
         true
     }

@@ -483,7 +483,12 @@ impl GhostexGpuiApp {
                     return;
                 }
                 this.project_keep_alive_expiry_at = None;
+                let had_code_pages = this.has_parked_code_pages();
                 this.expire_parked_project_workarea_surfaces();
+                if had_code_pages && !this.has_parked_code_pages() {
+                    // The last of them held the VS Code server; its own waiting time starts now.
+                    this.stop_code_runtimes_without_pages(cx);
+                }
                 this.release_unused_agents_gpui_terminal_viewers(false, &HashSet::new(), cx);
                 this.ensure_project_keep_alive_expiry_scheduled(cx);
                 cx.notify();

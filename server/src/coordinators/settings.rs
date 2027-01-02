@@ -18,7 +18,8 @@ use super::records::{
 };
 use super::setup_lineup::{
     find_agent, lineup, low_usage_rule, matched_work, playbook_setup, rule_for, setup_from_json,
-    setup_from_notes, setup_notes, Agent, Pick, Setup, KINDS, LOW_USAGE_AT_FIRST, MODELS_MAX,
+    setup_from_notes, setup_notes, Agent, Model, Pick, Setup, KINDS, LOW_USAGE_AT_FIRST,
+    MODELS_MAX,
 };
 use super::{set_setup_default, setup_default, SETUP_NOTE_PREFIX};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -199,6 +200,20 @@ pub(crate) fn saved_computer_rules(db: &Connection) -> Result<ComputerRules, Dom
     Ok(ComputerRules::from_setup(&stored, older.as_ref()))
 }
 
+fn models_view(models: &[Model]) -> Vec<Value> {
+    models
+        .iter()
+        .map(|model| {
+            json!({
+                "value": model.value,
+                "label": model.label,
+                "defaultEffort": model.default_effort,
+                "efforts": model.efforts.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
 pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
     agents
         .iter()
@@ -217,12 +232,7 @@ pub(super) fn lineup_view(agents: &[Agent], thread_rules: bool) -> Vec<Value> {
                 "family": agent.family,
                 "icon": agent.icon,
                 "defaultModel": agent.main_model().map(|model| model.value.clone()),
-                "models": models.iter().map(|model| json!({
-                    "value": model.value,
-                    "label": model.label,
-                    "defaultEffort": model.default_effort,
-                    "efforts": model.efforts.iter().map(|(value, label)| json!({ "value": value, "label": label })).collect::<Vec<_>>(),
-                })).collect::<Vec<_>>(),
+                "models": models_view(models),
             })
         })
         .collect()
@@ -627,7 +637,8 @@ pub(super) fn apply_change(
 
 /// `/api/readCoordinatorSettings` `{}` answers `{ setup, agents, lowUsageChoices, computers,
 /// coordinators, flowPageSeen }` (`{ flowPage: true }` also writes the How
-/// coordinators work page and adds `flowPagePath`); `/api/setCoordinatorSettings` takes one change (see
+/// coordinators work page and adds `flowPagePath`; `{ allModels: true }` adds each agent's full
+/// `allModels`); `/api/setCoordinatorSettings` takes one change (see
 /// [`apply_change`]) and answers the same. `/api/readCoordinatorShape` is [`shape`]. `/api/tellCoordinatorReread` is routed with the chat
 /// queue (server/route_http/sessions.rs), which [`tell_coordinator_reread`] checks for.
 pub fn handle_coordinator_settings_endpoint(
@@ -657,6 +668,19 @@ pub fn handle_coordinator_settings_endpoint(
     let mut view = read_view(db, repository)?;
     if params.get("flowPage").and_then(Value::as_bool) == Some(true) {
         view["flowPagePath"] = json!(write_flow_page()?);
+    }
+    // What a pick may name (`Agent::model`), beside the shortlist in `models`.
+    if params.get("allModels").and_then(Value::as_bool) == Some(true) {
+        for agent in agents_here(repository)? {
+            let row = view["agents"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .find(|row| row["agentId"] == agent.id.as_str());
+            if let Some(row) = row {
+                row["allModels"] = json!(models_view(&agent.all_models));
+            }
+        }
     }
     Ok(view)
 }

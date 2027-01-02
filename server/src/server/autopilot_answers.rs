@@ -1992,6 +1992,21 @@ fn answer_body(
     }
 }
 
+/// Whether the supervisor's own chat waits on an approval or a question, `None` when its host gives
+/// no answer. Its "Trust this folder?" is answered with the next wake (autopilot_judge.rs).
+pub(super) fn waits_on_own_card(
+    state: &super::AppState,
+    session: &Value,
+    key: &crate::coordinators::SessionKey,
+) -> Option<bool> {
+    let stored =
+        crate::acp::waiting_request::decision_prompt_setting(&key.0, &key.1, session).ok()?;
+    let on_screen =
+        crate::session_chat_options::cached_session_chat_terminal_notice(state, &key.0, &key.1)
+            .is_some_and(|notice| notice.kind == "permissionPrompt" && !notice.auto_trust);
+    Some(stored.is_some() || on_screen)
+}
+
 /// The answer that trusts the folder when the session shows its agent's "Trust this folder?"
 /// (Claude's and Codex's alike), for the supervisor's own notes folder (autopilot_judge.rs).
 pub(super) fn trust_folder_answer(
