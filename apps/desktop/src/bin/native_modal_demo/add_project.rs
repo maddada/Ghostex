@@ -967,6 +967,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         ask_agent: false,
         active_project_cwd: None,
         client_platform: "MacIntel".to_string(),
+        local_wsl: false,
         // GHOSTEX_ADD_PROJECT_DEMO_GLASS=1 previews the frosted palette the app uses under window glass.
         palette: if std::env::var("GHOSTEX_ADD_PROJECT_DEMO_GLASS").as_deref() == Ok("1") {
             let mut fill = demo.palette.surface;

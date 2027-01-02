@@ -86,6 +86,8 @@ pub struct LimitReset {
     /// (gxserver's `scope`, accounts/claude_resets.rs): the word shown beside it and in its
     /// "Use this Fable reset now?".
     pub scope: Option<String>,
+    /// "Clears 5 hours and week", absent when its computer doesn't say.
+    pub clears: Option<String>,
     /// The body of its "Use this reset now?": that it only resets one model's limit when that
     /// wouldn't help now, what it clears, when that would reset by itself,
     /// and how many resets are left after it.
@@ -146,7 +148,7 @@ pub fn limits_cards_in_order(rows: &[Value], now_ms: i64, order: &[String]) -> V
                 .iter()
                 .filter_map(|window| limit_bar(window, now_ms).map(|bar| (window, bar)))
                 .collect();
-            let resets = limit_resets(row, &account, &named, now_ms);
+            let resets = limit_resets(row, &named, now_ms);
             let limits: Vec<LimitBar> = named.into_iter().map(|(_, bar)| bar).collect();
             LimitsCard {
                 index,
@@ -217,12 +219,7 @@ fn limit_bar(window: &UsageWindow, now_ms: i64) -> Option<LimitBar> {
 
 /// The account's resets, soonest expiring first, each keyed as the computer's account pop-up keys
 /// them (account_usage/data.rs `credit_keys`).
-fn limit_resets(
-    row: &Value,
-    account: &Account,
-    named: &[(&UsageWindow, LimitBar)],
-    now_ms: i64,
-) -> Vec<LimitReset> {
+fn limit_resets(row: &Value, named: &[(&UsageWindow, LimitBar)], now_ms: i64) -> Vec<LimitReset> {
     let mut credits: Vec<&Value> = row
         .get("resetCreditDetails")
         .and_then(Value::as_array)
@@ -243,12 +240,13 @@ fn limit_resets(
             let id = credit.get("id").and_then(Value::as_str)?.to_string();
             let count = seen.entry(id.clone()).or_default();
             *count += 1;
-            let clears = credit.get("clears").and_then(Value::as_array).map(|names| {
-                names
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<&str>>()
-            });
+            let cleared: Vec<&(&UsageWindow, LimitBar)> = named
+                .iter()
+                .filter(|(window, _)| {
+                    let id = window.id.as_deref().unwrap_or_default();
+                    limit_resets::clears_limit(row, credit, id, window.scoped_model()) == Some(true)
+                })
+                .collect();
             Some(LimitReset {
                 key: format!("{id}#{count}"),
                 expires_at: credit
@@ -265,9 +263,10 @@ fn limit_resets(
                     .filter(|note| !note.trim().is_empty())
                     .map(str::to_string),
                 scope: limit_resets::scope(credit).map(str::to_string),
+                clears: clears_words(&cleared),
                 confirm: [
                     limit_resets::only_resets_line(row, credit),
-                    Some(confirm_words(account, named, clears.as_deref(), left_after)),
+                    Some(confirm_words(&cleared, left_after)),
                 ]
                 .into_iter()
                 .flatten()
@@ -282,49 +281,24 @@ fn limit_resets(
 /// "Clears Week and Fable week now. Without it, Fable week resets by itself in 17h 29m. No resets
 /// left after this." A Claude reset names the limits it clears (`clears`, in Anthropic's names); a
 /// Codex reset clears all of them; a reset from a computer too old to say names none.
-fn confirm_words(
-    account: &Account,
-    named: &[(&UsageWindow, LimitBar)],
-    clears: Option<&[&str]>,
-    left_after: usize,
-) -> String {
-    let cleared: Option<Vec<&LimitBar>> = match clears {
-        Some(names) => Some(
-            named
-                .iter()
-                .filter(|(window, _)| {
-                    let id = window.id.as_deref().unwrap_or_default();
-                    names
-                        .iter()
-                        .any(|name| limit_resets::names_limit(name, id, window.scoped_model()))
-                })
-                .map(|(_, bar)| bar)
-                .collect::<Vec<&LimitBar>>(),
-        ),
-        None if account.provider.as_deref() == Some("codex") => {
-            Some(named.iter().map(|(_, bar)| bar).collect())
-        }
-        None => None,
-    }
-    .filter(|bars| !bars.is_empty());
+fn confirm_words(cleared: &[&(&UsageWindow, LimitBar)], left_after: usize) -> String {
     let mut words = Vec::new();
-    match &cleared {
-        Some(bars) => {
-            let names: Vec<&str> = bars.iter().map(|bar| bar.name.as_str()).collect();
-            words.push(format!("Clears {} now.", joined(&names)));
-            let soonest = bars
-                .iter()
-                .filter_map(|bar| bar.reset_in.as_ref().map(|reset_in| (bar, reset_in)))
-                .max_by(|a, b| a.0.used.total_cmp(&b.0.used));
-            if let Some((bar, reset_in)) = soonest {
-                words.push(if reset_in == "due" {
-                    format!("Without it, {} resets by itself now.", bar.name)
-                } else {
-                    format!("Without it, {} resets by itself in {reset_in}.", bar.name)
-                });
-            }
+    if cleared.is_empty() {
+        words.push("Clears this account's limits now.".to_string());
+    } else {
+        let names: Vec<&str> = cleared.iter().map(|(_, bar)| bar.name.as_str()).collect();
+        words.push(format!("Clears {} now.", joined(&names)));
+        let soonest = cleared
+            .iter()
+            .filter_map(|(_, bar)| bar.reset_in.as_ref().map(|reset_in| (bar, reset_in)))
+            .max_by(|a, b| a.0.used.total_cmp(&b.0.used));
+        if let Some((bar, reset_in)) = soonest {
+            words.push(if reset_in == "due" {
+                format!("Without it, {} resets by itself now.", bar.name)
+            } else {
+                format!("Without it, {} resets by itself in {reset_in}.", bar.name)
+            });
         }
-        None => words.push("Clears this account's limits now.".to_string()),
     }
     words.push(match left_after {
         0 => "No resets left after this.".to_string(),
@@ -332,6 +306,19 @@ fn confirm_words(
         count => format!("{count} limit resets left after this."),
     });
     words.join(" ")
+}
+
+/// "Clears 5 hours and week", the line over a reset's expiry.
+fn clears_words(cleared: &[&(&UsageWindow, LimitBar)]) -> Option<String> {
+    let names: Vec<String> = cleared
+        .iter()
+        .map(|(window, bar)| match window.scoped_model() {
+            Some(_) => bar.name.clone(),
+            None => bar.name.to_lowercase(),
+        })
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    (!names.is_empty()).then(|| format!("Clears {}", joined(&names)))
 }
 
 /// "Week", "Week and Fable week", "5 hours, Week and Fable week".
