@@ -1320,6 +1320,11 @@ fn main() {
         linked: it only ever runs as a CEF subprocess, with the runtime folder on PATH.
         */
         println!("cargo:rustc-link-arg-bin=ghostex-gpui=/DELAYLOAD:libcef.dll");
+        /*
+        CDXC:PlatformSupport 2027-01-02 WHY:
+        Windows links executables with a 1 MB default main-thread stack, while macOS and Linux give 8 MB. Local starts (`GHOSTEX_LOCAL_START=1`) compile `ghostex-gpui` at opt-level 0 where unoptimized GPUI startup and first-frame render frames exceed 1 MB and crash immediately with STATUS_STACK_OVERFLOW (0xc00000fd) inside `__chkstk`. Reserving 8 MB matches macOS and Linux without committing physical RAM until pages are touched.
+        */
+        println!("cargo:rustc-link-arg-bin=ghostex-gpui=/STACK:8388608");
         return;
     }
 
