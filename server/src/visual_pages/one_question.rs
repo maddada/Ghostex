@@ -636,6 +636,58 @@ mod tests {
     }
 
     #[test]
+    fn a_separate_card_cannot_send_the_reader_to_a_page_for_pictures() {
+        let url = "http://127.0.0.1:58900/visual/0123456789abcdef0123456789abcdef";
+        let ask = || NewItem {
+            title: "Which color should we use?".into(),
+            answers: vec!["Red".into(), "Blue".into()],
+            ..NewItem::default()
+        };
+        for detail in [
+            format!("[See the pictures]({url})"),
+            format!("See the buttons here:\n```\n{url}\n```"),
+            "Look at the pictures in a Live page first.".to_string(),
+        ] {
+            let refusal = crate::coordinators::ask_refusal(&ask().title, &detail, &[]).unwrap();
+            assert!(refusal.contains("one Live page"));
+            let item = NewItem { detail, ..ask() };
+            assert!(item
+                .checked()
+                .err()
+                .unwrap()
+                .message
+                .contains("one Live page"));
+        }
+        for item in [
+            NewItem {
+                answer_details: vec![format!("Red=[Preview]({url})")],
+                ..ask()
+            },
+            NewItem {
+                command: format!("open {url}"),
+                ..ask()
+            },
+            NewItem {
+                answers: vec!["See the Live page".into(), "Blue".into()],
+                ..ask()
+            },
+        ] {
+            assert!(item
+                .checked()
+                .err()
+                .unwrap()
+                .message
+                .contains("one Live page"));
+        }
+        let standalone = NewItem {
+            detail: "The toolbar is at https://example.org/toolbar.".into(),
+            answer_details: vec!["Red=Easier to spot.".into()],
+            ..ask()
+        };
+        assert!(standalone.checked().is_ok());
+    }
+
+    #[test]
     fn a_card_has_a_replacement_record_but_no_page_and_old_pages_still_refresh() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

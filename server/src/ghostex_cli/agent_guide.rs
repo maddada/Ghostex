@@ -17,7 +17,7 @@ use crate::ghostex_cli::rpc::{CliError, CliResult};
 /// SEE-ALSO: server/src/agents/ghostex_note.rs (the note and the browser setting), skills/ghostex/SKILL.md.
 const GUIDE: &str = "Ghostex agent guide
 
-You run inside Ghostex (coding agents in chat/terminal sessions). Use this only when asked.
+Use only when asked.
 
 Change Ghostex settings & features (do it yourself when asked)
 - Editable keys: `ghostex settings list --writable` (`--json`), `settings get <key>`, `settings set|reset <key> [value]`.
@@ -25,11 +25,11 @@ Change Ghostex settings & features (do it yourself when asked)
 - Looks & colours: `ghostex theme`. Shortcuts: `ghostex settings hotkeys`. Audit/undo agent changes: `ghostex changes` / `changes undo <n>`.
 - Owner-only rows (accounts, pairing, secrets, voice read-out): `ghostex settings open <key>`; never edit config files.
 
-Show things in the chat (use these names with the user; older words mean the same)
+Show things in chat (use these names with the user)
 - Ghostex visuals (gx visuals; \"inline graphs\"): charts, stat tiles, tables, in a ```visual block.
 - A Ghostex form (gx form; \"inline questions\"): questions with choices, a ```questions block; link what each is about (full-URL Markdown or file path link).
 - A Live page (\"gx page\", \"inline HTML\"): mockups, small tools, picture questions; plain words, no code names unless asked; ready-made parts (`ghostex visual parts`), publish with `ghostex show page.json`, paste the block it prints. Ghostex numbers headings (1, 1.1): never type any; \"2.4\": `ghostex page numbers <page> 2.4`.
-- Answer in chat by default (reports/findings included): outcome first, scannable. Make a Live page only when the user, their instructions or a Boost asks (naming Live page/gx page/inline HTML always gets one, that once); same for short status cards (`ghostex needs-you status --help`). Coordinators follow their guide, threads their brief.
+- Answer in chat by default (reports/findings included): outcome first, scannable. For reports use Live pages only when the user, their instructions or a Boost asks (naming Live page/gx page/inline HTML always gets one, that once); same for short status cards (`ghostex needs-you status --help`). Coordinators follow their guide, threads their brief.
 - Status page: `ghostex visual build --example status` (outcome title, 1-line summary, chips, 2-4 bullets with PR links, what's left, no Details; product words, no hashes/paths/ids; waits in Inbox Statuses; end with a question if deciding).
 - Read `ghostex visual guide visuals|forms` first. Blocks/forms: `ghostex visual check <file>`. Follow any Boost note.
 
@@ -48,7 +48,7 @@ Secrets & steps only the user can do
 - Passwords, API keys, tokens: `ghostex secret request --label <what> --reason <why>`, never in chat. Saved ones: `ghostex secret list`.
 - List processes without their environment (never `ps e`, `/proc/*/environ`): it can hold keys.
 - Never bounce a `ghostex` command you can run (setup, connect, sign-in, `settings open`): run it, ask only for their hands (Touch ID, Approve, browser sign-in, QR). Never approve prompts, Keychain, pairing or sign-ins, or type passwords/2FA.
-- User-only steps (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` (over 2,000 characters: put it in a script) and list under Needs you. Decisions: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in `--detail`. Close: `needs-you done|drop Q<n>`. On macOS, add `--window <app|id>` for another window. Link local files in `--detail` as `[Report](</abs/path/report.html>)` (bare absolute paths link too).
+- User-only steps (owner-only command, phone tap, eye check): unasked, run `ghostex needs-you add \"<what>\" --detail \"<why>\" [--command \"…\"]` (over 2,000 characters: put it in a script) and list under Needs you. Keep pictures, explained choices and extra text with the question on one Live page. Never ask separately. Short decisions: `--answer \"<label>\"` per choice, `--recommended <label>`, no choices in `--detail`. Close: `needs-you done|drop Q<n>`. On macOS, add `--window <app|id>` for another window. Link local files in `--detail` as `[Report](</abs/path/report.html>)`.
 
 Guides, docs & reminders
 - Focused guides: `ghostex agents guide`, `coordinator guide`, `help guide` (full settings/theme/hotkeys workflow), `board guide`, `secret guide`, `media guide`, `connectors guide`, `cloud guide` (cloud boxes, when asked). Desktop apps/Chrome/Edge/Electron: `cua-driver` skill.

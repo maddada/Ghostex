@@ -5312,6 +5312,10 @@ pub fn handle_work_request(
             let detail = param_text(params, "detail").unwrap_or_default();
             let answers_raw = param_text(params, "answers").unwrap_or_default();
             let items = list_work_items(db, key)?;
+            let steps = param_text(params, "steps").unwrap_or_default();
+            let command = param_text(params, "command").unwrap_or_default();
+            let descriptions = param_list(params, "answerDetails");
+            let answers = split_answers(&answers_raw);
             // CDXC:Coordinators 2026-12-10 FIX:
             // W182 (G5dug) asked "Narrow window: what gives way so the browser panel fits?" via
             // `ghostex coordinator item ask` with "Options: (A, recommended)... (B)... (C)... (D)..."
@@ -5345,7 +5349,6 @@ pub fn handle_work_request(
                 }
                 // A to-do that asks the user to paste, post or run something must hold it in its
                 // Details (Q4860 "Refuse"; the why is at `paste_refusal`).
-                let answers = split_answers(&answers_raw);
                 // At most 4 short answer labels; longer choices go on a Live page (the why is at
                 // `answers_refusal`).
                 if let Some(refusal) = super::ask_guard::answers_refusal(&answers) {
@@ -5381,7 +5384,11 @@ pub fn handle_work_request(
                 ) {
                     return Err(bad(refusal));
                 }
-                let command = param_text(params, "command").unwrap_or_default();
+                if let Some(refusal) = super::ask_guard::live_page_pointer_refusal(
+                    answers.iter().chain(&descriptions).map(String::as_str).chain([steps.as_str(), command.as_str()])
+                ) {
+                    return Err(bad(refusal));
+                }
                 if let Some(refusal) = crate::session_needs_you::command_refusal(&command) {
                     return Err(bad(refusal));
                 }
@@ -5401,8 +5408,7 @@ pub fn handle_work_request(
             // `--answer-detail "<label>=<text>"`: one short description per answer (the why is at
             // session_needs_you/answer_details.rs).
             let answer_details = crate::session_needs_you::checked_answer_details(
-                &param_list(params, "answerDetails"),
-                &split_answers(&answers_raw),
+                &descriptions, &answers,
             )
             .map_err(bad)?;
             let multiple = params.get("multiple").and_then(Value::as_bool) == Some(true);
@@ -5412,8 +5418,6 @@ pub fn handle_work_request(
                 ));
             }
             let holds = params.get("holds").and_then(Value::as_bool) == Some(true);
-            let steps = param_text(params, "steps").unwrap_or_default();
-            let command = param_text(params, "command").unwrap_or_default();
             // Set only by gxserver itself (session_needs_you/thread.rs), never by the CLI's
             // own params: `fromThread` is the thread whose to-do this ask is.
             let from_thread = params

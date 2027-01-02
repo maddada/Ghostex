@@ -395,8 +395,8 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.65",
-        instructions: "1435927cc831f2cd",
-        changes: "- Stop expecting a link to pictures on a question card. `ghostex show` keeps pictures, drawings, explained choices and extra text with the question on a Live page. Only a bare question with 2–4 short choices becomes buttons. Ask once.",
+        instructions: "30fab31a0906c4e2",
+        changes: "- Never split a question between a Live page and a separate `needs-you add` or `item ask` card. Update the page with `--replaces` if needed. `ghostex show` keeps pictures, drawings, explained choices and extra text with the question on a Live page. Only a bare question with 2–4 short choices becomes buttons. Ask once.",
     },
 ];
 

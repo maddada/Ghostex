@@ -1124,9 +1124,12 @@ For a local file in a to-do or status, write [Report](</absolute/path with space
 Bare paths such as /absolute/path/report.html also link, as in chat. A to-do
 whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is
 refused until --detail holds a ``` block, a link or `code`, or --command is set.
-A decision gets buttons: --answer (repeated) puts each choice on its own button instead of a single
+Keep the question, pictures, explained choices and extra text on one Live page.
+Never ask separately with needs-you add or item ask. If the pictures are already on a page,
+add the question there with `ghostex show --replaces <page-id> <page.json>`.
+For a short standalone decision, --answer (repeated) puts each choice on its own button instead of a single
 Done ("Keep jump", "No jump"; "Works", "Something's off"), and --recommended "<label>" stars the
-one you recommend. Keep each label a short choice; when one needs explaining, --answer-detail
+one you recommend. Keep each label a short choice. The optional --answer-detail
 "<label>=<one or two sentences>" (repeated, up to 200 characters each) puts it behind a small "i" on
 that button, which the user hovers (or taps on the phone) to read. Never type the choices into
 --detail, not even as ``` blocks to copy back: --detail says what each choice does and why you

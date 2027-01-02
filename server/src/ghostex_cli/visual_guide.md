@@ -39,7 +39,9 @@ gx visuals" a ```visual block.
   (`ghostex needs-you add`). `ghostex show` can turn that question and a short
   summary under the title into buttons automatically. Pictures, drawings,
   explanations of choices (even a short `what` or `<small>`) or extra text
-  keep the question on the Live page. Check what `show` reports and ask only once.
+  keep the question on the Live page. Never split it into a page and a
+  separate `needs-you add` or `item ask` card. If the pictures are already
+  on a page, add the question there with `ghostex show --replaces <page-id> <page.json>`.
 - Ask questions in a Ghostex form: the chat shows a ```questions block as a
   form.
 - Use a Live page only for what a block cannot express: UI mockups, small
