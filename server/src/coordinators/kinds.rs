@@ -29,7 +29,7 @@ const WHEN_MAX: usize = 2000;
 const CASE_NAME: usize = 48;
 
 /// What the rows of the fixed kinds are called on the page.
-pub(crate) const FIXED_NAMES: [&str; 3] = [
+pub const FIXED_NAMES: [&str; 3] = [
     "Large and complex work",
     "Hard, focused work",
     "Simple work",
@@ -235,7 +235,7 @@ pub(crate) fn new_id() -> String {
     format!("kind-{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
 }
 
-pub(crate) fn fixed_index(id: &str) -> Option<usize> {
+pub fn fixed_index(id: &str) -> Option<usize> {
     KINDS.iter().position(|(key, ..)| *key == id)
 }
 
@@ -398,7 +398,7 @@ impl Setup {
 
 /// Who makes a model: what "another provider" compares, so Opus inside Antigravity counts as
 /// Claude. `family` is the agent's, for a model that doesn't say or no model at all.
-pub(crate) fn maker(family: &str, model: &str) -> String {
+pub fn maker(family: &str, model: &str) -> String {
     const MAKERS: [(&str, &[&str]); 12] = [
         (
             "Claude",

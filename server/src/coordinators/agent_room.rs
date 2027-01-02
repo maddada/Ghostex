@@ -354,7 +354,7 @@ fn unused_of(agents: &[Value], pick: &Value) -> Option<f64> {
 /// `models` of a kind of work that starts with what would be wasted most, that one first. Agents
 /// that don't say how much is used, or when it resets, come last; within one agent the order of the
 /// list stays.
-pub(crate) fn most_left_first(models: &[Value], agents: &[Value]) -> Vec<Value> {
+pub fn most_left_first(models: &[Value], agents: &[Value]) -> Vec<Value> {
     let mut ranked: Vec<(Option<f64>, Value)> = models
         .iter()
         .map(|pick| (unused_of(agents, pick), pick.clone()))

@@ -13,7 +13,7 @@ use crate::domain::{DomainRepository, DomainStateError};
 type Result<T> = std::result::Result<T, DomainStateError>;
 
 /// The `threadModels` member of a thread that checks work: the providers it was kept away from.
-pub(crate) const NOT_BY: &str = "notBy";
+pub const NOT_BY: &str = "notBy";
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Makers {

@@ -367,8 +367,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         } else {
             models.remove("carryOn");
             // An own kind keeps its list for when it is removed while the thread works.
-            if models["kind"]
-                .as_str()
+            if models
+                .get("kind")
+                .and_then(Value::as_str)
                 .is_some_and(|kind| crate::coordinators::kinds::fixed_index(kind).is_some())
             {
                 models.remove("models");
