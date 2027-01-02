@@ -913,6 +913,17 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Skip;
         };
+        // CDXC:AgentMessaging 2027-01-02 WHY: a message held only for a moment (a startup send, the
+        // 2026-11-13 DECISION below) stood behind a row queued for the next stop, so it waited for the
+        // whole turn after all. While the turn runs the front is the first one that may go into it.
+        let head = if head.startup_send {
+            head
+        } else {
+            snapshot
+                .mid_turn_head()
+                .filter(|_| self.lead_turn_runs(key, &session, generated_at))
+                .unwrap_or(head)
+        };
         let stale_checked = match self.stale_report(db, repository, key, head, now, generated_at) {
             StaleReportCheck::Stale(reason) => {
                 return Assessment::DropStale {
@@ -1377,6 +1388,14 @@ impl SessionChatQueueRuntime {
             return hold(head, WaitReason::InputBox(InputBoxStep::after(waited)));
         }
         deliver(head)
+    }
+
+    /// Whether the agent is in a turn of its own, which a row for the next stop waits out. Running
+    /// background work alone is none (the 2026-12-24 WHY in `assess`).
+    fn lead_turn_runs(&self, key: &str, session: &Value, generated_at: &str) -> bool {
+        !only_background_work_runs(session, generated_at)
+            && (presentation_activity(session, generated_at) == "working"
+                || self.transcript_lifecycle_is_working(key, session))
     }
 
     /// The transcript read happens outside the `gates` lock, which deliveries also take.

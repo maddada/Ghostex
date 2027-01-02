@@ -912,6 +912,34 @@ async fn send_message_attempt(
         }
         // Keep FIFO order when earlier sent messages are still draining from the queue (for
         // example, right after a pending model change failed and released waiting messages).
+        // What this agent queued here for the next stop goes in ahead of it (session_chat_queue_agents.rs).
+        if !interrupt {
+            let released = crate::storage::open_gxserver_database(&state.paths)
+                .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+                .and_then(|db| {
+                    crate::session_chat_queue_agents::release_earlier_from_sender(
+                        &db,
+                        &target.project_id,
+                        &target.session_id,
+                        &text,
+                    )
+                });
+            match released {
+                Ok(0) => {}
+                Ok(_) => {
+                    return crate::session_chat_send_wake::queue_startup_send_with_reason(
+                        state,
+                        endpoint_path,
+                        request_id,
+                        &params,
+                        &target,
+                        &text,
+                        Some(crate::session_chat_queue_agents::BEHIND_EARLIER),
+                    );
+                }
+                Err(error) => return domain_error_response(endpoint_path, request_id, error),
+            }
+        }
         let has_waiting_startup_send = crate::storage::open_gxserver_database(&state.paths)
             .ok()
             .is_some_and(|db| {

@@ -550,6 +550,20 @@ impl SessionChatQueueSnapshot {
             .map(|(_, prompt)| prompt)
             .filter(|prompt| prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED)
     }
+
+    /// The first message that may go into a running turn, for when the row in front waits for that
+    /// turn's end: it was not deferred on purpose, so it does not wait behind one that was.
+    pub(crate) fn mid_turn_head(&self) -> Option<&SessionChatQueuedPrompt> {
+        self.queue
+            .iter()
+            .find(|prompt| {
+                prompt.startup_send
+                    && !prompt.paused
+                    && !prompt.is_held()
+                    && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED
+            })
+            .filter(|prompt| prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED)
+    }
 }
 
 /// Whether the waiting row at `at` is held back because an earlier message of the same kind, one the user queued for the next stop, was not sent (CDXC:SessionChat 2026-12-24 on `deliverable_head`).
@@ -2258,6 +2272,11 @@ pub(crate) fn append_prompt(
     suggestions: Option<&str>,
 ) -> Result<SessionChatQueuedPrompt, DomainStateError> {
     with_write_tx(db, |db| {
+        if startup_send {
+            crate::session_chat_queue_agents::release_earlier_from_sender(
+                db, project_id, session_id, text,
+            )?;
+        }
         let count: i64 = db
             .query_row(
                 "SELECT COUNT(*) FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2",

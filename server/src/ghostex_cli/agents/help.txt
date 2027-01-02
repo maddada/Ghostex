@@ -208,6 +208,13 @@ DELIVERY
                 one sent to an agent that works for hours sits unread for
                 hours with nothing to show the sender. Never use --queue just
                 because the agent is busy or asleep; the default handles both.
+                The answer says what it waits for (heldUntil), and
+                  ghostex agents held <session-ref>   what waits there, and why
+                  ghostex agents held                 what you have waiting
+                lists it for as long as it waits. Your messages to one
+                recipient stay in order: a later one without --queue takes
+                what you queued before it in first, in the middle of the turn
+                too. Only --interrupt goes ahead of them.
                 If it cannot be delivered, it stays in the recipient's queue
                 marked Not delivered and a note is queued back to you.
   --with-next   For a note that needs nothing from the recipient now (an
@@ -240,7 +247,8 @@ DELIVERY
                 usually because it is busy; it gets it at its next boundary.
     pending     The recipient is still starting; Ghostex types the message
                 as soon as its input box appears.
-    queued      Sent with --queue.
+    queued      Sent with --queue and not read yet: heldUntil says what it
+                waits for.
     held        Sent with --with-next: it goes in with the recipient's next
                 message. A repeated --request-id is held once (duplicate:
                 true).
