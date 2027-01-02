@@ -74,6 +74,7 @@ const PLAYBOOK_OVERRIDES: &str = "coordinator/playbook/overrides";
 /// low-usage rule, accounts never used and computers. It shapes what coordinators tell threads, so
 /// it is logged with the playbooks.
 const SETUP_DEFAULTS: &str = "coordinator/setup/defaults";
+pub(super) const WORK_KINDS: &str = "coordinator/setup/workKinds/v1";
 /// The user marked the coordinator flow page seen, so no coordinator sends it again
 /// (coordinators/setup.rs `flow_page_seen`).
 const FLOW_SEEN: &str = "coordinator/setup/flowSeen";
@@ -87,7 +88,7 @@ fn carries_agent_instructions(key: &str) -> bool {
     key.starts_with(crate::boosts::SYNC_CUSTOM_PREFIX)
         || key.starts_with(crate::boosts::SYNC_PROMPT_PREFIX)
         || key.starts_with("coordinator/playbook/")
-        || key == SETUP_DEFAULTS
+        || matches!(key, SETUP_DEFAULTS | WORK_KINDS)
         || key.starts_with(ghostex_gx_core::settings_sync::OWN_SKILL_KEY_PREFIX)
         || key.starts_with(ghostex_gx_core::settings_sync::AGENT_KEY_PREFIX)
 }
@@ -102,7 +103,7 @@ fn log_incoming_instructions(wanted: &[(String, Option<Value>, String)]) {
             "A Boost"
         } else if key.starts_with("coordinator/playbook/") {
             "A coordinator playbook"
-        } else if key == SETUP_DEFAULTS {
+        } else if matches!(key.as_str(), SETUP_DEFAULTS | WORK_KINDS) {
             "The coordinator setup"
         } else if key.starts_with(ghostex_gx_core::settings_sync::OWN_SKILL_KEY_PREFIX) {
             "A skill"
@@ -136,6 +137,7 @@ fn single_setting_key(key: &str, playbook_prefix: &str, repos: &[(String, String
                     PLAYBOOK_ALL,
                     PLAYBOOK_OVERRIDES,
                     SETUP_DEFAULTS,
+                    WORK_KINDS,
                     FLOW_SEEN,
                     AUTOPILOT_KEY,
                 ]
@@ -252,6 +254,9 @@ impl Engine<'_> {
                 }
                 if let Some(setup) = crate::coordinators::synced_setup_default(self.db)? {
                     values.insert(SETUP_DEFAULTS.to_string(), setup);
+                }
+                if let Some(work) = crate::coordinators::synced_work_kinds(self.db)? {
+                    values.insert(WORK_KINDS.to_string(), work);
                 }
                 if let Some(seen) = crate::coordinators::synced_flow_page_seen(self.db)? {
                     values.insert(FLOW_SEEN.to_string(), seen);
@@ -560,6 +565,18 @@ impl Engine<'_> {
                         if repaired_key.as_ref() == Some(key) {
                             continue;
                         }
+                        // Older versions keep the entry but drop our separate baseline.
+                        // Import a newer entry before treating the old local document as an edit.
+                        if key == WORK_KINDS
+                            && !baseline.contains_key(key)
+                            && self
+                                .store
+                                .entries
+                                .get(key)
+                                .is_some_and(|entry| entry.value.is_some())
+                        {
+                            continue;
+                        }
                         if baseline.contains_key(key) || setting_of_sync_key(key).is_none() {
                             if baseline.get(key) != Some(value)
                                 && !drops_sign_ins_choice(key, value)
@@ -711,6 +728,8 @@ impl Engine<'_> {
                 crate::coordinators::write_synced_playbook_overrides(self.db, value.as_ref())?;
             } else if key == SETUP_DEFAULTS {
                 crate::coordinators::write_synced_setup_default(self.db, value.as_ref())?;
+            } else if key == WORK_KINDS {
+                crate::coordinators::write_synced_work_kinds(self.db, value.as_ref())?;
             } else if key == AUTOPILOT_KEY {
                 super::autopilot_bridge::write_autopilot(self.state, value.as_ref());
             } else if key == FLOW_SEEN {

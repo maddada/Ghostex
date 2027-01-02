@@ -1,7 +1,7 @@
 //! The coordinator setup: which agent, model and effort threads get for each kind of work, what
 //! happens when usage runs low, and which computers threads may run on. One setup every coordinator
 //! shares, set in Settings > Coordinators (coordinators/settings.rs) and kept here as
-//! `coordinatorSetupDefault`, synced to the user's other computers as `coordinator/setup/defaults`
+//! `coordinatorSetupDefault` and `coordinatorWorkKinds/v1`, synced separately
 //! (settings_sync/categories.rs). Also the coordinator flow page Ghostex ships
 //! (`coordinator_flow.html`).
 //!
@@ -26,8 +26,11 @@ pub const SETUP_NOTE_PREFIX: &str = "Setup:";
 /// The setup's JSON shape; a newer shape gets a new number.
 pub const SETUP_VERSION: u64 = 1;
 
-/// A setup is a few lines of picks and one rule; anything bigger is a mistake.
+/// Older computers reject a larger default and stop the whole settings exchange.
 const SETUP_MAX_BYTES: usize = 16 * 1024;
+const WORK_KEY: &str = "coordinatorWorkKinds/v1";
+const WORK_MAX_BYTES: usize = 64 * 1024;
+const WORK_FIELDS: [&str; 2] = ["kinds", "kindOptions"];
 
 pub const COORDINATOR_SETUP_ENDPOINTS: &[&str] =
     &["/api/readCoordinatorSetup", "/api/setCoordinatorSetup"];
@@ -41,66 +44,108 @@ pub const COORDINATOR_SETUP_ENDPOINTS: &[&str] =
 /// The user asked for a page "about the philosophy of coordinators and why it beats managing threads by hand. Focus on the benefits", recommended shipped "as a ready-made page bundled with Ghostex ... so every coordinator shows the same polished page instantly and spends no tokens building it", with its screenshots loading "over https from the repo's README images on GitHub ... NOT bundled", alt text on every image and a quiet frame instead of a broken picture offline, all three screenshot sets kept. The user later removed the How to use pill that also opened it: "no need for this pill now that we have this ux, just remove it". Since 2026-12-04 (Q405) it is a link on Settings > Coordinators and `ghostex coordinator setup explain` shows it only when the user asks, never pushed into Needs you.
 pub const COORDINATOR_FLOW_PAGE_HTML: &str = include_str!("coordinator_flow.html");
 
-/// The shared setup, `None` until it is first saved.
-pub fn setup_default(db: &Connection) -> Result<Option<Value>, DomainStateError> {
+pub(super) fn read_part(db: &Connection, key: &str) -> Result<Option<Value>, DomainStateError> {
     let text = db
-        .query_row(
-            "SELECT value FROM metadata WHERE key = ?1",
-            [DEFAULT_KEY],
-            |row| row.get::<_, String>(0),
-        )
+        .query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
+            row.get::<_, String>(0)
+        })
         .optional()
         .map_err(sql_error)?;
-    Ok(text
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(Value::is_object))
+    text.map(|text| {
+        serde_json::from_str::<Map<String, Value>>(&text)
+            .map(Value::Object)
+            .map_err(|_| {
+                DomainStateError::bad_request("Could not read the saved coordinator setup.")
+            })
+    })
+    .transpose()
 }
 
-/// Saves (or, with `None`, removes) the user's default setup.
-pub fn set_setup_default(db: &Connection, value: Option<&Value>) -> Result<(), DomainStateError> {
-    match value {
-        Some(value) => {
-            if !value.is_object() {
-                return Err(DomainStateError::bad_request("A setup is a JSON object."));
-            }
-            let text = value.to_string();
-            if text.len() > SETUP_MAX_BYTES {
-                return Err(DomainStateError::bad_request(
-                    "This setup is too long to save.",
-                ));
-            }
-            db.execute(
-                r#"
-                INSERT INTO metadata (key, value, updatedAt)
-                VALUES (?1, ?2, ?3)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
-                "#,
-                rusqlite::params![DEFAULT_KEY, text, now_iso()],
-            )
+fn write_part(
+    db: &Connection,
+    key: &str,
+    value: Option<&Value>,
+    limit: usize,
+) -> Result<(), DomainStateError> {
+    if let Some(value) = value {
+        if !value.is_object() {
+            return Err(DomainStateError::bad_request("A setup is a JSON object."));
+        }
+        if value.to_string().len() > limit {
+            return Err(DomainStateError::bad_request(
+                "This setup is too long to save.",
+            ));
+        }
+        super::playbook::write_metadata(db, key, value)?;
+    } else {
+        db.execute("DELETE FROM metadata WHERE key = ?1", [key])
             .map_err(sql_error)?;
-        }
-        None => {
-            db.execute("DELETE FROM metadata WHERE key = ?1", [DEFAULT_KEY])
-                .map_err(sql_error)?;
-        }
     }
     Ok(())
 }
 
-/// The default as settings sync carries it.
-pub fn synced_setup_default(db: &Connection) -> Result<Option<Value>, DomainStateError> {
-    setup_default(db)
+/// Keep the old document readable by computers that rebuild it on every edit.
+fn take_work(setup: &mut Value) -> Option<Value> {
+    let setup = setup.as_object_mut()?;
+    let fields: Map<_, _> = WORK_FIELDS
+        .into_iter()
+        .filter_map(|key| setup.remove(key).map(|value| (key.to_string(), value)))
+        .collect();
+    (!fields.is_empty()).then_some(Value::Object(fields))
 }
 
-/// The default settings sync brought from another computer (`None` removes it).
+pub fn setup_default(db: &Connection) -> Result<Option<Value>, DomainStateError> {
+    let mut setup = read_part(db, DEFAULT_KEY)?;
+    if let Some(work) = read_part(db, WORK_KEY)? {
+        let base = setup.get_or_insert_with(|| json!({}));
+        for key in WORK_FIELDS {
+            if let Some(value) = work.get(key) {
+                base[key] = value.clone();
+            }
+        }
+    }
+    Ok(setup)
+}
+
+/// A complete save from the current editor, including removal of the last kind or option.
+pub fn set_setup_default(db: &Connection, value: Option<&Value>) -> Result<(), DomainStateError> {
+    let mut base = value.cloned();
+    let work = base.as_mut().and_then(take_work);
+    super::playbook::in_write_transaction(db, |db| {
+        write_part(db, DEFAULT_KEY, base.as_ref(), SETUP_MAX_BYTES)?;
+        write_part(db, WORK_KEY, work.as_ref(), WORK_MAX_BYTES)
+    })
+}
+
+pub fn synced_setup_default(db: &Connection) -> Result<Option<Value>, DomainStateError> {
+    let mut base = read_part(db, DEFAULT_KEY)?;
+    if let Some(value) = &mut base {
+        take_work(value);
+    }
+    Ok(base)
+}
+
+pub fn synced_work_kinds(db: &Connection) -> Result<Option<Value>, DomainStateError> {
+    read_part(db, WORK_KEY)
+}
+
+/// The original key only ever replaces its own part. Older computers have no work key.
 pub fn write_synced_setup_default(
     db: &Connection,
     value: Option<&Value>,
 ) -> Result<(), DomainStateError> {
-    if setup_default(db)?.as_ref() == value {
-        return Ok(());
+    let mut base = value.cloned();
+    if let Some(value) = &mut base {
+        take_work(value);
     }
-    set_setup_default(db, value.filter(|value| value.is_object()))
+    write_part(db, DEFAULT_KEY, base.as_ref(), SETUP_MAX_BYTES)
+}
+
+pub fn write_synced_work_kinds(
+    db: &Connection,
+    value: Option<&Value>,
+) -> Result<(), DomainStateError> {
+    write_part(db, WORK_KEY, value, WORK_MAX_BYTES)
 }
 
 /// Where gxserver keeps when the user marked the coordinator flow page seen.
@@ -183,6 +228,17 @@ pub fn handle_coordinator_setup_endpoint(
                         new.as_object_mut().map(|new| new.remove(key));
                     }
                     _ => {}
+                }
+            }
+        }
+        // A legacy client can replace the old fields without knowing about kinds. A null
+        // default is an explicit reset. The current editor saves the complete setup directly.
+        if let Some(new) = value.as_mut().filter(|v| v.is_object()) {
+            if let Some(saved) = synced_work_kinds(db)? {
+                for key in WORK_FIELDS {
+                    if new.get(key).is_none() && saved.get(key).is_some() {
+                        new[key] = saved[key].clone();
+                    }
                 }
             }
         }

@@ -216,9 +216,6 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "islands" => "titlebar/layout-columns.svg",
         "gxAir" => "gbots/ghost.svg",
         "toolCallLines" => "titlebar/list-details.svg",
-        "coordinatorControlPanel" => {
-            ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH
-        }
         _ => "modals/settings/world.svg",
     }
 }

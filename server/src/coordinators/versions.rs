@@ -398,6 +398,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "30fab31a0906c4e2",
         changes: "- Never split a question between a Live page and a separate `needs-you add` or `item ask` card. Update the page with `--replaces` if needed. `ghostex show` keeps pictures, drawings, explained choices and extra text with the question on a Live page. Only a bare question with 2–4 short choices becomes buttons. Ask once.",
     },
+    CoordinatorRelease {
+        version: "2.66",
+        instructions: "81d073af9eb5684d",
+        changes: "- **Kinds of work:** the user can have kinds of work of their own, in Settings or only in this coordinator, and the cases of your Control panel are such kinds now. `ghostex coordinator panel show` lists them under `kindsOfWork` in the order they count: take the first that fits and start with `--work \"<its name>\" --revision <revision>`. Stop passing `--rule`.\n- **Another provider than the work:** a kind marked so skips the models of the provider that did the work. Start the check on the same item, or say what it checks: `--reviews <thread ref|W<n>|claude>`. When `start-thread` says no other provider had room, tell the user in one line.\n- When the user asks for a kind of work, or to change one, run `ghostex coordinator setup kind \"<name>\" --models \"<agent> <model> <effort>, ...\" --when \"<when it counts>\"` (omit `--when` for large, focused or simple, add `--here` for this coordinator only) instead of saving a memory note: they get one card to approve.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

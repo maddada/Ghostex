@@ -254,7 +254,7 @@ pub(super) fn settings_view(config: &Config, defaults: &Value) -> Value {
             "Worker prompt",
             config.worker_rules.is_some(),
         ),
-        ("thread-rules", "Thread rules", !config.rules.is_empty()),
+        ("thread-models", "Thread models", !config.work.is_empty()),
     ] {
         rows.push(json!({
             "name": name,
@@ -305,6 +305,7 @@ pub(super) fn stamp(
             pending["id"],
             pending["revision"],
             settings_view(&current.config, defaults),
+            super::setup_default(db)?,
             changes
         ])
         .to_string(),
@@ -336,7 +337,11 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
     };
     match wanted.as_str() {
         "rules" | "threadrules" | "cases" | "case" | "fallback" | "everythingelse" | "agent"
-        | "model" | "effort" | "computer" => where_to("thread rules", "Control panel > Thread rules"),
+        | "model" | "effort" | "computer" | "threadmodels" | "models" | "kinds" | "kind"
+        | "work" => where_to(
+            "the thread models",
+            "Control panel > Thread models (`ghostex coordinator setup kind` asks them for a tap)",
+        ),
         "mode" | "coordinatormode" | "sections" | "playbook" | "playbooksections" | "extrarules"
         | "additionalrules" | "customprompt" => {
             where_to("the playbook", "Control panel > Playbook")
@@ -356,7 +361,7 @@ fn find_switch(name: &str) -> Result<&'static Switch> {
             "Not changed. This safety guard is always on and can't be turned off.",
         )),
         "computerrules" | "wherethreadsrun" | "never" | "onlywhenimaway" => Err(bad(
-            "Not changed. Only the user can set where threads may run, in Settings > Coordinators > Where threads run.",
+            "Not changed. Only the user can set where threads may run, in Settings > Coordinators > Where threads run or Control panel > Thread models.",
         )),
         "limitresets" | "limitreset" => Err(bad(
             "Not changed. Only the user can spend a limit reset, in Settings > Accounts.",

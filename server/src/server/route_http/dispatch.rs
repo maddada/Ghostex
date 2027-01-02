@@ -896,8 +896,7 @@ async fn route_http_unboxed(
             crate::free_computers::check_create(&checked, &asked_by, &body)
         })
         .await
-        .ok()
-        .flatten();
+        .unwrap_or_else(|_| Some(crate::free_computers::RULES_UNAVAILABLE.into()));
         if let Some(message) = refused {
             return routed_json(
                 Some(endpoint.path.clone()),

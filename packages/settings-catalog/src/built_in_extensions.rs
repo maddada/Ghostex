@@ -118,10 +118,6 @@ pub const ISLANDS: &str = "islands";
 /// Gx Air (the simple window over the same chats: apps/desktop/src/app/gx_air/); its switch is
 /// `gxAirEnabled`. Beta, off by default.
 pub const GX_AIR: &str = "gxAir";
-/// Coordinator control panel UI buttons (composer pills strip, maximized chat menu, Bots mode
-/// details panel, and phone composer); its switch is `coordinatorControlPanelEnabled`. Beta, off by
-/// default. Coordinator runtime behavior, saved overrides and CLI commands keep running either way.
-pub const COORDINATOR_CONTROL_PANEL: &str = "coordinatorControlPanel";
 
 fn entry(id: &str) -> Option<&'static J> {
     GHOSTEX_OFFICIAL_EXTENSIONS

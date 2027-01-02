@@ -64,7 +64,7 @@ pub(crate) use presence::{drives_this_computer, note_agent_tool, note_native_too
 pub(crate) use slow::STARTED_FROM_COMPUTER_KEY;
 pub use start::START_CHECK_PARAM;
 pub(crate) use start::{
-    check_create, mark_started_from, refusal_for, relay_refusal, NOT_FREE_CODE,
+    check_create, mark_started_from, prepare_relay, refusal_with, NOT_FREE_CODE, RULES_UNAVAILABLE,
 };
 
 /// This computer's own newest reading. Another computer may ask this one, and nothing more.

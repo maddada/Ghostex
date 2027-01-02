@@ -636,6 +636,11 @@ pub(crate) fn insert_built_in_features_from_settings(
     if built_in_extensions::enabled(settings, built_in_extensions::BEADS) {
         features.push(built_in_extensions::BEADS);
     }
+    // The Control panel button had a Beta switch until 2027-01-02 and is there for everybody since
+    // (CDXC:Coordinators 2027-01-02 in server/src/coordinators/kinds.rs). Phones show theirs only
+    // for a computer that lists it, so one from before that day still counts as switched off.
+    // SEE-ALSO: apps/mobile/app/src/coordinators/controlPanelSwitch.ts.
+    features.push("coordinatorControlPanel");
     let mut features_off = built_in_extensions::disabled_features_with(|key| {
         settings.get(key).and_then(Value::as_bool)
     });

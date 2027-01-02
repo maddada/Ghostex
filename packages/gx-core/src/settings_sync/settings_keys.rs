@@ -301,7 +301,10 @@ pub fn describe_setting_key(conflict: &SyncConflict) -> Option<String> {
             lost.origin_name,
         ));
     }
-    if key == "coordinator/setup/defaults" {
+    if matches!(
+        key,
+        "coordinator/setup/defaults" | "coordinator/setup/workKinds/v1"
+    ) {
         return Some(format!(
             "The coordinator setup is the one from {}, replacing the one from {}.",
             kept.origin_name, lost.origin_name,

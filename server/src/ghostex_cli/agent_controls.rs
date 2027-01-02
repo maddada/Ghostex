@@ -677,16 +677,54 @@ pub(super) fn case_setup(row: &Value, parsed: &ParsedArgs, flags: &Flags) -> Cli
     )
 }
 
-/// `coordinator setup threads <large|focused|simple> …`, `setup carry-on <on|off>` and `setup
+/// `coordinator setup kind "<name>" …` and `setup kind remove|use-settings "<name>"`: a kind of work
+/// in Settings, or with `--here` only in `row`'s Control panel.
+pub(super) fn kind_setup(row: &Value, parsed: &ParsedArgs, flags: &Flags) -> CliResult<()> {
+    refuse_dry_run(flag_is_dry_run(&parsed.flags))?;
+    let first = parsed.rest.first().map(String::as_str).unwrap_or_default();
+    let (what, name) = match first {
+        "remove" | "use-settings" => (first, parsed.rest[1..].join(" ")),
+        _ => ("", parsed.rest.join(" ")),
+    };
+    if name.trim().is_empty() {
+        return Err(usage(KIND_USAGE));
+    }
+    let mut body = json!({
+        "control": "workKind",
+        "name": name,
+        "what": if what == "use-settings" { "useSettings" } else { what },
+        "here": parsed.flags.truthy("here"),
+        "projectId": row["projectId"],
+        "sessionId": row["sessionId"],
+    });
+    for key in ["models", "when", "rename", "start", "computer"] {
+        if let Some(value) = parsed.flags.string_value(key) {
+            body[key] = json!(value);
+        }
+    }
+    if parsed.flags.string_value("otherProvider").is_some() || parsed.flags.truthy("otherProvider")
+    {
+        body["otherProvider"] = match parsed.flags.string_value("otherProvider") {
+            Some("off") => json!(false),
+            Some("on") | None => json!(true),
+            Some(_) => return Err(usage(KIND_USAGE)),
+        };
+    }
+    change(body, flags)
+}
+
+const KIND_USAGE: &str = "ghostex coordinator setup kind \"<name>\" [--models \"<agent> <model> <effort>, <agent> <model> <effort>\"] [--when \"<when it counts>\"] [--rename \"<new name>\"] [--other-provider on|off] [--start first|most-left] [--computer <name|any|default>] [--here], or: setup kind remove|use-settings \"<name>\" [--here]";
+
+/// `coordinator setup threads <large|focused|simple|an own kind> …`, `setup carry-on <on|off>` and `setup
 /// low-usage <switch|ask|wait>`.
 pub(super) fn thread_setup(verb: &str, parsed: &ParsedArgs) -> CliResult<()> {
     refuse_dry_run(flag_is_dry_run(&parsed.flags))?;
     let first = parsed.rest.first().map(String::as_str).unwrap_or_default();
     let mut body = if verb == "threads" {
-        if !matches!(first, "large" | "focused" | "simple") {
-            return Err(usage("ghostex coordinator setup threads <large|focused|simple> [--agent <agent>] [--model <model>] [--effort <effort>], or --models \"<agent> <model> <effort>, <agent> <model> <effort>\" for a list"));
+        if first.is_empty() {
+            return Err(usage("ghostex coordinator setup threads <large|focused|simple|\"own kind\"> [--agent <agent>] [--model <model>] [--effort <effort>], or --models \"<agent> <model> <effort>, <agent> <model> <effort>\" for a list"));
         }
-        json!({ "control": "threadModel", "work": first })
+        json!({ "control": "threadModel", "work": parsed.rest.join(" ") })
     } else if verb == "carry-on" {
         if !matches!(first, "on" | "off") {
             return Err(usage("ghostex coordinator setup carry-on <on|off>"));

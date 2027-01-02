@@ -25,14 +25,15 @@ USAGE
                               P0 lost, broken or unsafe now; P1 many people or every day; P2 can wait (most); P3 nice to have
   ghostex coordinator thread <ref>      Brief state and latest report headline
   ghostex coordinator panel show [--json] [--coordinator <ref>]
-  ghostex coordinator panel resolve --rule <number|default> --revision <version> [--computer <id|main|default|auto>]
-                              [--agent <id> --model <id> --effort <level>] [--work <kind>] [--item Wn]
+  ghostex coordinator panel resolve --work "<kind>" --revision <version> [--computer <id|main|default|auto>]
+                              [--agent <id> --model <id> --effort <level>] [--item Wn]
   ghostex coordinator panel set <switch> <on|off|default> [--json]
   ghostex coordinator panel undo [<number>] [--json]
   ghostex coordinator panel changes [--json]
   ghostex coordinator panel propose --revision <version> --body-file <file|->
   ghostex coordinator start-thread --title <title> (--task <text> | --body-file <path|->)
-                              [--work <large|focused|simple>] [--revision <version> --rule <number|default>]
+                              [--work <large|focused|simple|"own kind">] [--revision <version>]
+                              [--reviews <thread ref|W7|claude>]
                               [--agent <agent-id> [--allow-hidden]] [--model <m>] [--effort <e>]
                               [--account <number|email|hub> [--user-named]]
                               [--worktree [--base-branch <branch>]]
@@ -144,9 +145,12 @@ USAGE
   ghostex coordinator setup show [--json]
   ghostex coordinator setup welcome
   ghostex coordinator setup explain [--json] [--browser]
-  ghostex coordinator setup threads <large|focused|simple> [--agent <a>] [--model <m>] [--effort <e>]
-  ghostex coordinator setup threads <large|focused|simple> --models "<agent> <model> <effort>, ..."
-  ghostex coordinator setup case <number|default> --models "<agent> <model> <effort>, ..."
+  ghostex coordinator setup threads <large|focused|simple|"own kind"> [--agent <a>] [--model <m>] [--effort <e>]
+  ghostex coordinator setup threads <large|focused|simple|"own kind"> --models "<agent> <model> <effort>, ..."
+  ghostex coordinator setup kind "<name>" [--models "<agent> <model> <effort>, ..."] [--when "<when it counts>"]
+                              [--rename "<new name>"] [--other-provider on|off] [--start first|most-left]
+                              [--computer <name|any|default>] [--here]
+  ghostex coordinator setup kind remove|use-settings "<name>" [--here]
   ghostex coordinator setup carry-on <on|off>
   ghostex coordinator setup low-usage <switch|ask|wait> [--agent <a>]
 
@@ -189,9 +193,10 @@ WHAT A COORDINATOR IS
   memory), which the core names where a coordinator needs one.
 
 CONTROL PANEL
-  Read panel show before each launch. Match the first case by meaning (numbered from 1),
-  otherwise default. Supply --revision and --rule to start-thread. Resolve previews the
-  model, effort and computer without launching. Default means coordinator host, main follows Sync, an id
+  Read panel show before each launch. Its kindsOfWork are the kinds of work in the order they
+  count: those only in this coordinator, the user's own from Settings, then large, focused and
+  simple. Take the first that fits by its name and "when", and pass it as --work with the
+  --revision to start-thread. Resolve previews the computer without launching. Default means coordinator host, main follows Sync, an id
   pins a computer. Keep the original thread for follow-ups, including implementation.
   Reuse the worker on an existing --item Wn, including implementation. Use --new-thread only for a separate assignment or requested handoff.
   panel show lists every setting with its value now; --json adds the defaults, who may
@@ -205,9 +210,10 @@ CONTROL PANEL
   in Control panel > Tools & checks > Recent changes, with Undo. panel changes prints
   the same list and panel undo takes back your last one. A switch the user turned back
   stays theirs. You can only change your own panel. A waiting proposal for the same change is cleared.
-  Everything else in the panel (thread rules, playbook, prompts, mode) is a proposal: a JSON object
+  For a kind of work the user asks about, setup kind "<name>" --here puts one card in front of
+  them. Everything else in the panel (playbook, prompts, mode) is a proposal: a JSON object
   containing only changed draft fields. config merges one level, lists replace in full.
-  For example {"config":{"rules":[{"when":"Design","computer":"main"}]}}.
+  For example {"config":{"workerRules":"Keep answers short."}}.
   Tell the user to review it in Control panel. Never approve a proposal yourself.
   cloud-subworkers (off unless the user asks) lets every new thread here give the parts
   that need only the code on GitHub to Claude cloud subworkers; start-thread
@@ -306,12 +312,15 @@ THREADS
   a thread needs to its task), so write only the task itself. When the
   standing instructions or Ghostex's rules for threads change later, the
   coordinator's next message to each running thread carries the lines that
-  changed. --work large|focused|simple (focused when no --agent is given)
-  starts it on the agent, model and effort the user set for that kind of work
-  in Settings > Coordinators, with their When usage runs low choice applied:
+  changed. --work large|focused|simple or the name of an own kind (focused when
+  no --agent is given) starts it on the agent, model and effort the user set
+  for that kind of work in Settings > Coordinators or this coordinator's
+  Control panel, on the computer it names, with their When usage runs low choice applied:
   Switch agent moves new threads to the agent they named once every account of
   the usual one is low, Ask me tells the coordinator to ask, Wait for reset
-  stays. The receipt says what was picked. --agent, --model and --effort still
+  stays. A kind that asks for another provider than the work skips the models
+  of whoever did the work: the threads of the same --item, or what --reviews
+  names. The receipt says what was picked. --agent, --model and --effort still
   win when passed. The user's rule for each computer there (Always, Only when
   I'm away, Never) decides whether it takes new work now; a refusal names the
   computers that are free. --computer auto starts it on the free one with the
@@ -750,14 +759,14 @@ MEMORY AND INSTRUCTIONS
 SETUP
   The setup every coordinator shares lives in Settings > Coordinators:
   the agent, model and effort for large,
-  focused and simple work, what happens when usage runs low (switch agent,
+  focused and simple work and for the user's own kinds of work, what happens when usage runs low (switch agent,
   ask, or wait for the reset) and the computers threads may
-  run on. A coordinator that should differ (say "use Codex for this
-  project") keeps that as a memory note once the user says so. There is no
+  run on. What one coordinator does differently stands in its Control panel:
+  the same rows, changed only there (setup kind --here). There is no
   setup interview: a new coordinator starts its first reply with the one
   line status hands it, naming the models threads use and where to change
   them, then does what the user asked.
-  setup show prints the shared setup.
+  setup show prints it, as it counts for the coordinator that asks.
   setup welcome prints that first reply line.
   setup explain shows "How coordinators work", the page Ghostex ships, in
   this chat like ghostex show, only when the user asks for it; Settings >
@@ -767,11 +776,13 @@ SETUP
   A thread whose model runs out while it works goes on with the next one by
   itself, unless setup carry-on is off or the thread was started with a
   named --agent or --model: that one stops and asks the user.
+  With --start most-left the model that would waste most before its reset
+  gets the thread instead, whatever its place in the list.
+  setup kind adds or changes an own kind: a name, when it counts, its models.
   setup threads, setup carry-on and setup low-usage change it when the user
   asks in words ("use Codex for simple work this week", "Opus first, then
   Codex"). --models is the whole list, first one first, by the names
-  setup show --json has. setup case does the same for one case of this
-  coordinator's Control panel. They change what the user spends, so the
+  setup show --json has. They change what the user spends, so the
   user gets one card to approve first. ghostex changes lists each change
   with Undo.
   setup page, save, copy and suggest are gone and say where the setup went.

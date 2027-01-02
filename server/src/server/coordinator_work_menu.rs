@@ -5,7 +5,7 @@
 //! same change `/api/setCoordinatorSettings` takes, so `start-thread`, `ghostex coordinator setup`
 //! and an older client's two selects read the same agent, model and effort.
 //!
-//! - `op: "menu"`: `kind` (`large`, `focused` or `simple`), the view the client keeps (`tab`,
+//! - `op: "menu"`: `kind` (`large`, `focused`, `simple` or an own kind's id), the view the client keeps (`tab`,
 //!   `query`, `legacyOpen`) and its starred models (`favorites`); answers `{ menu }`.
 //! - `op: "pick"`: the same, plus `key` (a row of the open tab, with `effort` when the keyboard or
 //!   the slider moved one) or `trait: { id, value }` (Reasoning or Context Window); saves
@@ -15,9 +15,13 @@
 //! Both take `at`, which model of the kind's list is meant (the first without it). One past the
 //! last is a model to add: its menu has nothing picked, and a pick there adds it.
 //!
+//! With `from` (a pick, or null for a model to add) the picker opens on that one instead of a saved
+//! one. With `draft: true` a pick is only answered (`{ pick, menu }`), for a list that isn't saved
+//! here: a kind of work being added, and a coordinator's Control panel.
+//!
 //! CDXC:Coordinators 2026-12-08 DECISION:
 //! User, on the Title Generation Agent's picker: "please show this picker everywhere in settings we show ability to pick a model so we don't block picking models, for example in coordinator picks also, no need for 2 dropdowns just show this picker instead". Each Thread models row is one picker button (agent, model and effort) instead of the agent · model and effort selects. Supersedes the 2026-12-07 two-select rows (the effort list is the picker's Reasoning list, every level the model has).
-//! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/coordinators/work_picker.rs (the rows).
+//! SEE-ALSO: apps/desktop/src/app/window/work_kinds.rs (the rows).
 
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_PROVIDERS;
 use ghostex_gx_chat_core::menus::picker::model_picker::{
@@ -30,12 +34,11 @@ use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 use super::autopilot_supervisor_menu::{catalog, favorites, view};
+use crate::coordinators::kinds::Kind;
+use crate::coordinators::setup_lineup::{find_agent, Agent, Pick, Setup};
 use crate::domain::{DomainRepository, DomainStateError};
 
 pub(crate) const COORDINATOR_WORK_MENU_ENDPOINT: &str = "/api/coordinatorWorkMenu";
-
-/// The kinds of work as the page names them, each with its index in the shared setup.
-const KINDS: [(&str, usize); 3] = [("large", 0), ("focused", 1), ("simple", 2)];
 
 /// An agent of the coordinator lineup: its id and its tab in the picker.
 struct LineupAgent {
@@ -70,42 +73,39 @@ fn agent_for(agents: &[LineupAgent], provider: &str) -> Option<String> {
         .map(|agent| agent.id.clone())
 }
 
-fn kind_index(params: &Map<String, Value>) -> Result<(&'static str, usize), DomainStateError> {
-    let kind = params
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let kind = if kind == "hard" { "focused" } else { kind };
-    KINDS
-        .into_iter()
-        .find(|(name, _)| *name == kind)
-        .ok_or_else(|| DomainStateError::bad_request("kind is large, focused or simple."))
-}
-
-/// The agents that can start threads, and each kind's saved models as the setup keeps them.
+/// The agents that can start threads, and the shared setup.
 fn read_state(
     db: &Connection,
     repository: &DomainRepository<'_>,
-) -> Result<(Vec<LineupAgent>, [Vec<Value>; 3]), DomainStateError> {
+) -> Result<(Vec<Agent>, Vec<LineupAgent>, Setup), DomainStateError> {
     let lineup = crate::coordinators::agents_here(repository)?;
     let (setup, _) = crate::coordinators::shared_setup(db, &lineup)?;
     let agents = lineup
-        .into_iter()
+        .iter()
         .map(|agent| LineupAgent {
             provider: model_picker_provider(Some(agent.icon.as_str()))
                 .or_else(|| model_picker_provider(Some(agent.family.as_str())))
                 .or_else(|| model_picker_provider(Some(agent.id.as_str())))
                 .or_else(|| thread_only_provider(&agent.family)),
-            id: agent.id,
+            id: agent.id.clone(),
         })
         .collect();
-    Ok((
-        agents,
-        [0, 1, 2].map(|index| {
-            let models = setup.models(index);
-            models.iter().map(|pick| pick.to_json()).collect()
-        }),
-    ))
+    Ok((lineup, agents, setup))
+}
+
+fn kind_of(params: &Map<String, Value>, setup: &Setup) -> Result<Kind, DomainStateError> {
+    let word = params
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    setup
+        .kind_called(word)
+        .filter(|_| !word.is_empty())
+        .ok_or_else(|| {
+            DomainStateError::bad_request(
+                "kind is large, focused, simple or one of the user's own kinds of work.",
+            )
+        })
 }
 
 /// A saved pick as the picker reads it, when its agent has a tab there.
@@ -122,19 +122,29 @@ fn standalone(agents: &[LineupAgent], saved: &Value) -> Option<StandalonePick> {
     })
 }
 
-/// `noRoom` of a `/api/readCoordinatorSettings` asked with `{ room: true }`: the models of its
-/// Thread models that new threads skip now, `[{ agent, model, until, signedOut }]`. Read from the
-/// accounts as Ghostex keeps them; left out while those can't be read.
+/// `noRoom` of a `/api/readCoordinatorSettings` or a Control panel's read asked with
+/// `{ room: true }`: the models of its Thread models that new threads skip now,
+/// `[{ agent, model, until, signedOut }]`. Read from the accounts as Ghostex keeps them; left out
+/// while those can't be read.
 pub(crate) fn add_models_without_room(state: &crate::server::AppState, page: &mut Value) {
-    if !page["setup"].is_object() {
+    let kinds = |list: &Value| list.as_array().cloned().unwrap_or_default();
+    let setup = if page["setup"].is_object() {
+        page["setup"].clone()
+    } else if page["shared"]["allKinds"].is_array() {
+        let mut all = kinds(&page["shared"]["allKinds"]);
+        for draft in [&page["draft"], &page["pending"]["draft"]] {
+            all.extend(kinds(&draft["config"]["work"]));
+        }
+        json!({ "allKinds": all })
+    } else {
         return;
-    }
+    };
     let mut roster = Map::new();
     roster.insert("operation".into(), json!("roster"));
     roster.insert("cachedOnly".into(), json!(true));
     if let Ok(roster) = crate::accounts::endpoint::dispatch(state, &roster) {
         page["noRoom"] = json!(crate::coordinators::agent_room::models_without_room(
-            &page["setup"],
+            &setup,
             &roster,
             chrono::Utc::now()
         ));
@@ -163,21 +173,28 @@ pub(crate) fn handle_coordinator_work_menu(
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
     let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
-    let (agents, saved) = read_state(db, repository)?;
+    if !["menu", "pick"].contains(&op) {
+        return Err(DomainStateError::bad_request(format!(
+            "Unknown op \"{op}\": use menu or pick."
+        )));
+    }
+    let (lineup, agents, setup) = read_state(db, repository)?;
     let at = params.get("at").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let draft = params.get("draft") == Some(&json!(true));
+    let kind = if draft {
+        None
+    } else {
+        Some(kind_of(params, &setup)?)
+    };
+    let from = match (params.get("from"), &kind) {
+        (Some(from), _) => Some(from.clone()).filter(Value::is_object),
+        (None, Some(kind)) => kind.models.get(at).map(Pick::to_json),
+        (None, None) => None,
+    };
+    let current = from.and_then(|pick| standalone(&agents, &pick));
     match op {
-        "menu" => {
-            let (_, index) = kind_index(params)?;
-            let pick = saved[index]
-                .get(at)
-                .and_then(|pick| standalone(&agents, pick));
-            Ok(json!({ "menu": menu_for(&agents, pick.as_ref(), params) }))
-        }
-        "pick" => {
-            let (kind, index) = kind_index(params)?;
-            let current = saved[index]
-                .get(at)
-                .and_then(|pick| standalone(&agents, pick));
+        "menu" => Ok(json!({ "menu": menu_for(&agents, current.as_ref(), params) })),
+        _ => {
             let next = if let Some(change) = params.get("trait").and_then(Value::as_object) {
                 let current = current.ok_or_else(|| {
                     DomainStateError::bad_request(
@@ -217,7 +234,18 @@ pub(crate) fn handle_coordinator_work_menu(
                     next.agent
                 ))
             })?;
-            let mut work = json!({ "kind": kind, "at": at, "agent": agent, "model": next.model });
+            let Some(kind) = kind else {
+                let pick = find_agent(&lineup, &agent)
+                    .map(|agent| {
+                        let effort = Some(next.effort.as_str()).filter(|effort| !effort.is_empty());
+                        Pick::of(agent, agent.model(&next.model), effort).to_json()
+                    })
+                    .unwrap_or_default();
+                let menu = menu_for(&agents, standalone(&agents, &pick).as_ref(), params);
+                return Ok(json!({ "pick": pick, "menu": menu }));
+            };
+            let mut work =
+                json!({ "kind": kind.id, "at": at, "agent": agent, "model": next.model });
             if !next.effort.is_empty() {
                 work["effort"] = json!(next.effort);
             }
@@ -229,17 +257,15 @@ pub(crate) fn handle_coordinator_work_menu(
                 change.as_object().expect("built as an object"),
                 true,
             )?;
-            // The setup's own key for the kind: `hard` for focused work.
-            let key = ["large", "hard", "simple"][index];
-            let pick = match at.checked_sub(1) {
-                None => page["setup"]["work"][key].clone(),
-                Some(after) => page["setup"]["then"][key][after].clone(),
-            };
+            let pick = page["setup"]["allKinds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["id"] == kind.id.as_str())
+                .map(|row| row["models"][at].clone())
+                .unwrap_or_default();
             let menu = menu_for(&agents, standalone(&agents, &pick).as_ref(), params);
             Ok(json!({ "pick": pick, "menu": menu, "page": page }))
         }
-        other => Err(DomainStateError::bad_request(format!(
-            "Unknown op \"{other}\": use menu or pick."
-        ))),
     }
 }

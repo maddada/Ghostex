@@ -234,10 +234,14 @@ pub fn take_compact_after_resume(key: &SessionKey) -> bool {
 }
 
 /// At gxserver start, before any client connects: `cut_off` are the agent sessions whose agent
-/// was working when gxserver went down and whose terminal is gone. Held (`hold`) unless the
-/// restart switch is carrying them on. Then every held thread, new or from before, is listed on its
+/// was working when gxserver went down and whose terminal is gone. Held unless the restart switch
+/// carries them on (`hold` says so by their coordinator). Then every held thread, new or from before, is listed on its
 /// coordinator's card.
-pub fn note_restart(repository: &DomainRepository<'_>, cut_off: &[SessionKey], hold: bool) {
+pub fn note_restart(
+    repository: &DomainRepository<'_>,
+    cut_off: &[SessionKey],
+    hold: impl Fn(&SessionKey) -> bool,
+) {
     let Ok(threads) = list_open_threads(repository.db) else {
         return;
     };
@@ -255,7 +259,7 @@ pub fn note_restart(repository: &DomainRepository<'_>, cut_off: &[SessionKey], h
             continue;
         }
         let worth = crate::carry_on_compaction::worth_compacting(repository, &session);
-        if !hold {
+        if !hold(&thread.coordinator_key()) {
             if let Some(tokens) = worth {
                 if let Ok(mut keys) = compact_before_nudge().lock() {
                     keys.insert(thread.key(), tokens);
@@ -452,7 +456,11 @@ pub fn stopped_threads_card(
             })
             .collect();
     }
-    let auto_continue = continue_workers_after_restart(&crate::paths::get_gxserver_paths(None));
+    let paths = crate::paths::get_gxserver_paths(None);
+    let auto_continue = crate::storage::open_gxserver_database(&paths)
+        .ok()
+        .and_then(|db| super::control::continues_workers(&db, &key))
+        .unwrap_or_else(|| continue_workers_after_restart(&paths));
     rows.push(json!({
         "id": AUTO_CONTINUE_WORKERS_ANSWER,
         "label": "Automatically continue next time",

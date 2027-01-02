@@ -3,8 +3,8 @@
 //! rows, Legacy models, the effort slider and Context Window, the ⓘ with the keys). gxserver projects what
 //! it shows (gx-chat-core `menus/picker/standalone.rs`) and answers a pick; the page that owns the
 //! row saves it. Settings > Autopilot's supervisor rows (tabs/autopilot/supervisor_picker.rs),
-//! Settings > Background model (tabs/background_model.rs) and Settings > Coordinators' Thread
-//! models rows (tabs/coordinators/work_picker.rs) use it.
+//! Settings > Background model (tabs/background_model.rs) and the Thread models of Settings >
+//! Coordinators and of a coordinator's Control panel (window/work_kinds.rs) use it.
 //!
 //! CDXC:Autopilot 2026-11-26 DECISION:
 //! Issue #765, user: "show the model picker we show when user is on new session, he can pick any agent and any model and any effort there". Mockup answers: Q5008 "picker" (the Supervisor model row opens the new session's picker) and Q5009 "fallback row" (a "When it's at its limit" row with the same picker, plus an "Automatic" row at its top). The card keeps the chat picker's sizes (native_chat/option_menu/model_menu/style.rs: 304px card, 12px radius, 40px tab bar, 36px search, 216px list, 30px buttons, 26px key reminder) in Settings' own palette, and, as on the mockup, the open tab's underline is the text colour, not the accent.
@@ -17,7 +17,9 @@ use super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon, with_tooltip};
 use super::steady::waiting_bar;
+use crate::app::gx_store::gx_rpc_with_timeout;
 use crate::app::helpers::ThrottledAnimationExt as _;
+use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::window::native_modal_kit::{
     EffortDrag, EffortLook, EffortStep, HelpIcon, HelpKey, HelpLook, MODAL_RADIUS_CONTROL,
     SideListPlace, capture_child_bounds, effort_slider, hsla, icons_and_keys,
@@ -27,7 +29,7 @@ use crate::app::window::native_modal_kit::{
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_FAVORITES_TAB;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnchoredPositionMode, AnyElement, AppContext as _, Bounds, Context, Entity, EventEmitter,
+    AnchoredPositionMode, AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter,
     FocusHandle, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
     ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
@@ -140,8 +142,19 @@ struct OpenPicker {
     _search_subscription: Subscription,
 }
 
+/// Whose gxserver a picker asks.
+#[derive(Clone)]
+pub(crate) enum PickerHost {
+    /// The Settings window: this computer's, or the one [`ModelPickerField::set_machine`] names.
+    Settings(Entity<SettingsStore>),
+    /// A window of its own (a coordinator's Control panel), on the computer it is about.
+    Window(Option<GpuiRemoteGxserverRequestTarget>),
+}
+
 pub(crate) struct ModelPickerField {
-    store: Entity<SettingsStore>,
+    host: PickerHost,
+    /// How its card stands over what is deferred around it: more in a dialog.
+    priority: usize,
     config: ModelPickerConfig,
     /// What the page adds to every call (Autopilot's slot and log size, the title agent's pick).
     params: Value,
@@ -159,6 +172,8 @@ pub(crate) struct ModelPickerField {
     palette: Option<SettingsPalette>,
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     open: Option<OpenPicker>,
+    /// A work list may move or close while its draft pick is being resolved.
+    draft_pick: Option<Value>,
 }
 
 impl EventEmitter<ModelPickerEvent> for ModelPickerField {}
@@ -276,8 +291,13 @@ fn fetch_failure(result: &Result<Value, String>, agent: &str) -> Option<String> 
 
 impl ModelPickerField {
     pub(crate) fn new(store: Entity<SettingsStore>, config: ModelPickerConfig) -> Self {
+        Self::on(PickerHost::Settings(store), config)
+    }
+
+    pub(crate) fn on(host: PickerHost, config: ModelPickerConfig) -> Self {
         Self {
-            store,
+            host,
+            priority: 1,
             config,
             params: json!({}),
             machine: None,
@@ -292,6 +312,7 @@ impl ModelPickerField {
             palette: None,
             trigger: Rc::new(Cell::new(None)),
             open: None,
+            draft_pick: None,
         }
     }
 
@@ -303,6 +324,12 @@ impl ModelPickerField {
     /// Guidance when Favorites has no agent tab to point to.
     pub(crate) fn with_no_agent_hint(mut self, hint: &'static str) -> Self {
         self.no_agent_hint = Some(hint);
+        self
+    }
+
+    /// The button stands in a dialog over the page (fields/dialog.rs).
+    pub(crate) fn in_dialog(mut self) -> Self {
+        self.priority = 3;
         self
     }
 
@@ -386,7 +413,12 @@ impl ModelPickerField {
         if self.machine != machine {
             self.machine = machine;
             self.open = None;
+            self.draft_pick = None;
         }
+    }
+
+    pub(crate) fn resolving_draft(&self) -> bool {
+        self.draft_pick.is_some()
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -480,15 +512,43 @@ impl ModelPickerField {
         picker.active = picker.active.min(count.saturating_sub(1));
     }
 
+    /// Asks the gxserver this control is about.
+    fn ask(
+        &self,
+        path: &'static str,
+        params: Value,
+        timeout: Duration,
+        reply: impl FnOnce(Result<Value, String>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        match &self.host {
+            PickerHost::Settings(store) => store_machine_gxserver_rpc(
+                store,
+                self.machine.as_deref(),
+                path,
+                params,
+                timeout,
+                reply,
+                cx,
+            ),
+            PickerHost::Window(remote) => {
+                let remote = remote.clone();
+                cx.spawn(async move |_, cx| {
+                    let answer = gx_rpc_with_timeout(remote, path, params, timeout).await;
+                    cx.update(|cx| reply(answer.map_err(|error| error.message), cx));
+                })
+                .detach();
+            }
+        }
+    }
+
     /// Asks gxserver for what the open picker shows.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(params) = self.call_params(self.config.menu_op, cx) else {
             return;
         };
         let this = cx.weak_entity();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            self.machine.as_deref(),
+        self.ask(
             self.config.endpoint,
             params,
             CALL_TIMEOUT,
@@ -545,9 +605,7 @@ impl ModelPickerField {
             .to_owned();
         cx.notify();
         let this = cx.weak_entity();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            self.machine.as_deref(),
+        self.ask(
             "/api/refreshAgentModelLineup",
             json!({ "agent": agent }),
             FETCH_TIMEOUT,
@@ -591,9 +649,7 @@ impl ModelPickerField {
         }
         let card = picker.search.entity_id();
         let this = cx.weak_entity();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            self.machine.as_deref(),
+        self.ask(
             "/api/agentModelPickerOpened",
             json!({ "agent": tab, "wait": true }),
             FETCH_TIMEOUT,
@@ -625,47 +681,83 @@ impl ModelPickerField {
         if let (Some(params), Some(change)) = (params.as_object_mut(), change.as_object()) {
             params.extend(change.clone());
         }
+        if self.params["draft"] == true {
+            if self.resolving_draft() {
+                return;
+            }
+            self.draft_pick = Some(self.params["from"].clone());
+        }
         if close {
             self.open = None;
         } else if let Some(picker) = self.open.as_mut() {
             picker.flyout = None;
         }
-        let shown = self.machine.clone();
-        let call = Call {
-            store: &self.store,
-            machine: self.machine.as_deref(),
-            path: self.config.endpoint,
-            params,
-            timeout: CALL_TIMEOUT,
-            notice: Some(Notice::new(&self.store, self.machine.as_deref(), cx)),
-        };
-        send(
-            cx.weak_entity(),
-            call,
-            // Its answer is the other computer's once the page shows another one.
-            move |page| page.machine == shown,
-            |page, result, cx| match result {
-                Ok(answer) => {
-                    if page.open.is_some() {
-                        if answer["menu"].is_object() {
-                            page.apply_menu(&answer);
-                        } else {
-                            page.refresh(cx);
-                        }
-                    }
-                    cx.emit(ModelPickerEvent::Picked(answer));
-                }
-                Err(error) => {
-                    // The knob goes back to the level that is really saved.
-                    if let Some(picker) = page.open.as_mut() {
-                        picker.browsed_effort = None;
-                    }
-                    cx.emit(ModelPickerEvent::Failed(error));
-                }
-            },
-            cx,
-        );
+        match self.host.clone() {
+            PickerHost::Settings(store) => {
+                let shown = self.machine.clone();
+                let call = Call {
+                    store: &store,
+                    machine: self.machine.as_deref(),
+                    path: self.config.endpoint,
+                    params,
+                    timeout: CALL_TIMEOUT,
+                    notice: Some(Notice::new(&store, self.machine.as_deref(), cx)),
+                };
+                send(
+                    cx.weak_entity(),
+                    call,
+                    // Its answer is the other computer's once the page shows another one.
+                    move |page| page.machine == shown,
+                    Self::picked,
+                    cx,
+                );
+            }
+            PickerHost::Window(_) => {
+                let this = cx.weak_entity();
+                self.ask(
+                    self.config.endpoint,
+                    params,
+                    CALL_TIMEOUT,
+                    move |result, cx| {
+                        let _ = this.update(cx, |page, cx| {
+                            page.picked(result, cx);
+                            cx.notify();
+                        });
+                    },
+                    cx,
+                );
+            }
+        }
         cx.notify();
+    }
+
+    fn picked(&mut self, result: Result<Value, String>, cx: &mut Context<Self>) {
+        let previous = self.draft_pick.take();
+        match result {
+            Ok(answer) => {
+                if self.open.is_some() {
+                    if answer["menu"].is_object() {
+                        self.apply_menu(&answer);
+                    } else {
+                        self.refresh(cx);
+                    }
+                }
+                let mut answer = answer;
+                if let Some(previous) = previous
+                    && let Some(row) = answer.as_object_mut()
+                {
+                    row.insert("draftFrom".into(), previous);
+                }
+                cx.emit(ModelPickerEvent::Picked(answer));
+            }
+            Err(error) => {
+                // The knob goes back to the level that is really saved.
+                if let Some(picker) = self.open.as_mut() {
+                    picker.browsed_effort = None;
+                }
+                cx.emit(ModelPickerEvent::Failed(error));
+            }
+        }
     }
 
     fn pick_row(&mut self, index: usize, keyboard: bool, cx: &mut Context<Self>) {
@@ -1030,7 +1122,7 @@ impl ModelPickerField {
                 .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(content),
         )
-        .with_priority(1)
+        .with_priority(self.priority)
         .into_any_element()
     }
 
@@ -1213,11 +1305,16 @@ impl ModelPickerField {
         let refresh = (menu["searchEnabled"] != true)
             .then(|| self.render_refresh(menu, tones, false, cx))
             .flatten();
-        if refresh.is_some() || menu["addAgent"] == true {
+        // Only the Settings window can open Settings > Agents in its place.
+        let adds = match &self.host {
+            PickerHost::Settings(store) if menu["addAgent"] == true => Some(store.clone()),
+            _ => None,
+        };
+        if refresh.is_some() || adds.is_some() {
             bar = bar.child(div().flex_1());
         }
         bar = bar.children(refresh);
-        if menu["addAgent"] == true {
+        if let Some(store) = adds {
             let hover = tones.ink(0.06);
             bar = bar.child(
                 div()
@@ -1237,10 +1334,10 @@ impl ModelPickerField {
                         ))
                         .build(window, cx)
                     })
-                    .on_click(cx.listener(|page, _, _, cx| {
+                    .on_click(cx.listener(move |page, _, _, cx| {
                         page.open = None;
                         cx.notify();
-                        page.store.update(cx, |store, cx| {
+                        store.update(cx, |store, cx| {
                             store.set_active_tab(SettingsTabId::Agents, cx)
                         });
                     }))

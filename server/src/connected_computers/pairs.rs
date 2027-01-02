@@ -1643,6 +1643,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/listAgentTypes"
                 | "/api/listCoordinators"
                 | crate::free_computers::READ_ENDPOINT
+                | crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT
                 | crate::accounts::reset_asks::READ_ENDPOINT
             )
 }

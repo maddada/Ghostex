@@ -162,3 +162,93 @@ async fn a_setting_this_version_no_longer_has_stays_synced_and_is_never_written_
     assert_eq!(new.settings().get("coordinatorBoardView"), None);
     assert_eq!(synced(&new, GONE), Some(json!("columns")));
 }
+
+#[tokio::test]
+async fn older_setup_edits_leave_work_kinds_and_unrelated_settings_intact() {
+    use super::settings_sync_follow_main::meet;
+    use crate::coordinators::{set_setup_default, setup_default};
+    const BASE: &str = "coordinator/setup/defaults";
+    const WORK: &str = "coordinator/setup/workKinds/v1";
+    const OTHER: &str = "always/setting/chatUnsendSeconds";
+    let mut desk = Computer::new(
+        "S1a",
+        existing(json!({"syncCoordinator": true, "chatUnsendSeconds": 9})),
+    )
+    .await;
+    let mut laptop = Computer::new("S2b", existing(json!({"syncCoordinator": true}))).await;
+    let kinds: Vec<_> = (0..9)
+        .map(|i| {
+            json!({
+                "id":format!("kind-{i}"), "name":format!("Kind {i}"), "when":"x".repeat(1900),
+                "models":[{"agent":"codex","model":"test"}]
+            })
+        })
+        .collect();
+    let mut setup = json!({"version":1, "carryOn":true, "kinds":kinds, "kindOptions":{"hard":{"mostLeft":true}}});
+    let save = |computer: &Computer, value: &Value| {
+        let db = open_gxserver_database(&computer.state.paths).unwrap();
+        set_setup_default(&db, Some(value)).unwrap();
+    };
+    let read = |computer: &Computer| {
+        let db = open_gxserver_database(&computer.state.paths).unwrap();
+        setup_default(&db).unwrap().unwrap()
+    };
+    save(&desk, &setup);
+    let sent = exchange(&desk.state, json!([])).await;
+    desk.app_saves().await;
+    assert!(sent[WORK].to_string().len() > 16 * 1024);
+    assert!(sent[BASE].to_string().len() <= 16 * 1024);
+    assert_eq!(sent[BASE], json!({"version":1,"carryOn":true}));
+    assert_eq!(sent[OTHER], 9);
+    // A downgraded server compares only its known settings against this baseline.
+    {
+        let db = open_gxserver_database(&desk.state.paths).unwrap();
+        let saved: String = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key='settingsSync'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert!(saved["valueBaselines"]["coordinator"].get(WORK).is_none());
+    }
+    // An old peer rebuilds just the original setup. It also sends another changed setting.
+    let stamp = chrono::Utc::now().timestamp_millis() + 1;
+    let entry = |key: &str, value: Value| {
+        json!({
+            "key":key,"value":value,"origin":"S9z","hlc":format!("{stamp:013}-000000-S9z")
+        })
+    };
+    let mut old = sent[BASE].clone();
+    old["carryOn"] = json!(false);
+    exchange(
+        &desk.state,
+        json!([entry(BASE, old.clone()), entry(OTHER, json!(7))]),
+    )
+    .await;
+    desk.app_saves().await;
+    setup["carryOn"] = json!(false);
+    assert_eq!(read(&desk), setup);
+    assert_eq!(desk.settings()["chatUnsendSeconds"], 7);
+    meet(&mut desk, &mut laptop).await;
+    assert_eq!(read(&laptop), setup);
+    assert_eq!(laptop.settings()["chatUnsendSeconds"], 7);
+    // A downgraded peer retains the newer remote entry but cannot update the
+    // local work document or keep the separate baseline. Upgrade must import it.
+    {
+        let db = open_gxserver_database(&laptop.state.paths).unwrap();
+        db.execute("UPDATE metadata SET value=json_remove(value, '$.workKindsBaseline') WHERE key='settingsSync'", []).unwrap();
+        let mut stale = setup.clone();
+        stale["kinds"][0]["name"] = json!("Older local name");
+        set_setup_default(&db, Some(&stale)).unwrap();
+    }
+    meet(&mut laptop, &mut desk).await;
+    assert_eq!(read(&laptop), setup);
+    assert_eq!(read(&desk), setup);
+    // A current editor deliberately removes the last kind and option.
+    save(&laptop, &old);
+    meet(&mut laptop, &mut desk).await;
+    assert_eq!(read(&desk), old);
+    assert_eq!(synced(&desk, WORK), None);
+}

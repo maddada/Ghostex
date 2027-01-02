@@ -32,9 +32,18 @@ impl Kind {
 /// Every computer with its newest reading, asked now. `local` reaches this computer's gxserver.
 /// `None` from a gxserver older than this.
 pub(crate) fn states(local: &Flags) -> Option<Vec<Value>> {
+    states_for(local, &Value::Null)
+}
+
+/// [`states`] by the rules that count for `coordinator`, its row with `projectId` and `sessionId`.
+pub(crate) fn states_for(local: &Flags, coordinator: &Value) -> Option<Vec<Value>> {
     let mut flags = local.clone();
     flags.0.remove("computer");
-    call_gxserver_rpc(crate::free_computers::LIST_ENDPOINT, &json!({}), &flags)
+    let params = json!({ "coordinator": {
+        "projectId": coordinator["projectId"],
+        "sessionId": coordinator["sessionId"],
+    } });
+    call_gxserver_rpc(crate::free_computers::LIST_ENDPOINT, &params, &flags)
         .ok()?
         .get("computers")?
         .as_array()

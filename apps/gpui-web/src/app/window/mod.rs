@@ -46,6 +46,7 @@ pub(crate) mod settings_modal;
 pub(crate) mod snooze_picker;
 pub(crate) mod text_field_menu;
 pub(crate) mod toast;
+pub(crate) mod work_kinds;
 pub(crate) mod work_link_picker_modal;
 
 pub(crate) use super::helpers::window_art_style;

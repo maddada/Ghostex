@@ -7,7 +7,7 @@ use super::super::palette::SettingsPalette;
 use super::controls::{ButtonVariant, settings_button, settings_icon_button};
 use super::row::{CONTROL_LANE_WIDTH, PageAction, RowSpec, setting_row};
 use super::steady::{Off, locked_cover};
-use super::{FieldStates, SettingsPage, icon};
+use super::{FieldStates, SelectOwner, SettingsPage, icon};
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -31,7 +31,7 @@ impl FieldStates {
     /// follows `value` whenever the field is not focused.
     ///
     /// CDXC:Release 2026-10-22 WHY: the body lives in `text_state_shared`, generic over the page only; generic over the change handler too it was copied into the release binary once per call site (22 copies, about 0.1 MB).
-    pub(crate) fn text_state<V: SettingsPage>(
+    pub(crate) fn text_state<V: SelectOwner>(
         page: &mut V,
         id: &SharedString,
         value: &str,
@@ -51,7 +51,7 @@ impl FieldStates {
         )
     }
 
-    fn text_state_shared<V: SettingsPage>(
+    fn text_state_shared<V: SelectOwner>(
         page: &mut V,
         id: &SharedString,
         value: &str,
@@ -60,7 +60,7 @@ impl FieldStates {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Entity<InputState> {
-        if !page.field_states().texts.contains_key(id) {
+        if !page.select_fields().texts.contains_key(id) {
             let placeholder = placeholder.map(str::to_string);
             let input = cx.new(|cx| {
                 let input = InputState::new(window, cx).default_value(value.to_string());
@@ -80,7 +80,7 @@ impl FieldStates {
                     }
                 },
             );
-            let states = page.field_states();
+            let states = page.select_fields();
             states.subscriptions.push(subscription);
             states.texts.insert(
                 id.clone(),
@@ -90,7 +90,7 @@ impl FieldStates {
                 },
             );
         }
-        let state = page.field_states().texts.get_mut(id).expect("text state");
+        let state = page.select_fields().texts.get_mut(id).expect("text state");
         let input = state.input.clone();
         if state.shown != value {
             state.shown = value.to_string();

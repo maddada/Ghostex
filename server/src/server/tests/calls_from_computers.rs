@@ -548,3 +548,80 @@ fn the_word_of_another_caller_changes_nothing() {
     };
     assert!(!user_acted::told_by(stranger, &headers).may_raise_level());
 }
+
+fn thread_models() -> Value {
+    json!({"models":[{"agent":"codex","model":"A"},{"agent":"claude","model":"B"}]})
+}
+
+fn model_limits(state: &AppState, exhausted: &str) {
+    let reset = (chrono::Utc::now() + chrono::Duration::hours(12)).to_rfc3339();
+    let account = |provider: &str| {
+        let full = provider == exhausted;
+        json!({
+            "provider":provider, "registered":true, "autoSwitchable":true,
+            "email":"private@example.invalid", "sessions":[{"title":"private"}],
+            "state":if full {"limitReached"} else {"ready"},
+            "usage":[{"label":"7d", "usedPercent":if full {100} else {10}, "resetsAt":reset}]
+        })
+    };
+    state
+        .accounts
+        .thread_roster
+        .set(json!({"accounts":[account("codex"),account("claude")]}))
+        .unwrap();
+}
+
+fn expected_order(full: usize) -> Value {
+    let mut rows = [
+        json!({"flag":null, "single":null, "rank":0}),
+        json!({"flag":"out", "single":"out", "rank":null}),
+    ];
+    rows.swap(1, full);
+    json!({"models":rows})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn model_room_over_the_relay_uses_only_the_destination_reading() {
+    use crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT as ROOM;
+    let _serial = crate::connected_computers::tests::serial();
+    let two = pair("S1usage", "S2usage").await;
+    model_limits(&two.here, "claude");
+    model_limits(&two.there, "codex");
+    let (status, local) = post(&two.here, ROOM, &two.agent, thread_models()).await;
+    assert_eq!(status, StatusCode::OK, "{local}");
+    assert_eq!(local["result"], expected_order(1));
+    let (status, remote) = two.agent(ROOM, &thread_models()).await;
+    assert_eq!(status, StatusCode::OK, "{remote}");
+    assert_eq!(remote["result"], expected_order(0));
+    let roster = json!({"operation":"roster","cachedOnly":true});
+    assert_eq!(
+        two.agent("/api/agentAccounts", &roster).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        two.straight(None, "/api/agentAccounts", &roster).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn model_room_over_an_approved_link_returns_only_order_and_availability() {
+    let _serial = crate::connected_computers::tests::serial();
+    let (_dir, state) = temp_state("S1");
+    model_limits(&state, "codex");
+    let (_mesh, link) = crate::connected_computers::mesh::tests::linked_to_s2();
+    crate::server::peer_http::start_peer_listener(state.clone()).await;
+    let (status, reply) = tokio::task::spawn_blocking(move || {
+        pairs::take_call_for_tests(
+            link,
+            "S2",
+            crate::coordinators::agent_room::THREAD_ROOM_ENDPOINT,
+            &thread_models(),
+            Some(false),
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["result"], expected_order(0));
+}
